@@ -447,6 +447,101 @@ void testWavRetroactive()
            "wav retroactive onset at %lld, expected ~0", onset);
 }
 
+// ---- 3D voices ------------------------------------------------------------
+
+// play3dScheduled() at time 0 (behind the playhead, so clamped to it) is
+// placed at the playhead, as playScheduled() is, instead of at the next
+// mix quantum.
+void testRetroactivePlay3dScheduledNow()
+{
+    Rig rig;
+    PulseSource a(64, 1.0f);
+
+    rig.topUp();
+    rig.discard(2048);
+    const unsigned long long eventReadPos = rig.readPos();
+
+    const SoLoud::handle h = rig.engine.play3dScheduled(0, a, 0, 0, -1);
+    EXPECT(h != 0, "play3dScheduled failed");
+    EXPECT(rig.readPos() == eventReadPos, "read head moved by re-mix");
+
+    std::vector<float> buf = rig.readAll();
+    const long long onset = firstAudibleFrame(buf, 0.02f);
+    EXPECT(onset >= 0 && onset <= 4,
+           "3d onset at frame %lld, expected ~0", onset);
+}
+
+// A play3dScheduled() time inside the window lands on its frame.
+void testRetroactivePlay3dScheduledInWindow()
+{
+    Rig rig;
+    PulseSource a(64, 1.0f);
+
+    rig.topUp();
+    rig.discard(2048);
+    const SoLoud::time playhead = rig.engine.getPlayheadTime();
+    rig.engine.play3dScheduled(playhead + 1000.0 / kSampleRate, a, 0, 0, -1);
+
+    std::vector<float> buf = rig.readAll();
+    const long long onset = firstAudibleFrame(buf, 0.02f);
+    EXPECT(onset >= 996 && onset <= 1004,
+           "scheduled 3d onset at %lld, expected ~1000", onset);
+}
+
+// The re-mix keeps the voice's 3D gains: a voice placed at the playhead is
+// as loud as the same voice placed at the next quantum.
+void testRetroactivePlay3dKeepsItsGains()
+{
+    Rig rig;
+    PulseSource a(256, 1.0f);
+    // Linear falloff to silence at 10, so at 5.5 the gain is 0.5.
+    a.set3dMinMaxDistance(1, 10);
+    a.set3dAttenuation(SoLoud::AudioSource::LINEAR_DISTANCE, 1);
+
+    rig.topUp();
+    rig.discard(2048);
+    rig.engine.play3dScheduled(0, a, 0, 0, -5.5f);
+    std::vector<float> retro = rig.readAll();
+    const long long retroOnset = firstAudibleFrame(retro, 0.02f);
+
+    // The same voice at the write head: the legacy placement.
+    rig.engine.play3dScheduled(rig.engine.getEngineTime(), a, 0, 0, -5.5f);
+    rig.topUp();
+    std::vector<float> legacy = rig.readAll();
+    const long long legacyOnset = firstAudibleFrame(legacy, 0.02f);
+
+    EXPECT(retroOnset >= 0 && legacyOnset >= 0, "a voice was not heard");
+    if (retroOnset >= 0 && legacyOnset >= 0)
+    {
+        const float retroLevel = std::fabs(retro[(retroOnset + 128) * 2]);
+        const float legacyLevel = std::fabs(legacy[(legacyOnset + 128) * 2]);
+        EXPECT(retroLevel > 0.2f && retroLevel < 0.5f,
+               "3d gain lost in the re-mix: %f", retroLevel);
+        EXPECT(std::fabs(retroLevel - legacyLevel) < 0.01f,
+               "re-mixed level %f, legacy level %f", retroLevel, legacyLevel);
+    }
+}
+
+// With distance delay, the voice starts after the travel time from the
+// playhead, still inside the window.
+void testRetroactivePlay3dDistanceDelay()
+{
+    Rig rig;
+    PulseSource a(64, 1.0f);
+    a.set3dDistanceDelay(true);
+
+    rig.topUp();
+    rig.discard(2048);
+    // 441 frames (10 ms) at the default speed of sound of 343.
+    const float distance = 343.0f * 441.0f / (float)kSampleRate;
+    rig.engine.play3dScheduled(0, a, 0, 0, -distance);
+
+    std::vector<float> buf = rig.readAll();
+    const long long onset = firstAudibleFrame(buf, 0.02f);
+    EXPECT(onset >= 437 && onset <= 445,
+           "distance-delayed onset at %lld, expected ~441", onset);
+}
+
 // A retroactive stop() silences the voice from the playhead on, with the
 // ended callback firing exactly once.
 void testRetroactiveStop()
@@ -1272,6 +1367,10 @@ int main()
     testEmptyRemixBitExact();
     testFeatureOffUnchanged();
     testWavRetroactive();
+    testRetroactivePlay3dScheduledNow();
+    testRetroactivePlay3dScheduledInWindow();
+    testRetroactivePlay3dKeepsItsGains();
+    testRetroactivePlay3dDistanceDelay();
     testRetroactiveStop();
     testRetroactiveVolume();
     testParamJournalReplay();

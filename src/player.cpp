@@ -2756,6 +2756,18 @@ PlayerErrors Player::play(
 {
     handle = 0;
 
+    // With the render-ahead ring, a voice that starts now goes through
+    // playScheduled() at time 0, which clamps to the playhead: it inserts,
+    // configures and starts the voice in one audio-mutex hold and re-mixes
+    // the rendered-but-unplayed window, so the sound is heard about one
+    // device period later instead of at the next mix quantum. The path below
+    // creates the voice paused and unpauses it, and unpausing is never
+    // placed retroactively.
+    if (!paused && soloud.isRenderAheadEnabled())
+        return playScheduled(soundHash, handle, 0.0, 0.0, busId, volume, pan,
+                             scale, looping, loopingStartAt, loopingEndAt,
+                             loopingStartOffsetAt, loopingEndOffsetAt);
+
     ActiveSound *sound = findByHash(soundHash);
 
     if (sound == nullptr)
@@ -3849,6 +3861,14 @@ PlayerErrors Player::play3d(
     float scale)
 {
     handle = 0;
+
+    // As in play(): with the render-ahead ring, a voice that starts now goes
+    // through play3dScheduled() at time 0, so it is placed at the playhead.
+    if (!paused && soloud.isRenderAheadEnabled())
+        return play3dScheduled(soundHash, handle, 0.0, 0.0, busId, posX, posY,
+                               posZ, velX, velY, velZ, volume, scale, looping,
+                               loopingStartAt, loopingEndAt,
+                               loopingStartOffsetAt, loopingEndOffsetAt);
 
     ActiveSound *sound = findByHash(soundHash);
     if (sound == 0)

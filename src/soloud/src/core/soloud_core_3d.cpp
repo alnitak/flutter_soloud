@@ -625,6 +625,7 @@ namespace SoLoud
 		m3dData[v].m3dVelocity[2] = aVelZ;
 
 		int samples = (int)getScheduledDelaySamplesLocked_internal(aEngineTime);
+		int distanceSamples = 0;
 		if (aSound.mFlags & AudioSource::DISTANCE_DELAY)
 		{
 			vec3 pos;
@@ -632,7 +633,8 @@ namespace SoLoud
 			pos.mY = aPosY;
 			pos.mZ = aPosZ;
 			float dist = pos.mag();
-			samples += (int)floorf((dist / m3dSoundSpeed) * (float)mSamplerate);
+			distanceSamples = (int)floorf((dist / m3dSoundSpeed) * (float)mSamplerate);
+			samples += distanceSamples;
 		}
 
 		unsigned int uv = (unsigned int)v;
@@ -668,6 +670,29 @@ namespace SoLoud
 			mVoice[v]->mFlags &= ~AudioSourceInstance::INAUDIBLE;
 		}
 		mActiveVoiceDirty = true;
+		// ###### flutter_soloud local patch (retroactive re-mix) ######
+		// As in playScheduled(): with the render-ahead ring, a start time
+		// inside the rendered-but-unplayed window (a time behind the playhead
+		// clamps to the playhead, so a time of 0 means "now") rolls back and
+		// re-mixes the window, so the voice is heard from that time instead
+		// of from the next mix quantum. The voice is still paused here, with
+		// its speed, loop and 3d gains already set, which is the state
+		// retroactiveVoiceStart_internal() expects; the rollback re-applies
+		// the 3d state of every voice. A distance delay moves the event later
+		// by the time the sound takes to travel.
+		if (mVoice[v] && mRenderRing.isInited())
+		{
+			time eventTime = aEngineTime;
+			const time playhead = playheadTimeLocked_internal();
+			if (eventTime < playhead)
+				eventTime = playhead;
+			eventTime += (time)distanceSamples / (time)mSamplerate;
+			if (retroactiveVoiceStart_internal(v, eventTime, aSound))
+			{
+				unlockAudioMutex_internal();
+				return h;
+			}
+		}
 		if (mVoice[v])
 		{
 			mVoice[v]->mDelaySamples = samples > 0 ? (unsigned int)samples : 0;
