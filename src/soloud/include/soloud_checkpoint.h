@@ -284,6 +284,13 @@ namespace SoLoud
 	// legacy behavior.
 	#define RETRO_JOURNAL_CAPACITY 128
 
+	// ###### flutter_soloud local patch (retroactive re-mix) ######
+	// A rewrite of the ring that starts inside a mix quantum crossfades from
+	// the old content over this many frames (see RenderRing::rewriteCrossfade):
+	// the mixer ramps volumes over a whole quantum, so where the rewrite
+	// starts the re-mixed audio may not continue the audio it replaces.
+	#define RETRO_REWRITE_CROSSFADE_FRAMES 32
+
 	// ###### flutter_soloud local patch (retroactive start) ######
 	// How many times a retroactive voice start is placed again when the
 	// device took the frames where the voice starts while the re-mix was

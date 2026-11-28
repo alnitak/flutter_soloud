@@ -182,6 +182,24 @@ namespace SoLoud
 		return false;
 	}
 
+	// The time a voice is started at by the rollback retroactiveBegin_internal
+	// just prepared: the event time, moved after the crossfade the rewrite
+	// begins with (see mRemixFirstCleanPos), so the voice is heard from its
+	// first sample at full level. Costs RETRO_REWRITE_CROSSFADE_FRAMES of
+	// latency for a voice that starts now.
+	static time startAfterCrossfade(Soloud &aSoloud)
+	{
+		if (aSoloud.mRemixEventPos < aSoloud.mRemixFirstCleanPos)
+		{
+			// mRemixStartPos is still the checkpoint's ring position here.
+			aSoloud.mRemixEventPos = aSoloud.mRemixFirstCleanPos;
+			aSoloud.mRemixEventTime = aSoloud.mRemixCheckpointTime +
+				(time)(aSoloud.mRemixEventPos - aSoloud.mRemixStartPos) /
+				(time)aSoloud.mSamplerate;
+		}
+		return aSoloud.mRemixEventTime;
+	}
+
 	// Whether the journaled birth of a voice can be replayed.
 	static bool birthEntryRestorable(const Soloud &aSoloud, unsigned int aSlot, unsigned int aPlayIndex)
 	{
@@ -1412,6 +1430,15 @@ namespace SoLoud
 		mRemixEventPos = cp.mRingWritePosition + (unsigned long long)floor(
 			(aEventTime - cp.mTime) * (time)mSamplerate + 0.5);
 		mRemixMissedFrames = 0;
+		// The rewrite starts at the playhead, or at the checkpoint when the
+		// playhead is not past it (then it starts on a quantum boundary and
+		// does not crossfade).
+		const long long playheadFrames = (long long)floor(
+			(playhead - cp.mTime) * (time)mSamplerate + 0.5);
+		mRemixFirstCleanPos = cp.mRingWritePosition;
+		if (playheadFrames > 0)
+			mRemixFirstCleanPos += (unsigned long long)playheadFrames +
+				RETRO_REWRITE_CROSSFADE_FRAMES;
 
 		// Ended-event reconciliation (plan §4.5 step 8 / §4.6): drop queued
 		// ended-events whose voice the restore is about to bring back, so a
@@ -1497,13 +1524,17 @@ namespace SoLoud
 			// device has already claimed.
 			const unsigned long long from = mRenderRing.beginRewrite(pos);
 			// ###### flutter_soloud local patch (retroactive start) ######
-			// The first frame at or after the event that can still be
-			// written tells how much of the event the device already took.
+			// The first frame at or after the event that is written as the
+			// re-mix made it tells how much of the event is not heard that
+			// way: what the device already took, and the crossfade that
+			// follows when the rewrite starts inside the quantum.
 			if (!eventWritten && from < quantumEnd && quantumEnd > mRemixEventPos)
 			{
 				eventWritten = true;
-				if (from > mRemixEventPos)
-					mRemixMissedFrames = (unsigned int)(from - mRemixEventPos);
+				const unsigned long long clean = from > pos ?
+					from + RETRO_REWRITE_CROSSFADE_FRAMES : from;
+				if (clean > mRemixEventPos)
+					mRemixMissedFrames = (unsigned int)(clean - mRemixEventPos);
 			}
 			if (from < quantumEnd)
 			{
@@ -1511,7 +1542,8 @@ namespace SoLoud
 				const unsigned int frames = (unsigned int)(quantumEnd - from);
 				if (from > pos)
 				{
-					mRenderRing.rewriteCrossfade(from, src, frames, 32);
+					mRenderRing.rewriteCrossfade(from, src, frames,
+						RETRO_REWRITE_CROSSFADE_FRAMES);
 				}
 				else
 				{
@@ -1553,7 +1585,9 @@ namespace SoLoud
 		// past a checkpoint, which retroactiveBegin_internal() then
 		// restored. Start the voice where that re-mix placed the event, at
 		// the newer playhead: never before the checkpoint.
-		aEventTime = mRemixEventTime;
+		// ###### flutter_soloud local patch (retroactive start) ######
+		// And after the crossfade the rewrite begins with.
+		aEventTime = startAfterCrossfade(*this);
 
 		// The voice this event inserted survived the restore (the checkpoint
 		// predates it, so it was left running); retarget its start to the
@@ -1590,7 +1624,8 @@ namespace SoLoud
 		// copied into the ring, it took the frames where the voice starts:
 		// the beginning of the sound, or all of a sound shorter than what the
 		// device read, was never heard. Roll back again and start the voice
-		// at the first frame the device had not taken. The journaled birth
+		// after the frames the device took and the crossfade of the rewrite
+		// that begins there. The journaled birth
 		// holds the voice's state before it played anything, and the replay
 		// in retroactiveBegin_internal() puts the voice back there; the new
 		// re-mix overwrites the one that was copied. The device may read
@@ -1616,8 +1651,9 @@ namespace SoLoud
 				break;
 			}
 			// The replay started the voice at retryTime; the playhead may
-			// have moved past it since.
-			aEventTime = mRemixEventTime;
+			// have moved past it since, and the voice starts after the
+			// crossfade of this rewrite.
+			aEventTime = startAfterCrossfade(*this);
 			if (mVoice[aSlot] != NULL && mVoice[aSlot]->mPlayIndex == newPlayIndex)
 			{
 				mVoice[aSlot]->mDelaySamples = (unsigned int)floor(

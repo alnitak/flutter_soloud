@@ -165,6 +165,7 @@ namespace SoLoud
 		mRemixSuppressEndedCount = 0;
 		mRemixEventPos = 0;
 		mRemixMissedFrames = 0;
+		mRemixFirstCleanPos = 0;
 		mRemixHeldSlot = VOICE_COUNT;
 		mRemixHeldPlayIndex = 0;
 		mRemixHeldEnded = false;

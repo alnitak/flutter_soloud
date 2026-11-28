@@ -1003,14 +1003,22 @@ namespace SoLoud
 		// mRemixCheckpointTime.
 		time mRemixEventTime;
 		// ###### flutter_soloud local patch (retroactive start) ######
-		// The ring frame of that event, and how many frames from there the
-		// device had already taken when the re-mix was copied into the ring
-		// (set by retroactiveEnd_internal; 0 when the event landed where it
-		// was placed). The device reads the ring without the audio mutex, so
-		// it can take the event's frames while the re-mix is being computed;
-		// what the re-mix holds for those frames is then never heard.
+		// The ring frame of that event, and how many frames from there are
+		// not heard as the re-mix made them (set by retroactiveEnd_internal;
+		// 0 when the event landed where it was placed): the frames the
+		// device had already taken when the re-mix was copied into the ring,
+		// and the frames of the rewrite's crossfade after them. The device
+		// reads the ring without the audio mutex, so it can take the event's
+		// frames while the re-mix is being computed.
 		unsigned long long mRemixEventPos;
 		unsigned int mRemixMissedFrames;
+		// The first ring frame the rewrite is expected to write as the re-mix
+		// made it. The rewrite starts at the playhead; when that is inside a
+		// quantum, its first RETRO_REWRITE_CROSSFADE_FRAMES frames fade in
+		// from the old content. A new voice starts here, after the fade, so
+		// the fade does not attenuate its attack (set by
+		// retroactiveBegin_internal).
+		unsigned long long mRemixFirstCleanPos;
 		// The voice retroactiveVoiceStart_internal is placing: its slot
 		// (VOICE_COUNT when none) and play index. When the device took the
 		// frames where the voice starts, the start is rolled back and placed
