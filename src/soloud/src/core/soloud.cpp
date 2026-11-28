@@ -163,6 +163,11 @@ namespace SoLoud
 		mGlobalFilterMask.store(0, std::memory_order_relaxed);
 		mRemixing = false;
 		mRemixSuppressEndedCount = 0;
+		mRemixEventPos = 0;
+		mRemixMissedFrames = 0;
+		mRemixHeldSlot = VOICE_COUNT;
+		mRemixHeldPlayIndex = 0;
+		mRemixHeldEnded = false;
 		mClockedAnchorTime = 0;
 		mClockedAnchorSample = -1;
 		mClockedLastTime = 0;

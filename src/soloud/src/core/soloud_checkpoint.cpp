@@ -161,6 +161,41 @@ namespace SoLoud
 		aSoloud.mRetroJournal.insert(aSoloud.mRetroJournal.begin() + pos, aEntry);
 	}
 
+	// ###### flutter_soloud local patch (retroactive start) ######
+	// Move the journaled birth of a voice to another event time, keeping its
+	// snapshot. Returns false when the voice has no birth in the journal.
+	static bool moveBirthEntry(Soloud &aSoloud, unsigned int aSlot, unsigned int aPlayIndex, time aTime)
+	{
+		size_t i;
+		for (i = 0; i < aSoloud.mRetroJournal.size(); i++)
+		{
+			const RetroJournalEntry &e = aSoloud.mRetroJournal[i];
+			if (e.mType != RetroJournalEntry::BIRTH || e.mSlot != aSlot ||
+				e.mPlayIndex != aPlayIndex)
+				continue;
+			RetroJournalEntry moved = e;
+			moved.mTime = aTime;
+			aSoloud.mRetroJournal.erase(aSoloud.mRetroJournal.begin() + i);
+			insertJournalEntry(aSoloud, moved);
+			return true;
+		}
+		return false;
+	}
+
+	// Whether the journaled birth of a voice can be replayed.
+	static bool birthEntryRestorable(const Soloud &aSoloud, unsigned int aSlot, unsigned int aPlayIndex)
+	{
+		size_t i;
+		for (i = 0; i < aSoloud.mRetroJournal.size(); i++)
+		{
+			const RetroJournalEntry &e = aSoloud.mRetroJournal[i];
+			if (e.mType == RetroJournalEntry::BIRTH && e.mSlot == aSlot &&
+				e.mPlayIndex == aPlayIndex)
+				return e.mRestorable;
+		}
+		return false;
+	}
+
 	// Allocate (or free, when aPoolSize == 0) the circular checkpoint pool.
 	// All buffers are pre-sized here so capture never grows a vector on the
 	// audio path.
@@ -1372,6 +1407,11 @@ namespace SoLoud
 		// The rewrite starts at the checkpoint's ring write position (the
 		// beginning of the quantum starting at cp.mTime).
 		mRemixStartPos = cp.mRingWritePosition;
+		// ###### flutter_soloud local patch (retroactive start) ######
+		// The event is never before the checkpoint (see above).
+		mRemixEventPos = cp.mRingWritePosition + (unsigned long long)floor(
+			(aEventTime - cp.mTime) * (time)mSamplerate + 0.5);
+		mRemixMissedFrames = 0;
 
 		// Ended-event reconciliation (plan §4.5 step 8 / §4.6): drop queued
 		// ended-events whose voice the restore is about to bring back, so a
@@ -1438,10 +1478,17 @@ namespace SoLoud
 		// quantum may be a partial rewrite. The ring heads do not move.
 		const unsigned long long writePos = mRemixWritePos;
 		unsigned long long pos = mRemixStartPos;
+		// ###### flutter_soloud local patch (retroactive start) ######
+		// Whether a frame at or after the event has been written yet.
+		bool eventWritten = false;
 		while (pos < writePos)
 		{
 			mRemixStartPos = pos + mBufferSize;
 			remixQuantum_internal(mRenderRingStaging.mData, mBufferSize);
+#if defined(SOLOUD_RETRO_TEST_HOOKS)
+			if (mRemixTestHook != nullptr)
+				mRemixTestHook(this);
+#endif
 			const unsigned long long quantumEnd =
 				(pos + mBufferSize <= writePos) ? (pos + mBufferSize) : writePos;
 			// The device callback reads the ring without the audio mutex:
@@ -1449,6 +1496,15 @@ namespace SoLoud
 			// (the mix above runs unfenced), and start past anything the
 			// device has already claimed.
 			const unsigned long long from = mRenderRing.beginRewrite(pos);
+			// ###### flutter_soloud local patch (retroactive start) ######
+			// The first frame at or after the event that can still be
+			// written tells how much of the event the device already took.
+			if (!eventWritten && from < quantumEnd && quantumEnd > mRemixEventPos)
+			{
+				eventWritten = true;
+				if (from > mRemixEventPos)
+					mRemixMissedFrames = (unsigned int)(from - mRemixEventPos);
+			}
 			if (from < quantumEnd)
 			{
 				const float *src = mRenderRingStaging.mData + (size_t)(from - pos) * mChannels;
@@ -1465,6 +1521,10 @@ namespace SoLoud
 			mRenderRing.endRewrite();
 			pos += mBufferSize;
 		}
+		// ###### flutter_soloud local patch (retroactive start) ######
+		// The device took every frame from the event to the write head.
+		if (!eventWritten && writePos > mRemixEventPos)
+			mRemixMissedFrames = (unsigned int)(writePos - mRemixEventPos);
 		mRemixing = false;
 
 		// The re-mix sums the same float buffer times from the same restored
@@ -1510,9 +1570,80 @@ namespace SoLoud
 			// leave 3d state alone.
 			(void)aSound;
 			journalBirth_internal(aSlot, aEventTime);
+			// ###### flutter_soloud local patch (retroactive start) ######
+			// Keep the instance if it ends inside the window (see
+			// mRemixHeldSlot): the start may have to be placed again. Only a
+			// voice whose birth can be replayed can be placed again.
+			if (birthEntryRestorable(*this, aSlot, newPlayIndex))
+			{
+				mRemixHeldSlot = aSlot;
+				mRemixHeldPlayIndex = newPlayIndex;
+				mRemixHeldEnded = false;
+			}
 		}
 
 		retroactiveEnd_internal(ci);
+
+		// ###### flutter_soloud local patch (retroactive start) ######
+		// The device reads the ring without the audio mutex. If it read
+		// between the playhead read above and the moment the re-mix was
+		// copied into the ring, it took the frames where the voice starts:
+		// the beginning of the sound, or all of a sound shorter than what the
+		// device read, was never heard. Roll back again and start the voice
+		// at the first frame the device had not taken. The journaled birth
+		// holds the voice's state before it played anything, and the replay
+		// in retroactiveBegin_internal() puts the voice back there; the new
+		// re-mix overwrites the one that was copied. The device may read
+		// again meanwhile, so this is tried a few times; a start that still
+		// misses, or a voice that cannot be replayed, stays where it is.
+		unsigned int attempt = 0;
+		while (mRemixHeldSlot == aSlot && mRemixMissedFrames > 0 &&
+			attempt < RETRO_START_ATTEMPTS)
+		{
+			attempt++;
+			const time placedTime = aEventTime;
+			const time retryTime = placedTime +
+				(time)mRemixMissedFrames / (time)mSamplerate;
+			if (!moveBirthEntry(*this, aSlot, newPlayIndex, retryTime))
+				break;
+			const int retry = retroactiveBegin_internal(retryTime);
+			if (retry < 0)
+			{
+				// No rollback is possible any more (for example the device
+				// has reached the write head): the journal keeps the time
+				// the voice was actually placed at.
+				moveBirthEntry(*this, aSlot, newPlayIndex, placedTime);
+				break;
+			}
+			// The replay started the voice at retryTime; the playhead may
+			// have moved past it since.
+			aEventTime = mRemixEventTime;
+			if (mVoice[aSlot] != NULL && mVoice[aSlot]->mPlayIndex == newPlayIndex)
+			{
+				mVoice[aSlot]->mDelaySamples = (unsigned int)floor(
+					(aEventTime - mRemixCheckpointTime) * (time)mSamplerate + 0.5);
+				if (aEventTime != retryTime)
+					moveBirthEntry(*this, aSlot, newPlayIndex, aEventTime);
+			}
+			mRemixHeldEnded = false;
+			retroactiveEnd_internal(retry);
+		}
+
+		// The placement is final: a voice that ended inside the window is
+		// deleted now, as a re-mix does (no death is journaled there).
+		if (mRemixHeldSlot == aSlot)
+		{
+			const bool ended = mRemixHeldEnded;
+			mRemixHeldSlot = VOICE_COUNT;
+			mRemixHeldEnded = false;
+			if (ended && mVoice[aSlot] != NULL &&
+				mVoice[aSlot]->mPlayIndex == newPlayIndex)
+			{
+				mRemixing = true;
+				stopVoice_internal(aSlot);
+				mRemixing = false;
+			}
+		}
 		return true;
 	}
 

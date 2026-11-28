@@ -284,6 +284,12 @@ namespace SoLoud
 	// legacy behavior.
 	#define RETRO_JOURNAL_CAPACITY 128
 
+	// ###### flutter_soloud local patch (retroactive start) ######
+	// How many times a retroactive voice start is placed again when the
+	// device took the frames where the voice starts while the re-mix was
+	// being computed (see Soloud::retroactiveVoiceStart_internal).
+	#define RETRO_START_ATTEMPTS 3
+
 	// One entry of the in-window event journal. Events that landed after a
 	// checkpoint was taken (voices played, voices stopped, parameters changed)
 	// are erased from live state by a rollback to that checkpoint; the journal

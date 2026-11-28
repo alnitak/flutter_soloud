@@ -1353,6 +1353,189 @@ void testRetroactivePlayWhileTheDeviceReads()
                before, frame);
     }
 }
+
+// The device, reading one period of the ring while a quantum has been
+// re-mixed and is not copied into the ring yet.
+constexpr unsigned int kPeriodFrames = 256;
+// Re-mixes seen by the hook, and in how many of the first ones the device
+// reads.
+int gRemixCount = 0;
+int gRemixReads = 0;
+unsigned long long gRemixLastStartPos = ~0ull;
+void resetRemixHook(int reads)
+{
+    gRemixCount = 0;
+    gRemixReads = reads;
+    gRemixLastStartPos = ~0ull;
+}
+void deviceReadsDuringRemix(SoLoud::Soloud* engine)
+{
+    // The hook runs for every quantum of a re-mix; the device reads in the
+    // first one, the quantum the playhead is in. A new re-mix starts over
+    // from an earlier ring position.
+    const bool firstQuantum = engine->mRemixStartPos <= gRemixLastStartPos;
+    gRemixLastStartPos = engine->mRemixStartPos;
+    if (!firstQuantum || ++gRemixCount > gRemixReads)
+        return;
+    std::vector<float> tmp(kPeriodFrames * 2);
+    engine->mRenderRing.read(tmp.data(), kPeriodFrames);
+}
+
+// The absolute sum of the left channel: how much of a pulse reached the ring.
+double energy(const std::vector<float>& buf)
+{
+    double sum = 0;
+    for (unsigned int i = 0; i * 2 < buf.size(); ++i)
+        sum += std::fabs(buf[i * 2]);
+    return sum;
+}
+
+// Plays a 64-frame pulse with the playhead at ring frame `playhead`, while
+// the device reads a period during each of the first `deviceReads` re-mixes,
+// and returns what is left in the ring after it.
+std::vector<float> playPulseWhileTheDeviceReads(unsigned int playhead,
+                                                int deviceReads,
+                                                long long* onset)
+{
+    Rig rig;
+    PulseSource a(64, 1.0f);
+
+    rig.topUp();
+    rig.discard(playhead);
+    resetRemixHook(deviceReads);
+    rig.engine.mRemixTestHook = deviceReadsDuringRemix;
+    const SoLoud::handle h = rig.engine.play(a);
+    rig.engine.mRemixTestHook = nullptr;
+    EXPECT(h != 0, "play failed");
+
+    std::vector<float> buf = rig.readAll();
+    *onset = firstAudibleFrame(buf, 0.02f);
+    return buf;
+}
+
+// A sound shorter than a device period is heard in full when the device reads
+// a period while play() is re-mixing the window. The re-mix placed the sound
+// at the playhead it read first; the device then took those frames before
+// the re-mix was copied into the ring, and the whole sound was lost. The
+// start is now placed again, at the first frame the device had not taken.
+void testShortSoundSurvivesADeviceReadDuringTheRemix()
+{
+    // The reference: nothing disturbs the start, with the playhead where the
+    // device leaves it below. A rewrite that starts inside a quantum fades
+    // in over 32 frames, so the comparison needs the same case.
+    long long onset = -1;
+    const double whole =
+        energy(playPulseWhileTheDeviceReads(2048 + kPeriodFrames, 0, &onset));
+    EXPECT(onset >= 0 && onset <= 4,
+           "undisturbed onset at %lld, expected ~0", onset);
+    EXPECT(whole > 30, "the reference sound is too quiet: %f", whole);
+
+    // The device reads during the first re-mix only: one more re-mix places
+    // the sound right after what the device took.
+    double heard = energy(playPulseWhileTheDeviceReads(2048, 1, &onset));
+    EXPECT(onset >= 0 && onset <= 4,
+           "onset at %lld after one device read, expected ~0 (-1: the sound "
+           "was lost)", onset);
+    EXPECT(std::fabs(heard - whole) < 0.01,
+           "heard %f of the sound after one device read, undisturbed %f",
+           heard, whole);
+    EXPECT(gRemixCount == 2, "%d re-mixes, expected 2", gRemixCount);
+
+    // The device reads during the second re-mix too.
+    heard = energy(playPulseWhileTheDeviceReads(2048, 2, &onset));
+    EXPECT(onset >= 0 && onset <= 4,
+           "onset at %lld after two device reads, expected ~0", onset);
+    EXPECT(std::fabs(heard - whole) < 0.01,
+           "heard %f of the sound after two device reads, undisturbed %f",
+           heard, whole);
+    EXPECT(gRemixCount == 3, "%d re-mixes, expected 3", gRemixCount);
+
+    // Nothing disturbs the start: one re-mix, as before.
+    playPulseWhileTheDeviceReads(2048, 0, &onset);
+    EXPECT(gRemixCount == 1, "%d re-mixes, expected 1", gRemixCount);
+}
+
+// The device keeps reading during every re-mix: the start gives up after
+// RETRO_START_ATTEMPTS and the voice ends exactly once, with no leak and no
+// second ended event.
+std::atomic<int> gEndedEvents{0};
+void countEndedVoice(unsigned int*) { gEndedEvents.fetch_add(1); }
+
+void testAStartThatKeepsMissingEndsTheVoiceOnce()
+{
+    Rig rig;
+    PulseSource a(64, 1.0f, true);
+    gEndedEvents = 0;
+    rig.engine.setVoiceEndedCallback(countEndedVoice);
+
+    rig.topUp();
+    rig.discard(1024);
+    resetRemixHook(100);
+    rig.engine.mRemixTestHook = deviceReadsDuringRemix;
+    const SoLoud::handle h = rig.engine.play(a);
+    rig.engine.mRemixTestHook = nullptr;
+    EXPECT(h != 0, "play failed");
+    EXPECT(gRemixCount == 1 + RETRO_START_ATTEMPTS,
+           "%d re-mixes, expected %d", gRemixCount, 1 + RETRO_START_ATTEMPTS);
+
+    // Whatever was placed, the engine is consistent: the finite voice ends
+    // once the window has been mixed past it.
+    rig.readAll();
+    for (int i = 0; i < 8; ++i) {
+        rig.topUp();
+        rig.readAll();
+    }
+    EXPECT(!rig.engine.isValidVoiceHandle(h), "the voice never ended");
+    EXPECT(gEndedEvents.load() == 1, "%d ended events, expected 1",
+           gEndedEvents.load());
+    EXPECT(rig.engine.getActiveVoiceCount() == 0, "a voice is still active");
+}
+
+// A finite sound shorter than the window that the device does not disturb
+// ends once, as before.
+void testShortFiniteSoundEndsOnce()
+{
+    Rig rig;
+    PulseSource a(64, 1.0f, true);
+    gEndedEvents = 0;
+    rig.engine.setVoiceEndedCallback(countEndedVoice);
+
+    rig.topUp();
+    rig.discard(2048);
+    const SoLoud::handle h = rig.engine.play(a);
+    std::vector<float> buf = rig.readAll();
+    const long long onset = firstAudibleFrame(buf, 0.02f);
+    EXPECT(onset >= 0 && onset <= 4, "onset at %lld, expected ~0", onset);
+    EXPECT(!rig.engine.isValidVoiceHandle(h),
+           "the voice outlived the window it ended in");
+    EXPECT(gEndedEvents.load() == 1, "%d ended events, expected 1",
+           gEndedEvents.load());
+}
+
+// A sound longer than what the device took keeps its beginning: the start is
+// placed again instead of losing the first period of the sound.
+void testLongSoundKeepsItsAttackAfterADeviceRead()
+{
+    Rig rig;
+    CountSource count;
+
+    rig.topUp();
+    rig.discard(2048);
+    resetRemixHook(1);
+    rig.engine.mRemixTestHook = deviceReadsDuringRemix;
+    rig.engine.play(count);
+    rig.engine.mRemixTestHook = nullptr;
+
+    // As in testRetroactivePlayWhileTheDeviceReads: which source frame the
+    // playhead is at, once the 32-frame crossfade is over.
+    const std::vector<float> out = rig.readAll();
+    const float step = out.size() >= 84 ? out[82] - out[80] : 0.0f;
+    const long frame = step > 1e-7f ? std::lround(out[80] / step) - 40 : -1;
+    EXPECT(frame == 0,
+           "the playhead is at output frame %ld of the new voice, want 0: "
+           "the beginning of the sound was lost",
+           frame);
+}
 #endif
 
 } // namespace
@@ -1389,6 +1572,10 @@ int main()
     testSpeedChangeOfANewVoiceStartsAtOnce();
 #if defined(SOLOUD_RETRO_TEST_HOOKS)
     testRetroactivePlayWhileTheDeviceReads();
+    testShortSoundSurvivesADeviceReadDuringTheRemix();
+    testAStartThatKeepsMissingEndsTheVoiceOnce();
+    testShortFiniteSoundEndsOnce();
+    testLongSoundKeepsItsAttackAfterADeviceRead();
 #endif
 
     std::fprintf(stderr, "\n%d assertions, %d failures\n", gAssertions,

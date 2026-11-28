@@ -3,6 +3,7 @@
 ### Fixes
 - **Filters**: a bus's filter parameter read, faded or oscillated with a `soundHandle` (for example of a sound playing on the bus) now acts on the bus, as setting it already did. It read a wrong value, and the fade or oscillation did nothing. Thanks to @Kunstderfug #623
 - **Render-ahead ring**: `play()`, `play3d()` and `play3dScheduled()` now start at the playhead, about one device period after the call, as `playScheduled()` already did. They started at the next mix buffer, so the ring did not lower their latency.
+- **Render-ahead ring**: a sound could lose its beginning, and a sound shorter than a device period be lost altogether, when the output device read the ring while the sound was being placed. The start is now placed again right after what the device took. This applies to sounds loaded in memory and to buffer streams; other sources keep the previous behaviour.
 
 ## 5.4.0 (26 Nov 2026)
 A bug-fix release: a new, much larger test suite found many bugs, now fixed.

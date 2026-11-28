@@ -134,6 +134,19 @@ namespace SoLoud
 		SOLOUD_ASSERT(aVoice < VOICE_COUNT);
 		SOLOUD_ASSERT(mInsideAudioThreadMutex);
 		mActiveVoiceDirty = true;
+		// ###### flutter_soloud local patch (retroactive start) ######
+		// The voice a retroactive start is placing ended inside the re-mixed
+		// window (a sound shorter than the window). Keep the instance, paused
+		// so it is not mixed any further: if the device took the frames where
+		// it starts, the start rolls back and places it again. See
+		// retroactiveVoiceStart_internal(), which deletes it afterwards.
+		if (mRemixing && aVoice == mRemixHeldSlot && mVoice[aVoice] &&
+			mVoice[aVoice]->mPlayIndex == mRemixHeldPlayIndex)
+		{
+			mVoice[aVoice]->mFlags |= AudioSourceInstance::PAUSED;
+			mRemixHeldEnded = true;
+			return;
+		}
 		if (mVoice[aVoice])
 		{
 			mVoiceInactiveCallbackPending = true;

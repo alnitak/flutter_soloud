@@ -751,6 +751,10 @@ namespace SoLoud
 		// it reads the ring, so a test can read the ring there as the
 		// device may, which takes no lock.
 		void (*mPlayheadTestHook)(Soloud *aSoloud) = nullptr;
+		// Test builds only: called by retroactiveEnd_internal() after it
+		// re-mixed a quantum and before it copies it into the ring, so a
+		// test can read the ring there as the device may.
+		void (*mRemixTestHook)(Soloud *aSoloud) = nullptr;
 #endif
 		// Bodies of getScheduledDelaySamples/getClockedDelaySamples with the
 		// audio mutex already held by the caller.
@@ -998,6 +1002,24 @@ namespace SoLoud
 		// the playhead retroactiveBegin_internal read. Never before
 		// mRemixCheckpointTime.
 		time mRemixEventTime;
+		// ###### flutter_soloud local patch (retroactive start) ######
+		// The ring frame of that event, and how many frames from there the
+		// device had already taken when the re-mix was copied into the ring
+		// (set by retroactiveEnd_internal; 0 when the event landed where it
+		// was placed). The device reads the ring without the audio mutex, so
+		// it can take the event's frames while the re-mix is being computed;
+		// what the re-mix holds for those frames is then never heard.
+		unsigned long long mRemixEventPos;
+		unsigned int mRemixMissedFrames;
+		// The voice retroactiveVoiceStart_internal is placing: its slot
+		// (VOICE_COUNT when none) and play index. When the device took the
+		// frames where the voice starts, the start is rolled back and placed
+		// again, which needs the instance. So while this is set, a re-mix in
+		// which the voice ends parks it (paused, mRemixHeldEnded set) instead
+		// of deleting it; the start deletes it once the placement is final.
+		unsigned int mRemixHeldSlot;
+		unsigned int mRemixHeldPlayIndex;
+		bool mRemixHeldEnded;
 		// Flags; see Soloud::FLAGS
 		unsigned int mFlags;
 		// Global volume. Applied before clipping.
