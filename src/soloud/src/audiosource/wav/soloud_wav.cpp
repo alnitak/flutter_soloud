@@ -45,10 +45,73 @@ WavInstance::WavInstance(Wav *aParent) {
   mOffset = 0;
 }
 
+// ###### flutter_soloud local patch (repeating voice) ######
+result Wav::checkRepeat(time aEvery, float aSpeed) {
+  if (mData == NULL)
+    return INVALID_PARAMETER;
+  return RepeatTimeline::periodFrames(aEvery, mBaseSamplerate, aSpeed,
+                                      mActualSampleCount) > 0
+             ? SO_NO_ERROR
+             : INVALID_PARAMETER;
+}
+
+result WavInstance::setRepeat(time aEvery) {
+  if (mParent->mData == NULL)
+    return INVALID_PARAMETER;
+  // The period is given in output time. The voice reads the source at its
+  // play speed, so that many source frames take aEvery seconds to play now;
+  // a later change of speed (a Doppler shift included) changes the cadence
+  // with the pitch.
+  const double period = RepeatTimeline::periodFrames(
+      aEvery, mBaseSamplerate,
+      mSetRelativePlaySpeed > 0 ? mSetRelativePlaySpeed : 1.0f,
+      mParent->mActualSampleCount);
+  if (!(period > 0))
+    return INVALID_PARAMETER;
+  mRepeat.mPeriod = period;
+  mRepeat.mPos = mOffset;
+  return SO_NO_ERROR;
+}
+
+result WavInstance::stopRepeat() {
+  if (!mRepeat.isRepeating())
+    return INVALID_PARAMETER;
+  mRepeat.stop(mParent->mActualSampleCount);
+  return SO_NO_ERROR;
+}
+
+// Reads a block of a repeating voice: the sum of every pass sounding in it.
+unsigned int WavInstance::getRepeatedAudio(float *aBuffer,
+                                           unsigned int aSamplesToRead,
+                                           unsigned int aBufferSize) {
+  unsigned int i;
+  for (i = 0; i < mChannels; i++) {
+    memset(aBuffer + i * aBufferSize, 0, sizeof(float) * aSamplesToRead);
+  }
+  const unsigned int channels = mChannels;
+  const float *data = mParent->mData;
+  const unsigned int stride = mParent->mSampleCount;
+  mRepeat.read(aSamplesToRead, mParent->mActualSampleCount,
+               [=](unsigned int aTo, unsigned long long aFrom,
+                   unsigned int aCount) {
+                 for (unsigned int ch = 0; ch < channels; ch++) {
+                   float *dst = aBuffer + ch * aBufferSize + aTo;
+                   const float *src = data + ch * stride + aFrom;
+                   for (unsigned int j = 0; j < aCount; j++)
+                     dst[j] += src[j];
+                 }
+               });
+  return aSamplesToRead;
+}
+
 unsigned int WavInstance::getAudio(float *aBuffer, unsigned int aSamplesToRead,
                                    unsigned int aBufferSize) {
   if (mParent->mData == NULL)
     return 0;
+
+  // ###### flutter_soloud local patch (repeating voice) ######
+  if (mRepeat.isRepeating())
+    return getRepeatedAudio(aBuffer, aSamplesToRead, aBufferSize);
 
   unsigned int dataleft = mParent->mActualSampleCount - mOffset;
   unsigned int copylen = dataleft;
@@ -68,6 +131,7 @@ unsigned int WavInstance::getAudio(float *aBuffer, unsigned int aSamplesToRead,
 
 result WavInstance::rewind() {
   mOffset = 0;
+  mRepeat.mPos = 0;
   mStreamPosition = 0.0f;
   return 0;
 }
@@ -76,6 +140,10 @@ result WavInstance::rewind() {
 class WavSourceStateSnapshot : public SourceStateSnapshot {
 public:
   unsigned int mOffset;
+  // A repeating voice (see WavInstance::setRepeat) reads from its position
+  // on the timeline of the repetition instead.
+  double mRepeatPeriod;
+  unsigned long long mRepeatPos;
 };
 
 static const char kWavSnapshotKind = 0;
@@ -86,13 +154,18 @@ SourceStateSnapshot *WavInstance::captureSourceState() {
   WavSourceStateSnapshot *s = new WavSourceStateSnapshot();
   s->mKind = &kWavSnapshotKind;
   s->mOffset = mOffset;
+  s->mRepeatPeriod = mRepeat.mPeriod;
+  s->mRepeatPos = mRepeat.mPos;
   return s;
 }
 
 bool WavInstance::captureSourceStateInto(SourceStateSnapshot *aState) {
   if (aState == NULL || aState->mKind != &kWavSnapshotKind)
     return false;
-  static_cast<WavSourceStateSnapshot *>(aState)->mOffset = mOffset;
+  WavSourceStateSnapshot *s = static_cast<WavSourceStateSnapshot *>(aState);
+  s->mOffset = mOffset;
+  s->mRepeatPeriod = mRepeat.mPeriod;
+  s->mRepeatPos = mRepeat.mPos;
   return true;
 }
 
@@ -101,6 +174,8 @@ void WavInstance::restoreSourceState(SourceStateSnapshot *aState) {
   if (s == NULL)
     return;
   mOffset = s->mOffset;
+  mRepeat.mPeriod = s->mRepeatPeriod;
+  mRepeat.mPos = s->mRepeatPos;
 }
 
 result WavInstance::seek(double aSeconds, float *mScratch,
@@ -116,6 +191,16 @@ result WavInstance::seek(double aSeconds, float *mScratch,
   // flutter_soloud: clamped before the conversion, which is undefined for a
   // value past the range of unsigned int (or a NaN).
   const double target = floor(mBaseSamplerate * aSeconds + 0.5);
+  // ###### flutter_soloud local patch (repeating voice) ######
+  // A repeating voice has no end: the position is on the timeline of the
+  // repetition, and the passes that sound there follow from it.
+  if (mRepeat.isRepeating()) {
+    if (!(target < 1e15))
+      return INVALID_PARAMETER;
+    mRepeat.mPos = (unsigned long long)target;
+    mStreamPosition = float(target / mBaseSamplerate);
+    return SO_NO_ERROR;
+  }
   unsigned int pos = mParent->mActualSampleCount;
   if (target < (double)mParent->mActualSampleCount) {
     pos = (unsigned int)target;
@@ -126,6 +211,11 @@ result WavInstance::seek(double aSeconds, float *mScratch,
 }
 
 bool WavInstance::hasEnded() {
+  // ###### flutter_soloud local patch (repeating voice) ######
+  // A repeating voice plays until it is stopped, or, once told to start no
+  // further pass, until the last one has played.
+  if (mRepeat.isRepeating())
+    return mRepeat.hasEnded();
   if (!(mFlags & AudioSourceInstance::LOOPING) &&
       mOffset >= mParent->mActualSampleCount) {
     return 1;

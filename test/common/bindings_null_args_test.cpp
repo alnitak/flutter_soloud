@@ -621,6 +621,12 @@ CASE("play") {
                       &handle));
     ERR(play3dScheduled(s, 0.0, 0.0, 0, 0, 0, 0, 0, 0, 0, 1, 1, false, 0, 0,
                         -1, -1, &handle));
+    ERR(playRepeating(s, true, 0.0, 0.0, 0.1, 0, 1, 0, 1, &handle));
+    ERR(playRepeating(s, false, 0.0, 0.0, 0.1, 0, 1, 0, 1, &handle));
+    ERR(play3dRepeating(s, true, 0.0, 0.0, 0.1, 0, 0, 0, 0, 0, 0, 0, 1, 1,
+                        &handle));
+    ERR(play3dRepeating(s, false, 0.0, 0.0, 0.1, 0, 0, 0, 0, 0, 0, 0, 1, 1,
+                        &handle));
   }
 }
 CASE("playValidHashBadArgs") {
@@ -638,7 +644,21 @@ CASE("playValidHashBadArgs") {
                     nullptr));
   ERR(play3dScheduled(s, 0.0, 0.0, 0, 0, 0, 0, 0, 0, 0, 1, 1, false, 0, 0,
                       -1, -1, nullptr));
+  ERR(playRepeating(s, false, 0.0, 0.0, 0.1, 0, 1, 0, 1, nullptr));
+  ERR(play3dRepeating(s, false, 0.0, 0.0, 0.1, 0, 0, 0, 0, 0, 0, 0, 1, 1,
+                      nullptr));
+  // A period that is not a positive, finite time.
+  for (double every : {0.0, -0.1, (double)kNaN, (double)kInf, 1e-9}) {
+    for (bool clocked : {true, false}) {
+      ERR(playRepeating(s, clocked, 0.0, 0.0, every, 0, 1, 0, 1, &handle));
+      ERR(play3dRepeating(s, clocked, 0.0, 0.0, every, 0, 0, 0, 0, 0, 0, 0, 1,
+                          1, &handle));
+    }
+  }
   FOR_BUSES {
+    ERR(playRepeating(s, false, 0.0, 0.0, 0.1, b, 1, 0, 1, &handle));
+    ERR(play3dRepeating(s, false, 0.0, 0.0, 0.1, b, 0, 0, 0, 0, 0, 0, 1, 1,
+                        &handle));
     ERR(play(s, b, 1, 0, true, false, 0, 0, -1, -1, 1, &handle));
     ERR(playClocked(s, 0.0, b, 1, 0, 1, false, 0, 0, -1, -1, &handle));
     ERR(playScheduled(s, 0.0, 0.0, b, 1, 0, 1, false, 0, 0, -1, -1, &handle));
@@ -663,6 +683,11 @@ CASE("playValidHashBadArgs") {
               kNaN, &handle));
   CALL(play3dScheduled(s, kNaN, kNaN, 0, kNaN, 0, 0, 0, 0, 0, 1, 0.0f, true,
                        -1, -1, -1, -1, &handle));
+  CALL(playRepeating(s, true, -1.0, -1.0, 0.1, 0, 1, 0, 0.0f, &handle));
+  CALL(playRepeating(s, false, kNaN, kNaN, 0.1, 0, kNaN, kNaN, -1.0f,
+                     &handle));
+  CALL(play3dRepeating(s, false, -1.0, -1.0, 1e30, 0, kNaN, 0, 0, kInf, 0, 0,
+                       1, 0.0f, &handle));
   CALL((stopAll(), 0));
 }
 CASE("voiceTimeAndSchedule") {
@@ -670,6 +695,7 @@ CASE("voiceTimeAndSchedule") {
     CALL((setDelaySamples(h, 0xFFFFFFFF), 0));
     CALL(getStreamTime(h));
     CALL((stopScheduled(h, kNaN), 0));
+    CALL((stopRepeating(h), 0));
     CALL((fadeScheduled(h, -1.0, kNaN, -1.0, true), 0));
   }
   CALL((resetStreamTime(), 0));

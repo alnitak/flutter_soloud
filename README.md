@@ -15,7 +15,7 @@ A high-performance audio plugin designed primarily for games and immersive appli
 ## Key Features
 
 - ⚡ Low latency, high performance audio
-- ⏱️ Sample-accurate scheduled playback: `playClocked` for sub-millisecond spaced playback regardless of buffer size, and `playScheduled` for score/manifest-style scheduling of whole batches of sounds on the engine's own clock (with optional scheduled stop/fade). Perfect for metronomes, music sequencers, rhythm games and precisely timed audio cues
+- ⏱️ Sample-accurate scheduled playback: `playClocked` for sub-millisecond spaced playback regardless of buffer size, and `playScheduled` for score/manifest-style scheduling of whole batches of sounds on the engine's own clock (with optional scheduled stop/fade). With `repeatEvery` the engine repeats a sound at a fixed period by itself, each pass on its exact sample (automatic gunfire, a metronome, footsteps). Perfect for metronomes, music sequencers, rhythm games and precisely timed audio cues
 - 🔴 Capture the master mixer output as a stream for recording, processing, or streaming (with different PCM formats and Opus, Vorbis, FLAC, WAV encoded stream formats)
 - ⏱️ Read audio data samples from a file with a given time range
 - 🌊 Generate waveforms in real-time with various types (sine, square, saw, triangle, etc.)

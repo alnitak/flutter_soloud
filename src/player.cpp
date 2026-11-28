@@ -2877,6 +2877,22 @@ PlayerErrors Player::play(
     return PlayerErrors::noError;
 }
 
+PlayerErrors Player::checkRepeat(ActiveSound &sound, double repeatEvery,
+                                 float scale)
+{
+    if (!(repeatEvery > 0))
+        return PlayerErrors::invalidParameter;
+    switch (sound.sound->checkRepeat(repeatEvery, scale > 0.0f ? scale : 1.0f))
+    {
+    case SoLoud::SO_NO_ERROR:
+        return PlayerErrors::noError;
+    case SoLoud::NOT_IMPLEMENTED:
+        return PlayerErrors::notImplemented;
+    default:
+        return PlayerErrors::invalidParameter;
+    }
+}
+
 PlayerErrors Player::playClocked(
     unsigned int soundHash,
     unsigned int &handle,
@@ -2889,7 +2905,8 @@ PlayerErrors Player::playClocked(
     double loopingStartAt,
     double loopingEndAt,
     long long loopingStartOffsetAt,
-    long long loopingEndOffsetAt)
+    long long loopingEndOffsetAt,
+    double repeatEvery)
 {
     handle = 0;
 
@@ -2910,6 +2927,15 @@ PlayerErrors Player::playClocked(
     if (fileError != PlayerErrors::noError)
         return fileError;
 
+    // A repetition is refused here, before a voice of this sound is given up
+    // to make room for one that would not start.
+    if (repeatEvery != 0.0)
+    {
+        const PlayerErrors repeatError = checkRepeat(*sound, repeatEvery, scale);
+        if (repeatError != PlayerErrors::noError)
+            return repeatError;
+    }
+
     // Check if playing this sound will exceed the maximum number of voice counts. If true, then
     // check if [soudHash] has other instances playing. If true remove the first and play the new one.
     // If no other instances are playing, this sound cannot be played and return an error.
@@ -2922,7 +2948,7 @@ PlayerErrors Player::playClocked(
     {
         newHandle = soloud.playClocked(
             soundTime, *sound->sound.get(), volume, pan, 0, scale, looping,
-            loopingStartAt, loopingEndAt, loopingStartOffsetAt, loopingEndOffsetAt);
+            loopingStartAt, loopingEndAt, loopingStartOffsetAt, loopingEndOffsetAt, repeatEvery);
     }
     else
     {
@@ -2930,7 +2956,7 @@ PlayerErrors Player::playClocked(
         if (it != busMap.end())
             newHandle = it->second.bus.playClocked(
                 soundTime, *sound->sound.get(), volume, pan, scale, looping,
-                loopingStartAt, loopingEndAt, loopingStartOffsetAt, loopingEndOffsetAt);
+                loopingStartAt, loopingEndAt, loopingStartOffsetAt, loopingEndOffsetAt, repeatEvery);
         else
             return PlayerErrors::busIdNotFound;
     }
@@ -3012,7 +3038,8 @@ PlayerErrors Player::playScheduled(
     double loopingStartAt,
     double loopingEndAt,
     long long loopingStartOffsetAt,
-    long long loopingEndOffsetAt)
+    long long loopingEndOffsetAt,
+    double repeatEvery)
 {
     handle = 0;
 
@@ -3033,6 +3060,15 @@ PlayerErrors Player::playScheduled(
     if (fileError != PlayerErrors::noError)
         return fileError;
 
+    // A repetition is refused here, before a voice of this sound is given up
+    // to make room for one that would not start.
+    if (repeatEvery != 0.0)
+    {
+        const PlayerErrors repeatError = checkRepeat(*sound, repeatEvery, scale);
+        if (repeatError != PlayerErrors::noError)
+            return repeatError;
+    }
+
     // Check if playing this sound will exceed the maximum number of voice counts. If true, then
     // check if [soudHash] has other instances playing. If true remove the first and play the new one.
     // If no other instances are playing, this sound cannot be played and return an error.
@@ -3045,7 +3081,7 @@ PlayerErrors Player::playScheduled(
     {
         newHandle = soloud.playScheduled(
             atTime, *sound->sound.get(), volume, pan, 0, scale, looping,
-            loopingStartAt, loopingEndAt, loopingStartOffsetAt, loopingEndOffsetAt);
+            loopingStartAt, loopingEndAt, loopingStartOffsetAt, loopingEndOffsetAt, repeatEvery);
     }
     else
     {
@@ -3053,7 +3089,7 @@ PlayerErrors Player::playScheduled(
         if (it != busMap.end())
             newHandle = it->second.bus.playScheduled(
                 atTime, *sound->sound.get(), volume, pan, scale, looping,
-                loopingStartAt, loopingEndAt, loopingStartOffsetAt, loopingEndOffsetAt);
+                loopingStartAt, loopingEndAt, loopingStartOffsetAt, loopingEndOffsetAt, repeatEvery);
         else
             return PlayerErrors::busIdNotFound;
     }
@@ -3087,6 +3123,11 @@ PlayerErrors Player::playScheduled(
     resumeEngine();
 
     return PlayerErrors::noError;
+}
+
+void Player::stopRepeating(unsigned int handle)
+{
+    soloud.stopRepeating(handle);
 }
 
 void Player::stopScheduled(unsigned int handle, double atTime)
@@ -4003,7 +4044,8 @@ PlayerErrors Player::play3dClocked(
     double loopingStartAt,
     double loopingEndAt,
     long long loopingStartOffsetAt,
-    long long loopingEndOffsetAt)
+    long long loopingEndOffsetAt,
+    double repeatEvery)
 {
     handle = 0;
 
@@ -4022,6 +4064,15 @@ PlayerErrors Player::play3dClocked(
     const PlayerErrors fileError = checkStreamedFile(*sound);
     if (fileError != PlayerErrors::noError)
         return fileError;
+
+    // A repetition is refused here, before a voice of this sound is given up
+    // to make room for one that would not start.
+    if (repeatEvery != 0.0)
+    {
+        const PlayerErrors repeatError = checkRepeat(*sound, repeatEvery, scale);
+        if (repeatError != PlayerErrors::noError)
+            return repeatError;
+    }
 
     // Check if by playing this sound will exceed the maximum number of voice count. If true, then
     // check if [soudHash] has other instances playing. If true remove the first and play the new one.
@@ -4045,7 +4096,7 @@ PlayerErrors Player::play3dClocked(
             loopingStartAt,
             loopingEndAt,
             loopingStartOffsetAt,
-            loopingEndOffsetAt);
+            loopingEndOffsetAt, repeatEvery);
     }
     else
     {
@@ -4062,7 +4113,7 @@ PlayerErrors Player::play3dClocked(
                 loopingStartAt,
                 loopingEndAt,
                 loopingStartOffsetAt,
-                loopingEndOffsetAt);
+                loopingEndOffsetAt, repeatEvery);
         else
             return PlayerErrors::busIdNotFound;
     }
@@ -4109,7 +4160,8 @@ PlayerErrors Player::play3dScheduled(
     double loopingStartAt,
     double loopingEndAt,
     long long loopingStartOffsetAt,
-    long long loopingEndOffsetAt)
+    long long loopingEndOffsetAt,
+    double repeatEvery)
 {
     handle = 0;
 
@@ -4128,6 +4180,15 @@ PlayerErrors Player::play3dScheduled(
     const PlayerErrors fileError = checkStreamedFile(*sound);
     if (fileError != PlayerErrors::noError)
         return fileError;
+
+    // A repetition is refused here, before a voice of this sound is given up
+    // to make room for one that would not start.
+    if (repeatEvery != 0.0)
+    {
+        const PlayerErrors repeatError = checkRepeat(*sound, repeatEvery, scale);
+        if (repeatError != PlayerErrors::noError)
+            return repeatError;
+    }
 
     // Check if by playing this sound will exceed the maximum number of voice count. If true, then
     // check if [soudHash] has other instances playing. If true remove the first and play the new one.
@@ -4151,7 +4212,7 @@ PlayerErrors Player::play3dScheduled(
             loopingStartAt,
             loopingEndAt,
             loopingStartOffsetAt,
-            loopingEndOffsetAt);
+            loopingEndOffsetAt, repeatEvery);
     }
     else
     {
@@ -4168,7 +4229,7 @@ PlayerErrors Player::play3dScheduled(
                 loopingStartAt,
                 loopingEndAt,
                 loopingStartOffsetAt,
-                loopingEndOffsetAt);
+                loopingEndOffsetAt, repeatEvery);
         else
             return PlayerErrors::busIdNotFound;
     }

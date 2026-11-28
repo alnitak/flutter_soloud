@@ -562,6 +562,17 @@ public:
                     double loopingEndAt = 0.0, long long loopingStartOffsetAt = -1,
                     long long loopingEndOffsetAt = -1, float scale = 1.0f);
 
+  /// @brief Whether [sound] can repeat every [repeatEvery] seconds when
+  /// played at speed [scale]: the check behind the `repeatEvery` argument of
+  /// the clocked and the scheduled plays.
+  /// @return [noError], [notImplemented] when the sound is not held decoded
+  /// in memory (a disk stream, a buffer stream that is not preserved or
+  /// still receives data, a waveform), or [invalidParameter] when the period is
+  /// not positive, is shorter than one frame of the sound, or would make
+  /// more than SOLOUD_REPEAT_MAX_OVERLAP passes sound at once.
+  PlayerErrors checkRepeat(ActiveSound &sound, double repeatEvery,
+                           float scale);
+
   /// @brief Variant of [play] that takes an additional parameter, the time
   /// offset for the sound.
   ///
@@ -580,6 +591,10 @@ public:
   /// @param scale relative playback speed multiplier (1.0f = normal speed).
   /// @param looping whether the sound loops upon reaching the end.
   /// @param loopingStartAt time position in seconds to restart playback when looping.
+  /// @param repeatEvery if greater than zero, the voice starts the sound
+  /// again every that many seconds, without cutting the passes that still
+  /// sound, until it is stopped; it then does not loop. Only a sound held
+  /// decoded in memory repeats (see [checkRepeat]).
   /// @return the error if any and the [handle] of this new sound.
   PlayerErrors playClocked(unsigned int soundHash, unsigned int &handle,
                            double soundTime, unsigned int busId = 0,
@@ -588,7 +603,8 @@ public:
                            double loopingStartAt = 0.0,
                            double loopingEndAt = 0.0,
                            long long loopingStartOffsetAt = -1,
-                           long long loopingEndOffsetAt = -1);
+                           long long loopingEndOffsetAt = -1,
+                           double repeatEvery = 0.0);
 
   /// @brief Set the number of samples to delay before starting to play
   /// a sound.
@@ -657,6 +673,10 @@ public:
   /// @param scale relative playback speed multiplier (1.0f = normal speed).
   /// @param looping whether the sound loops upon reaching the end.
   /// @param loopingStartAt time position in seconds to restart playback when looping.
+  /// @param repeatEvery if greater than zero, the voice starts the sound
+  /// again every that many seconds, without cutting the passes that still
+  /// sound, until it is stopped; it then does not loop. Only a sound held
+  /// decoded in memory repeats (see [checkRepeat]).
   /// @return the error if any and the [handle] of this new sound.
   PlayerErrors playScheduled(unsigned int soundHash, unsigned int &handle,
                              double atTime, double duration = 0.0,
@@ -666,7 +686,15 @@ public:
                              double loopingStartAt = 0.0,
                              double loopingEndAt = 0.0,
                              long long loopingStartOffsetAt = -1,
-                             long long loopingEndOffsetAt = -1);
+                             long long loopingEndOffsetAt = -1,
+                             double repeatEvery = 0.0);
+
+  /// @brief Make a repeating voice (see the `repeatEvery` argument of
+  /// [playClocked]) start no further pass: the passes that sound play to
+  /// their end, and the voice ends with the last of them. A voice that does
+  /// not repeat is left alone.
+  /// @param handle handle of the sound.
+  void stopRepeating(unsigned int handle);
 
   /// @brief Stop a sound at an absolute engine time (see [getEngineTime]).
   ///
@@ -1063,6 +1091,10 @@ public:
   /// @param velX, velY, velZ the audio source velocity.
   /// @param volume 1.0f full volume.
   /// @param scale relative playback speed multiplier (1.0f = normal speed).
+  /// @param repeatEvery if greater than zero, the voice starts the sound
+  /// again every that many seconds, without cutting the passes that still
+  /// sound, until it is stopped; it then does not loop. Only a sound held
+  /// decoded in memory repeats (see [checkRepeat]).
   /// @return the error if any and the [handle] of this new sound.
   PlayerErrors play3dClocked(unsigned int soundHash, unsigned int &handle,
                              double soundTime, unsigned int busId = 0,
@@ -1073,7 +1105,8 @@ public:
                              bool looping = false, double loopingStartAt = 0.0,
                              double loopingEndAt = 0.0,
                              long long loopingStartOffsetAt = -1,
-                             long long loopingEndOffsetAt = -1);
+                             long long loopingEndOffsetAt = -1,
+                             double repeatEvery = 0.0);
 
   /// @brief play3dScheduled() is the 3d version of the playScheduled() call.
   ///
@@ -1097,6 +1130,10 @@ public:
   /// @param loopingEndAt optional exclusive end point for looping.
   /// @param loopingStartOffsetAt optional exact frame offset to restart looping from.
   /// @param loopingEndOffsetAt optional exact frame offset to loop before.
+  /// @param repeatEvery if greater than zero, the voice starts the sound
+  /// again every that many seconds, without cutting the passes that still
+  /// sound, until it is stopped; it then does not loop. Only a sound held
+  /// decoded in memory repeats (see [checkRepeat]).
   /// @return the error if any and the [handle] of this new sound.
   PlayerErrors play3dScheduled(unsigned int soundHash, unsigned int &handle,
                                double atTime, double duration = 0.0,
@@ -1108,7 +1145,8 @@ public:
                                bool looping = false, double loopingStartAt = 0.0,
                                double loopingEndAt = 0.0,
                                long long loopingStartOffsetAt = -1,
-                               long long loopingEndOffsetAt = -1);
+                               long long loopingEndOffsetAt = -1,
+                               double repeatEvery = 0.0);
 
   /// You can set and get the current value of the speed of
   /// sound width the get3dSoundSpeed() and set3dSoundSpeed() functions.

@@ -1,5 +1,9 @@
 ## 5.4.1 (XX Xxx 2026)
 
+### Added
+- `repeatEvery` on `playClocked`, `playScheduled`, `play3dClocked`, `play3dScheduled` and the same methods of `Bus`: one voice that starts the sound again at a fixed period until it is stopped, for automatic gunfire, a metronome or footsteps. The engine starts every pass on its exact sample, so the cadence does not depend on a timer, on the frame rate or on the buffer size, and one call replaces a play per shot. A pass does not cut the ones that still sound (up to 256 at once). It works with sounds held decoded in memory (`LoadMode.memory`, and preserved buffer streams after `setDataIsEnded`), on every platform, and with the render-ahead ring.
+- `stopRepeating`: makes a repeating voice start no further pass and lets the ones that sound play to their end, where `stop` cuts them.
+
 ### Fixes
 - **Filters**: a bus's filter parameter read, faded or oscillated with a `soundHandle` (for example of a sound playing on the bus) now acts on the bus, as setting it already did. It read a wrong value, and the fade or oscillation did nothing. Thanks to @Kunstderfug #623
 - **Render-ahead ring**: `play()`, `play3d()` and `play3dScheduled()` now start at the playhead, about one device period after the call, as `playScheduled()` already did. They started at the next mix buffer, so the ring did not lower their latency.

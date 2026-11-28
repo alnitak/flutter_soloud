@@ -451,6 +451,24 @@ external int wasmPlayScheduled(
   int handlePtr,
 );
 
+@JS('Module_soloud._playRepeating')
+external int wasmPlayRepeating(
+  int soundHash,
+  // ignore: avoid_positional_boolean_parameters
+  bool clocked,
+  double startTime,
+  double duration,
+  double repeatEvery,
+  int busId,
+  double volume,
+  double pan,
+  double scale,
+  int handlePtr,
+);
+
+@JS('Module_soloud._stopRepeating')
+external void wasmStopRepeating(int handle);
+
 @JS('Module_soloud._stopScheduled')
 external void wasmStopScheduled(int handle, double atTime);
 
@@ -760,6 +778,26 @@ external int wasmPlay3dScheduled(
   double loopingEndAt,
   int loopingStartOffsetAt,
   int loopingEndOffsetAt,
+  int handlePtr,
+);
+
+@JS('Module_soloud._play3dRepeating')
+external int wasmPlay3dRepeating(
+  int soundHash,
+  // ignore: avoid_positional_boolean_parameters
+  bool clocked,
+  double startTime,
+  double duration,
+  double repeatEvery,
+  int busId,
+  double posX,
+  double posY,
+  double posZ,
+  double velX,
+  double velY,
+  double velZ,
+  double volume,
+  double scale,
   int handlePtr,
 );
 

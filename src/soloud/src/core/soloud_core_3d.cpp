@@ -501,8 +501,12 @@ namespace SoLoud
 		return h;
 	}
 
-	handle Soloud::play3dClocked(time aSoundTime, AudioSource &aSound, float aPosX, float aPosY, float aPosZ, float aVelX, float aVelY, float aVelZ, float aVolume, unsigned int aBus, float aScale, bool aLooping, time aLoopPoint, time aLoopEndPoint, long long aLoopStartOffset, long long aLoopEndOffset)
+	handle Soloud::play3dClocked(time aSoundTime, AudioSource &aSound, float aPosX, float aPosY, float aPosZ, float aVelX, float aVelY, float aVelZ, float aVolume, unsigned int aBus, float aScale, bool aLooping, time aLoopPoint, time aLoopEndPoint, long long aLoopStartOffset, long long aLoopEndOffset, time aRepeatEvery)
 	{
+		// ###### flutter_soloud local patch (repeating voice) ######
+		if (!checkRepeat_internal(aSound, aRepeatEvery, aScale, aLooping))
+			return 0;
+
 		if (aSound.mFlags & AudioSource::SINGLE_INSTANCE)
 		{
 			aSound.stop();
@@ -522,6 +526,11 @@ namespace SoLoud
 		if (aScale != 1.0f && aScale > 0.0f)
 		{
 			setVoiceRelativePlaySpeed_internal(v, aScale);
+		}
+		if (!setVoiceRepeat_internal(v, aRepeatEvery))
+		{
+			unlockAudioMutex_internal();
+			return 0;
 		}
 		configureLoopingLocked_internal(mVoice[v], aLooping, aLoopPoint, aLoopEndPoint, aLoopStartOffset, aLoopEndOffset);
 
@@ -591,8 +600,12 @@ namespace SoLoud
 		return h;
 	}
 
-	handle Soloud::play3dScheduled(time aEngineTime, AudioSource &aSound, float aPosX, float aPosY, float aPosZ, float aVelX, float aVelY, float aVelZ, float aVolume, unsigned int aBus, float aScale, bool aLooping, time aLoopPoint, time aLoopEndPoint, long long aLoopStartOffset, long long aLoopEndOffset)
+	handle Soloud::play3dScheduled(time aEngineTime, AudioSource &aSound, float aPosX, float aPosY, float aPosZ, float aVelX, float aVelY, float aVelZ, float aVolume, unsigned int aBus, float aScale, bool aLooping, time aLoopPoint, time aLoopEndPoint, long long aLoopStartOffset, long long aLoopEndOffset, time aRepeatEvery)
 	{
+		// ###### flutter_soloud local patch (repeating voice) ######
+		if (!checkRepeat_internal(aSound, aRepeatEvery, aScale, aLooping))
+			return 0;
+
 		if (aSound.mFlags & AudioSource::SINGLE_INSTANCE)
 		{
 			aSound.stop();
@@ -612,6 +625,11 @@ namespace SoLoud
 		if (aScale != 1.0f && aScale > 0.0f)
 		{
 			setVoiceRelativePlaySpeed_internal(v, aScale);
+		}
+		if (!setVoiceRepeat_internal(v, aRepeatEvery))
+		{
+			unlockAudioMutex_internal();
+			return 0;
 		}
 		configureLoopingLocked_internal(mVoice[v], aLooping, aLoopPoint, aLoopEndPoint, aLoopStartOffset, aLoopEndOffset);
 

@@ -291,6 +291,7 @@ class Bus {
     Duration? loopingEndAt,
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
+    Duration? repeatEvery,
   }) {
     if (!_isValid) {
       _log.warning('bus $busId is already disposed');
@@ -308,6 +309,7 @@ class Bus {
       loopingEndAt: loopingEndAt,
       loopingStartOffsetAt: loopingStartOffsetAt,
       loopingEndOffsetAt: loopingEndOffsetAt,
+      repeatEvery: repeatEvery,
     );
   }
 
@@ -334,6 +336,7 @@ class Bus {
     Duration? loopingEndAt,
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
+    Duration? repeatEvery,
   }) {
     if (!_isValid) {
       _log.warning('bus $busId is already disposed');
@@ -352,6 +355,7 @@ class Bus {
       loopingEndAt: loopingEndAt,
       loopingStartOffsetAt: loopingStartOffsetAt,
       loopingEndOffsetAt: loopingEndOffsetAt,
+      repeatEvery: repeatEvery,
     );
   }
 
@@ -431,6 +435,7 @@ class Bus {
     Duration? loopingEndAt,
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
+    Duration? repeatEvery,
   }) {
     if (!_isValid) {
       _log.warning('bus $busId is already disposed');
@@ -453,6 +458,7 @@ class Bus {
       loopingEndAt: loopingEndAt,
       loopingStartOffsetAt: loopingStartOffsetAt,
       loopingEndOffsetAt: loopingEndOffsetAt,
+      repeatEvery: repeatEvery,
     );
   }
 
@@ -484,6 +490,7 @@ class Bus {
     Duration? loopingEndAt,
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
+    Duration? repeatEvery,
   }) {
     if (!_isValid) {
       _log.warning('bus $busId is already disposed');
@@ -507,6 +514,7 @@ class Bus {
       loopingEndAt: loopingEndAt,
       loopingStartOffsetAt: loopingStartOffsetAt,
       loopingEndOffsetAt: loopingEndOffsetAt,
+      repeatEvery: repeatEvery,
     );
   }
 
