@@ -1,15 +1,11 @@
-## 5.4.3 (XX Xxx 2026)
-
-### Fixes
-- **Output device**: `stopAudioDevice()`, `startAudioDevice()` and `changeDevice()` now run in the order they are called. Each ran on its own worker isolate, which could start out of order, so a stop followed at once by a start (an app sent to the background and brought straight back) now and then left the device stopped.
-
 ## 5.4.2 (29 Nov 2026)
 
 ### Added
-- The types of the filters and of their parameters are exported: `FilterBase`, `FilterParam`, `FiltersGlobal`, `FiltersSingle`, every filter class (`EchoGlobal`, `EchoSingle`, ...) and the enums that describe their parameters (`EchoEnum`, ...). Code can now name what the `filters` getters return, to keep a filter in a field or pass it to a function.
+- The types of the filters and of their parameters are exported: `FilterBase`, `FilterParam`, `FiltersGlobal`, `FiltersSingle`, every filter class (`EchoGlobal`, `EchoSingle`, ...) and the enums that describe their parameters (`EchoEnum`, ...). Code can now name what the `filters` getters return, to keep a filter in a field or pass it to a function #627
 
 ### Fixes
-- **Mixing bus**: the position of a voice (`getPosition`) no longer advances while its bus, or a bus above it, is paused. The audio was held, but the position kept going, so after the pause it was ahead of what was heard.
+- **Mixing bus**: the position of a voice (`getPosition`) no longer advances while its bus, or a bus above it, is paused. The audio was held, but the position kept going, so after the pause it was ahead of what was heard #626
+- **Output device**: `stopAudioDevice()`, `startAudioDevice()` and `changeDevice()` now run in the order they are called. Each ran on its own worker isolate, which could start out of order, so a stop followed at once by a start (an app sent to the background and brought straight back) now and then left the device stopped #628
 
 ## 5.4.1 (29 Nov 2026)
 
