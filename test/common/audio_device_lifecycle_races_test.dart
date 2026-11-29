@@ -179,10 +179,12 @@ void main() {
         _captureError(SoLoud.instance.stopAudioDevice()),
       ]).timeout(const Duration(seconds: 5));
       expect(results, everyElement(isNull), reason: 'iteration $i');
+      // The operations run in the order they were asked for: the stop,
+      // asked last, decides.
       expect(
         _state,
-        anyOf(AudioDeviceState.started, AudioDeviceState.stopped),
-        reason: 'iteration $i left a transitional state',
+        AudioDeviceState.stopped,
+        reason: 'iteration $i: the start overtook the stop',
       );
       await SoLoud.instance.startAudioDevice();
       await SoLoud.instance.stopAudioDevice();
@@ -190,6 +192,44 @@ void main() {
         await _waitForState(AudioDeviceState.stopped),
         AudioDeviceState.stopped,
         reason: 'iteration $i: recovery failed',
+      );
+    }
+  });
+
+  test('a start asked right after a stop wins (30x)', () async {
+    // What an app does when it goes to the background and comes straight
+    // back: neither call is awaited. Each runs on its own worker isolate,
+    // and the start used to reach the engine first now and then, which
+    // left the device stopped.
+    SoLoud.instance.setAudioDeviceIdleTimeout(const Duration(seconds: 5));
+    await playing();
+    for (var i = 0; i < 30; i++) {
+      final results = await Future.wait<Object?>([
+        _captureError(SoLoud.instance.stopAudioDevice(force: true)),
+        _captureError(SoLoud.instance.startAudioDevice()),
+      ]).timeout(const Duration(seconds: 5));
+      expect(results, everyElement(isNull), reason: 'iteration $i');
+      expect(
+        _state,
+        AudioDeviceState.started,
+        reason: 'iteration $i: the stop overtook the start',
+      );
+    }
+  });
+
+  test('a stop asked right after a start wins (30x)', () async {
+    SoLoud.instance.setAudioDeviceIdleTimeout(const Duration(seconds: 5));
+    await playing();
+    for (var i = 0; i < 30; i++) {
+      final results = await Future.wait<Object?>([
+        _captureError(SoLoud.instance.startAudioDevice()),
+        _captureError(SoLoud.instance.stopAudioDevice(force: true)),
+      ]).timeout(const Duration(seconds: 5));
+      expect(results, everyElement(isNull), reason: 'iteration $i');
+      expect(
+        _state,
+        AudioDeviceState.stopped,
+        reason: 'iteration $i: the start overtook the stop',
       );
     }
   });

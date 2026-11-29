@@ -1,3 +1,8 @@
+## 5.4.3 (XX Xxx 2026)
+
+### Fixes
+- **Output device**: `stopAudioDevice()`, `startAudioDevice()` and `changeDevice()` now run in the order they are called. Each ran on its own worker isolate, which could start out of order, so a stop followed at once by a start (an app sent to the background and brought straight back) now and then left the device stopped.
+
 ## 5.4.2 (29 Nov 2026)
 
 ### Added

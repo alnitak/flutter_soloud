@@ -161,8 +161,9 @@ Future<StringBuffer> testAudioDeviceLifecycleRaces() async {
     );
     output.writeln('Stop following start wins: OK');
 
-    // Concurrent explicit operations must serialize, complete, and leave an
-    // actual stable backend state. Verify normal recovery after every race.
+    // Explicit operations asked one right after the other must run in that
+    // order, so the stop, asked last, decides. Verify normal recovery after
+    // every round.
     for (var i = 0; i < 5; i++) {
       final results = await Future.wait<Object?>([
         _captureError(SoLoud.instance.startAudioDevice()),
@@ -174,9 +175,8 @@ Future<StringBuffer> testAudioDeviceLifecycleRaces() async {
       );
       final settledState = SoLoud.instance.getAudioDeviceState();
       assert(
-        settledState == AudioDeviceState.started ||
-            settledState == AudioDeviceState.stopped,
-        'Concurrent start/stop left transitional state: $settledState',
+        settledState == AudioDeviceState.stopped,
+        'The start overtook the stop asked after it: $settledState',
       );
       await SoLoud.instance.startAudioDevice();
       await SoLoud.instance.stopAudioDevice();
