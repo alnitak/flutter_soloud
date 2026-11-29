@@ -843,6 +843,9 @@ namespace SoLoud
 
 		// Update list of active voices
 		void calcActiveVoices_internal();
+		// ###### flutter_soloud local patch (paused bus position) ######
+		// Whether a bus aVoice plays through, at any depth, is paused or gone: nothing mixes the voice then, although the voice itself is not paused.
+		bool isHeldByBus_internal(unsigned int aVoice);
 		// Map resample buffers to active voices
 		void mapResampleBuffers_internal();
 		// Perform mixing for a specific bus
