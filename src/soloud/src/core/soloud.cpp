@@ -3408,6 +3408,27 @@ namespace SoLoud
 		mapResampleBuffers_internal();
 	}
 
+	// ###### flutter_soloud local patch (paused bus position) ######
+	// A voice is read by the bus it plays through, when that bus is itself
+	// mixed. While a bus up the chain is paused (or its voice is gone), the
+	// voices under it are not read, whatever their own flags say.
+	bool Soloud::isHeldByBus_internal(unsigned int aVoice)
+	{
+		unsigned int bus = mVoice[aVoice]->mBusHandle;
+		// The depth is bounded by the voice count; the guard keeps a broken
+		// chain from looping.
+		unsigned int depth;
+		for (depth = 0; bus != 0 && depth < VOICE_COUNT; depth++)
+		{
+			int ch = getVoiceFromHandle_internal(bus);
+			if (ch < 0 || mVoice[ch] == NULL ||
+				(mVoice[ch]->mFlags & AudioSourceInstance::PAUSED))
+				return true;
+			bus = mVoice[ch]->mBusHandle;
+		}
+		return false;
+	}
+
 	// ###### flutter_soloud local patch (retroactive re-mix) ######
 	// The locked section of mix_internal(), split out so the retroactive
 	// re-mix loop can drive quanta while holding the audio mutex for the
@@ -3559,7 +3580,11 @@ namespace SoLoud
 				mixed[mActiveVoice[i]] = 1;
 			for (i = 0; i < (signed)mHighestVoice; i++)
 			{
-				if (mVoice[i] && mixed[i])
+				// ###### flutter_soloud local patch (paused bus position) ######
+				// An active voice under a paused bus is not read either:
+				// its position holds, as its audio does, until the bus
+				// resumes.
+				if (mVoice[i] && mixed[i] && !isHeldByBus_internal(i))
 					mVoice[i]->mStreamPosition += positionStep[i];
 			}
 			for (i = 0; i < (signed)mHighestVoice; i++)

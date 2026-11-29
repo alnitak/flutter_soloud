@@ -1,3 +1,8 @@
+## 5.4.2 (XX Xxx 2026)
+
+### Fixes
+- **Mixing bus**: the position of a voice (`getPosition`) no longer advances while its bus, or a bus above it, is paused. The audio was held, but the position kept going, so after the pause it was ahead of what was heard.
+
 ## 5.4.1 (29 Nov 2026)
 
 ### Added

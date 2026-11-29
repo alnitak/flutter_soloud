@@ -651,6 +651,53 @@ target_link_libraries(bus_destroy_filter_test PRIVATE Threads::Threads ${SOLOUD_
 add_test(NAME bus_destroy_filter_test COMMAND bus_destroy_filter_test WORKING_DIRECTORY ${REPO_ROOT})
 set_tests_properties(bus_destroy_filter_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
 
+# ---- test/common/bus_pause_position_test.sh
+add_executable(bus_pause_position_test
+  ${REPO_ROOT}/test/common/bus_pause_position_test.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_audiosource.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_bus.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_checkpoint.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_3d.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_basicops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_faderops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_filterops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_getters.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_looping.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_setters.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_voicegroup.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_voiceops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_fader.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_fft.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_fft_lut.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_file.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_filter.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_misc.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_queue.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_thread.cpp
+  ${REPO_ROOT}/src/soloud/src/audiosource/wav/dr_impl.cpp
+  ${REPO_ROOT}/src/soloud/src/audiosource/wav/mb_ogg.cpp
+  ${REPO_ROOT}/src/soloud/src/audiosource/wav/soloud_wav.cpp
+  ${REPO_ROOT}/src/soloud/src/audiosource/wav/soloud_wavstream.cpp
+  ${REPO_ROOT}/src/audiobuffer/mp3_stream_decoder.cpp
+  ${REPO_ROOT}/src/audiobuffer/m4a_metadata.cpp
+  ${REPO_ROOT}/src/audiobuffer/aac_stream_decoder.cpp
+  ${REPO_ROOT}/src/native_decoder/native_audio_decoder.cpp
+  ${REPO_ROOT}/src/native_decoder/os_decoder_android.cpp
+  ${REPO_ROOT}/src/native_decoder/os_decoder_linux.cpp
+  ${REPO_ROOT}/src/native_decoder/os_decoder_web.cpp
+  ${REPO_ROOT}/src/native_decoder/os_decoder_windows.cpp
+  ${REPO_ROOT}/src/native_stream/m4a_gapless.cpp
+  ${REPO_ROOT}/src/soloud/src/backend/null/soloud_null.cpp
+  ${SOLOUD_AAC_DECODER_SOURCE}
+  ${SOLOUD_OS_DECODER_SOURCE}
+)
+target_compile_definitions(bus_pause_position_test PRIVATE WITH_NULL NO_XIPH_LIBS)
+target_include_directories(bus_pause_position_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/native_decoder ${REPO_ROOT}/src/audiobuffer ${REPO_ROOT}/src/soloud/include)
+target_link_libraries(bus_pause_position_test PRIVATE Threads::Threads ${SOLOUD_PLATFORM_LIBS})
+add_test(NAME bus_pause_position_test COMMAND bus_pause_position_test WORKING_DIRECTORY ${REPO_ROOT})
+set_tests_properties(bus_pause_position_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
+
 # ---- test/common/bus_samplerate_test.sh
 add_library(bus_samplerate_test_obj0 OBJECT ${REPO_ROOT}/src/pffft/pffft.c)
 target_include_directories(bus_samplerate_test_obj0 PRIVATE ${REPO_ROOT}/src/pffft)
