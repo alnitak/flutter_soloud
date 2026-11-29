@@ -603,10 +603,32 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
     native.setAudioDeviceIdleTimeout(timeoutMs);
   }
 
+  /// The last output-device operation asked for, which the next one waits
+  /// for (see [_runDeviceOperation]).
+  Future<void> _deviceOperations = Future<void>.value();
+
+  /// Runs [operation], a blocking native call on the output device, on a
+  /// worker isolate, after the device operations asked for before it.
+  ///
+  /// Each operation gets its own short-lived isolate, and isolates do not
+  /// start in the order they were spawned. Without the queue, a stop
+  /// followed at once by a start could reach the native side as a start (a
+  /// no-op, the device is running) followed by the stop, and leave the
+  /// device stopped. The native side serializes the operations, but in the
+  /// order they arrive.
+  Future<R> _runDeviceOperation<R>(R Function() operation) {
+    final result = _deviceOperations.then((_) => Isolate.run(operation));
+    // A failed operation must not hold the ones after it.
+    _deviceOperations = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
   @override
   Future<PlayerErrors> stopAudioDevice({bool force = false}) async {
     // Run the blocking native ma_device_stop() off the UI isolate.
-    final ret = await Isolate.run(() => native.stopAudioDevice(force ? 1 : 0));
+    final ret = await _runDeviceOperation(
+      () => native.stopAudioDevice(force ? 1 : 0),
+    );
     return PlayerErrors.values[ret.value];
   }
 
@@ -615,7 +637,7 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
     // Run the blocking native ma_device_start() off the UI isolate so the app
     // stays responsive (it can take tens of ms while the OS restarts the
     // device).
-    final ret = await Isolate.run(native.startAudioDevice);
+    final ret = await _runDeviceOperation(native.startAudioDevice);
     return PlayerErrors.values[ret.value];
   }
 
@@ -633,7 +655,7 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
 
   @override
   Future<PlayerErrors> changeDevice(int deviceId) async {
-    final ret = await Isolate.run(() => native.changeDevice(deviceId));
+    final ret = await _runDeviceOperation(() => native.changeDevice(deviceId));
     return PlayerErrors.values[ret.value];
   }
 
