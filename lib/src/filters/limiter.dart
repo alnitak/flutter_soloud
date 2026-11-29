@@ -4,7 +4,7 @@ import 'package:flutter_soloud/src/filters/filters.dart';
 import 'package:flutter_soloud/src/sound_handle.dart';
 import 'package:flutter_soloud/src/sound_hash.dart';
 
-enum Limiter {
+enum LimiterEnum {
   wet,
   threshold,
   outputCeiling,
@@ -22,12 +22,12 @@ enum Limiter {
 
   @override
   String toString() => switch (this) {
-    Limiter.wet => 'Wet',
-    Limiter.threshold => 'Threshold / Drive',
-    Limiter.outputCeiling => 'Output Ceiling',
-    Limiter.kneeWidth => 'Knee Width',
-    Limiter.releaseTime => 'Release Time',
-    Limiter.attackTime => 'Attack Time',
+    LimiterEnum.wet => 'Wet',
+    LimiterEnum.threshold => 'Threshold / Drive',
+    LimiterEnum.outputCeiling => 'Output Ceiling',
+    LimiterEnum.kneeWidth => 'Knee Width',
+    LimiterEnum.releaseTime => 'Release Time',
+    LimiterEnum.attackTime => 'Attack Time',
   };
 }
 
@@ -35,12 +35,12 @@ abstract class _LimiterInternal extends FilterBase {
   const _LimiterInternal(SoundHash? soundHash, int? busId)
     : super(FilterType.limiterFilter, soundHash, busId);
 
-  Limiter get queryWet => Limiter.wet;
-  Limiter get queryThreshold => Limiter.threshold;
-  Limiter get queryOutputCeiling => Limiter.outputCeiling;
-  Limiter get queryKneeWidth => Limiter.kneeWidth;
-  Limiter get queryReleaseTime => Limiter.releaseTime;
-  Limiter get queryAttackTime => Limiter.attackTime;
+  LimiterEnum get queryWet => LimiterEnum.wet;
+  LimiterEnum get queryThreshold => LimiterEnum.threshold;
+  LimiterEnum get queryOutputCeiling => LimiterEnum.outputCeiling;
+  LimiterEnum get queryKneeWidth => LimiterEnum.kneeWidth;
+  LimiterEnum get queryReleaseTime => LimiterEnum.releaseTime;
+  LimiterEnum get queryAttackTime => LimiterEnum.attackTime;
 }
 
 class LimiterSingle extends _LimiterInternal {
@@ -50,54 +50,54 @@ class LimiterSingle extends _LimiterInternal {
     soundHandle,
     super.busId,
     filterType,
-    Limiter.wet.index,
-    Limiter.wet.min,
-    Limiter.wet.max,
+    LimiterEnum.wet.index,
+    LimiterEnum.wet.min,
+    LimiterEnum.wet.max,
   );
 
   FilterParam threshold({SoundHandle? soundHandle}) => FilterParam.ofSource(
     soundHandle,
     super.busId,
     filterType,
-    Limiter.threshold.index,
-    Limiter.threshold.min,
-    Limiter.threshold.max,
+    LimiterEnum.threshold.index,
+    LimiterEnum.threshold.min,
+    LimiterEnum.threshold.max,
   );
 
   FilterParam outputCeiling({SoundHandle? soundHandle}) => FilterParam.ofSource(
     soundHandle,
     super.busId,
     filterType,
-    Limiter.outputCeiling.index,
-    Limiter.outputCeiling.min,
-    Limiter.outputCeiling.max,
+    LimiterEnum.outputCeiling.index,
+    LimiterEnum.outputCeiling.min,
+    LimiterEnum.outputCeiling.max,
   );
 
   FilterParam kneeWidth({SoundHandle? soundHandle}) => FilterParam.ofSource(
     soundHandle,
     super.busId,
     filterType,
-    Limiter.kneeWidth.index,
-    Limiter.kneeWidth.min,
-    Limiter.kneeWidth.max,
+    LimiterEnum.kneeWidth.index,
+    LimiterEnum.kneeWidth.min,
+    LimiterEnum.kneeWidth.max,
   );
 
   FilterParam releaseTime({SoundHandle? soundHandle}) => FilterParam.ofSource(
     soundHandle,
     super.busId,
     filterType,
-    Limiter.releaseTime.index,
-    Limiter.releaseTime.min,
-    Limiter.releaseTime.max,
+    LimiterEnum.releaseTime.index,
+    LimiterEnum.releaseTime.min,
+    LimiterEnum.releaseTime.max,
   );
 
   FilterParam attackTime({SoundHandle? soundHandle}) => FilterParam.ofSource(
     soundHandle,
     super.busId,
     filterType,
-    Limiter.attackTime.index,
-    Limiter.attackTime.min,
-    Limiter.attackTime.max,
+    LimiterEnum.attackTime.index,
+    LimiterEnum.attackTime.min,
+    LimiterEnum.attackTime.max,
   );
 }
 
@@ -108,53 +108,53 @@ class LimiterGlobal extends _LimiterInternal {
     null,
     null,
     filterType,
-    Limiter.wet.index,
-    Limiter.wet.min,
-    Limiter.wet.max,
+    LimiterEnum.wet.index,
+    LimiterEnum.wet.min,
+    LimiterEnum.wet.max,
   );
 
   FilterParam get threshold => FilterParam(
     null,
     null,
     filterType,
-    Limiter.threshold.index,
-    Limiter.threshold.min,
-    Limiter.threshold.max,
+    LimiterEnum.threshold.index,
+    LimiterEnum.threshold.min,
+    LimiterEnum.threshold.max,
   );
 
   FilterParam get outputCeiling => FilterParam(
     null,
     null,
     filterType,
-    Limiter.outputCeiling.index,
-    Limiter.outputCeiling.min,
-    Limiter.outputCeiling.max,
+    LimiterEnum.outputCeiling.index,
+    LimiterEnum.outputCeiling.min,
+    LimiterEnum.outputCeiling.max,
   );
 
   FilterParam get kneeWidth => FilterParam(
     null,
     null,
     filterType,
-    Limiter.kneeWidth.index,
-    Limiter.kneeWidth.min,
-    Limiter.kneeWidth.max,
+    LimiterEnum.kneeWidth.index,
+    LimiterEnum.kneeWidth.min,
+    LimiterEnum.kneeWidth.max,
   );
 
   FilterParam get releaseTime => FilterParam(
     null,
     null,
     filterType,
-    Limiter.releaseTime.index,
-    Limiter.releaseTime.min,
-    Limiter.releaseTime.max,
+    LimiterEnum.releaseTime.index,
+    LimiterEnum.releaseTime.min,
+    LimiterEnum.releaseTime.max,
   );
 
   FilterParam get attackTime => FilterParam(
     null,
     null,
     filterType,
-    Limiter.attackTime.index,
-    Limiter.attackTime.min,
-    Limiter.attackTime.max,
+    LimiterEnum.attackTime.index,
+    LimiterEnum.attackTime.min,
+    LimiterEnum.attackTime.max,
   );
 }

@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:flutter_soloud/src/bindings/soloud_controller.dart';
 import 'package:flutter_soloud/src/enums.dart';
-import 'package:flutter_soloud/src/filters/filters.dart';
 import 'package:logging/logging.dart';
 import 'package:meta/meta.dart';
 

@@ -7,7 +7,6 @@ library;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_soloud/flutter_soloud.dart';
-import 'package:flutter_soloud/src/filters/biquad_resonant_filter.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/mixer_capture.dart';
