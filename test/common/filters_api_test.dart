@@ -9,20 +9,6 @@ library;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_soloud/flutter_soloud.dart';
-import 'package:flutter_soloud/src/filters/amplitude_modulator_filter.dart';
-import 'package:flutter_soloud/src/filters/bassboost_filter.dart';
-import 'package:flutter_soloud/src/filters/biquad_resonant_filter.dart';
-import 'package:flutter_soloud/src/filters/compressor.dart';
-import 'package:flutter_soloud/src/filters/echo_filter.dart';
-import 'package:flutter_soloud/src/filters/filters.dart';
-import 'package:flutter_soloud/src/filters/flanger_filter.dart';
-import 'package:flutter_soloud/src/filters/freeverb_filter.dart';
-import 'package:flutter_soloud/src/filters/limiter.dart';
-import 'package:flutter_soloud/src/filters/lofi_filter.dart';
-import 'package:flutter_soloud/src/filters/parametric_eq.dart';
-import 'package:flutter_soloud/src/filters/pitchshift_filter.dart';
-import 'package:flutter_soloud/src/filters/robotize_filter.dart';
-import 'package:flutter_soloud/src/filters/wave_shaper_filter.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/sounds.dart';
@@ -300,29 +286,33 @@ final List<_Filter> _filters = [
     _globals.limiterFilter,
     (f) => f.limiterFilter,
     [
-      for (final e in Limiter.values)
+      for (final e in LimiterEnum.values)
         _p(
           e.name,
           e.min,
           e.max,
           e.def,
           () => switch (e) {
-            Limiter.wet => _globals.limiterFilter.wet,
-            Limiter.threshold => _globals.limiterFilter.threshold,
-            Limiter.outputCeiling => _globals.limiterFilter.outputCeiling,
-            Limiter.kneeWidth => _globals.limiterFilter.kneeWidth,
-            Limiter.releaseTime => _globals.limiterFilter.releaseTime,
-            Limiter.attackTime => _globals.limiterFilter.attackTime,
+            LimiterEnum.wet => _globals.limiterFilter.wet,
+            LimiterEnum.threshold => _globals.limiterFilter.threshold,
+            LimiterEnum.outputCeiling => _globals.limiterFilter.outputCeiling,
+            LimiterEnum.kneeWidth => _globals.limiterFilter.kneeWidth,
+            LimiterEnum.releaseTime => _globals.limiterFilter.releaseTime,
+            LimiterEnum.attackTime => _globals.limiterFilter.attackTime,
           },
           (f, h) => switch (e) {
-            Limiter.wet => f.limiterFilter.wet(soundHandle: h),
-            Limiter.threshold => f.limiterFilter.threshold(soundHandle: h),
-            Limiter.outputCeiling => f.limiterFilter.outputCeiling(
+            LimiterEnum.wet => f.limiterFilter.wet(soundHandle: h),
+            LimiterEnum.threshold => f.limiterFilter.threshold(soundHandle: h),
+            LimiterEnum.outputCeiling => f.limiterFilter.outputCeiling(
               soundHandle: h,
             ),
-            Limiter.kneeWidth => f.limiterFilter.kneeWidth(soundHandle: h),
-            Limiter.releaseTime => f.limiterFilter.releaseTime(soundHandle: h),
-            Limiter.attackTime => f.limiterFilter.attackTime(soundHandle: h),
+            LimiterEnum.kneeWidth => f.limiterFilter.kneeWidth(soundHandle: h),
+            LimiterEnum.releaseTime => f.limiterFilter.releaseTime(
+              soundHandle: h,
+            ),
+            LimiterEnum.attackTime => f.limiterFilter.attackTime(
+              soundHandle: h,
+            ),
           },
         ),
     ],
@@ -332,37 +322,37 @@ final List<_Filter> _filters = [
     _globals.compressorFilter,
     (f) => f.compressorFilter,
     [
-      for (final e in Compressor.values)
+      for (final e in CompressorEnum.values)
         _p(
           e.name,
           e.min,
           e.max,
           e.def,
           () => switch (e) {
-            Compressor.wet => _globals.compressorFilter.wet,
-            Compressor.threshold => _globals.compressorFilter.threshold,
-            Compressor.makeupGain => _globals.compressorFilter.makeupGain,
-            Compressor.kneeWidth => _globals.compressorFilter.kneeWidth,
-            Compressor.ratio => _globals.compressorFilter.ratio,
-            Compressor.attackTime => _globals.compressorFilter.attackTime,
-            Compressor.releaseTime => _globals.compressorFilter.releaseTime,
+            CompressorEnum.wet => _globals.compressorFilter.wet,
+            CompressorEnum.threshold => _globals.compressorFilter.threshold,
+            CompressorEnum.makeupGain => _globals.compressorFilter.makeupGain,
+            CompressorEnum.kneeWidth => _globals.compressorFilter.kneeWidth,
+            CompressorEnum.ratio => _globals.compressorFilter.ratio,
+            CompressorEnum.attackTime => _globals.compressorFilter.attackTime,
+            CompressorEnum.releaseTime => _globals.compressorFilter.releaseTime,
           },
           (f, h) => switch (e) {
-            Compressor.wet => f.compressorFilter.wet(soundHandle: h),
-            Compressor.threshold => f.compressorFilter.threshold(
+            CompressorEnum.wet => f.compressorFilter.wet(soundHandle: h),
+            CompressorEnum.threshold => f.compressorFilter.threshold(
               soundHandle: h,
             ),
-            Compressor.makeupGain => f.compressorFilter.makeupGain(
+            CompressorEnum.makeupGain => f.compressorFilter.makeupGain(
               soundHandle: h,
             ),
-            Compressor.kneeWidth => f.compressorFilter.kneeWidth(
+            CompressorEnum.kneeWidth => f.compressorFilter.kneeWidth(
               soundHandle: h,
             ),
-            Compressor.ratio => f.compressorFilter.ratio(soundHandle: h),
-            Compressor.attackTime => f.compressorFilter.attackTime(
+            CompressorEnum.ratio => f.compressorFilter.ratio(soundHandle: h),
+            CompressorEnum.attackTime => f.compressorFilter.attackTime(
               soundHandle: h,
             ),
-            Compressor.releaseTime => f.compressorFilter.releaseTime(
+            CompressorEnum.releaseTime => f.compressorFilter.releaseTime(
               soundHandle: h,
             ),
           },

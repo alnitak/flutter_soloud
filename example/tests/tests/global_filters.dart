@@ -1,5 +1,4 @@
 import 'package:flutter_soloud/flutter_soloud.dart';
-import 'package:flutter_soloud/src/filters/filters.dart';
 
 import 'common.dart';
 

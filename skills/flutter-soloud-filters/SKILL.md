@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-filters
-version: 5
+version: 6
 description: Teaches correct use of flutter_soloud's 14 DSP filters (echo, freeverb, biquad low/high/band-pass, bassboost, flanger, waveShaper, lofi, robotize, pitchShift, limiter, compressor, parametricEq, amplitudeModulator, multi-instance customFilter) at global, per-sound and per-bus scope (activation, FilterParam value/fade/oscillate, exceptions and per-platform limits). Use when the user asks for audio effects, reverb or echo for caves and halls, a muffled/underwater/pause-menu/behind-a-wall sound, an equalizer, pitch shifting or time stretching, compression, radio/robot/lo-fi voices, ring modulation, or when many simultaneous sounds distort or clip (limiter), and when code steps a filter value from a Timer or uses per-sound filters on web.
 ---
 
@@ -34,7 +34,7 @@ Future<void> main() async {
 - `SoLoud.instance.filters` → `FiltersGlobal`. Getters: `biquadResonantFilter`, `echoFilter`, `lofiFilter`, `flangerFilter`, `bassBoostFilter`, `waveShaperFilter`, `robotizeFilter`, `freeverbFilter`, `pitchShiftFilter`, `limiterFilter`, `compressorFilter`, `parametricEqFilter`, `amplitudeModulatorFilter`, plus method `customFilter(int slotIndex)` (`0..7`). Params are **getters**: `filters.echoFilter.delay.value = 0.2`.
 - `audioSource.filters` → `FiltersSingle`. Same filters and the same getter names (`biquadFilter` is the deprecated old name of `biquadResonantFilter` here). Params are **methods taking the playing voice's handle**: `sound.filters.echoFilter.delay(soundHandle: handle).value = 0.2`. Each voice has its own parameter values, starting from the defaults: set them after every `play()`. Not available on web.
 - `bus.filters` → the same `FiltersSingle` class on a `Bus` from `SoLoud.instance.createMixingBus()`. Params are **methods called without arguments**: `bus.filters.echoFilter.delay().value = 0.2`. They work only once the bus is playing (`bus.playOnEngine()`); `activate()` can come before. Works on web. See **flutter-soloud-mixing-bus**.
-- `FilterBase`: `activate()`, `deactivate()`, `isActive` (bool), `index` (position in the chain, `-1` when inactive), `filterType`.
+- `FilterBase`: `activate()`, `deactivate()`, `isActive` (bool), `index` (position in the chain, `-1` when inactive), `filterType`. Since 5.4.2 these types are exported by `package:flutter_soloud/flutter_soloud.dart`, so a filter or a parameter can be kept in a typed field or passed to a function: `FilterBase`, `FilterParam`, `FiltersGlobal`, `FiltersSingle`, each filter class (`EchoGlobal` for the global scope, `EchoSingle` for a sound or a bus, and so on) and the parameter enums the `queryXxx` getters return (`EchoEnum`, `LimiterEnum`, ...).
 - `FilterParam`: `double get value` / `set value(double)`, `min`, `max`, `fadeFilterParameter({required double to, required Duration time})`, `oscillateFilterParameter({required double from, required double to, required Duration time})`.
 - `queryXxx` getters on each filter (e.g. `filters.echoFilter.queryDelay`) expose the parameter's `min`, `max`, `def` (default) and a human-readable `toString()`: use these for slider ranges instead of hardcoding. `parametricEqFilter` and `customFilter` have none: use `param.min`/`param.max` (EQ ranges are in the table below) and your own `CustomFilterParamSpec`s.
 
