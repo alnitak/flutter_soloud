@@ -2795,6 +2795,29 @@ interface class SoLoud {
   ///
   /// The rest of the parameters are equivalent to [play].
   ///
+  /// [repeatEvery] if given, the sound starts again every that long until
+  /// the returned handle is stopped, with [soundTime] as the time of the first
+  /// pass: a burst of gunfire, a metronome, footsteps. The engine starts
+  /// every pass on its exact sample, so the cadence does not depend on a
+  /// timer, on the frame rate or on the size of the audio buffer, and one
+  /// call replaces a play per shot.
+  ///
+  /// A pass does not cut the ones that still sound: a sound longer than
+  /// [repeatEvery] overlaps itself, up to 256 passes at once. The whole
+  /// repetition is one voice: [setPause], [setVolume], the faders and the
+  /// other setters that take the returned handle act on all of it. It does
+  /// not end by itself: [stop] cuts every pass at once, and [stopRepeating]
+  /// lets the passes that sound play to their end.
+  ///
+  /// The period is measured at the speed the voice starts with ([scale]).
+  /// Changing the speed afterwards, with [setRelativePlaySpeed] or by the
+  /// Doppler shift of a 3D voice, changes the cadence together with the
+  /// pitch.
+  ///
+  /// Only a sound held decoded in memory can repeat: one loaded with
+  /// [LoadMode.memory], or a buffer stream with [BufferingType.preserved]
+  /// after [setDataIsEnded]. It cannot be combined with [looping].
+  ///
   /// Returns the [SoundHandle] of the new sound instance.
   ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
@@ -2812,6 +2835,18 @@ interface class SoLoud {
   ///
   /// Throws [SoLoudFileNotFoundException] if [sound] streams from a file
   /// ([LoadMode.disk]) that has been deleted or moved since it was loaded.
+  ///
+  /// Throws [ArgumentError] if [repeatEvery] is zero or negative, or is given
+  /// together with [looping].
+  ///
+  /// Throws [SoLoudNotImplementedException] if [repeatEvery] is given for a
+  /// sound that is not held decoded in memory: a [LoadMode.disk] stream, a
+  /// buffer stream that is [BufferingType.released] or still receives data,
+  /// a waveform.
+  ///
+  /// Throws [SoLoudInvalidParameterException] if [repeatEvery] is shorter
+  /// than one frame of the sound, or so short that more than 256 passes
+  /// would sound at once.
   SoundHandle playClocked(
     AudioSource sound,
     Duration soundTime, {
@@ -2824,6 +2859,7 @@ interface class SoLoud {
     Duration? loopingEndAt,
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
+    Duration? repeatEvery,
   }) {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
@@ -2837,6 +2873,7 @@ interface class SoLoud {
       startOffset: loopingStartOffsetAt,
       endOffset: loopingEndOffsetAt,
     );
+    checkRepeatEvery(repeatEvery, looping: looping);
     final ret = _controller.soLoudFFI.playClocked(
       sound.soundHash,
       soundTime,
@@ -2849,7 +2886,11 @@ interface class SoLoud {
       loopingEndAt: loopingEndAt,
       loopingStartOffsetAt: loopingStartOffsetAt,
       loopingEndOffsetAt: loopingEndOffsetAt,
+      repeatEvery: repeatEvery,
     );
+    if (repeatEvery != null) {
+      _throwRepeatError(ret.error, repeatEvery, from: 'playClocked()');
+    }
     if (!_checkPlaybackResult(ret, from: 'playClocked()')) {
       // Non-blocking failure: nothing is playing, so don't register
       // the zeroed handle against the audio source.
@@ -3078,6 +3119,30 @@ interface class SoLoud {
   /// Note: frame offset looping and Duration-based looping are mutually
   /// exclusive.
   ///
+  /// [repeatEvery] if given, the sound starts again every that long until
+  /// the returned handle is stopped, with [atTime] as the time of the first
+  /// pass: a burst of gunfire, a metronome, footsteps. The engine starts
+  /// every pass on its exact sample, so the cadence does not depend on a
+  /// timer, on the frame rate or on the size of the audio buffer, and one
+  /// call replaces a play per shot. [duration], if given, stops the whole
+  /// repetition.
+  ///
+  /// A pass does not cut the ones that still sound: a sound longer than
+  /// [repeatEvery] overlaps itself, up to 256 passes at once. The whole
+  /// repetition is one voice: [setPause], [setVolume], the faders and the
+  /// other setters that take the returned handle act on all of it. It does
+  /// not end by itself: [stop] cuts every pass at once, and [stopRepeating]
+  /// lets the passes that sound play to their end.
+  ///
+  /// The period is measured at the speed the voice starts with ([scale]).
+  /// Changing the speed afterwards, with [setRelativePlaySpeed] or by the
+  /// Doppler shift of a 3D voice, changes the cadence together with the
+  /// pitch.
+  ///
+  /// Only a sound held decoded in memory can repeat: one loaded with
+  /// [LoadMode.memory], or a buffer stream with [BufferingType.preserved]
+  /// after [setDataIsEnded]. It cannot be combined with [looping].
+  ///
   /// Returns the [SoundHandle] of the new sound instance. The handle can be
   /// used to cancel a still-pending sound with [stop].
   ///
@@ -3096,6 +3161,18 @@ interface class SoLoud {
   ///
   /// Throws [SoLoudFileNotFoundException] if [sound] streams from a file
   /// ([LoadMode.disk]) that has been deleted or moved since it was loaded.
+  ///
+  /// Throws [ArgumentError] if [repeatEvery] is zero or negative, or is given
+  /// together with [looping].
+  ///
+  /// Throws [SoLoudNotImplementedException] if [repeatEvery] is given for a
+  /// sound that is not held decoded in memory: a [LoadMode.disk] stream, a
+  /// buffer stream that is [BufferingType.released] or still receives data,
+  /// a waveform.
+  ///
+  /// Throws [SoLoudInvalidParameterException] if [repeatEvery] is shorter
+  /// than one frame of the sound, or so short that more than 256 passes
+  /// would sound at once.
   SoundHandle playScheduled(
     AudioSource sound,
     Duration atTime, {
@@ -3109,6 +3186,7 @@ interface class SoLoud {
     Duration? loopingEndAt,
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
+    Duration? repeatEvery,
   }) {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
@@ -3122,6 +3200,7 @@ interface class SoLoud {
       startOffset: loopingStartOffsetAt,
       endOffset: loopingEndOffsetAt,
     );
+    checkRepeatEvery(repeatEvery, looping: looping);
     final ret = _controller.soLoudFFI.playScheduled(
       sound.soundHash,
       atTime,
@@ -3135,7 +3214,11 @@ interface class SoLoud {
       loopingEndAt: loopingEndAt,
       loopingStartOffsetAt: loopingStartOffsetAt,
       loopingEndOffsetAt: loopingEndOffsetAt,
+      repeatEvery: repeatEvery,
     );
+    if (repeatEvery != null) {
+      _throwRepeatError(ret.error, repeatEvery, from: 'playScheduled()');
+    }
     if (!_checkPlaybackResult(ret, from: 'playScheduled()')) {
       // Non-blocking failure: nothing is playing, so don't register
       // the zeroed handle against the audio source.
@@ -3145,6 +3228,36 @@ interface class SoLoud {
     _registerHandle(sound, ret.newHandle, from: 'playScheduled()');
 
     return ret.newHandle;
+  }
+
+  /// Makes a repeating voice, one started with the `repeatEvery` argument of
+  /// [playClocked], [playScheduled] or their 3D versions, start no further
+  /// pass.
+  ///
+  /// The passes that sound play to their end, and the voice ends by itself
+  /// with the last of them: the last shot of a burst keeps its tail, where
+  /// [stop] cuts every pass at once. A pass the engine has already mixed
+  /// (one audio buffer ahead, or the render-ahead ring) still plays.
+  ///
+  /// Calling it again, or on a voice that does not repeat or that has ended,
+  /// does nothing.
+  ///
+  /// ```dart
+  /// final burst = SoLoud.instance.playScheduled(
+  ///   gunshot,
+  ///   SoLoud.instance.getEngineTime(),
+  ///   repeatEvery: const Duration(milliseconds: 100),
+  /// );
+  /// // When the trigger is released:
+  /// SoLoud.instance.stopRepeating(burst);
+  /// ```
+  ///
+  /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
+  void stopRepeating(SoundHandle handle) {
+    if (!isInitialized) {
+      throw const SoLoudNotInitializedException();
+    }
+    _controller.soLoudFFI.stopRepeating(handle);
   }
 
   /// Stop [handle] at an absolute engine time (see [getEngineTime]).
@@ -4828,6 +4941,11 @@ interface class SoLoud {
   /// Note: frame offset looping and Duration-based looping are mutually
   /// exclusive.
   ///
+  /// [repeatEvery] if given, the sound starts again every that long until
+  /// the returned handle is stopped, as in [playClocked] (see its
+  /// documentation). Every pass sounds from the position of the voice, which
+  /// the 3D setters move for all of them.
+  ///
   /// Returns the [SoundHandle] of this new sound.
   ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
@@ -4846,6 +4964,18 @@ interface class SoLoud {
   ///
   /// Throws [SoLoudFileNotFoundException] if [sound] streams from a file
   /// ([LoadMode.disk]) that has been deleted or moved since it was loaded.
+  ///
+  /// Throws [ArgumentError] if [repeatEvery] is zero or negative, or is given
+  /// together with [looping].
+  ///
+  /// Throws [SoLoudNotImplementedException] if [repeatEvery] is given for a
+  /// sound that is not held decoded in memory: a [LoadMode.disk] stream, a
+  /// buffer stream that is [BufferingType.released] or still receives data,
+  /// a waveform.
+  ///
+  /// Throws [SoLoudInvalidParameterException] if [repeatEvery] is shorter
+  /// than one frame of the sound, or so short that more than 256 passes
+  /// would sound at once.
   SoundHandle play3dClocked(
     AudioSource sound,
     Duration soundTime,
@@ -4863,6 +4993,7 @@ interface class SoLoud {
     Duration? loopingEndAt,
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
+    Duration? repeatEvery,
   }) {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
@@ -4881,6 +5012,7 @@ interface class SoLoud {
       startOffset: loopingStartOffsetAt,
       endOffset: loopingEndOffsetAt,
     );
+    checkRepeatEvery(repeatEvery, looping: looping);
 
     final ret = _controller.soLoudFFI.play3dClocked(
       sound.soundHash,
@@ -4899,8 +5031,12 @@ interface class SoLoud {
       loopingEndAt: loopingEndAt,
       loopingStartOffsetAt: loopingStartOffsetAt,
       loopingEndOffsetAt: loopingEndOffsetAt,
+      repeatEvery: repeatEvery,
     );
 
+    if (repeatEvery != null) {
+      _throwRepeatError(ret.error, repeatEvery, from: 'play3dClocked()');
+    }
     if (!_checkPlaybackResult(ret, from: 'play3dClocked()')) {
       // Non-blocking failure: nothing is playing, so don't register
       // the zeroed handle against the audio source.
@@ -4950,6 +5086,11 @@ interface class SoLoud {
   /// Note: frame offset looping and Duration-based looping are mutually
   /// exclusive.
   ///
+  /// [repeatEvery] if given, the sound starts again every that long until
+  /// the returned handle is stopped, as in [playScheduled] (see its
+  /// documentation). Every pass sounds from the position of the voice, which
+  /// the 3D setters move for all of them.
+  ///
   /// Returns the [SoundHandle] of this new sound.
   ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
@@ -4968,6 +5109,18 @@ interface class SoLoud {
   ///
   /// Throws [SoLoudFileNotFoundException] if [sound] streams from a file
   /// ([LoadMode.disk]) that has been deleted or moved since it was loaded.
+  ///
+  /// Throws [ArgumentError] if [repeatEvery] is zero or negative, or is given
+  /// together with [looping].
+  ///
+  /// Throws [SoLoudNotImplementedException] if [repeatEvery] is given for a
+  /// sound that is not held decoded in memory: a [LoadMode.disk] stream, a
+  /// buffer stream that is [BufferingType.released] or still receives data,
+  /// a waveform.
+  ///
+  /// Throws [SoLoudInvalidParameterException] if [repeatEvery] is shorter
+  /// than one frame of the sound, or so short that more than 256 passes
+  /// would sound at once.
   ///
   /// The schedule is expressed in samples against the engine clock, which only
   /// advances while the output device is mixing, so a voice scheduled against a
@@ -4993,6 +5146,7 @@ interface class SoLoud {
     Duration? loopingEndAt,
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
+    Duration? repeatEvery,
   }) {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
@@ -5011,6 +5165,7 @@ interface class SoLoud {
       startOffset: loopingStartOffsetAt,
       endOffset: loopingEndOffsetAt,
     );
+    checkRepeatEvery(repeatEvery, looping: looping);
 
     final ret = _controller.soLoudFFI.play3dScheduled(
       sound.soundHash,
@@ -5030,8 +5185,12 @@ interface class SoLoud {
       loopingEndAt: loopingEndAt,
       loopingStartOffsetAt: loopingStartOffsetAt,
       loopingEndOffsetAt: loopingEndOffsetAt,
+      repeatEvery: repeatEvery,
     );
 
+    if (repeatEvery != null) {
+      _throwRepeatError(ret.error, repeatEvery, from: 'play3dScheduled()');
+    }
     if (!_checkPlaybackResult(ret, from: 'play3dScheduled()')) {
       // Non-blocking failure: nothing is playing, so don't register
       // the zeroed handle against the audio source.
@@ -5845,6 +6004,40 @@ interface class SoLoud {
     final newSound = _addNewSound(ret.error, '', ret.soundHash.hash)
       ..autoDispose = autoDispose;
     return newSound;
+  }
+
+  /// Throws, with the reason, for the two errors that only the `repeatEvery`
+  /// argument of the clocked and the scheduled plays can cause; any other
+  /// [error] is left to [_checkPlaybackResult].
+  void _throwRepeatError(
+    PlayerErrors error,
+    Duration repeatEvery, {
+    required String from,
+  }) {
+    final String message;
+    switch (error) {
+      case PlayerErrors.notImplemented:
+        message =
+            'repeatEvery needs a sound held decoded in memory: one loaded '
+            'with LoadMode.memory, or a preserved buffer stream after '
+            'setDataIsEnded. A disk stream, a stream that still receives '
+            'data or a waveform cannot repeat.';
+      case PlayerErrors.invalidParameter:
+        message =
+            'repeatEvery ($repeatEvery) is too short for this sound: it '
+            'must last at least one frame of the sound, and at most 256 '
+            'passes may sound at once (the length of the sound divided by '
+            'repeatEvery).';
+      // The other errors are not about the repetition.
+      // ignore: no_default_cases
+      default:
+        return;
+    }
+    _log.severe(() => '$from: $message');
+    throw switch (error) {
+      PlayerErrors.notImplemented => SoLoudNotImplementedException(message),
+      _ => SoLoudInvalidParameterException(message),
+    };
   }
 
   /// Utility method used by every playback method to check a native result.

@@ -65,6 +65,7 @@ final Map<String, _Call> _calls = {
   'getHardwareOutputLatency': (s, _, _) => s.getHardwareOutputLatency(),
   'playScheduled': (s, a, _) => s.playScheduled(a, Duration.zero),
   'stopScheduled': (s, _, h) => s.stopScheduled(h, Duration.zero),
+  'stopRepeating': (s, _, h) => s.stopRepeating(h),
   'fadeScheduled': (s, _, h) =>
       s.fadeScheduled(h, Duration.zero, 0, Duration.zero),
   'playSource': (s, _, _) => s.playSource(asset: 'missing.wav'),

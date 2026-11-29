@@ -275,6 +275,19 @@ namespace SoLoud
 		// (QueueInstance) deletes those of aAudioSourceID, whose source is
 		// being stopped or destroyed.
 		virtual void stopChildAudioSource_internal(unsigned int aAudioSourceID) { (void)aAudioSourceID; }
+		// ###### flutter_soloud local patch (repeating voice) ######
+		// Makes this instance start the sound again every aEvery seconds
+		// (measured at the speed the voice has now) until the voice is
+		// stopped, without cutting the passes that still sound. The play
+		// functions call it with the voice paused, before it is first mixed.
+		// The base implementation returns NOT_IMPLEMENTED: only a source that
+		// can read its data from several places at once repeats (Wav, a
+		// preserved BufferStream).
+		virtual result setRepeat(time aEvery);
+		// Makes a repeating instance (see setRepeat) start no further pass:
+		// the passes that sound play to their end, and the voice ends with
+		// the last of them. The base implementation returns NOT_IMPLEMENTED.
+		virtual result stopRepeat();
 	};
 
 	class Soloud;
@@ -390,6 +403,12 @@ namespace SoLoud
 		virtual ~AudioSource();
 		// Create instance from the audio source. Called from within Soloud class.
 		virtual AudioSourceInstance *createInstance() = 0;
+		// ###### flutter_soloud local patch (repeating voice) ######
+		// Whether an instance of this source, played at speed aSpeed, can
+		// repeat every aEvery seconds (see AudioSourceInstance::setRepeat):
+		// SO_NO_ERROR, NOT_IMPLEMENTED for a source that cannot repeat, or
+		// INVALID_PARAMETER for a period this source cannot keep.
+		virtual result checkRepeat(time aEvery, float aSpeed);
 		// Stop all instances of this audio source
 		void stop();
 	};

@@ -59,11 +59,13 @@ SoundHandle play(AudioSource sound, {
 SoundHandle playClocked(AudioSource sound, Duration soundTime, {
   double volume = 1, double pan = 0, double scale = 1,
   bool looping = false, ... // same looping params
+  Duration? repeatEvery, // one voice repeating the sound at this period
 });
 
 SoundHandle playScheduled(AudioSource sound, Duration atTime, {
   Duration? duration, double volume = 1, double pan = 0, double scale = 1,
   bool looping = false, ... // absolute engine time, sample-accurate
+  Duration? repeatEvery,
 });
 
 SoundHandle play3d(AudioSource sound, double posX, double posY, double posZ, {
@@ -73,11 +75,16 @@ SoundHandle play3d(AudioSource sound, double posX, double posY, double posZ, {
 });
 
 SoundHandle play3dClocked(AudioSource sound, Duration soundTime,
-    double posX, double posY, double posZ, {...});
+    double posX, double posY, double posZ, {..., Duration? repeatEvery});
 
 SoundHandle play3dScheduled(AudioSource sound, Duration atTime,
-    double posX, double posY, double posZ, {Duration? duration, ...});
+    double posX, double posY, double posZ,
+    {Duration? duration, ..., Duration? repeatEvery});
 ```
+
+A voice started with `repeatEvery` is ended with
+`SoLoud.instance.stopRepeating(handle)` (the passes that sound play out) or
+`SoLoud.instance.stop(handle)`; see **flutter-soloud-scheduling**.
 
 Each is a convenience wrapper over the `SoLoud.instance` method of the same
 name with `busId: busId`. Equivalent direct form:

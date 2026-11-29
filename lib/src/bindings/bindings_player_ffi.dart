@@ -1189,22 +1189,36 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
     Duration? loopingEndAt,
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
+    Duration? repeatEvery,
   }) {
     final ffi.Pointer<ffi.UnsignedInt> handle = calloc();
-    final e = native.playClocked(
-      soundHash.hash,
-      soundTime.toDouble(),
-      busId,
-      volume,
-      pan,
-      scale,
-      looping,
-      loopingStartAt.toDouble(),
-      loopingEndAt?.toDouble() ?? 0,
-      loopingStartOffsetAt ?? -1,
-      loopingEndOffsetAt ?? -1,
-      handle,
-    );
+    final e = repeatEvery == null
+        ? native.playClocked(
+            soundHash.hash,
+            soundTime.toDouble(),
+            busId,
+            volume,
+            pan,
+            scale,
+            looping,
+            loopingStartAt.toDouble(),
+            loopingEndAt?.toDouble() ?? 0,
+            loopingStartOffsetAt ?? -1,
+            loopingEndOffsetAt ?? -1,
+            handle,
+          )
+        : native.playRepeating(
+            soundHash.hash,
+            true,
+            soundTime.toDouble(),
+            0,
+            repeatEvery.toDouble(),
+            busId,
+            volume,
+            pan,
+            scale,
+            handle,
+          );
     final ret = (
       error: PlayerErrors.values[e.value],
       newHandle: SoundHandle(handle.value),
@@ -1271,29 +1285,48 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
     Duration? loopingEndAt,
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
+    Duration? repeatEvery,
   }) {
     final ffi.Pointer<ffi.UnsignedInt> handle = calloc();
-    final e = native.playScheduled(
-      soundHash.hash,
-      atTime.toDouble(),
-      duration.toDouble(),
-      busId,
-      volume,
-      pan,
-      scale,
-      looping,
-      loopingStartAt.toDouble(),
-      loopingEndAt?.toDouble() ?? 0,
-      loopingStartOffsetAt ?? -1,
-      loopingEndOffsetAt ?? -1,
-      handle,
-    );
+    final e = repeatEvery == null
+        ? native.playScheduled(
+            soundHash.hash,
+            atTime.toDouble(),
+            duration.toDouble(),
+            busId,
+            volume,
+            pan,
+            scale,
+            looping,
+            loopingStartAt.toDouble(),
+            loopingEndAt?.toDouble() ?? 0,
+            loopingStartOffsetAt ?? -1,
+            loopingEndOffsetAt ?? -1,
+            handle,
+          )
+        : native.playRepeating(
+            soundHash.hash,
+            false,
+            atTime.toDouble(),
+            duration.toDouble(),
+            repeatEvery.toDouble(),
+            busId,
+            volume,
+            pan,
+            scale,
+            handle,
+          );
     final ret = (
       error: PlayerErrors.values[e.value],
       newHandle: SoundHandle(handle.value),
     );
     calloc.free(handle);
     return ret;
+  }
+
+  @override
+  void stopRepeating(SoundHandle handle) {
+    native.stopRepeating(handle.id);
   }
 
   @override
@@ -1896,27 +1929,46 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
     Duration? loopingEndAt,
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
+    Duration? repeatEvery,
   }) {
     final ffi.Pointer<ffi.UnsignedInt> handle = calloc();
-    final e = native.play3dClocked(
-      soundHash.hash,
-      soundTime.toDouble(),
-      busId,
-      posX,
-      posY,
-      posZ,
-      velX,
-      velY,
-      velZ,
-      volume,
-      scale,
-      looping,
-      loopingStartAt.toDouble(),
-      loopingEndAt?.toDouble() ?? 0,
-      loopingStartOffsetAt ?? -1,
-      loopingEndOffsetAt ?? -1,
-      handle,
-    );
+    final e = repeatEvery == null
+        ? native.play3dClocked(
+            soundHash.hash,
+            soundTime.toDouble(),
+            busId,
+            posX,
+            posY,
+            posZ,
+            velX,
+            velY,
+            velZ,
+            volume,
+            scale,
+            looping,
+            loopingStartAt.toDouble(),
+            loopingEndAt?.toDouble() ?? 0,
+            loopingStartOffsetAt ?? -1,
+            loopingEndOffsetAt ?? -1,
+            handle,
+          )
+        : native.play3dRepeating(
+            soundHash.hash,
+            true,
+            soundTime.toDouble(),
+            0,
+            repeatEvery.toDouble(),
+            busId,
+            posX,
+            posY,
+            posZ,
+            velX,
+            velY,
+            velZ,
+            volume,
+            scale,
+            handle,
+          );
     final ret = (
       error: PlayerErrors.values[e.value],
       newHandle: SoundHandle(handle.value),
@@ -1944,28 +1996,47 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
     Duration? loopingEndAt,
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
+    Duration? repeatEvery,
   }) {
     final ffi.Pointer<ffi.UnsignedInt> handle = calloc();
-    final e = native.play3dScheduled(
-      soundHash.hash,
-      atTime.toDouble(),
-      duration.toDouble(),
-      busId,
-      posX,
-      posY,
-      posZ,
-      velX,
-      velY,
-      velZ,
-      volume,
-      scale,
-      looping,
-      loopingStartAt.toDouble(),
-      loopingEndAt?.toDouble() ?? 0,
-      loopingStartOffsetAt ?? -1,
-      loopingEndOffsetAt ?? -1,
-      handle,
-    );
+    final e = repeatEvery == null
+        ? native.play3dScheduled(
+            soundHash.hash,
+            atTime.toDouble(),
+            duration.toDouble(),
+            busId,
+            posX,
+            posY,
+            posZ,
+            velX,
+            velY,
+            velZ,
+            volume,
+            scale,
+            looping,
+            loopingStartAt.toDouble(),
+            loopingEndAt?.toDouble() ?? 0,
+            loopingStartOffsetAt ?? -1,
+            loopingEndOffsetAt ?? -1,
+            handle,
+          )
+        : native.play3dRepeating(
+            soundHash.hash,
+            false,
+            atTime.toDouble(),
+            duration.toDouble(),
+            repeatEvery.toDouble(),
+            busId,
+            posX,
+            posY,
+            posZ,
+            velX,
+            velY,
+            velZ,
+            volume,
+            scale,
+            handle,
+          );
     final ret = (
       error: PlayerErrors.values[e.value],
       newHandle: SoundHandle(handle.value),

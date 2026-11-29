@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-playback
-version: 4
+version: 5
 description: Teaches everyday playback control in the flutter_soloud package — play()/playSource, pause/stop/seek, looping regions, play speed, per-play pitch/volume variation, voice limit and protection, and voice groups. Use when the user asks to play a sound or sound effect, play the same sound many times (gunshots, footsteps, hits, UI clicks), loop music or an engine hum, pause/resume/stop playback or build a pause menu, seek or show position, loop a region of a track, change playback speed, or manage concurrent voices with flutter_soloud. For repeated sounds on a regular cadence, the lowest latency on a tap, or sample-accurate timing (playClocked, playScheduled), see flutter-soloud-scheduling.
 ---
 
@@ -58,7 +58,7 @@ SoundHandle play(
 - The sound starts at the beginning of the next output buffer (~0–46 ms at the default 2048-frame buffer / 44.1 kHz). The `AudioSource` stays loaded and replayable until `disposeSource()`.
 - `scale` is the initial speed multiplier (1.0 = normal); available on all `play*` variants.
 - `volume`, `pan` or `scale` that is NaN or infinite throws `ArgumentError`.
-- For the same sound repeated on a cadence (gunfire, footsteps), use `playClocked` / `playScheduled` from **flutter-soloud-scheduling**: they take the same parameters except `paused`.
+- For the same sound repeated on a cadence (gunfire, footsteps), use `playClocked` / `playScheduled` from **flutter-soloud-scheduling**: they take the same parameters except `paused`, plus `repeatEvery`, which makes one voice repeat the sound at a fixed period until `stopRepeating(handle)` or `stop(handle)`.
 - Max concurrent voices defaults to 16 (`setMaxActiveVoiceCount`).
 
 ```dart
@@ -191,7 +191,7 @@ rewrite working code, and do not propose it when the simpler call is enough.
 
 | When you see | Recommend | Why |
 |---|---|---|
-| The same SFX repeated on a cadence (automatic gunfire, footsteps, engine ticks, metronome) with `Timer.periodic` or the game loop calling `play()` | `playClocked(sound, idealTime)` with an accumulated ideal time, or `playScheduled` for a timeline known in advance. **flutter-soloud-scheduling** | `play()` starts at the next output buffer: shots inside one buffer start on the same sample and the cadence sounds uneven. The clocked/scheduled calls are sample-accurate. Cost: `playClocked` adds a constant lead of about two buffers. |
+| The same SFX repeated on a cadence (automatic gunfire, footsteps, engine ticks, metronome) with `Timer.periodic` or the game loop calling `play()` | For one sound at a fixed period, `playScheduled(sound, Duration.zero, repeatEvery: interval)` once, ended with `stopRepeating(handle)`. When each sound differs, `playClocked(sound, idealTime)` with an accumulated ideal time, or `playScheduled` for a timeline known in advance. **flutter-soloud-scheduling** | `play()` starts at the next output buffer: shots inside one buffer start on the same sample and the cadence sounds uneven. The clocked/scheduled calls are sample-accurate, and with `repeatEvery` the engine does the timing itself. Cost: `playClocked` adds a constant lead of about two buffers. |
 | A single reactive sound (tap, key, jump, one shot) where the user wants the lowest latency or says the sound is late | `init(renderAheadFrames: ..., devicePeriodFrames: ...)` + `playScheduled(sound, Duration.zero)`. **flutter-soloud-scheduling** | Latency of about one device period instead of up to one `bufferSize`. Native only; without it plain `play()` is the right call. |
 | The same one-shot fired many times (shots, steps, hits, coins) sounding mechanical | Vary `scale` and `volume` slightly per call, e.g. `play(shot, scale: 0.95 + rnd.nextDouble() * 0.1, volume: 0.8 + rnd.nextDouble() * 0.2)` | Each voice gets its own pitch and level from the same loaded source: no extra assets or memory. |
 | `loadAsset`/`loadFile` inside the fire or tap callback, a new `AudioSource` per shot, or `playSource` for an SFX | Load once, keep the `AudioSource` in a field, call `play()` on it each time. **flutter-soloud-loading** | `play()` is synchronous and one source feeds any number of voices; loading in the hot path adds the load time to every shot and every load of the same file is another copy in memory (with a warning in the log). |

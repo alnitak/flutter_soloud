@@ -117,6 +117,10 @@ public:
   unsigned int mOffset;
   bool samplerateAlreadySet;
   uint64_t formatGeneration;
+  // A repeating voice (see BufferStreamInstance::setRepeat) reads from its
+  // position on the timeline of the repetition instead of mOffset.
+  double mRepeatPeriod;
+  unsigned long long mRepeatPos;
 };
 
 static const char kBufferStreamSnapshotKind = 0;
@@ -132,6 +136,8 @@ SoLoud::SourceStateSnapshot *BufferStreamInstance::captureSourceState() {
   s->mOffset = mOffset;
   s->samplerateAlreadySet = samplerateAlreadySet;
   s->formatGeneration = mFormatGeneration;
+  s->mRepeatPeriod = mRepeat.mPeriod;
+  s->mRepeatPos = mRepeat.mPos;
   return s;
 }
 
@@ -146,6 +152,8 @@ bool BufferStreamInstance::captureSourceStateInto(
   s->mOffset = mOffset;
   s->samplerateAlreadySet = samplerateAlreadySet;
   s->formatGeneration = mFormatGeneration;
+  s->mRepeatPeriod = mRepeat.mPeriod;
+  s->mRepeatPos = mRepeat.mPos;
   return true;
 }
 
@@ -158,6 +166,73 @@ void BufferStreamInstance::restoreSourceState(
   mOffset = s->mOffset;
   samplerateAlreadySet = s->samplerateAlreadySet;
   mFormatGeneration = s->formatGeneration;
+  mRepeat.mPeriod = s->mRepeatPeriod;
+  mRepeat.mPos = s->mRepeatPos;
+}
+
+// ###### flutter_soloud local patch (repeating voice) ######
+result BufferStreamInstance::setRepeat(SoLoud::time aEvery) {
+  if (mParent == nullptr)
+    return INVALID_PARAMETER;
+  float samplerate = 0;
+  unsigned int channels = 0;
+  unsigned long long frames = 0;
+  if (!mParent->repeatFormat(samplerate, channels, frames))
+    return NOT_IMPLEMENTED;
+  // The period is given in output time. The voice reads the source at its
+  // play speed, so that many source frames take aEvery seconds to play now;
+  // a later change of speed (a Doppler shift included) changes the cadence
+  // with the pitch.
+  const double period = SoLoud::RepeatTimeline::periodFrames(
+      aEvery, samplerate,
+      mSetRelativePlaySpeed > 0 ? mSetRelativePlaySpeed : 1.0f, frames);
+  if (!(period > 0))
+    return INVALID_PARAMETER;
+  mRepeat.mPeriod = period;
+  mRepeat.mPos = mOffset / channels;
+  mRepeatLength = frames;
+  return SO_NO_ERROR;
+}
+
+result BufferStreamInstance::stopRepeat() {
+  if (!mRepeat.isRepeating())
+    return INVALID_PARAMETER;
+  mRepeat.stop(mRepeatLength);
+  return SO_NO_ERROR;
+}
+
+// Reads a block of a repeating voice: the sum of every pass sounding in it.
+// The caller holds the buffer mutex.
+unsigned int BufferStreamInstance::getRepeatedAudio(float *aBuffer,
+                                                    unsigned int aSamplesToRead,
+                                                    unsigned int aBufferSize) {
+  clearPlanarBuffer(aBuffer, aSamplesToRead, aBufferSize, mChannels);
+  const unsigned int channels = mChannels;
+  // The stream may hold less than when the repetition started (it was
+  // reset): the passes keep their times and play what is there.
+  const unsigned long long available =
+      mParent->mBuffer.getFloatsBufferSize() / channels;
+  const float *data =
+      available == 0
+          ? nullptr
+          : reinterpret_cast<const float *>(mParent->mBuffer.buffer.data() +
+                                            mParent->mBuffer.getReadOffset());
+  mRepeat.read(aSamplesToRead, mRepeatLength,
+               [=](unsigned int aTo, unsigned long long aFrom,
+                   unsigned int aCount) {
+                 if (data == nullptr || aFrom >= available)
+                   return;
+                 if (aFrom + aCount > available)
+                   aCount = static_cast<unsigned int>(available - aFrom);
+                 for (unsigned int ch = 0; ch < channels; ch++) {
+                   float *dst = aBuffer + ch * aBufferSize + aTo;
+                   const float *src = data + aFrom * channels + ch;
+                   for (unsigned int j = 0; j < aCount; j++)
+                     dst[j] += src[j * channels];
+                 }
+               });
+  mStreamPosition = mBaseSamplerate > 0.0f ? mRepeat.mPos / mBaseSamplerate : 0.0;
+  return aSamplesToRead;
 }
 
 
@@ -206,6 +281,10 @@ unsigned int BufferStreamInstance::getAudio(float *aBuffer,
     clearPlanarBuffer(aBuffer, aSamplesToRead, aBufferSize, mChannels);
     return 0;
   }
+
+  // ###### flutter_soloud local patch (repeating voice) ######
+  if (mRepeat.isRepeating())
+    return getRepeatedAudio(aBuffer, aSamplesToRead, aBufferSize);
 
   const unsigned int bufferSize =
       static_cast<unsigned int>(mParent->mBuffer.getFloatsBufferSize());
@@ -326,6 +405,18 @@ result BufferStreamInstance::seek(double aSeconds, float *mScratch,
     return INVALID_PARAMETER;
   }
 
+  // ###### flutter_soloud local patch (repeating voice) ######
+  // A repeating voice has no end: the position is on the timeline of the
+  // repetition, and the passes that sound there follow from it.
+  if (mRepeat.isRepeating()) {
+    const double target = floor(mBaseSamplerate * aSeconds + 0.5);
+    if (!(target < 1e15))
+      return INVALID_PARAMETER;
+    mRepeat.mPos = static_cast<unsigned long long>(target);
+    mStreamPosition = static_cast<float>(target / mBaseSamplerate);
+    return SO_NO_ERROR;
+  }
+
   // For PRESERVED mode the decoded buffer is kept from the start, so we can
   // jump directly to the target sample. Align the offset down to a whole
   // frame: getAudio() consumes data in units of `mChannels` floats, so an
@@ -339,6 +430,7 @@ result BufferStreamInstance::seek(double aSeconds, float *mScratch,
 
 result BufferStreamInstance::rewind() {
   mOffset = 0;
+  mRepeat.mPos = 0;
   mStreamPosition = 0.0f;
   return 0;
 }
@@ -347,6 +439,12 @@ bool BufferStreamInstance::hasEnded() {
   // Check parent validity before accessing
   if (mParent == nullptr || !mParent->isValid()) {
     return true;  // Parent destroyed or invalid, consider ended
+  }
+  // ###### flutter_soloud local patch (repeating voice) ######
+  // A repeating voice plays until it is stopped, or, once told to start no
+  // further pass, until the last one has played.
+  if (mRepeat.isRepeating()) {
+    return mRepeat.hasEnded();
   }
   if (!mParent->dataIsEnded) {
     return false;
@@ -377,6 +475,36 @@ bool BufferStreamInstance::hasEnded() {
 // //////////////////////////////////////////////////////////////
 
 BufferStream::BufferStream() : mIsDestroyed(false) {}
+
+// ###### flutter_soloud local patch (repeating voice) ######
+bool BufferStream::repeatFormat(float &aSamplerate, unsigned int &aChannels,
+                                unsigned long long &aFrames) {
+  std::lock_guard<std::recursive_mutex> lock(mBuffer.bufferMutex);
+  if (!isValid() || mBuffer.bufferingType != BufferingType::PRESERVED ||
+      !dataIsEnded)
+    return false;
+  // As a voice adopts them: the format found in the data, when the stream
+  // detects it, or the one the stream was set up with.
+  const bool detected = autoTypeSamplerate != 0.f;
+  aSamplerate = detected ? autoTypeSamplerate : mBaseSamplerate;
+  aChannels = detected ? autoTypeChannels : mChannels;
+  if (!(aSamplerate > 0) || aChannels == 0)
+    return false;
+  aFrames = mBuffer.getFloatsBufferSize() / aChannels;
+  return true;
+}
+
+result BufferStream::checkRepeat(SoLoud::time aEvery, float aSpeed) {
+  float samplerate = 0;
+  unsigned int channels = 0;
+  unsigned long long frames = 0;
+  if (!repeatFormat(samplerate, channels, frames))
+    return NOT_IMPLEMENTED;
+  return SoLoud::RepeatTimeline::periodFrames(aEvery, samplerate, aSpeed,
+                                              frames) > 0
+             ? SO_NO_ERROR
+             : INVALID_PARAMETER;
+}
 
 void BufferStream::stopBackgroundDecode() {
 #ifndef __EMSCRIPTEN__

@@ -26,6 +26,7 @@ freely, subject to the following restrictions:
 #define SOLOUD_WAV_H
 
 #include "soloud.h"
+#include "soloud_repeat.h"
 
 namespace SoLoud
 {
@@ -37,6 +38,11 @@ namespace SoLoud
 	{
 		Wav *mParent;
 		unsigned int mOffset;
+		// ###### flutter_soloud local patch (repeating voice) ######
+		// The decoded data can be read from any number of places at once, so
+		// one voice plays every pass of a repetition (see setRepeat).
+		RepeatTimeline mRepeat;
+		unsigned int getRepeatedAudio(float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize);
 	public:
 		WavInstance(Wav *aParent);
 		virtual unsigned int getAudio(float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize);
@@ -49,6 +55,9 @@ namespace SoLoud
 		virtual SourceStateSnapshot *captureSourceState();
 		virtual void restoreSourceState(SourceStateSnapshot *aState);
 		virtual bool captureSourceStateInto(SourceStateSnapshot *aState);
+		// ###### flutter_soloud local patch (repeating voice) ######
+		virtual result setRepeat(time aEvery);
+		virtual result stopRepeat();
 	};
 
 	class Wav : public AudioSource
@@ -76,6 +85,8 @@ namespace SoLoud
 
 		virtual AudioSourceInstance *createInstance();
 		time getLength();
+		// ###### flutter_soloud local patch (repeating voice) ######
+		virtual result checkRepeat(time aEvery, float aSpeed);
 	};
 };
 

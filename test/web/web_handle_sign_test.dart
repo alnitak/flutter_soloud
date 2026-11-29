@@ -29,6 +29,9 @@ const int _handle = 1 | (0x80000 << 12);
 /// The same 32 bits read as a signed number, as EM_ASM hands them to JS.
 final int _signed = _handle.toSigned(32);
 
+/// A period for the plays that repeat.
+const Duration _every = Duration(milliseconds: 100);
+
 /// The hash the stand-in gives every buffer stream it creates.
 const int _streamHash = 7;
 
@@ -40,9 +43,9 @@ const String _positionalExports =
 (function () {
   var m = globalThis.Module_soloud;
   var view = new DataView(m.HEAPU8.buffer);
-  ['_play', '_playClocked', '_playScheduled', '_play3dWithLoopPoints',
-   '_play3dClocked', '_play3dScheduled', '_busPlayOnEngine',
-   '_speechText'].forEach(
+  ['_play', '_playClocked', '_playScheduled', '_playRepeating',
+   '_play3dWithLoopPoints', '_play3dClocked', '_play3dScheduled',
+   '_play3dRepeating', '_busPlayOnEngine', '_speechText'].forEach(
     function (name) {
       m[name] = function () {
         view.setUint32(arguments[arguments.length - 1], $_handle, true);
@@ -100,6 +103,17 @@ void main() {
         b.play3dClocked(hash, Duration.zero, 0, 0, 0).newHandle,
     'play3dScheduled': (b) =>
         b.play3dScheduled(hash, Duration.zero, 0, 0, 0).newHandle,
+    // With a repetition the same methods go through other exports.
+    'playClocked, repeating': (b) =>
+        b.playClocked(hash, Duration.zero, repeatEvery: _every).newHandle,
+    'playScheduled, repeating': (b) =>
+        b.playScheduled(hash, Duration.zero, repeatEvery: _every).newHandle,
+    'play3dClocked, repeating': (b) => b
+        .play3dClocked(hash, Duration.zero, 0, 0, 0, repeatEvery: _every)
+        .newHandle,
+    'play3dScheduled, repeating': (b) => b
+        .play3dScheduled(hash, Duration.zero, 0, 0, 0, repeatEvery: _every)
+        .newHandle,
     'busPlayOnEngine': (b) => b.busPlayOnEngine(1, 1, false).handle,
     'speechText': (b) => b.speechText('hi').handle,
   };

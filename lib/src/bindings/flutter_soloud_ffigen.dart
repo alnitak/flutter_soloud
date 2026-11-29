@@ -1676,6 +1676,103 @@ PlayerErrors play3dClocked(
   );
 }
 
+/// play3dRepeating() is the 3d version of the playRepeating() call.
+///
+/// This additive entry point preserves the ABI of [play3dClocked] and
+/// [play3dScheduled], whose parameters it takes except the looping ones.
+/// Every pass sounds from the position of the voice.
+///
+/// [soundHash] the unique sound hash of a sound
+/// [clocked] whether [startTime] is on the caller's clock, as the `soundTime`
+/// of [play3dClocked], or on the engine clock, as the `atTime` of
+/// [play3dScheduled].
+/// [startTime] when the first pass starts, in seconds.
+/// [duration] with [clocked] false and greater than zero, the voice is
+/// stopped at [startTime] + [duration].
+/// [repeatEvery] the time from the start of a pass to the start of the
+/// next, in seconds.
+/// [busId] the bus ID to play the sound on. 0 means the main engine.
+/// [posX], [posY], [posZ] are the audio source position coordinates.
+/// [velX], [velY], [velZ] are the audio source velocity.
+/// [volume] 1.0f full volume
+/// [scale] relative playback speed multiplier (1.0f = normal speed)
+/// [handle] pointer to the handle for this new sound
+/// Return the errors of [playRepeating] and a new [handle] of this sound.
+@ffi.Native<
+  ffi.UnsignedInt Function(
+    ffi.UnsignedInt,
+    ffi.Bool,
+    ffi.Double,
+    ffi.Double,
+    ffi.Double,
+    ffi.UnsignedInt,
+    ffi.Float,
+    ffi.Float,
+    ffi.Float,
+    ffi.Float,
+    ffi.Float,
+    ffi.Float,
+    ffi.Float,
+    ffi.Float,
+    ffi.Pointer<ffi.UnsignedInt>,
+  )
+>(symbol: 'play3dRepeating')
+external int _play3dRepeating(
+  int soundHash,
+  bool clocked,
+  double startTime,
+  double duration,
+  double repeatEvery,
+  int busId,
+  double posX,
+  double posY,
+  double posZ,
+  double velX,
+  double velY,
+  double velZ,
+  double volume,
+  double scale,
+  ffi.Pointer<ffi.UnsignedInt> handle,
+);
+
+PlayerErrors play3dRepeating(
+  int soundHash,
+  bool clocked,
+  double startTime,
+  double duration,
+  double repeatEvery,
+  int busId,
+  double posX,
+  double posY,
+  double posZ,
+  double velX,
+  double velY,
+  double velZ,
+  double volume,
+  double scale,
+  ffi.Pointer<ffi.UnsignedInt> handle,
+) {
+  return PlayerErrors.fromValue(
+    _play3dRepeating(
+      soundHash,
+      clocked,
+      startTime,
+      duration,
+      repeatEvery,
+      busId,
+      posX,
+      posY,
+      posZ,
+      velX,
+      velY,
+      velZ,
+      volume,
+      scale,
+      handle,
+    ),
+  );
+}
+
 /// play3dScheduled() is the 3d version of the playScheduled() call.
 ///
 /// Instead of panning like with the "2d" version of the call, the 3d
@@ -1962,6 +2059,93 @@ PlayerErrors playClocked(
       loopingEndAt,
       loopingStartOffsetAt,
       loopingEndOffsetAt,
+      handle,
+    ),
+  );
+}
+
+/// Start a sound that repeats itself: one voice that starts the sound again
+/// every [repeatEvery] seconds, to the sample, until it is stopped.
+///
+/// This additive entry point preserves the ABI of [playClocked] and
+/// [playScheduled], whose parameters it takes except the looping ones: a
+/// repeating voice does not loop.
+///
+/// A pass does not cut the ones that still sound, so a sound longer than
+/// the period overlaps itself. The whole repetition is one voice: stop,
+/// pause, volume, pan and fades on [handle] act on all of it. The period
+/// is measured at the speed the voice starts with ([scale]); a later
+/// change of speed changes the cadence with the pitch.
+///
+/// [soundHash] the unique sound hash of a sound
+/// [clocked] whether [startTime] is on the caller's clock, as the `soundTime`
+/// of [playClocked], or on the engine clock, as the `atTime` of
+/// [playScheduled].
+/// [startTime] when the first pass starts, in seconds.
+/// [duration] with [clocked] false and greater than zero, the voice is
+/// stopped at [startTime] + [duration].
+/// [repeatEvery] the time from the start of a pass to the start of the
+/// next, in seconds.
+/// [busId] the bus ID to play the sound on. 0 means the main engine.
+/// [volume] 1.0f full volume
+/// [pan] 0.0f centered
+/// [scale] relative playback speed multiplier (1.0f = normal speed)
+/// [handle] pointer to the handle for this new sound
+/// Return [notImplemented] if the sound is not decoded in memory (a
+/// stream, a waveform), [invalidParameter] if [repeatEvery] is not
+/// positive, is shorter than one frame of the sound or would make more
+/// than 256 passes sound at once, any other error of the play calls, and
+/// a new [handle] of this sound.
+@ffi.Native<
+  ffi.UnsignedInt Function(
+    ffi.UnsignedInt,
+    ffi.Bool,
+    ffi.Double,
+    ffi.Double,
+    ffi.Double,
+    ffi.UnsignedInt,
+    ffi.Float,
+    ffi.Float,
+    ffi.Float,
+    ffi.Pointer<ffi.UnsignedInt>,
+  )
+>(symbol: 'playRepeating')
+external int _playRepeating(
+  int soundHash,
+  bool clocked,
+  double startTime,
+  double duration,
+  double repeatEvery,
+  int busId,
+  double volume,
+  double pan,
+  double scale,
+  ffi.Pointer<ffi.UnsignedInt> handle,
+);
+
+PlayerErrors playRepeating(
+  int soundHash,
+  bool clocked,
+  double startTime,
+  double duration,
+  double repeatEvery,
+  int busId,
+  double volume,
+  double pan,
+  double scale,
+  ffi.Pointer<ffi.UnsignedInt> handle,
+) {
+  return PlayerErrors.fromValue(
+    _playRepeating(
+      soundHash,
+      clocked,
+      startTime,
+      duration,
+      repeatEvery,
+      busId,
+      volume,
+      pan,
+      scale,
       handle,
     ),
   );
@@ -3832,6 +4016,16 @@ external ffi.Pointer<ffi.UnsignedChar> stopMixerCaptureAndDrain(
   ffi.Pointer<ffi.Size> chunkBytes,
   ffi.Pointer<ffi.Size> length,
 );
+
+/// Make a repeating voice (see [playRepeating]) start no further pass.
+///
+/// The passes that sound play to their end and the voice ends with the
+/// last of them, where a stop cuts them all. A pass that is already mixed
+/// still plays. A voice that does not repeat is left alone.
+///
+/// [handle] the sound handle
+@ffi.Native<ffi.Void Function(ffi.UnsignedInt)>()
+external void stopRepeating(int handle);
 
 /// Stop a sound at an absolute engine time (see [getEngineTime]).
 ///

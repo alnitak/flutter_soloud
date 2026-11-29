@@ -824,6 +824,53 @@ extern "C"
       double loopingStartAt, double loopingEndAt, int loopingStartOffsetAt,
       int loopingEndOffsetAt, unsigned int *handle);
 
+  /// Start a sound that repeats itself: one voice that starts the sound again
+  /// every [repeatEvery] seconds, to the sample, until it is stopped.
+  ///
+  /// This additive entry point preserves the ABI of [playClocked] and
+  /// [playScheduled], whose parameters it takes except the looping ones: a
+  /// repeating voice does not loop.
+  ///
+  /// A pass does not cut the ones that still sound, so a sound longer than
+  /// the period overlaps itself. The whole repetition is one voice: stop,
+  /// pause, volume, pan and fades on [handle] act on all of it. The period
+  /// is measured at the speed the voice starts with ([scale]); a later
+  /// change of speed changes the cadence with the pitch.
+  ///
+  /// [soundHash] the unique sound hash of a sound
+  /// [clocked] whether [startTime] is on the caller's clock, as the `soundTime`
+  /// of [playClocked], or on the engine clock, as the `atTime` of
+  /// [playScheduled].
+  /// [startTime] when the first pass starts, in seconds.
+  /// [duration] with [clocked] false and greater than zero, the voice is
+  /// stopped at [startTime] + [duration].
+  /// [repeatEvery] the time from the start of a pass to the start of the
+  /// next, in seconds.
+  /// [busId] the bus ID to play the sound on. 0 means the main engine.
+  /// [volume] 1.0f full volume
+  /// [pan] 0.0f centered
+  /// [scale] relative playback speed multiplier (1.0f = normal speed)
+  /// [handle] pointer to the handle for this new sound
+  /// Return [notImplemented] if the sound is not held decoded in memory (a
+  /// disk stream, a buffer stream that is not preserved or still receives
+  /// data, a waveform), [invalidParameter] if [repeatEvery] is not
+  /// positive, is shorter than one frame of the sound or would make more
+  /// than 256 passes sound at once, any other error of the play calls, and
+  /// a new [handle] of this sound.
+  FFI_PLUGIN_EXPORT enum PlayerErrors playRepeating(
+      unsigned int soundHash, bool clocked, double startTime, double duration,
+      double repeatEvery, unsigned int busId, float volume, float pan,
+      float scale, unsigned int *handle);
+
+  /// Make a repeating voice (see [playRepeating]) start no further pass.
+  ///
+  /// The passes that sound play to their end and the voice ends with the
+  /// last of them, where a stop cuts them all. A pass that is already mixed
+  /// still plays. A voice that does not repeat is left alone.
+  ///
+  /// [handle] the sound handle
+  FFI_PLUGIN_EXPORT void stopRepeating(unsigned int handle);
+
   /// Stop a sound at an absolute engine time (see [getEngineTime]).
   ///
   /// A time in the past stops the sound immediately.
@@ -1470,6 +1517,34 @@ extern "C"
       float velY, float velZ, float volume, float scale, bool looping,
       double loopingStartAt, double loopingEndAt, int loopingStartOffsetAt,
       int loopingEndOffsetAt, unsigned int *handle);
+
+  /// play3dRepeating() is the 3d version of the playRepeating() call.
+  ///
+  /// This additive entry point preserves the ABI of [play3dClocked] and
+  /// [play3dScheduled], whose parameters it takes except the looping ones.
+  /// Every pass sounds from the position of the voice.
+  ///
+  /// [soundHash] the unique sound hash of a sound
+  /// [clocked] whether [startTime] is on the caller's clock, as the `soundTime`
+  /// of [play3dClocked], or on the engine clock, as the `atTime` of
+  /// [play3dScheduled].
+  /// [startTime] when the first pass starts, in seconds.
+  /// [duration] with [clocked] false and greater than zero, the voice is
+  /// stopped at [startTime] + [duration].
+  /// [repeatEvery] the time from the start of a pass to the start of the
+  /// next, in seconds.
+  /// [busId] the bus ID to play the sound on. 0 means the main engine.
+  /// [posX], [posY], [posZ] are the audio source position coordinates.
+  /// [velX], [velY], [velZ] are the audio source velocity.
+  /// [volume] 1.0f full volume
+  /// [scale] relative playback speed multiplier (1.0f = normal speed)
+  /// [handle] pointer to the handle for this new sound
+  /// Return the errors of [playRepeating] and a new [handle] of this sound.
+  FFI_PLUGIN_EXPORT enum PlayerErrors play3dRepeating(
+      unsigned int soundHash, bool clocked, double startTime, double duration,
+      double repeatEvery, unsigned int busId, float posX, float posY,
+      float posZ, float velX, float velY, float velZ, float volume,
+      float scale, unsigned int *handle);
 
   /// You can set and get the current value of the speed of
   /// sound width the get3dSoundSpeed() and set3dSoundSpeed() functions.

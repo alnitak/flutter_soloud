@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-mixing-bus
-version: 4
+version: 5
 description: Teaches how to use flutter_soloud mixing buses (Bus/Buses) to route groups of sounds through a shared sub-mix for collective volume, pause, fades and shared filters. Use when the user asks for separate music/SFX/UI/voice volume sliders, a per-category audio mixer or settings screen, ducking music under dialogue, pausing or muting all gameplay sounds for a pause menu, one effect (reverb, low-pass) on a whole category, filters that must work on web, a per-group level meter, or routing playing sounds between categories at runtime in a game or app using flutter_soloud, and when code loops over handles or multiplies per-sound volumes to do any of this.
 ---
 
@@ -65,7 +65,8 @@ Future<void> main() async {
   - `bus.play(sound, {volume, pan, paused, looping, ...})` and its siblings
     `bus.playClocked`, `bus.playScheduled`, `bus.play3d`, `bus.play3dClocked`,
     `bus.play3dScheduled` — thin wrappers that forward to the `SoLoud` method
-    of the same name with `busId` set.
+    of the same name with `busId` set (`repeatEvery` included: a repeating
+    voice plays on the bus like any other).
   - `SoLoud.instance.play(sound, busId: sfxBus.busId)` — every `SoLoud`
     play method takes an `int busId = 0` parameter.
 - `bus.annexSound(handle)` — re-parent a *live* voice (by its `SoundHandle`)

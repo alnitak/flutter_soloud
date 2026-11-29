@@ -1,7 +1,14 @@
-## 5.4.1 (XX Xxx 2026)
+## 5.4.1 (29 Nov 2026)
+
+### Added
+- `repeatEvery` on `playClocked`, `playScheduled`, `play3dClocked`, `play3dScheduled` and the same methods of `Bus`: one voice that repeats the sound at a fixed period, each pass on its exact sample, until it is stopped (gunfire, metronome, footsteps). For sounds loaded in memory and preserved buffer streams, on every platform.
+- `stopRepeating`: a repeating voice starts no further pass and lets the ones that sound finish.
 
 ### Fixes
-- **Filters**: a bus's filter parameter read, faded or oscillated with a `soundHandle` (for example of a sound playing on the bus) now acts on the bus, as setting it already did. It read a wrong value, and the fade or oscillation did nothing. Thanks to @Kunstderfug #623
+- **Filters**: reading, fading or oscillating a bus's filter parameter with a `soundHandle` now acts on the bus, as setting it already did. Thanks to @Kunstderfug #623
+- **Render-ahead ring**: `play()`, `play3d()` and `play3dScheduled()` now start at the playhead, as `playScheduled()` did, instead of at the next mix buffer.
+- **Render-ahead ring**: a sound could lose its beginning, or be lost if very short, when the device read the ring while it was being placed.
+- **Render-ahead ring**: a sound started at the playhead no longer has its attack faded by the ring's 32-frame crossfade.
 
 ## 5.4.0 (26 Nov 2026)
 A bug-fix release: a new, much larger test suite found many bugs, now fixed.

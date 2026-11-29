@@ -1305,22 +1305,36 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     Duration? loopingEndAt,
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
+    Duration? repeatEvery,
   }) {
     final handlePtr = wasmMalloc(4); // 4 bytes for an int32
-    final result = wasmPlayClocked(
-      soundHash.hash,
-      soundTime.toDouble(),
-      busId,
-      volume,
-      pan,
-      scale,
-      looping,
-      loopingStartAt.toDouble(),
-      loopingEndAt?.toDouble() ?? 0,
-      loopingStartOffsetAt ?? -1,
-      loopingEndOffsetAt ?? -1,
-      handlePtr,
-    );
+    final result = repeatEvery == null
+        ? wasmPlayClocked(
+            soundHash.hash,
+            soundTime.toDouble(),
+            busId,
+            volume,
+            pan,
+            scale,
+            looping,
+            loopingStartAt.toDouble(),
+            loopingEndAt?.toDouble() ?? 0,
+            loopingStartOffsetAt ?? -1,
+            loopingEndOffsetAt ?? -1,
+            handlePtr,
+          )
+        : wasmPlayRepeating(
+            soundHash.hash,
+            true,
+            soundTime.toDouble(),
+            0,
+            repeatEvery.toDouble(),
+            busId,
+            volume,
+            pan,
+            scale,
+            handlePtr,
+          );
 
     /// "*" means unsigned int 32
     final newHandle = wasmGetI32Value(handlePtr, 'i32').toUnsigned(32);
@@ -1393,23 +1407,37 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     Duration? loopingEndAt,
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
+    Duration? repeatEvery,
   }) {
     final handlePtr = wasmMalloc(4); // 4 bytes for an int32
-    final result = wasmPlayScheduled(
-      soundHash.hash,
-      atTime.toDouble(),
-      duration.toDouble(),
-      busId,
-      volume,
-      pan,
-      scale,
-      looping,
-      loopingStartAt.toDouble(),
-      loopingEndAt?.toDouble() ?? 0,
-      loopingStartOffsetAt ?? -1,
-      loopingEndOffsetAt ?? -1,
-      handlePtr,
-    );
+    final result = repeatEvery == null
+        ? wasmPlayScheduled(
+            soundHash.hash,
+            atTime.toDouble(),
+            duration.toDouble(),
+            busId,
+            volume,
+            pan,
+            scale,
+            looping,
+            loopingStartAt.toDouble(),
+            loopingEndAt?.toDouble() ?? 0,
+            loopingStartOffsetAt ?? -1,
+            loopingEndOffsetAt ?? -1,
+            handlePtr,
+          )
+        : wasmPlayRepeating(
+            soundHash.hash,
+            false,
+            atTime.toDouble(),
+            duration.toDouble(),
+            repeatEvery.toDouble(),
+            busId,
+            volume,
+            pan,
+            scale,
+            handlePtr,
+          );
 
     /// "*" means unsigned int 32
     final newHandle = wasmGetI32Value(handlePtr, 'i32').toUnsigned(32);
@@ -1420,6 +1448,11 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     wasmFree(handlePtr);
 
     return ret;
+  }
+
+  @override
+  void stopRepeating(SoundHandle handle) {
+    wasmStopRepeating(handle.id);
   }
 
   @override
@@ -2084,27 +2117,46 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     Duration? loopingEndAt,
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
+    Duration? repeatEvery,
   }) {
     final handlePtr = wasmMalloc(4); // 4 bytes for an int32
-    final result = wasmPlay3dClocked(
-      soundHash.hash,
-      soundTime.toDouble(),
-      busId,
-      posX,
-      posY,
-      posZ,
-      velX,
-      velY,
-      velZ,
-      volume,
-      scale,
-      looping ? 1 : 0,
-      loopingStartAt.toDouble(),
-      loopingEndAt?.toDouble() ?? 0,
-      loopingStartOffsetAt ?? -1,
-      loopingEndOffsetAt ?? -1,
-      handlePtr,
-    );
+    final result = repeatEvery == null
+        ? wasmPlay3dClocked(
+            soundHash.hash,
+            soundTime.toDouble(),
+            busId,
+            posX,
+            posY,
+            posZ,
+            velX,
+            velY,
+            velZ,
+            volume,
+            scale,
+            looping ? 1 : 0,
+            loopingStartAt.toDouble(),
+            loopingEndAt?.toDouble() ?? 0,
+            loopingStartOffsetAt ?? -1,
+            loopingEndOffsetAt ?? -1,
+            handlePtr,
+          )
+        : wasmPlay3dRepeating(
+            soundHash.hash,
+            true,
+            soundTime.toDouble(),
+            0,
+            repeatEvery.toDouble(),
+            busId,
+            posX,
+            posY,
+            posZ,
+            velX,
+            velY,
+            velZ,
+            volume,
+            scale,
+            handlePtr,
+          );
 
     /// "*" means unsigned int 32
     final newHandle = wasmGetI32Value(handlePtr, 'i32').toUnsigned(32);
@@ -2136,28 +2188,47 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     Duration? loopingEndAt,
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
+    Duration? repeatEvery,
   }) {
     final handlePtr = wasmMalloc(4); // 4 bytes for an int32
-    final result = wasmPlay3dScheduled(
-      soundHash.hash,
-      atTime.toDouble(),
-      duration.toDouble(),
-      busId,
-      posX,
-      posY,
-      posZ,
-      velX,
-      velY,
-      velZ,
-      volume,
-      scale,
-      looping,
-      loopingStartAt.toDouble(),
-      loopingEndAt?.toDouble() ?? 0,
-      loopingStartOffsetAt ?? -1,
-      loopingEndOffsetAt ?? -1,
-      handlePtr,
-    );
+    final result = repeatEvery == null
+        ? wasmPlay3dScheduled(
+            soundHash.hash,
+            atTime.toDouble(),
+            duration.toDouble(),
+            busId,
+            posX,
+            posY,
+            posZ,
+            velX,
+            velY,
+            velZ,
+            volume,
+            scale,
+            looping,
+            loopingStartAt.toDouble(),
+            loopingEndAt?.toDouble() ?? 0,
+            loopingStartOffsetAt ?? -1,
+            loopingEndOffsetAt ?? -1,
+            handlePtr,
+          )
+        : wasmPlay3dRepeating(
+            soundHash.hash,
+            false,
+            atTime.toDouble(),
+            duration.toDouble(),
+            repeatEvery.toDouble(),
+            busId,
+            posX,
+            posY,
+            posZ,
+            velX,
+            velY,
+            velZ,
+            volume,
+            scale,
+            handlePtr,
+          );
 
     /// "*" means unsigned int 32
     final newHandle = wasmGetI32Value(handlePtr, 'i32').toUnsigned(32);

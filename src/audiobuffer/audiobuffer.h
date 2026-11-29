@@ -7,6 +7,7 @@
 #include "../enums.h"
 #include "../player.h"
 #include "../soloud/include/soloud.h"
+#include "../soloud/include/soloud_repeat.h"
 #include "../dart_callback_gate.h"
 #include "buffer.h"
 #include <atomic>
@@ -46,6 +47,12 @@ public:
   virtual SoLoud::SourceStateSnapshot *captureSourceState();
   virtual void restoreSourceState(SoLoud::SourceStateSnapshot *aState);
   virtual bool captureSourceStateInto(SoLoud::SourceStateSnapshot *aState);
+  // ###### flutter_soloud local patch (repeating voice) ######
+  // A PRESERVED stream that has all its data keeps the whole decoded sound,
+  // which can be read from several places at once: one voice plays every
+  // pass of a repetition (see AudioSourceInstance::setRepeat).
+  virtual result setRepeat(SoLoud::time aEvery);
+  virtual result stopRepeat();
   bool samplerateAlreadySet;
   /// Set by the mixer when it pauses this voice for running out of data, and
   /// taken by the next buffering check (BufferStream::takeBufferingPause()).
@@ -54,6 +61,14 @@ public:
   uint64_t mFormatGeneration{0};
 
 private:
+  // ###### flutter_soloud local patch (repeating voice) ######
+  SoLoud::RepeatTimeline mRepeat;
+  /// The frames of the sound when the repetition started, which every pass
+  /// lasts: data decoded after that is not played.
+  unsigned long long mRepeatLength{0};
+  unsigned int getRepeatedAudio(float *aBuffer, unsigned int aSamplesToRead,
+                                unsigned int aBufferSize);
+
   /// This voice's handle, from SoLoud's voice table: 0 if it is not there.
   /// SoLoud's audio mutex is held (the mixer's, in getAudio()).
   SoLoud::handle findOwnHandleLocked() const;
@@ -143,6 +158,13 @@ public:
   void clearDartCallbacks();
   BufferingType getBufferingType();
   virtual AudioSourceInstance *createInstance();
+  // ###### flutter_soloud local patch (repeating voice) ######
+  virtual result checkRepeat(SoLoud::time aEvery, float aSpeed);
+  /// The sample rate, the channels and the frames a repetition reads this
+  /// stream with. Returns false when the stream cannot repeat: only a
+  /// PRESERVED stream that was given all its data holds a whole sound.
+  bool repeatFormat(float &aSamplerate, unsigned int &aChannels,
+                    unsigned long long &aFrames);
   
   // Check if the BufferStream is still valid (not being destroyed)
   bool isValid() const { return !mIsDestroyed.load(); }

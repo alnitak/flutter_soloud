@@ -163,6 +163,25 @@ namespace SoLoud
 		return NOT_IMPLEMENTED;
 	}
 
+	// ###### flutter_soloud local patch (repeating voice) ######
+	result AudioSourceInstance::setRepeat(time aEvery)
+	{
+		(void)aEvery;
+		return NOT_IMPLEMENTED;
+	}
+
+	result AudioSourceInstance::stopRepeat()
+	{
+		return NOT_IMPLEMENTED;
+	}
+
+	result AudioSource::checkRepeat(time aEvery, float aSpeed)
+	{
+		(void)aEvery;
+		(void)aSpeed;
+		return NOT_IMPLEMENTED;
+	}
+
 	result AudioSourceInstance::seek(double aSeconds, float *mScratch, unsigned int mScratchSize)
 	{
 		(void)mScratch;

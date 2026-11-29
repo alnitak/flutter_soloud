@@ -1,7 +1,7 @@
 ---
 name: flutter-soloud-scheduling
-version: 4
-description: Teaches sample-accurate audio scheduling and ultra-low-latency playback in flutter_soloud with playScheduled (absolute engine-time scheduling, sample-accurate auto-stop, and retroactive render-ahead remixing for lowest possible latency) and playClocked (sounds anchored to a running "physics time" clock without buffer-clumping), plus clock helpers getEngineTime/getPlayheadTime/getOutputLatency/getHardwareOutputLatency/resetStreamTime and stopScheduled/fadeScheduled. Use when the user asks for the same sound repeated on a cadence in a game (automatic gunfire, gunshots, footsteps, engine ticks) or plays sounds from Timer.periodic or the game loop, for lowest possible latency on click/tap/button press, a metronome, step sequencer, rhythm game, pre-computed music timeline/score, visuals synced to audio, or complains that sounds have latency or periodic play() calls clump or drift.
+version: 5
+description: Teaches sample-accurate audio scheduling and ultra-low-latency playback in flutter_soloud with playScheduled (absolute engine-time scheduling, sample-accurate auto-stop, and retroactive render-ahead remixing for lowest possible latency) and playClocked (sounds anchored to a running "physics time" clock without buffer-clumping), their repeatEvery argument (one voice that repeats a sound at a fixed period, placed by the engine on the exact sample, ended with stop or stopRepeating), plus clock helpers getEngineTime/getPlayheadTime/getOutputLatency/getHardwareOutputLatency/resetStreamTime and stopScheduled/fadeScheduled. Use when the user asks for the same sound repeated on a cadence in a game (automatic gunfire, gunshots, footsteps, engine ticks) or plays sounds from Timer.periodic or the game loop, for lowest possible latency on click/tap/button press, a metronome, step sequencer, rhythm game, pre-computed music timeline/score, visuals synced to audio, or complains that sounds have latency or periodic play() calls clump or drift.
 ---
 
 # Sample-accurate scheduling & Ultra-low latency
@@ -10,6 +10,7 @@ Plain `SoLoud.instance.play()` starts a sound at the **next output buffer bounda
 
 - `playScheduled(sound, atTime, {duration, ...})` — absolute time on the **engine's own clock** (`getEngineTime()`), schedulable arbitrarily far ahead; optional `duration` gives a sample-accurate auto-stop. **For the lowest possible latency on user input (button clicks/keypresses)**, pass `atTime: Duration.zero` (or past engine time) with `renderAheadFrames`: the voice is retroactively remixed into the unconsumed ring buffer at the hardware playhead (~11 ms with `devicePeriodFrames: 512`), bypassing buffer-boundary waits.
 - `playClocked(sound, soundTime, ...)` — you feed your own monotonically increasing "physics time"; the first call anchors it to the audio clock with a built-in ~2-output-buffer lead, subsequent calls are placed relative to that anchor. Best for evenly spaced, rapid repeated clicks/SFX driven by your own loop or rapid user tapping without clumping (metronome, machine-gun fire, footsteps).
+- `repeatEvery: Duration` on either of them (and on `play3dClocked` / `play3dScheduled`) — **one call for a whole burst**: one voice starts the sound again at that period until it is stopped, each pass on its exact sample. No timer, game loop or frame rate is in the timing path. `stopRepeating(handle)` ends it and lets the last passes ring out.
 
 ## Minimal examples
 
@@ -34,6 +35,40 @@ Future<void> main() async {
   SoLoud.instance.playScheduled(clickSound, Duration.zero);
 }
 ```
+
+### Automatic fire with one call: `repeatEvery`
+
+```dart
+import 'package:flutter_soloud/flutter_soloud.dart';
+
+/// Automatic fire while the trigger is held: the engine repeats the shot.
+class AutoFire {
+  AutoFire(this.shot, {this.interval = const Duration(milliseconds: 100)});
+
+  final AudioSource shot; // loaded in memory (the default LoadMode.memory)
+  final Duration interval; // 600 rounds per minute
+  SoundHandle? _burst;
+
+  void pressTrigger() {
+    // One voice, one handle: a shot every [interval], to the sample.
+    // Duration.zero plays the first shot as soon as possible.
+    _burst ??= SoLoud.instance.playScheduled(
+      shot,
+      Duration.zero,
+      repeatEvery: interval,
+    );
+  }
+
+  void releaseTrigger() {
+    // No further shot, and the ones that sound keep their tail.
+    // stop(handle) would cut them all at once.
+    if (_burst case final burst?) SoLoud.instance.stopRepeating(burst);
+    _burst = null;
+  }
+}
+```
+
+Use it when every pass is the same sound at a fixed period: gunfire, a metronome, an engine tick, steady footsteps. Keep the per-shot `playClocked` pattern below when each shot differs (a pitch variation, another sound or position per shot) or when the cadence changes while it plays.
 
 ### Automatic fire or footsteps from a game loop with `playClocked`
 
@@ -133,6 +168,7 @@ SoundHandle playClocked(
   Duration? loopingEndAt,
   int? loopingStartOffsetAt,
   int? loopingEndOffsetAt,
+  Duration? repeatEvery,
 });
 ```
 
@@ -157,11 +193,36 @@ SoundHandle playScheduled(
   Duration? loopingEndAt,
   int? loopingStartOffsetAt,
   int? loopingEndOffsetAt,
+  Duration? repeatEvery,
 });
 ```
 
 - `atTime` is an absolute **engine time** (the `getEngineTime()` clock), not a delay and not your physics clock. No anchor, no ~2 s window — schedule as far ahead as you like. Past times play as soon as possible.
 - `duration`: if provided, the sound auto-stops at `atTime + duration`, atomically and sample-accurately (even durations shorter than one buffer). Keep the returned handle to cancel a still-pending sound with `stop(handle)`.
+
+`repeatEvery` (on `playClocked`, `playScheduled`, `play3dClocked`, `play3dScheduled` and the same methods of `Bus`):
+
+```dart
+// A shot every 100 ms from now, until stopped.
+final burst = SoLoud.instance.playScheduled(
+  shot,
+  Duration.zero,
+  repeatEvery: const Duration(milliseconds: 100),
+);
+SoLoud.instance.stopRepeating(burst); // no further pass; the tails play out
+// or: await SoLoud.instance.stop(burst); // cut everything now
+
+void stopRepeating(SoundHandle handle);
+```
+
+- The sound starts again every `repeatEvery`; `soundTime` / `atTime` is the time of the first pass. The engine places every pass on its exact sample, so the cadence does not depend on a timer, the frame rate or `bufferSize`.
+- A pass does not cut the ones that still sound: a sound longer than the period overlaps itself, up to 256 passes at once.
+- **It is one voice.** One `SoundHandle`, one active voice of the voice limit, one entry in `sound.handles`. `setPause`, `setVolume`, `setPan`, the faders and the 3D setters act on the whole repetition; there is no per-pass volume, pitch or position.
+- **It does not end by itself.** `stop(handle)` cuts every pass at once. `stopRepeating(handle)` starts no further pass and lets the ones that sound play to their end; the voice then ends by itself. A pass already mixed (one buffer ahead, or the render-ahead ring) still plays. With `playScheduled`, `duration` stops the whole repetition at `atTime + duration`.
+- The period is measured at the speed the voice starts with (`scale`). A later `setRelativePlaySpeed`, or the Doppler shift of a 3D voice, changes the cadence together with the pitch. To change the cadence, call `stopRepeating` and start a new repetition.
+- Only a sound held decoded in memory repeats: one loaded with `LoadMode.memory` (the default, on the web too), or a buffer stream with `BufferingType.preserved` after `setDataIsEnded`. A `LoadMode.disk` stream, a buffer stream that is `released` or still receives data, or a waveform throws `SoLoudNotImplementedException`.
+- `repeatEvery` zero or negative, or together with `looping: true`, throws `ArgumentError`. A period shorter than one frame of the sound, or so short that more than 256 passes would sound at once (the length of the sound divided by the period), throws `SoLoudInvalidParameterException`.
+- `stopRepeating` does nothing on a voice that does not repeat or has ended.
 
 Clock helpers:
 
@@ -200,7 +261,7 @@ SoundHandle play3dClocked(
   double volume = 1,
   double scale = 1,
   bool looping = false,
-  ... // same looping params as playClocked
+  ... // same looping params and repeatEvery as playClocked
 });
 ```
 
@@ -208,7 +269,8 @@ SoundHandle play3dClocked(
 
 **Which one to use:**
 - **Lowest possible latency on reactive user input (button clicks, keypresses, instant SFX):** use `playScheduled(sound, Duration.zero)` (or `play()`) with `renderAheadFrames: bufferSize` and `devicePeriodFrames: 512` passed to `init()`. The engine retroactively remixes the sound into the render-ahead ring for ~11 ms hardware-level latency, avoiding buffer-boundary delays.
-- **Sounds repeated on a cadence (automatic gunfire, footsteps, metronome, rapid bursts):** use `playClocked` with an accumulated `physicsTime`. The built-in ~2-buffer lead absorbs timer and UI jitter so sounds are spaced sample-accurately without clumping together at buffer boundaries.
+- **The same sound repeated at a fixed period (automatic gunfire, a metronome, engine ticks, steady footsteps):** start it once with `repeatEvery` and end it with `stopRepeating` (or `stop`). The engine does the timing: one call, one voice, no clock to feed.
+- **Sounds on a cadence that differ from one to the next or whose cadence changes (pitch variation per shot, footsteps following the walk cycle, a sequencer):** use `playClocked` with an accumulated `physicsTime`, one call per sound. The built-in ~2-buffer lead absorbs timer and UI jitter so sounds are spaced sample-accurately without clumping together at buffer boundaries.
 - **Pre-planned timelines and score playback:** use `playScheduled` with `anchor = getEngineTime() + lead` for sample-accurate scheduling and atomic `duration` auto-stops.
 - **Everyday non-critical reactive sounds:** plain `play()` is fine if ~20–46 ms buffer latency is acceptable.
 
@@ -243,13 +305,14 @@ rewrite working code, and do not propose it when the simpler call is enough.
 
 | When you see | Recommend | Why |
 |---|---|---|
-| The same SFX repeated on a cadence (automatic gunfire, footsteps, engine ticks, metronome, sequencer steps) from `Timer.periodic` or the game loop calling `play()` | `playClocked(sound, idealTime)` where `idealTime` is accumulated (`t += interval`), never the timer's fire time; see the game-loop example above | `play()` starts at the next output buffer: calls inside one buffer start on the same sample and the cadence is uneven, more so with a large `bufferSize`. `playClocked` keeps the spacing sample-accurate. Cost: a constant lead of about two buffers (2 × `bufferSize`). |
+| The same sound at a fixed period (automatic gunfire, engine ticks, a metronome, steady footsteps) from `Timer.periodic` or the game loop calling `play()`, `playClocked` or `playScheduled` once per shot | `playScheduled(sound, Duration.zero, repeatEvery: interval)` (or `playClocked` / the 3D versions) on press, `stopRepeating(handle)` on release; see the first example above | One call and one voice for the whole burst; the engine starts every pass on its exact sample, so no timer, frame rate or buffer size is in the timing path. Needs a sound loaded in memory; every pass is identical. |
+| SFX on a cadence where each one differs or the cadence changes (pitch variation per shot, footsteps following the walk cycle, sequencer steps) from `Timer.periodic` or the game loop calling `play()` | `playClocked(sound, idealTime)` where `idealTime` is accumulated (`t += interval`), never the timer's fire time; see the game-loop example above | `play()` starts at the next output buffer: calls inside one buffer start on the same sample and the cadence is uneven, more so with a large `bufferSize`. `playClocked` keeps the spacing sample-accurate. Cost: a constant lead of about two buffers (2 × `bufferSize`). |
 | A sequence known in advance (melody, rhythm-game chart, countdown beeps, a burst of N shots) built with `Future.delayed` or chained timers | Read `getEngineTime()` once, then `playScheduled(sound, anchor + offset, duration: ...)` for every note, with 100-200 ms of lead | Every start is pinned to the engine clock with sample accuracy and no drift; no time-window limit; the Dart event loop is out of the timing path. |
 | "Lowest latency" on a tap, key, drum pad or single shot, or the sound arriving late after the touch | `init(renderAheadFrames: ..., devicePeriodFrames: ...)` + `playScheduled(sound, Duration.zero)` | The voice is mixed into already rendered audio at the device playhead: about one device period of latency instead of up to one `bufferSize`. Native only; on web the parameters are ignored. |
 | `bufferSize` lowered (256, 512) only to get tighter timing or lower latency | Keep the default `bufferSize` and use `playClocked` / `playScheduled`, or the render-ahead ring for reactive sounds | Scheduled starts are sample-accurate whatever the buffer size; very small buffers risk underruns (crackles), above all on mobile. |
 | `Future.delayed` + `stop()`, or notes that must end on the beat | `playScheduled(..., duration: ...)`, `stopScheduled(handle, atTime)`, or `fadeScheduled(handle, atTime, 0, fadeTime, thenStop: true)` | The stop is placed on the engine clock, sample-accurate, even for lengths shorter than one buffer; `scheduleStop` and Dart timers are measured from the call and quantized to buffers. |
 | Visuals timed with `Stopwatch`/`DateTime` against the music (rhythm-game notes, beat pulses, muzzle flash) | Compare the scheduled engine time with `getPlayheadTime()`, and add `getHardwareOutputLatency()` for the device route | It is the clock of what the listener hears; wall clocks drift from the audio clock, and Bluetooth routes add a delay only the hardware latency reports. |
-| Repeated positional SFX (an enemy machine gun, NPC footsteps) played with `play3d` from a timer | `play3dClocked(sound, idealTime, x, y, z)` or `play3dScheduled`. **flutter-soloud-3d-audio** | Same sample-accurate spacing with 3D position; all clocked calls share one clock, so use the same game time as the 2D ones. |
+| Repeated positional SFX (an enemy machine gun, NPC footsteps) played with `play3d` from a timer | `play3dScheduled(sound, Duration.zero, x, y, z, repeatEvery: interval)` for a fixed period, moved with the 3D setters; `play3dClocked(sound, idealTime, x, y, z)` per sound when they differ. **flutter-soloud-3d-audio** | Same sample-accurate spacing with 3D position; all clocked calls share one clock, so use the same game time as the 2D ones. |
 
 ## Traps
 
@@ -260,6 +323,9 @@ rewrite working code, and do not propose it when the simpler call is enough.
 - **The engine clock only advances while the device is mixing.** `getEngineTime()` freezes when output is stopped; a pending `playScheduled` voice keeps the device running. Scheduling against a stopped device is safe — the voice keeps its exact offset and starts counting down once the device runs.
 - **No `paused` on clocked/scheduled variants.** Models reaching for the audioplayers/just_audio "prepare then resume" pattern should instead pass the time; to cancel a pending scheduled sound, keep the handle and call `stop(handle)`.
 - **No `Future`, no completion callback per call.** These are synchronous fire-and-forget; device-start failures cannot throw — listen to `SoLoud.instance.audioDeviceStartFailures` if that matters.
+- **A `repeatEvery` voice plays until it is ended.** Keep the handle and call `stopRepeating(handle)` (the tails play out) or `stop(handle)` (cut now), or give `playScheduled` a `duration`. Calling the play again without ending the first one stacks a second repetition.
+- **`repeatEvery` is one voice.** Every pass has the same volume, pitch, pan and position. For a variation per shot, play each shot with `playClocked`.
+- **`repeatEvery` needs a sound in memory** (`LoadMode.memory`, the default, or a preserved buffer stream that has all its data) and cannot be combined with `looping`.
 - **Voice limit still applies.** Default max active voices is 16 (`setMaxActiveVoiceCount`); a dense sequencer scheduling many simultaneous notes must raise it.
 - **`playClocked` does not support buffer streams with `BufferingType.released`** (throws `SoLoudBufferStreamCanBePlayedOnlyOnceCppException` on second play), same as `play`.
 - **Web**: `getPlayheadTime()` equals `getEngineTime()` and `getOutputLatency()` returns zero (render-ahead ring is native-only), while `getHardwareOutputLatency()` queries the Web Audio `AudioContext` (`outputLatency + baseLatency`); scheduling itself works on web.
@@ -268,7 +334,7 @@ rewrite working code, and do not propose it when the simpler call is enough.
 ## More depth
 
 - Demo: `example/lib/metronome/metronome.dart` — all three modes, slider-driven BPM changes with correct reset/re-anchor.
-- Tests worth skimming for edge behavior: `test/common/scheduled_playback_test.dart`, `example/tests/tests/play_clocked.dart`, `example/tests/tests/play_scheduled.dart`, `example/tests/tests/latency_test.dart`, `example/tests/tests/hardware_output_latency.dart`.
+- Tests worth skimming for edge behavior: `test/common/scheduled_playback_test.dart`, `test/common/repeat_every_test.dart`, `example/tests/tests/play_clocked.dart`, `example/tests/tests/play_scheduled.dart`, `example/tests/tests/latency_test.dart`, `example/tests/tests/hardware_output_latency.dart`.
 - Render-ahead ring (`init(renderAheadFrames: ...)`, native only) for combining large mix buffers with low reactive latency — see `isRenderAheadEnabled` in `lib/src/soloud.dart`.
 
 ## Keeping this skill current
