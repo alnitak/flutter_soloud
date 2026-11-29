@@ -1,4 +1,4 @@
-## 5.4.2 (XX Xxx 2026)
+## 5.4.2 (29 Nov 2026)
 
 ### Added
 - The types of the filters and of their parameters are exported: `FilterBase`, `FilterParam`, `FiltersGlobal`, `FiltersSingle`, every filter class (`EchoGlobal`, `EchoSingle`, ...) and the enums that describe their parameters (`EchoEnum`, ...). Code can now name what the `filters` getters return, to keep a filter in a field or pass it to a function.
