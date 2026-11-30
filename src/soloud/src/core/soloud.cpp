@@ -168,7 +168,7 @@ namespace SoLoud
 		mRemixFirstCleanPos = 0;
 		mRemixHeldSlot = VOICE_COUNT;
 		mRemixHeldPlayIndex = 0;
-		mRemixHeldEnded = false;
+		mRetiredVoiceCount = 0;
 		mClockedAnchorTime = 0;
 		mClockedAnchorSample = -1;
 		mClockedLastTime = 0;

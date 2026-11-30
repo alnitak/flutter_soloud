@@ -556,7 +556,8 @@ interface class SoLoud {
   /// the engine cannot replay (its loop region, a seek, unpausing it, its
   /// filters or their parameters, or the global volume) makes events in the
   /// next [renderAheadFrames] fall back to being placed at the end of the
-  /// ring instead of at the playhead.
+  /// ring instead of at the playhead. So does the end of a voice of a
+  /// streamed sound ([LoadMode.disk], a buffer stream).
   /// With the ring enabled, global filters run at the device playhead on the
   /// frames read from the ring, and the output is clipped after them, as
   /// without the ring. The one difference is that the global volume is

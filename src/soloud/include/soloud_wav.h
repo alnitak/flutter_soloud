@@ -55,6 +55,9 @@ namespace SoLoud
 		virtual SourceStateSnapshot *captureSourceState();
 		virtual void restoreSourceState(SourceStateSnapshot *aState);
 		virtual bool captureSourceStateInto(SourceStateSnapshot *aState);
+		// ###### flutter_soloud local patch (retired voices) ######
+		// An instance is a position in the decoded data and nothing else.
+		virtual bool canBeRetired() { return true; }
 		// ###### flutter_soloud local patch (repeating voice) ######
 		virtual result setRepeat(time aEvery);
 		virtual result stopRepeat();

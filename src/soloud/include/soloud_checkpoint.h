@@ -297,6 +297,40 @@ namespace SoLoud
 	// being computed (see Soloud::retroactiveVoiceStart_internal).
 	#define RETRO_START_ATTEMPTS 3
 
+	// ###### flutter_soloud local patch (retired voices) ######
+	// How many ended voices are kept for a rollback at most (see
+	// RetiredVoice). When one more ends, the one that ended first is deleted.
+	#define RETRO_RETIRED_CAPACITY 64
+
+	// A voice that has ended, kept for a rollback. The window a rollback
+	// mixes again starts at the checkpoint at or before the playhead, so a
+	// voice that ended after that checkpoint has to play its end again
+	// there. Its instance is kept here, out of the voice table, and
+	// retroactiveBegin_internal() puts it back into its slot for the length
+	// of the re-mix. To everything else the voice is over: its handle is
+	// invalid, its ended event was sent, and its slot stays empty, reserved
+	// so that the instance can go back to it (findFreeVoice_internal()).
+	struct RetiredVoice
+	{
+		AudioSourceInstance *mInstance;
+		unsigned int mSlot;
+		unsigned int mPlayIndex;
+		// Engine time from which the voice is not in the mix: the mix clock
+		// when it was stopped, which is the end of the quantum it ended in
+		// when the mixer stopped it, or the time of the stop that cut it
+		// inside a quantum (mExactEnd).
+		time mEndTime;
+		// mEndTime is where a scheduled or retroactive stop cut the voice,
+		// inside a quantum: a re-mix stops it there again.
+		bool mExactEnd;
+		// The instance is back in the voice table, for the re-mix in
+		// progress.
+		bool mInTable;
+		// The voice a retroactive start is placing, which ended inside the
+		// window: its end is reported when the placement is final.
+		bool mHeld;
+	};
+
 	// One entry of the in-window event journal. Events that landed after a
 	// checkpoint was taken (voices played, voices stopped, parameters changed)
 	// are erased from live state by a rollback to that checkpoint; the journal

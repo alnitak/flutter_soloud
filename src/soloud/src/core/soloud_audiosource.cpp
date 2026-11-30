@@ -107,6 +107,8 @@ namespace SoLoud
 		mSourceDrained = false;
 		mDelaySamples = 0;
 		mStopSamplesLeft = -1;
+		// ###### flutter_soloud local patch (retired voices) ######
+		mStopEngineTime = -1;
 		mOverallVolume = 0;
 		mOverallRelativePlaySpeed = 1;
 	}
