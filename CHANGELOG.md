@@ -1,7 +1,7 @@
 ## 5.4.3 (XX Xxx 2026)
 
 ### Fixes
-- **Render-ahead ring**: a sound started right after another voice ended or was stopped starts at the playhead. It used to wait for the next mix buffer, like any stop or change made then, so short sounds played in a row fell on the buffer grid (93 ms apart with a 4096-frame buffer instead of the 100 ms they were played at). For voices of sounds loaded in memory.
+- **Render-ahead ring**: a sound started right after another voice ended or was stopped starts at the playhead. It used to wait for the next mix buffer, like any stop or change made then, so short sounds played in a row fell on the buffer grid. For voices of sounds loaded in memory.
 
 ## 5.4.2 (29 Nov 2026)
 
