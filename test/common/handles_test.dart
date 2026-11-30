@@ -37,6 +37,14 @@ void main() {
     );
   });
 
+  test('a bus voice is valid with no sound loaded', () {
+    final bus = SoLoud.instance.createMixingBus();
+    final handle = bus.playOnEngine();
+    expect(SoLoud.instance.getIsValidVoiceHandle(handle), isTrue);
+    bus.dispose();
+    expect(SoLoud.instance.getIsValidVoiceHandle(handle), isFalse);
+  });
+
   test('several handles of one sound are tracked and released', () async {
     final sound = await loadSine(duration: const Duration(milliseconds: 300));
     final handles = [for (var i = 0; i < 4; i++) SoLoud.instance.play(sound)];
