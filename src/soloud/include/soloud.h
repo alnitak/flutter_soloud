@@ -804,6 +804,32 @@ namespace SoLoud
 		// Re-mix from the restored checkpoint to the saved write head,
 		// overwriting the ring, and clear mRemixing.
 		void retroactiveEnd_internal(int aPoolIndex);
+		// ###### flutter_soloud local patch (retired voices) ######
+		// Keeps the instance of a voice that was just taken out of slot
+		// aSlot, which ended at aEndTime, for a rollback. Returns false when
+		// it is not kept (no ring, a source that cannot be retired unless
+		// aHeld, no room): the caller deletes it.
+		bool retireVoice_internal(AudioSourceInstance *aVoice, unsigned int aSlot, time aEndTime, bool aExactEnd, bool aHeld);
+		// The index in mRetiredVoice of the voice that had this slot and
+		// play index, or -1.
+		int findRetiredVoice_internal(unsigned int aSlot, unsigned int aPlayIndex) const;
+		// The voice with this slot and play index as a rollback finds it:
+		// the live one, or the retired one when its slot is free. NULL when
+		// the voice is gone for good.
+		AudioSourceInstance *rollbackVoice_internal(unsigned int aSlot, unsigned int aPlayIndex) const;
+		// Whether aSlot is empty and kept for a retired voice.
+		bool isVoiceSlotReserved_internal(unsigned int aSlot) const;
+		// Puts a retired instance back into its slot for a re-mix, and takes
+		// it out again.
+		void resurrectRetiredVoice_internal(unsigned int aIndex);
+		void unresurrectRetiredVoice_internal(unsigned int aIndex);
+		// Deletes a retired instance (never one that is in the table).
+		void releaseRetiredVoice_internal(unsigned int aIndex);
+		// Deletes the retired voices no rollback can reach any more, those
+		// of a source that is being stopped, or all of them.
+		void purgeRetiredVoices_internal();
+		void releaseRetiredVoicesOfSource_internal(unsigned int aAudioSourceID);
+		void releaseRetiredVoices_internal();
 		// Journal a voice birth (upserted by slot+play index; aBirthTime is
 		// the engine time of the first sounding sample), a voice death, and a
 		// retroactive parameter change.
@@ -819,6 +845,14 @@ namespace SoLoud
 		// checkpoint and birth record covering the voice stops being a
 		// rollback target. Caller must hold the audio mutex.
 		void voiceStateChanged_internal(unsigned int aVoice);
+		// ###### flutter_soloud local patch (retroactive re-mix) ######
+		// The flags in aMask of a voice changed, and none of them changes the
+		// samples the voice produces while it is heard (PROTECTED,
+		// INAUDIBLE_KILL, INAUDIBLE_TICK). Unlike voiceStateChanged_internal(),
+		// the checkpoints and the journaled birth of the voice stay rollback
+		// targets: they take the new flags, so a rollback keeps the change.
+		// Caller must hold the audio mutex.
+		void voiceFlagsChanged_internal(unsigned int aVoice, unsigned int aMask);
 		// Same for engine-wide state a checkpoint restores (global volume):
 		// no retained checkpoint may be rolled back to.
 		void engineStateChanged_internal();
@@ -1035,11 +1069,17 @@ namespace SoLoud
 		// (VOICE_COUNT when none) and play index. When the device took the
 		// frames where the voice starts, the start is rolled back and placed
 		// again, which needs the instance. So while this is set, a re-mix in
-		// which the voice ends parks it (paused, mRemixHeldEnded set) instead
-		// of deleting it; the start deletes it once the placement is final.
+		// which the voice ends retires it whatever its source (see
+		// RetiredVoice::mHeld) without reporting its end; the start reports
+		// it once the placement is final.
 		unsigned int mRemixHeldSlot;
 		unsigned int mRemixHeldPlayIndex;
-		bool mRemixHeldEnded;
+		// ###### flutter_soloud local patch (retired voices) ######
+		// The voices that ended and are kept for a rollback (see
+		// RetiredVoice), in no particular order. Only used under the audio
+		// mutex.
+		RetiredVoice mRetiredVoice[RETRO_RETIRED_CAPACITY];
+		unsigned int mRetiredVoiceCount;
 		// Flags; see Soloud::FLAGS
 		unsigned int mFlags;
 		// Global volume. Applied before clipping.

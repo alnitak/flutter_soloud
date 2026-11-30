@@ -3798,8 +3798,8 @@ extern "C"
   /// Return true if it still exists
   FFI_PLUGIN_EXPORT int getIsValidVoiceHandle(unsigned int handle)
   {
-    if (player.get() == nullptr || !player.get()->isInited() ||
-        player.get()->getSoundsCount() == 0)
+    // No check on the loaded sounds: a bus voice plays with none loaded.
+    if (player.get() == nullptr || !player.get()->isInited())
       return false;
     return player.get()->isValidHandle(handle) ? 1 : 0;
   }

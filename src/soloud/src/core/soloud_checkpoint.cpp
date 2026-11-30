@@ -271,6 +271,175 @@ namespace SoLoud
 		mRetroJournal.clear();
 		mSourceSnapshotSpares.clear();
 		mFilterSnapshotSpares.clear();
+		// ###### flutter_soloud local patch (retired voices) ######
+		// Without checkpoints there is no rollback to keep a voice for.
+		releaseRetiredVoices_internal();
+	}
+
+	// ###### flutter_soloud local patch (retired voices) ######
+
+	int Soloud::findRetiredVoice_internal(unsigned int aSlot, unsigned int aPlayIndex) const
+	{
+		unsigned int i;
+		for (i = 0; i < mRetiredVoiceCount; i++)
+		{
+			if (mRetiredVoice[i].mSlot == aSlot && mRetiredVoice[i].mPlayIndex == aPlayIndex)
+				return (int)i;
+		}
+		return -1;
+	}
+
+	AudioSourceInstance *Soloud::rollbackVoice_internal(unsigned int aSlot, unsigned int aPlayIndex) const
+	{
+		if (aSlot >= VOICE_COUNT)
+			return NULL;
+		if (mVoice[aSlot] != NULL)
+			return mVoice[aSlot]->mPlayIndex == aPlayIndex ? mVoice[aSlot] : NULL;
+		const int r = findRetiredVoice_internal(aSlot, aPlayIndex);
+		return r < 0 ? NULL : mRetiredVoice[r].mInstance;
+	}
+
+	bool Soloud::isVoiceSlotReserved_internal(unsigned int aSlot) const
+	{
+		unsigned int i;
+		for (i = 0; i < mRetiredVoiceCount; i++)
+		{
+			if (mRetiredVoice[i].mSlot == aSlot)
+				return true;
+		}
+		return false;
+	}
+
+	bool Soloud::retireVoice_internal(AudioSourceInstance *aVoice, unsigned int aSlot, time aEndTime, bool aExactEnd, bool aHeld)
+	{
+		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+		if (aVoice == NULL || aSlot >= VOICE_COUNT || mCheckpointPool.empty() ||
+			!mRenderRing.isInited())
+			return false;
+		if (!aHeld && !aVoice->canBeRetired())
+			return false;
+		if (!mRemixing)
+			purgeRetiredVoices_internal();
+		if (mRetiredVoiceCount >= RETRO_RETIRED_CAPACITY)
+		{
+			// Make room: the voice that ended first is the one a rollback
+			// is least likely to reach.
+			int oldest = -1;
+			unsigned int i;
+			for (i = 0; i < mRetiredVoiceCount; i++)
+			{
+				const RetiredVoice &r = mRetiredVoice[i];
+				if (!r.mInTable && !r.mHeld &&
+					(oldest < 0 || r.mEndTime < mRetiredVoice[oldest].mEndTime))
+					oldest = (int)i;
+			}
+			if (oldest < 0)
+				return false;
+			releaseRetiredVoice_internal((unsigned int)oldest);
+		}
+		RetiredVoice &r = mRetiredVoice[mRetiredVoiceCount++];
+		r.mInstance = aVoice;
+		r.mSlot = aSlot;
+		r.mPlayIndex = aVoice->mPlayIndex;
+		r.mEndTime = aEndTime;
+		r.mExactEnd = aExactEnd;
+		r.mInTable = false;
+		r.mHeld = aHeld;
+		// A rollback gives the instance the state it had at the checkpoint,
+		// or at its birth. A countdown left here would pass for a stop
+		// scheduled since (see restoreMixCheckpoint_internal()), and the
+		// resample blocks belong to other voices by then.
+		aVoice->mStopSamplesLeft = -1;
+		aVoice->mResampleData[0] = NULL;
+		aVoice->mResampleData[1] = NULL;
+		return true;
+	}
+
+	void Soloud::resurrectRetiredVoice_internal(unsigned int aIndex)
+	{
+		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+		RetiredVoice &r = mRetiredVoice[aIndex];
+		if (r.mInTable)
+			return;
+		SOLOUD_ASSERT(mVoice[r.mSlot] == NULL);
+		mVoice[r.mSlot] = r.mInstance;
+		if (r.mSlot + 1 > mHighestVoice)
+			mHighestVoice = r.mSlot + 1;
+		r.mInTable = true;
+		mActiveVoiceDirty = true;
+	}
+
+	void Soloud::unresurrectRetiredVoice_internal(unsigned int aIndex)
+	{
+		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+		RetiredVoice &r = mRetiredVoice[aIndex];
+		if (!r.mInTable)
+			return;
+		AudioSourceInstance *v = r.mInstance;
+		if (mVoice[r.mSlot] == v)
+			mVoice[r.mSlot] = NULL;
+		unsigned int i;
+		for (i = 0; i < mMaxActiveVoices; i++)
+		{
+			if (mResampleDataOwner[i] == v)
+				mResampleDataOwner[i] = NULL;
+		}
+		v->mStopSamplesLeft = -1;
+		v->mResampleData[0] = NULL;
+		v->mResampleData[1] = NULL;
+		r.mInTable = false;
+		mActiveVoiceDirty = true;
+	}
+
+	void Soloud::releaseRetiredVoice_internal(unsigned int aIndex)
+	{
+		SOLOUD_ASSERT(aIndex < mRetiredVoiceCount && !mRetiredVoice[aIndex].mInTable);
+		delete mRetiredVoice[aIndex].mInstance;
+		mRetiredVoice[aIndex] = mRetiredVoice[--mRetiredVoiceCount];
+	}
+
+	void Soloud::purgeRetiredVoices_internal()
+	{
+		if (mRetiredVoiceCount == 0)
+			return;
+		// A rollback restores a retained checkpoint. A voice that ended
+		// before the oldest of them is in none, and no re-mix reaches back
+		// to where it played.
+		const time oldest = oldestRetainedCheckpointTime(*this);
+		unsigned int i = 0;
+		while (i < mRetiredVoiceCount)
+		{
+			const RetiredVoice &r = mRetiredVoice[i];
+			if (!r.mInTable && !r.mHeld && r.mEndTime < oldest)
+				releaseRetiredVoice_internal(i);
+			else
+				i++;
+		}
+	}
+
+	void Soloud::releaseRetiredVoicesOfSource_internal(unsigned int aAudioSourceID)
+	{
+		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+		unsigned int i = 0;
+		while (i < mRetiredVoiceCount)
+		{
+			const RetiredVoice &r = mRetiredVoice[i];
+			if (!r.mInTable && r.mInstance->mAudioSourceID == aAudioSourceID)
+				releaseRetiredVoice_internal(i);
+			else
+				i++;
+		}
+	}
+
+	void Soloud::releaseRetiredVoices_internal()
+	{
+		// Not under the audio mutex when the engine is torn down: nothing
+		// mixes by then. Never during a re-mix, so none is in the table.
+		while (mRetiredVoiceCount > 0)
+		{
+			mRetiredVoiceCount--;
+			delete mRetiredVoice[mRetiredVoiceCount].mInstance;
+		}
 	}
 
 	// Take the filter snapshot the previous capture recorded for the same
@@ -766,6 +935,13 @@ namespace SoLoud
 				restorable = false;
 		}
 		cp.mRestorable = restorable;
+
+		// ###### flutter_soloud local patch (retired voices) ######
+		// This capture replaced the oldest checkpoint: let go of the ended
+		// voices only that one could bring back. A re-mix has some of them
+		// in the voice table, and frees nothing.
+		if (!mRemixing)
+			purgeRetiredVoices_internal();
 	}
 
 	int Soloud::findCheckpointAtOrBefore_internal(time aTime)
@@ -1169,6 +1345,42 @@ namespace SoLoud
 		}
 	}
 
+	// ###### flutter_soloud local patch (retroactive re-mix) ######
+	// Apps configure a voice right after they play it (protect it, say what
+	// happens when it is inaudible). With the render-ahead ring that play
+	// has just re-mixed the window, and the checkpoints it captured hold the
+	// voice: treating such a call as a change no rollback can replay (see
+	// voiceStateChanged_internal()) sent the next start, stop or change to
+	// the end of the ring.
+	void Soloud::voiceFlagsChanged_internal(unsigned int aVoice, unsigned int aMask)
+	{
+		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+		if (mCheckpointPool.empty() || aVoice >= VOICE_COUNT || mVoice[aVoice] == NULL)
+			return;
+		const unsigned int playIndex = mVoice[aVoice]->mPlayIndex;
+		const unsigned int bits = mVoice[aVoice]->mFlags & aMask;
+		size_t j;
+		for (j = 0; j < mRetroJournal.size(); j++)
+		{
+			RetroJournalEntry &e = mRetroJournal[j];
+			if (e.mType == RetroJournalEntry::BIRTH && e.mSlot == aVoice &&
+				e.mPlayIndex == playIndex)
+				e.mBirth.mFlags = (e.mBirth.mFlags & ~aMask) | bits;
+		}
+		unsigned int i;
+		for (i = 0; i < mCheckpointPool.size(); i++)
+		{
+			MixCheckpoint &cp = mCheckpointPool[i];
+			size_t k;
+			for (k = 0; k < cp.mVoices.size(); k++)
+			{
+				CheckpointVoice &cv = cp.mVoices[k];
+				if (cv.mSlot == aVoice && cv.mPlayIndex == playIndex)
+					cv.mFlags = (cv.mFlags & ~aMask) | bits;
+			}
+		}
+	}
+
 	void Soloud::engineStateChanged_internal()
 	{
 		SOLOUD_ASSERT(mInsideAudioThreadMutex);
@@ -1305,6 +1517,16 @@ namespace SoLoud
 					break;
 				}
 			}
+			else if (findRetiredVoice_internal(e.mSlot, e.mPlayIndex) >= 0)
+			{
+				// ###### flutter_soloud local patch (retired voices) ######
+				// The death of a voice the rollback put back into the table:
+				// the re-mix takes it out again at the time its retired
+				// record holds (see retroactiveEnd_internal()), the same
+				// time as this entry or the exact one inside the quantum.
+				// The countdown below would stop a voice that ended by
+				// itself a little differently from how it ended.
+			}
 			else // DEATH
 			{
 				// Re-apply the stop as a scheduled absolute-time stop at the
@@ -1367,9 +1589,10 @@ namespace SoLoud
 			const CheckpointVoice &cv = cp.mVoices[cvi];
 			if (cv.mSourceState == NULL || cv.mSlot >= VOICE_COUNT)
 				continue;
-			AudioSourceInstance *voice = mVoice[cv.mSlot];
-			if (voice != NULL && voice->mPlayIndex == cv.mPlayIndex &&
-				!voice->canRestoreSourceState(cv.mSourceState))
+			// ###### flutter_soloud local patch (retired voices) ######
+			// The live voice, or the retired one the rollback puts back.
+			AudioSourceInstance *voice = rollbackVoice_internal(cv.mSlot, cv.mPlayIndex);
+			if (voice != NULL && !voice->canRestoreSourceState(cv.mSourceState))
 				return -1;
 		}
 		for (j = 0; j < mRetroJournal.size(); j++)
@@ -1378,42 +1601,76 @@ namespace SoLoud
 			if (e.mTime < cp.mTime || e.mType != RetroJournalEntry::BIRTH ||
 				e.mBirth.mSourceState == NULL || e.mSlot >= VOICE_COUNT)
 				continue;
-			AudioSourceInstance *voice = mVoice[e.mSlot];
-			if (voice != NULL && voice->mPlayIndex == e.mPlayIndex &&
-				!voice->canRestoreSourceState(e.mBirth.mSourceState))
+			AudioSourceInstance *voice = rollbackVoice_internal(e.mSlot, e.mPlayIndex);
+			if (voice != NULL && !voice->canRestoreSourceState(e.mBirth.mSourceState))
 				return -1;
 		}
 
-		// The window must not contain a voice death. A voice present in the
-		// checkpoint but gone from the live table ended inside
-		// (C.time, writeHead], and its deleted instance cannot be resurrected
-		// to reproduce its remaining audio; likewise a journaled birth whose
-		// object is gone was born and died inside the window. Degrade the
-		// event to legacy placement rather than silently erasing that audio.
+		// Every voice that sounds in the window must be there to play it
+		// again. A voice present in the checkpoint but gone from the live
+		// table ended inside (C.time, writeHead]; a journaled birth whose
+		// object is gone was born and ended inside the window. Either plays
+		// its end again when its instance was kept (see RetiredVoice).
+		// When it was deleted, degrade the event to legacy placement rather
+		// than silently erasing that audio.
 		size_t v2;
 		for (v2 = 0; v2 < cp.mVoices.size(); v2++)
 		{
 			const CheckpointVoice &cvoice = cp.mVoices[v2];
-			if (cvoice.mSlot >= VOICE_COUNT || mVoice[cvoice.mSlot] == NULL ||
-				mVoice[cvoice.mSlot]->mPlayIndex != cvoice.mPlayIndex)
+			const AudioSourceInstance *voice =
+				rollbackVoice_internal(cvoice.mSlot, cvoice.mPlayIndex);
+			if (voice == NULL)
 				return -1;
 			// A filter graph changed since the capture: the old instances'
 			// state is gone and the new ones have no state at cp.mTime.
-			if (!voiceFiltersMatch(cvoice, mVoice[cvoice.mSlot]))
+			if (!voiceFiltersMatch(cvoice, voice))
 				return -1;
 		}
 		for (j = 0; j < mRetroJournal.size(); j++)
 		{
 			const RetroJournalEntry &e = mRetroJournal[j];
-			if (e.mType == RetroJournalEntry::BIRTH && e.mTime >= cp.mTime &&
-				e.mTime <= mStreamTime &&
-				(e.mSlot >= VOICE_COUNT || mVoice[e.mSlot] == NULL ||
-				 mVoice[e.mSlot]->mPlayIndex != e.mPlayIndex))
-				return -1;
-			if (e.mType == RetroJournalEntry::BIRTH && e.mTime >= cp.mTime &&
-				e.mSlot < VOICE_COUNT && mVoice[e.mSlot] != NULL &&
-				mVoice[e.mSlot]->mPlayIndex == e.mPlayIndex &&
-				!voiceFiltersMatch(e.mBirth, mVoice[e.mSlot]))
+			if (e.mType != RetroJournalEntry::BIRTH || e.mTime < cp.mTime)
+				continue;
+			const bool live = e.mSlot < VOICE_COUNT && mVoice[e.mSlot] != NULL &&
+				mVoice[e.mSlot]->mPlayIndex == e.mPlayIndex;
+			if (live)
+			{
+				if (!voiceFiltersMatch(e.mBirth, mVoice[e.mSlot]))
+					return -1;
+			}
+			else if (e.mTime <= mStreamTime)
+			{
+				const AudioSourceInstance *voice =
+					rollbackVoice_internal(e.mSlot, e.mPlayIndex);
+				if (voice == NULL || !voiceFiltersMatch(e.mBirth, voice))
+					return -1;
+			}
+		}
+		// ###### flutter_soloud local patch (retired voices) ######
+		// The other way round: a retired voice that ended after the
+		// checkpoint sounds in the window, so the checkpoint or a journaled
+		// birth must describe it. Neither does when its birth fell out of a
+		// full journal: the re-mix would leave the voice out.
+		unsigned int rv;
+		for (rv = 0; rv < mRetiredVoiceCount; rv++)
+		{
+			const RetiredVoice &r = mRetiredVoice[rv];
+			if (r.mEndTime <= cp.mTime + halfSample)
+				continue;
+			bool described = false;
+			for (v2 = 0; v2 < cp.mVoices.size() && !described; v2++)
+			{
+				described = cp.mVoices[v2].mSlot == r.mSlot &&
+					cp.mVoices[v2].mPlayIndex == r.mPlayIndex;
+			}
+			for (j = 0; j < mRetroJournal.size() && !described; j++)
+			{
+				const RetroJournalEntry &e = mRetroJournal[j];
+				described = e.mType == RetroJournalEntry::BIRTH &&
+					e.mTime >= cp.mTime && e.mSlot == r.mSlot &&
+					e.mPlayIndex == r.mPlayIndex;
+			}
+			if (!described)
 				return -1;
 		}
 
@@ -1485,9 +1742,58 @@ namespace SoLoud
 			}
 		}
 
+		// ###### flutter_soloud local patch (retired voices) ######
+		// Put the voices that ended inside the window back into their slots:
+		// those the checkpoint holds, and those born after it. From here to
+		// the end of the re-mix they are voices like any other, except that
+		// nothing about them is reported (see stopVoice_internal()). Their
+		// ended events, queued or sent, stay as they are: the block above
+		// only looked at voices that were live.
+		for (v2 = 0; v2 < cp.mVoices.size(); v2++)
+		{
+			const CheckpointVoice &cvoice = cp.mVoices[v2];
+			if (mVoice[cvoice.mSlot] != NULL)
+				continue;
+			const int r = findRetiredVoice_internal(cvoice.mSlot, cvoice.mPlayIndex);
+			if (r >= 0)
+				resurrectRetiredVoice_internal((unsigned int)r);
+		}
+		for (j = 0; j < mRetroJournal.size(); j++)
+		{
+			const RetroJournalEntry &e = mRetroJournal[j];
+			if (e.mType != RetroJournalEntry::BIRTH || e.mTime < cp.mTime ||
+				e.mTime > mStreamTime || e.mSlot >= VOICE_COUNT ||
+				mVoice[e.mSlot] != NULL)
+				continue;
+			const int r = findRetiredVoice_internal(e.mSlot, e.mPlayIndex);
+			if (r >= 0)
+				resurrectRetiredVoice_internal((unsigned int)r);
+		}
+
 		if (!restoreMixCheckpoint_internal(ci))
+		{
+			for (rv = 0; rv < mRetiredVoiceCount; rv++)
+				unresurrectRetiredVoice_internal(rv);
 			return -1;
+		}
 		replayJournal_internal(cp.mTime);
+		// ###### flutter_soloud local patch (retired voices) ######
+		// A voice that a stop cut inside a quantum is cut there again. The
+		// checkpoint holds the countdown of that stop when it was scheduled
+		// before the capture; when the stop came later, count from here.
+		for (rv = 0; rv < mRetiredVoiceCount; rv++)
+		{
+			const RetiredVoice &r = mRetiredVoice[rv];
+			if (!r.mInTable || !r.mExactEnd || r.mHeld)
+				continue;
+			long long samples = (long long)floor(
+				(r.mEndTime - cp.mTime) * (time)mSamplerate + 0.5);
+			if (samples < 0)
+				samples = 0;
+			if (r.mInstance->mStopSamplesLeft < 0 ||
+				samples < r.mInstance->mStopSamplesLeft)
+				r.mInstance->mStopSamplesLeft = samples;
+		}
 		reapply3dVoices_internal();
 		mRemixing = true;
 		return ci;
@@ -1508,8 +1814,24 @@ namespace SoLoud
 		// ###### flutter_soloud local patch (retroactive start) ######
 		// Whether a frame at or after the event has been written yet.
 		bool eventWritten = false;
+		const time halfSample = 0.5 / (time)mSamplerate;
+		unsigned int rv;
 		while (pos < writePos)
 		{
+			// ###### flutter_soloud local patch (retired voices) ######
+			// A voice the rollback put back is in the mix up to the time it
+			// ended and no further. One that ended by itself does so again
+			// in the quantum that ends at that time, as it plays the same
+			// frames; one that was stopped from outside the mixer leaves
+			// here, on the quantum boundary it was stopped at. The voice
+			// being placed is the exception: it starts at another time than
+			// it did, and ends where that takes it.
+			for (rv = 0; rv < mRetiredVoiceCount; rv++)
+			{
+				const RetiredVoice &r = mRetiredVoice[rv];
+				if (r.mInTable && !r.mHeld && r.mEndTime <= mStreamTime + halfSample)
+					unresurrectRetiredVoice_internal(rv);
+			}
 			mRemixStartPos = pos + mBufferSize;
 			remixQuantum_internal(mRenderRingStaging.mData, mBufferSize);
 #if defined(SOLOUD_RETRO_TEST_HOOKS)
@@ -1557,6 +1879,22 @@ namespace SoLoud
 		// The device took every frame from the event to the write head.
 		if (!eventWritten && writePos > mRemixEventPos)
 			mRemixMissedFrames = (unsigned int)(writePos - mRemixEventPos);
+		// ###### flutter_soloud local patch (retired voices) ######
+		// The voices that were put back are over again. The one being
+		// placed, if it now plays past the write head, is a live voice once
+		// more.
+		rv = 0;
+		while (rv < mRetiredVoiceCount)
+		{
+			RetiredVoice &r = mRetiredVoice[rv];
+			if (r.mInTable && r.mHeld)
+			{
+				mRetiredVoice[rv] = mRetiredVoice[--mRetiredVoiceCount];
+				continue;
+			}
+			unresurrectRetiredVoice_internal(rv);
+			rv++;
+		}
 		mRemixing = false;
 
 		// The re-mix sums the same float buffer times from the same restored
@@ -1612,7 +1950,6 @@ namespace SoLoud
 			{
 				mRemixHeldSlot = aSlot;
 				mRemixHeldPlayIndex = newPlayIndex;
-				mRemixHeldEnded = false;
 			}
 		}
 
@@ -1661,23 +1998,25 @@ namespace SoLoud
 				if (aEventTime != retryTime)
 					moveBirthEntry(*this, aSlot, newPlayIndex, aEventTime);
 			}
-			mRemixHeldEnded = false;
 			retroactiveEnd_internal(retry);
 		}
 
-		// The placement is final: a voice that ended inside the window is
-		// deleted now, as a re-mix does (no death is journaled there).
+		// The placement is final: the end of a voice that ended inside the
+		// window is reported now, once (no death is journaled: the retired
+		// record holds the time). Its instance is kept like that of any
+		// ended voice, when its source allows it.
 		if (mRemixHeldSlot == aSlot)
 		{
-			const bool ended = mRemixHeldEnded;
 			mRemixHeldSlot = VOICE_COUNT;
-			mRemixHeldEnded = false;
-			if (ended && mVoice[aSlot] != NULL &&
-				mVoice[aSlot]->mPlayIndex == newPlayIndex)
+			const int r = findRetiredVoice_internal(aSlot, newPlayIndex);
+			if (r >= 0 && mRetiredVoice[r].mHeld)
 			{
-				mRemixing = true;
-				stopVoice_internal(aSlot);
-				mRemixing = false;
+				mRetiredVoice[r].mHeld = false;
+				mVoiceInactiveCallbackPending = true;
+				if (mEndedVoiceCount < VOICE_COUNT)
+					mEndedVoiceQueue[mEndedVoiceCount++] = (aSlot + 1) | (newPlayIndex << 12);
+				if (!mRetiredVoice[r].mInstance->canBeRetired())
+					releaseRetiredVoice_internal((unsigned int)r);
 			}
 		}
 		return true;
@@ -1710,14 +2049,16 @@ namespace SoLoud
 		// scheduleStopAt countdown machinery. The voice is stopped during the
 		// re-mix; its ended-event queues there and dispatches at the final
 		// unlock (exactly once: the original timeline never ended it). No
-		// journal entry is needed: after the stop the voice is gone, so the
-		// no-death-in-window gate already keeps later rollbacks from
-		// crossing this point.
+		// journal entry is needed: after the stop the voice is gone. A later
+		// rollback that crosses this point either finds the instance
+		// retired, with the time of this stop, and cuts it here again, or
+		// takes the legacy path.
 		long long samples = (long long)floor(
 			(t - mRemixCheckpointTime) * (time)mSamplerate + 0.5);
 		if (samples < 0)
 			samples = 0;
 		v->mStopSamplesLeft = samples;
+		v->mStopEngineTime = t;
 		retroactiveEnd_internal(ci);
 		return true;
 	}

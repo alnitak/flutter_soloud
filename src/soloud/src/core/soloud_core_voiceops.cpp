@@ -134,18 +134,48 @@ namespace SoLoud
 		SOLOUD_ASSERT(aVoice < VOICE_COUNT);
 		SOLOUD_ASSERT(mInsideAudioThreadMutex);
 		mActiveVoiceDirty = true;
-		// ###### flutter_soloud local patch (retroactive start) ######
-		// The voice a retroactive start is placing ended inside the re-mixed
-		// window (a sound shorter than the window). Keep the instance, paused
-		// so it is not mixed any further: if the device took the frames where
-		// it starts, the start rolls back and places it again. See
-		// retroactiveVoiceStart_internal(), which deletes it afterwards.
-		if (mRemixing && aVoice == mRemixHeldSlot && mVoice[aVoice] &&
-			mVoice[aVoice]->mPlayIndex == mRemixHeldPlayIndex)
+		if (mRemixing && mVoice[aVoice])
 		{
-			mVoice[aVoice]->mFlags |= AudioSourceInstance::PAUSED;
-			mRemixHeldEnded = true;
-			return;
+			// ###### flutter_soloud local patch (retired voices) ######
+			// A voice that had ended and that the rollback put back into
+			// the table ends again: its end was reported when it happened,
+			// so take it out and nothing else. The voice a retroactive start
+			// is placing ends where its new start takes it.
+			const int retired = findRetiredVoice_internal(aVoice, mVoice[aVoice]->mPlayIndex);
+			if (retired >= 0)
+			{
+				if (mRetiredVoice[retired].mHeld)
+					mRetiredVoice[retired].mEndTime = mStreamTime;
+				unresurrectRetiredVoice_internal((unsigned int)retired);
+				return;
+			}
+			// ###### flutter_soloud local patch (retroactive start) ######
+			// The voice a retroactive start is placing ended inside the
+			// re-mixed window (a sound shorter than the window). Keep the
+			// instance, out of the table so that the checkpoints the re-mix
+			// captures after its end do not hold it: if the device took the
+			// frames where it starts, the start rolls back and places it
+			// again. Its end is not reported yet; see
+			// retroactiveVoiceStart_internal(), which does that.
+			if (aVoice == mRemixHeldSlot &&
+				mVoice[aVoice]->mPlayIndex == mRemixHeldPlayIndex)
+			{
+				AudioSourceInstance *held = mVoice[aVoice];
+				if (retireVoice_internal(held, aVoice, mStreamTime, false, true))
+				{
+					mVoice[aVoice] = 0;
+					unsigned int k;
+					for (k = 0; k < mMaxActiveVoices; k++)
+					{
+						if (mResampleDataOwner[k] == held)
+							mResampleDataOwner[k] = NULL;
+					}
+					return;
+				}
+				// No room to keep it: it ends like any voice, and the start
+				// is not placed again.
+				mRemixHeldSlot = VOICE_COUNT;
+			}
 		}
 		if (mVoice[aVoice])
 		{
@@ -181,6 +211,25 @@ namespace SoLoud
 				handle endedHandle = (aVoice + 1) | (playIndex << 12);
 				mEndedVoiceQueue[mEndedVoiceCount++] = endedHandle;
 			}
+
+			// ###### flutter_soloud local patch (retired voices) ######
+			// With the render-ahead ring, keep the instance for a while when
+			// its source allows it: an event placed at the playhead mixes
+			// again the frames the device has not played yet, and this voice
+			// may have to play its end again there. Where it ended: at the
+			// mix clock, which is the end of the quantum when the mixer
+			// stopped it, or at the stop that cut it inside that quantum.
+			time endTime = mStreamTime;
+			bool exactEnd = false;
+			if (mSamplerate > 0 && v->mStopEngineTime >= 0 &&
+				v->mStopEngineTime < endTime &&
+				v->mStopEngineTime > endTime - ((time)mBufferSize + 0.5) / (time)mSamplerate)
+			{
+				endTime = v->mStopEngineTime;
+				exactEnd = true;
+			}
+			if (retireVoice_internal(v, aVoice, endTime, exactEnd, false))
+				return;
 
 #ifdef __EMSCRIPTEN__
 			// Freeing the instance takes the heap lock, and a contended lock

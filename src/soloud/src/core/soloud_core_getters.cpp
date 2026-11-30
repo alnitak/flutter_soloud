@@ -329,6 +329,10 @@ namespace SoLoud
 		int i;
 		unsigned int lowest_play_index_value = 0xffffffff;
 		int lowest_play_index = -1;
+		// ###### flutter_soloud local patch (retired voices) ######
+		// An empty slot kept for a voice that ended (see RetiredVoice) is
+		// passed over, so that a rollback can put that voice back into it.
+		int reserved = -1;
 		
 		// (slowly) drag the highest active voice index down
 		if (mHighestVoice > 0 && mVoice[mHighestVoice - 1] == NULL)
@@ -338,6 +342,12 @@ namespace SoLoud
 		{
 			if (mVoice[i] == NULL)
 			{
+				if (mRetiredVoiceCount > 0 && isVoiceSlotReserved_internal(i))
+				{
+					if (reserved < 0)
+						reserved = i;
+					continue;
+				}
 				if (i+1 > (signed)mHighestVoice)
 				{
 					mHighestVoice = i + 1;
@@ -350,6 +360,22 @@ namespace SoLoud
 				lowest_play_index_value = mVoice[i]->mPlayIndex;
 				lowest_play_index = i;
 			}
+		}
+		if (reserved >= 0)
+		{
+			// Every other slot is taken: a new voice matters more than the
+			// end of an old one.
+			unsigned int r = 0;
+			while (r < mRetiredVoiceCount)
+			{
+				if (mRetiredVoice[r].mSlot == (unsigned int)reserved)
+					releaseRetiredVoice_internal(r);
+				else
+					r++;
+			}
+			if (reserved + 1 > (signed)mHighestVoice)
+				mHighestVoice = reserved + 1;
+			return reserved;
 		}
 		if (lowest_play_index < 0)
 		{

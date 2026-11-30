@@ -640,6 +640,10 @@ namespace SoLoud
 					mVoice[i]->stopChildAudioSource_internal(aSound.mAudioSourceID);
 				}
 			}
+			// ###### flutter_soloud local patch (retired voices) ######
+			// The instances kept after their voice ended read the source
+			// too, and the source may be destroyed next.
+			releaseRetiredVoicesOfSource_internal(aSound.mAudioSourceID);
 			unlockAudioMutex_internal();
 		}
 	}

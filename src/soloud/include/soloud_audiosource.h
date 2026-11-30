@@ -222,6 +222,14 @@ namespace SoLoud
 		// mDelaySamples: in mixBus_internal for audible and ticking voices,
 		// in the fader pass for inaudible non-ticking ones.
 		long long mStopSamplesLeft;
+		// ###### flutter_soloud local patch (retired voices) ######
+		// Engine time of the stop mStopSamplesLeft was last set for, -1 when
+		// none was. The countdown says how far the stop is, this says where:
+		// a voice kept after its end for the render-ahead ring (see
+		// canBeRetired()) is stopped at this time again when a rollback
+		// plays it once more. Not part of a checkpoint, as the stop it
+		// describes is not.
+		time mStopEngineTime;
 		// When looping, start playing from this time
 		time mLoopPoint;
 		// When looping, wrap before this time. Zero uses the natural source end.
@@ -261,6 +269,19 @@ namespace SoLoud
 		// captureSourceState(). Checkpoints call this on the audio thread
 		// every quantum for every voice, so restorable sources implement it.
 		virtual bool captureSourceStateInto(SourceStateSnapshot *) { return false; }
+		// ###### flutter_soloud local patch (retired voices) ######
+		// Whether the engine may keep this instance for a short while after
+		// its voice ended, instead of deleting it at once. With the
+		// render-ahead ring, an event placed at the playhead (a voice
+		// started, stopped or changed) mixes the frames the device has not
+		// played yet again, and a voice that ended in those frames has to
+		// play its end again there: that takes its instance. An instance
+		// that is not kept makes such an event wait for the next mix buffer
+		// instead. Return true when the instance can restore its state
+		// (captureSourceState()) and is harmless to keep: it is deleted at
+		// the latest when its source is stopped or destroyed, and its voice
+		// handle is invalid from the moment the voice ends, as always.
+		virtual bool canBeRetired() { return false; }
 		// Has the stream ended?
 		virtual bool hasEnded() = 0;
 		// Seek to certain place in the stream. Base implementation is generic "tape" seek (and slow).

@@ -93,6 +93,8 @@ namespace SoLoud
 			else
 			{
 				mVoice[ch]->mStopSamplesLeft = samples;
+				// ###### flutter_soloud local patch (retired voices) ######
+				mVoice[ch]->mStopEngineTime = aEngineTime;
 			}
 		}
 		FOR_ALL_VOICES_POST
