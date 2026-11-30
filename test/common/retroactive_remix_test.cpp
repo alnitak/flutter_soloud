@@ -22,6 +22,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <vector>
 
 namespace {
@@ -1423,7 +1424,11 @@ void testAStartAfterAVoiceEndedInTheWindow()
 // Plays a sound of `soundFrames` frames every 100 ms through a device that
 // reads 256 frames at a time, with a mix buffer of `quantum` frames and as
 // many rendered ahead, and checks that each one starts where it was played.
-void playSoundsEvery100ms(unsigned int quantum, unsigned int soundFrames)
+// `configure`, when given, is called on each voice right after its play.
+void playSoundsEvery100ms(
+    unsigned int quantum, unsigned int soundFrames,
+    const std::function<void(SoLoud::Soloud&, SoLoud::handle)>& configure =
+        nullptr)
 {
     const unsigned int period = 256;
     const unsigned long long first = 3000;
@@ -1453,7 +1458,10 @@ void playSoundsEvery100ms(unsigned int quantum, unsigned int soundFrames)
     };
     for (int k = 0; k < shots; ++k) {
         device(first + k * spacing);
-        EXPECT(rig.engine.play(wav) != 0, "play failed");
+        const SoLoud::handle h = rig.engine.play(wav);
+        EXPECT(h != 0, "play failed");
+        if (configure)
+            configure(rig.engine, h);
     }
     device(first + shots * spacing + soundFrames + 4 * quantum);
 
@@ -1491,6 +1499,57 @@ void testSoundsPlayedInARowKeepTheirSpacing()
     for (const unsigned int quantum : {1024u, 2048u, 4096u}) {
         playSoundsEvery100ms(quantum, 220);
         playSoundsEvery100ms(quantum, 20000);
+    }
+}
+
+// Apps protect a voice, or say what happens to it while inaudible, right
+// after they play it. With the ring that play has just re-mixed the window,
+// and both calls used to stop every checkpoint holding the voice from being
+// rolled back to: the next sound started at the end of the ring, 50 to 170
+// ms late with a 2048 or 4096-frame buffer, every other shot.
+void testSettingUpAVoiceAfterItsPlayKeepsTheSpacing()
+{
+    const auto inaudible = [](SoLoud::Soloud& engine, SoLoud::handle h) {
+        engine.setInaudibleBehavior(h, false, true);
+    };
+    const auto protect = [](SoLoud::Soloud& engine, SoLoud::handle h) {
+        engine.setProtectVoice(h, true);
+    };
+    for (const unsigned int quantum : {1024u, 2048u, 4096u}) {
+        playSoundsEvery100ms(quantum, 20000, inaudible);
+        playSoundsEvery100ms(quantum, 20000, protect);
+    }
+}
+
+// Those flags survive a rollback: the checkpoints and the journaled birth
+// take them, instead of restoring the voice without them.
+void testVoiceFlagsSurviveARollback()
+{
+    Rig rig;
+    PulseSource a(1 << 20, 0.5f, false, true);
+    PulseSource b(64, 0.5f, true, true);
+
+    rig.topUp();
+    rig.discard(1024);
+    const SoLoud::handle h = rig.engine.play(a);
+    rig.engine.setProtectVoice(h, true);
+    rig.engine.setInaudibleBehavior(h, true, false);
+    rig.discard(300);
+    rig.engine.play(b);  // rolls back to before A's start
+    rig.topUp();
+    rig.discard(1500);
+    rig.engine.play(b);  // and to a checkpoint holding A
+
+    const int slot = (int)(h & 0xfff) - 1;
+    const SoLoud::AudioSourceInstance* voice = rig.engine.mVoice[slot];
+    EXPECT(voice != nullptr && rig.engine.isValidVoiceHandle(h), "A is gone");
+    if (voice != nullptr) {
+        EXPECT(voice->mFlags & SoLoud::AudioSourceInstance::PROTECTED,
+               "A lost its protection in a rollback");
+        EXPECT(voice->mFlags & SoLoud::AudioSourceInstance::INAUDIBLE_TICK,
+               "A lost its inaudible behaviour in a rollback");
+        EXPECT(!(voice->mFlags & SoLoud::AudioSourceInstance::INAUDIBLE_KILL),
+               "A got back the inaudible behaviour it had before");
     }
 }
 
@@ -1994,6 +2053,8 @@ void runAll()
 #endif
     testAStartAfterAVoiceEndedInTheWindow();
     testSoundsPlayedInARowKeepTheirSpacing();
+    testSettingUpAVoiceAfterItsPlayKeepsTheSpacing();
+    testVoiceFlagsSurviveARollback();
     testAStartAfterAStop();
     testAStartAfterAStopAtTheWriteHead();
     testASourceDestroyedWithAKeptVoice();

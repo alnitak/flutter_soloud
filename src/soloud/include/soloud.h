@@ -845,6 +845,14 @@ namespace SoLoud
 		// checkpoint and birth record covering the voice stops being a
 		// rollback target. Caller must hold the audio mutex.
 		void voiceStateChanged_internal(unsigned int aVoice);
+		// ###### flutter_soloud local patch (retroactive re-mix) ######
+		// The flags in aMask of a voice changed, and none of them changes the
+		// samples the voice produces while it is heard (PROTECTED,
+		// INAUDIBLE_KILL, INAUDIBLE_TICK). Unlike voiceStateChanged_internal(),
+		// the checkpoints and the journaled birth of the voice stay rollback
+		// targets: they take the new flags, so a rollback keeps the change.
+		// Caller must hold the audio mutex.
+		void voiceFlagsChanged_internal(unsigned int aVoice, unsigned int aMask);
 		// Same for engine-wide state a checkpoint restores (global volume):
 		// no retained checkpoint may be rolled back to.
 		void engineStateChanged_internal();

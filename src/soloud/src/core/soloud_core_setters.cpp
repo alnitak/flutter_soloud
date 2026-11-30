@@ -173,7 +173,9 @@ namespace SoLoud
 				mVoice[ch]->mFlags &= ~AudioSourceInstance::PROTECTED;
 			}
 			// ###### flutter_soloud local patch (retroactive re-mix) ######
-			voiceStateChanged_internal(ch);
+			// Protection decides which voice is stolen at the voice limit,
+			// not what a voice sounds like.
+			voiceFlagsChanged_internal(ch, AudioSourceInstance::PROTECTED);
 			// Protection changes which voices are mixed: re-evaluate.
 			mActiveVoiceDirty = true;
 		FOR_ALL_VOICES_POST
@@ -249,7 +251,12 @@ namespace SoLoud
 				mVoice[ch]->mFlags |= AudioSourceInstance::INAUDIBLE_KILL;
 			}
 			// ###### flutter_soloud local patch (retroactive re-mix) ######
-			voiceStateChanged_internal(ch);
+			// What happens to the voice while nothing of it is heard. A
+			// rollback applies it from the checkpoint on, so a voice that
+			// was inaudible before the playhead may end, or advance, there
+			// a little earlier than it did.
+			voiceFlagsChanged_internal(ch,
+				AudioSourceInstance::INAUDIBLE_KILL | AudioSourceInstance::INAUDIBLE_TICK);
 		FOR_ALL_VOICES_POST
 	}
 

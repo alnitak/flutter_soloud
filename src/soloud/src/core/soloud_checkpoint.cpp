@@ -1345,6 +1345,42 @@ namespace SoLoud
 		}
 	}
 
+	// ###### flutter_soloud local patch (retroactive re-mix) ######
+	// Apps configure a voice right after they play it (protect it, say what
+	// happens when it is inaudible). With the render-ahead ring that play
+	// has just re-mixed the window, and the checkpoints it captured hold the
+	// voice: treating such a call as a change no rollback can replay (see
+	// voiceStateChanged_internal()) sent the next start, stop or change to
+	// the end of the ring.
+	void Soloud::voiceFlagsChanged_internal(unsigned int aVoice, unsigned int aMask)
+	{
+		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+		if (mCheckpointPool.empty() || aVoice >= VOICE_COUNT || mVoice[aVoice] == NULL)
+			return;
+		const unsigned int playIndex = mVoice[aVoice]->mPlayIndex;
+		const unsigned int bits = mVoice[aVoice]->mFlags & aMask;
+		size_t j;
+		for (j = 0; j < mRetroJournal.size(); j++)
+		{
+			RetroJournalEntry &e = mRetroJournal[j];
+			if (e.mType == RetroJournalEntry::BIRTH && e.mSlot == aVoice &&
+				e.mPlayIndex == playIndex)
+				e.mBirth.mFlags = (e.mBirth.mFlags & ~aMask) | bits;
+		}
+		unsigned int i;
+		for (i = 0; i < mCheckpointPool.size(); i++)
+		{
+			MixCheckpoint &cp = mCheckpointPool[i];
+			size_t k;
+			for (k = 0; k < cp.mVoices.size(); k++)
+			{
+				CheckpointVoice &cv = cp.mVoices[k];
+				if (cv.mSlot == aVoice && cv.mPlayIndex == playIndex)
+					cv.mFlags = (cv.mFlags & ~aMask) | bits;
+			}
+		}
+	}
+
 	void Soloud::engineStateChanged_internal()
 	{
 		SOLOUD_ASSERT(mInsideAudioThreadMutex);
