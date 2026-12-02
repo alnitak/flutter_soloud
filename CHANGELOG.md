@@ -1,3 +1,8 @@
+## 5.4.4 (unreleased)
+
+### Fixes
+- **Native library loading**: when the native library cannot be loaded, it now shows the loader's own error and, on Windows, the likely causes of its error code (Visual C++ runtime, Media Foundation on N editions, Xiph DLLs only with `windows_use_system_libs`)
+
 ## 5.4.3 (30 Nov 2026)
 
 ### Fixes
