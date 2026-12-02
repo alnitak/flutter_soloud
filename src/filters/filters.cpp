@@ -2,6 +2,7 @@
 #include "../soloud_common.h"
 #include "../active_sound.h" // Add this include for complete type definition
 
+#include <algorithm>
 #include <cstddef>
 #include <stdarg.h>
 
@@ -170,11 +171,16 @@ std::vector<std::string> Filters::getFilterParamNames(FilterType filterType) {
   return ret;
 }
 
-PlayerErrors Filters::addFilter(FilterType filterType, int customFilterId) {
+PlayerErrors Filters::addFilter(FilterType filterType, int customFilterId,
+                                int position) {
   int filtersSize = (int)(filters.size());
 
   if (filtersSize >= FILTERS_PER_STREAM)
     return maxNumberOfFiltersReached;
+  if (position < -1 || position > filtersSize)
+    return invalidParameter;
+  if (position == -1)
+    position = filtersSize;
 
   int assignedCustomId = -1;
   if (filterType == CustomFilter) {
@@ -254,25 +260,83 @@ PlayerErrors Filters::addFilter(FilterType filterType, int customFilterId) {
     return filterNotFound;
   }
 
-  if (mSound == nullptr && mBusData == nullptr) {
-    mSoloud->setGlobalFilter(filtersSize, newFilter);
-  } else if (mSound != nullptr) {
-    mSound->sound.get()->setFilter(filtersSize, newFilter);
-    // Voices snapshot the source filters only when they start playing.
-    // Attach a live instance of the new filter to the voices already
-    // playing this sound so the filter takes effect immediately (e.g.
-    // when re-adding a filter that was just removed).
-    for (const auto &h : mSound->handle) {
-      mSoloud->addVoiceFilter(h.handle, filtersSize, newFilter);
+  if (position == filtersSize) {
+    if (mSound == nullptr && mBusData == nullptr) {
+      mSoloud->setGlobalFilter(filtersSize, newFilter);
+    } else if (mSound != nullptr) {
+      mSound->sound.get()->setFilter(filtersSize, newFilter);
+      // Voices snapshot the source filters only when they start playing.
+      // Attach a live instance of the new filter to the voices already
+      // playing this sound so the filter takes effect immediately (e.g.
+      // when re-adding a filter that was just removed).
+      for (const auto &h : mSound->handle) {
+        mSoloud->addVoiceFilter(h.handle, filtersSize, newFilter);
+      }
+    } else {
+      mBusData->bus.setFilter(filtersSize, newFilter);
     }
   } else {
-    mBusData->bus.setFilter(filtersSize, newFilter);
+    // In front of other filters: the whole shift is done under one hold of
+    // the audio mutex, so no mix runs a chain with a filter missing.
+    if (mSound == nullptr && mBusData == nullptr) {
+      mSoloud->insertGlobalFilter(position, newFilter);
+    } else if (mSound != nullptr) {
+      // The source holds only the pointers, which the mixer does not read:
+      // a voice takes them when it starts.
+      SoLoud::AudioSource *source = mSound->sound.get();
+      for (int i = filtersSize; i > position; i--)
+        source->setFilter(i, filters[i - 1]->filter.get());
+      source->setFilter(position, newFilter);
+      for (const auto &h : mSound->handle) {
+        mSoloud->insertVoiceFilter(h.handle, position, newFilter);
+      }
+    } else {
+      mBusData->bus.insertFilter(position, newFilter);
+    }
   }
 
   // Create FilterObject taking ownership of raw pointer
   std::unique_ptr<FilterObject> nfo =
       std::make_unique<FilterObject>(filterType, newFilter, assignedCustomId);
-  filters.push_back(std::move(nfo));
+  filters.insert(filters.begin() + position, std::move(nfo));
+
+  return noError;
+}
+
+PlayerErrors Filters::moveFilter(FilterType filterType, int customFilterId,
+                                 int position) {
+  const int from = isFilterActive(filterType, customFilterId);
+  if (from < 0)
+    return filterNotFound;
+  const int filtersSize = (int)(filters.size());
+  if (position < 0 || position >= filtersSize)
+    return invalidParameter;
+  if (position == from)
+    return noError;
+
+  if (mSound == nullptr && mBusData == nullptr) {
+    mSoloud->reorderGlobalFilter(from, position);
+  } else if (mSound != nullptr) {
+    for (const auto &h : mSound->handle) {
+      mSoloud->reorderVoiceFilter(h.handle, from, position);
+    }
+  } else {
+    mBusData->bus.reorderFilter(from, position);
+  }
+
+  // The list in the new order, then a sound's filter pointers from it.
+  if (from < position) {
+    std::rotate(filters.begin() + from, filters.begin() + from + 1,
+                filters.begin() + position + 1);
+  } else {
+    std::rotate(filters.begin() + position, filters.begin() + from,
+                filters.begin() + from + 1);
+  }
+  if (mSound != nullptr) {
+    SoLoud::AudioSource *source = mSound->sound.get();
+    for (int i = 0; i < filtersSize; i++)
+      source->setFilter(i, filters[i]->filter.get());
+  }
 
   return noError;
 }

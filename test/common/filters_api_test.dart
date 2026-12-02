@@ -813,6 +813,118 @@ void main() {
     });
   });
 
+  group('order', () {
+    test('activate(index:) puts a filter at that position', () {
+      final echo = _globals.echoFilter..activate();
+      final robot = _globals.robotizeFilter..activate();
+      final lofi = _globals.lofiFilter..activate(index: 0);
+      final flanger = _globals.flangerFilter..activate(index: 2);
+      final bass = _globals.bassBoostFilter..activate(index: 4);
+      expect(
+        [lofi.index, echo.index, flanger.index, robot.index, bass.index],
+        [0, 1, 2, 3, 4],
+      );
+      expect(
+        () => _globals.waveShaperFilter.activate(index: 6),
+        throwsA(isA<SoLoudInvalidParameterException>()),
+      );
+      expect(
+        () => _globals.waveShaperFilter.activate(index: -2),
+        throwsA(isA<SoLoudInvalidParameterException>()),
+      );
+      expect(_globals.waveShaperFilter.isActive, isFalse);
+    });
+
+    test('moveTo moves a filter and keeps the values', () {
+      final echo = _globals.echoFilter..activate();
+      final lofi = _globals.lofiFilter..activate();
+      final robot = _globals.robotizeFilter..activate();
+      _globals.echoFilter.wet.value = 0.3;
+      _globals.robotizeFilter.wet.value = 0.6;
+      echo.moveTo(2);
+      expect([lofi.index, robot.index, echo.index], [0, 1, 2]);
+      robot.moveTo(0);
+      expect([robot.index, lofi.index, echo.index], [0, 1, 2]);
+      echo.moveTo(2);
+      expect(echo.index, 2);
+      expect(_globals.echoFilter.wet.value, closeTo(0.3, 1e-4));
+      expect(_globals.robotizeFilter.wet.value, closeTo(0.6, 1e-4));
+      expect(
+        () => echo.moveTo(3),
+        throwsA(isA<SoLoudInvalidParameterException>()),
+      );
+      expect(
+        () => echo.moveTo(-1),
+        throwsA(isA<SoLoudInvalidParameterException>()),
+      );
+      expect(
+        () => _globals.flangerFilter.moveTo(0),
+        throwsA(isA<SoLoudFilterNotFoundException>()),
+      );
+      // A removal after the moves shifts the right filters.
+      lofi.deactivate();
+      expect([robot.index, echo.index], [0, 1]);
+    });
+
+    test('a fade goes on across a move', () async {
+      final echo = _globals.echoFilter..activate();
+      _globals.lofiFilter.activate();
+      _globals.echoFilter.wet.fadeFilterParameter(
+        to: 0,
+        time: const Duration(milliseconds: 400),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      echo.moveTo(1);
+      final during = _globals.echoFilter.wet.value;
+      expect(during, inExclusiveRange(0, 1));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      expect(_globals.echoFilter.wet.value, closeTo(0, 1e-4));
+    });
+
+    test('a custom filter slot takes a position and moves', () {
+      final echo = _globals.echoFilter..activate();
+      final slot = _globals.customFilter(5)..activate(index: 0);
+      expect([slot.index, echo.index], [0, 1]);
+      slot.moveTo(1);
+      expect([echo.index, slot.index], [0, 1]);
+      slot.deactivate();
+      expect(
+        () => slot.moveTo(0),
+        throwsA(isA<SoLoudFilterNotFoundException>()),
+      );
+    });
+
+    test('a bus orders its filters', () {
+      final bus = soloud.createMixingBus()..playOnEngine();
+      addTearDown(bus.dispose);
+      final limiter = bus.filters.limiterFilter..activate();
+      final eq = bus.filters.parametricEqFilter..activate(index: 0);
+      expect([eq.index, limiter.index], [0, 1]);
+      eq.moveTo(1);
+      expect([limiter.index, eq.index], [0, 1]);
+      expect(_globals.limiterFilter.isActive, isFalse);
+    });
+
+    test(
+      'a sound orders its filters, also on a playing voice',
+      () async {
+        final sound = await loadTestWaveform();
+        final handle = soloud.play(sound, looping: true);
+        final echo = sound.filters.echoFilter..activate();
+        final lofi = sound.filters.lofiFilter..activate(index: 0);
+        expect([lofi.index, echo.index], [0, 1]);
+        sound.filters.echoFilter.wet(soundHandle: handle).value = 0.4;
+        echo.moveTo(0);
+        expect([echo.index, lofi.index], [0, 1]);
+        expect(
+          sound.filters.echoFilter.wet(soundHandle: handle).value,
+          closeTo(0.4, 1e-4),
+        );
+      },
+      skip: kIsWeb ? 'single-sound filters are not available on the web' : null,
+    );
+  });
+
   group('parametric EQ', () {
     final eq = _globals.parametricEqFilter;
     setUp(eq.activate);

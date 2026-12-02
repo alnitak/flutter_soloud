@@ -414,6 +414,56 @@ namespace SoLoud
 		}
 	}
 
+	// ###### flutter_soloud local patch (filter order) ######
+	void Bus::insertFilter(unsigned int aSlot, Filter *aFilter)
+	{
+		const unsigned int last = FILTERS_PER_STREAM - 1;
+		if (aSlot > last || aFilter == NULL || mFilter[last] != NULL)
+			return;
+
+		if (!mSoloud)
+		{
+			mFilter[last] = aFilter;
+			rotateSlots_internal(mFilter, last, aSlot);
+			return;
+		}
+
+		// The filter pointers change under the lock too, so a bus voice
+		// created meanwhile takes them all in the new order.
+		mSoloud->lockAudioMutex_internal();
+		mFilter[last] = aFilter;
+		rotateSlots_internal(mFilter, last, aSlot);
+		if (mInstance)
+		{
+			delete mInstance->mFilter[last];
+			mInstance->mFilter[last] = aFilter->createInstance();
+			rotateSlots_internal(mInstance->mFilter, last, aSlot);
+			retireBusVoiceCheckpoints(mSoloud, mInstance);
+		}
+		mSoloud->unlockAudioMutex_internal();
+	}
+
+	void Bus::reorderFilter(unsigned int aFromSlot, unsigned int aToSlot)
+	{
+		if (aFromSlot >= FILTERS_PER_STREAM || aToSlot >= FILTERS_PER_STREAM || aFromSlot == aToSlot)
+			return;
+
+		if (!mSoloud)
+		{
+			rotateSlots_internal(mFilter, aFromSlot, aToSlot);
+			return;
+		}
+
+		mSoloud->lockAudioMutex_internal();
+		rotateSlots_internal(mFilter, aFromSlot, aToSlot);
+		if (mInstance)
+		{
+			rotateSlots_internal(mInstance->mFilter, aFromSlot, aToSlot);
+			retireBusVoiceCheckpoints(mSoloud, mInstance);
+		}
+		mSoloud->unlockAudioMutex_internal();
+	}
+
 	result Bus::setChannels(unsigned int aChannels)
 	{
 		if (aChannels == 0 || aChannels == 3 || aChannels == 5 || aChannels == 7 || aChannels > MAX_CHANNELS)

@@ -1252,10 +1252,26 @@ extern "C"
   /// If both [soundHash] and [busId] are =0 this function searches in the
   /// global filters.
   /// [filterType] filter to add.
+  /// [position] where to add it in the stack, `0` first: the filters from
+  /// there move up by one. `-1` adds it last.
   /// Returns [PlayerErrors.noError] if no errors.
   FFI_PLUGIN_EXPORT enum PlayerErrors addFilter(unsigned int soundHash,
                                                 unsigned int busId,
-                                                enum FilterType filterType);
+                                                enum FilterType filterType,
+                                                int position);
+
+  /// Move the active filter [filterType] (with [customFilterId] for a custom
+  /// filter) of [soundHash], [busId] or the global filters to [position] in
+  /// the stack, `0` first. The filters between move by one, and every
+  /// filter keeps its parameter values, fades and oscillations.
+  /// Returns [PlayerErrors.filterNotFound] when the filter is not active and
+  /// [PlayerErrors.invalidParameter] when [position] is not the index of an
+  /// active filter.
+  FFI_PLUGIN_EXPORT enum PlayerErrors moveFilter(unsigned int soundHash,
+                                                 unsigned int busId,
+                                                 enum FilterType filterType,
+                                                 int customFilterId,
+                                                 int position);
 
   /// Remove the filter [filterType] from [soundHash]. If [soundHash]==0 the
   /// filter is removed from the global filters.
@@ -1391,7 +1407,7 @@ extern "C"
 
   FFI_PLUGIN_EXPORT enum PlayerErrors
   addCustomFilter(unsigned int soundHash, unsigned int busId,
-                  int customFilterId);
+                  int customFilterId, int position);
 
   FFI_PLUGIN_EXPORT enum PlayerErrors
   removeCustomFilter(unsigned int soundHash, unsigned int busId,

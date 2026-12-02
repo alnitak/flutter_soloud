@@ -461,6 +461,15 @@ namespace SoLoud
 		// snapshot the source filters only at play time, so this is needed to
 		// make a filter added to a sound affect its already playing voices.
 		void addVoiceFilter(handle aVoiceHandle, unsigned int aFilterId, Filter *aFilter);
+		// ###### flutter_soloud local patch (filter order) ######
+		// Create a live instance of aFilter at aSlot for a voice and move the
+		// instances from aSlot up by one slot, in one hold of the audio mutex.
+		// Does nothing when the last slot of the voice is taken.
+		void insertVoiceFilter(handle aVoiceHandle, unsigned int aSlot, Filter *aFilter);
+		// Move the live filter instance of a voice at aFromSlot to aToSlot, and
+		// the ones between by one slot toward aFromSlot, in one hold of the
+		// audio mutex. The instances keep their parameters and fades.
+		void reorderVoiceFilter(handle aVoiceHandle, unsigned int aFromSlot, unsigned int aToSlot);
 
 		// Get current play time, in seconds.
 		time getStreamTime(handle aVoiceHandle);
@@ -577,6 +586,15 @@ namespace SoLoud
 		// leaving aFromSlot empty. Unlike setGlobalFilter, the live instance is
 		// moved as-is, preserving its current parameter values.
 		void moveGlobalFilter(unsigned int aFromSlot, unsigned int aToSlot);
+		// ###### flutter_soloud local patch (filter order) ######
+		// Set aFilter at aSlot and move the global filters from aSlot up by one
+		// slot, live instances included, in one hold of the audio mutex. Does
+		// nothing when the last slot is taken.
+		void insertGlobalFilter(unsigned int aSlot, Filter *aFilter);
+		// Move the global filter at aFromSlot to aToSlot, and the ones between
+		// by one slot toward aFromSlot, live instances included, in one hold of
+		// the audio mutex. The instances keep their parameters and fades.
+		void reorderGlobalFilter(unsigned int aFromSlot, unsigned int aToSlot);
 
 		// Enable or disable visualization data gathering
 		void setVisualizationEnable(bool aEnable);

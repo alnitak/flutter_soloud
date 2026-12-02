@@ -1576,6 +1576,62 @@ target_link_libraries(filter_ops_test PRIVATE Threads::Threads ${SOLOUD_PLATFORM
 add_test(NAME filter_ops_test COMMAND filter_ops_test WORKING_DIRECTORY ${REPO_ROOT})
 set_tests_properties(filter_ops_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
 
+# ---- test/common/filter_order_test.sh
+add_library(filter_order_test_obj0 OBJECT ${REPO_ROOT}/src/pffft/pffft.c)
+target_include_directories(filter_order_test_obj0 PRIVATE ${REPO_ROOT}/src/pffft)
+add_executable(filter_order_test
+  ${REPO_ROOT}/test/common/filter_order_test.cpp
+  ${REPO_ROOT}/src/synth/custom_source.cpp
+  ${REPO_ROOT}/src/analyzer.cpp
+  ${REPO_ROOT}/src/filters/amplitude_modulator_filter.cpp
+  ${REPO_ROOT}/src/filters/compressor.cpp
+  ${REPO_ROOT}/src/filters/custom_filter.cpp
+  ${REPO_ROOT}/src/filters/filters.cpp
+  ${REPO_ROOT}/src/filters/limiter.cpp
+  ${REPO_ROOT}/src/filters/parametric_eq_filter.cpp
+  ${REPO_ROOT}/src/filters/pitch_shift_filter.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_audiosource.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_bus.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_checkpoint.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_3d.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_basicops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_faderops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_filterops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_getters.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_looping.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_setters.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_voicegroup.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_voiceops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_fader.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_fft.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_fft_lut.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_file.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_filter.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_misc.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_queue.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_thread.cpp
+  ${REPO_ROOT}/src/soloud/src/filter/soloud_bassboostfilter.cpp
+  ${REPO_ROOT}/src/soloud/src/filter/soloud_biquadresonantfilter.cpp
+  ${REPO_ROOT}/src/soloud/src/filter/soloud_dcremovalfilter.cpp
+  ${REPO_ROOT}/src/soloud/src/filter/soloud_duckfilter.cpp
+  ${REPO_ROOT}/src/soloud/src/filter/soloud_echofilter.cpp
+  ${REPO_ROOT}/src/soloud/src/filter/soloud_eqfilter.cpp
+  ${REPO_ROOT}/src/soloud/src/filter/soloud_fftfilter.cpp
+  ${REPO_ROOT}/src/soloud/src/filter/soloud_flangerfilter.cpp
+  ${REPO_ROOT}/src/soloud/src/filter/soloud_freeverbfilter.cpp
+  ${REPO_ROOT}/src/soloud/src/filter/soloud_lofifilter.cpp
+  ${REPO_ROOT}/src/soloud/src/filter/soloud_robotizefilter.cpp
+  ${REPO_ROOT}/src/soloud/src/filter/soloud_waveshaperfilter.cpp
+  ${REPO_ROOT}/src/soloud/src/backend/null/soloud_null.cpp
+  $<TARGET_OBJECTS:filter_order_test_obj0>
+)
+target_compile_definitions(filter_order_test PRIVATE WITH_NULL)
+target_include_directories(filter_order_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include)
+target_link_libraries(filter_order_test PRIVATE Threads::Threads ${SOLOUD_PLATFORM_LIBS})
+add_test(NAME filter_order_test COMMAND filter_order_test WORKING_DIRECTORY ${REPO_ROOT})
+set_tests_properties(filter_order_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
+
 # ---- test/common/filter_params_test.sh
 add_library(filter_params_test_obj0 OBJECT ${REPO_ROOT}/src/pffft/pffft.c)
 target_include_directories(filter_params_test_obj0 PRIVATE ${REPO_ROOT}/src/pffft)

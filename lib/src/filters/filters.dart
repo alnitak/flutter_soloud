@@ -44,9 +44,35 @@ abstract class FilterBase {
 
   /// Activate this filter.
   ///
+  /// The active filters of a sound, a bus or the global chain process the
+  /// audio one after the other, in [index] order. Left out, [index] adds
+  /// this filter last. Given, it puts this filter at that position, `0`
+  /// first, and the filters from there move up by one: for example a limiter
+  /// stays last when an equalizer is activated with `index: 0`.
+  ///
   /// Throws [SoLoudFilterForSingleSoundOnWebDartException] if trying to use
   /// a filter for a single sound on the Web platform.
-  void activate() => filterType.activate(soundHash, busId);
+  ///
+  /// Throws [SoLoudCppException] if the filter is already active, if 8
+  /// filters are already active, or if [index] is negative or greater than
+  /// the number of active filters.
+  void activate({int? index}) =>
+      filterType.activate(soundHash, busId, index: index);
+
+  /// Moves this active filter to [index], `0` first, and the filters between
+  /// its old and new position by one. It keeps its parameter values and its
+  /// running fades and oscillations.
+  ///
+  /// The whole change happens at once on the audio thread, so no audio is
+  /// processed with a filter missing or twice. With the render-ahead ring,
+  /// the audio a bus already mixed ahead keeps the old order.
+  ///
+  /// Throws [SoLoudFilterForSingleSoundOnWebDartException] if trying to use
+  /// a filter for a single sound on the Web platform.
+  ///
+  /// Throws [SoLoudCppException] if the filter is not active, or if [index]
+  /// is not the index of an active filter.
+  void moveTo(int index) => filterType.move(soundHash, busId, index);
 
   /// Deactivate this filter.
   ///
@@ -55,7 +81,8 @@ abstract class FilterBase {
   void deactivate() => filterType.deactivate(soundHash, busId);
 
   /// Returns `-1` if the filter is not active. Otherwise, returns
-  /// the index of this filter.
+  /// the index of this filter: its position in the order the active filters
+  /// process the audio, `0` first.
   int get index => filterType.isActive(soundHash, busId);
 
   /// Checks whether this filter is active.
@@ -700,12 +727,13 @@ enum FilterType {
   };
 
   /// Activate this filter. If [soundHash] is null this filter is applied
-  /// globally, else to the given [soundHash].
+  /// globally, else to the given [soundHash]. [index] is its position in the
+  /// stack (see [FilterBase.activate]); null adds it last.
   ///
   /// Throws [SoLoudFilterForSingleSoundOnWebDartException] if trying to use
   /// a filter for a single sound on the Web platform.
   @internal
-  void activate(SoundHash? soundHash, int? busId) {
+  void activate(SoundHash? soundHash, int? busId, {int? index}) {
     if (_kIsWeb && soundHash != null) {
       throw const SoLoudFilterForSingleSoundOnWebDartException();
     }
@@ -713,6 +741,7 @@ enum FilterType {
       this,
       soundHash: soundHash ?? const SoundHash.invalid(),
       busId: busId,
+      index: index ?? -1,
     );
     if (error != PlayerErrors.noError) {
       Logger.root.severe(
@@ -720,6 +749,34 @@ enum FilterType {
             '$name activate() '
             '${soundHash == null ? 'global ' : 'single '} filter: $error',
       );
+      throw SoLoudCppException.fromPlayerError(error);
+    }
+  }
+
+  /// Moves this active filter to [index] in its stack (see
+  /// [FilterBase.moveTo]). [customFilterId] is the slot of a custom filter.
+  ///
+  /// Throws [SoLoudFilterForSingleSoundOnWebDartException] if trying to use
+  /// a filter for a single sound on the Web platform.
+  @internal
+  void move(
+    SoundHash? soundHash,
+    int? busId,
+    int index, {
+    int customFilterId = 0,
+  }) {
+    if (_kIsWeb && soundHash != null) {
+      throw const SoLoudFilterForSingleSoundOnWebDartException();
+    }
+    final error = SoLoudController().soLoudFFI.moveFilter(
+      this,
+      index,
+      soundHash: soundHash ?? const SoundHash.invalid(),
+      busId: busId,
+      customFilterId: customFilterId,
+    );
+    if (error != PlayerErrors.noError) {
+      Logger.root.severe(() => '$name moveTo($index): $error');
       throw SoLoudCppException.fromPlayerError(error);
     }
   }

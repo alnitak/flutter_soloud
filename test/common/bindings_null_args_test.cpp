@@ -896,7 +896,8 @@ CASE("filters") {
     ctx("type=%d", bad);
     const auto bt = static_cast<FilterType>(bad);
     ERR(isFilterActive(0, 0, bt, &index));
-    ERR(addFilter(0, 0, bt));
+    ERR(addFilter(0, 0, bt, -1));
+    ERR(moveFilter(0, 0, bt, 0, 0));
     ERR(removeFilter(0, 0, bt));
     ERR(setFilterParams(0, 0, bt, 0, 1.0f));
     ERR(getFilterParams(0, 0, bt, 0, &value));
@@ -911,14 +912,16 @@ CASE("filters") {
       ctx("type=%d hash=0x%x", fti, s);
       if (s != 0) {
         ERR(isFilterActive(s, 0, ft, &index));
-        ERR(addFilter(s, 0, ft));
+        ERR(addFilter(s, 0, ft, -1));
+        ERR(moveFilter(s, 0, ft, 0, 0));
         ERR(removeFilter(s, 0, ft));
       }
     }
     FOR_BUSES {
       ctx("type=%d bus=0x%x", fti, b);
       ERR(isFilterActive(0, b, ft, &index));
-      ERR(addFilter(0, b, ft));
+      ERR(addFilter(0, b, ft, -1));
+      ERR(moveFilter(0, b, ft, 0, 0));
       ERR(removeFilter(0, b, ft));
       ERR(setFilterParams(0, b, ft, 0, 1.0f));
       ERR(getFilterParams(0, b, ft, 0, &value));
@@ -941,10 +944,16 @@ CASE("filters") {
 CASE("globalFilterBadParams") {
   if (!inited()) return;
   float value = 0;
-  step("addFilter(0, 0, EchoFilter)");
-  if (addFilter(0, 0, EchoFilter) != noError) return;
+  ERR(addFilter(0, 0, EchoFilter, 1)); // past the empty stack
+  ERR(addFilter(0, 0, EchoFilter, -2));
+  ERR(moveFilter(0, 0, EchoFilter, 0, 0)); // not active
+  step("addFilter(0, 0, EchoFilter, -1)");
+  if (addFilter(0, 0, EchoFilter, -1) != noError) return;
   ctx("echo active");
-  ERR(addFilter(0, 0, EchoFilter)); // already added
+  ERR(addFilter(0, 0, EchoFilter, -1)); // already added
+  ERR(moveFilter(0, 0, EchoFilter, 0, 1));
+  ERR(moveFilter(0, 0, EchoFilter, 0, -1));
+  CALL(moveFilter(0, 0, EchoFilter, 0, 0));
   ERR(setFilterParams(0, 0, EchoFilter, -1, 1.0f));
   ERR(setFilterParams(0, 0, EchoFilter, 9999, 1.0f));
   ERR(getFilterParams(0, 0, EchoFilter, -1, &value));
@@ -1029,7 +1038,8 @@ CASE("customFilters") {
   float value = 0;
   for (int id : {-1, 8, 0x7FFFFFFF, std::numeric_limits<int>::min()}) {
     ctx("id=%d global", id);
-    ERR(addCustomFilter(0, 0, id));
+    ERR(addCustomFilter(0, 0, id, -1));
+    ERR(moveFilter(0, 0, CustomFilter, id, 0));
     ERR(removeCustomFilter(0, 0, id));
     ERR(isCustomFilterActive(0, 0, id, &index));
     ERR(setCustomFilterCallback(0, 0, id, nullptr, nullptr, 2, nullptr));
@@ -1041,14 +1051,14 @@ CASE("customFilters") {
   }
   FOR_HASHES {
     if (s == 0) continue;
-    ERR(addCustomFilter(s, 0, 0));
+    ERR(addCustomFilter(s, 0, 0, -1));
     ERR(removeCustomFilter(s, 0, 0));
     ERR(isCustomFilterActive(s, 0, 0, &index));
     ERR(setCustomFilterCallback(s, 0, 0, nullptr, nullptr, 2, nullptr));
     ERR(setCustomFilterParamDefinition(s, 0, 0, 1, nullptr, 0, 1, 0));
   }
   FOR_BUSES {
-    ERR(addCustomFilter(0, b, 0));
+    ERR(addCustomFilter(0, b, 0, -1));
     ERR(removeCustomFilter(0, b, 0));
     ERR(isCustomFilterActive(0, b, 0, &index));
     ERR(setCustomFilterCallback(0, b, 0, nullptr, nullptr, 2, nullptr));
@@ -1079,8 +1089,8 @@ CASE("customFilters") {
 CASE("customFilterValidBadArgs") {
   if (!inited()) return;
   float value = 0;
-  step("addCustomFilter(0, 0, 0)");
-  if (addCustomFilter(0, 0, 0) != noError) return;
+  step("addCustomFilter(0, 0, 0, -1)");
+  if (addCustomFilter(0, 0, 0, -1) != noError) return;
   ctx("custom filter active");
   CALL(setCustomFilterCallback(0, 0, 0, nullptr, nullptr, 0, nullptr));
   CALL(setCustomFilterCallback(0, 0, 0, nullptr, nullptr, 0xFFFFFFFF, ""));

@@ -81,6 +81,41 @@ namespace SoLoud
 		unlockAudioMutex_internal();
 	}
 
+	// ###### flutter_soloud local patch (filter order) ######
+	void Soloud::insertGlobalFilter(unsigned int aSlot, Filter *aFilter)
+	{
+		const unsigned int last = FILTERS_PER_STREAM - 1;
+		if (aSlot > last || aFilter == NULL)
+			return;
+
+		lockAudioMutex_internal();
+		lockGlobalFilters_internal();
+		if (mFilter[last] == NULL && mFilterInstance[last] == NULL)
+		{
+			mFilter[last] = aFilter;
+			mFilterInstance[last] = aFilter->createInstance();
+			rotateSlots_internal(mFilter, last, aSlot);
+			rotateSlots_internal(mFilterInstance, last, aSlot);
+			updateGlobalFilterMask(*this);
+		}
+		unlockGlobalFilters_internal();
+		unlockAudioMutex_internal();
+	}
+
+	void Soloud::reorderGlobalFilter(unsigned int aFromSlot, unsigned int aToSlot)
+	{
+		if (aFromSlot >= FILTERS_PER_STREAM || aToSlot >= FILTERS_PER_STREAM || aFromSlot == aToSlot)
+			return;
+
+		lockAudioMutex_internal();
+		lockGlobalFilters_internal();
+		rotateSlots_internal(mFilter, aFromSlot, aToSlot);
+		rotateSlots_internal(mFilterInstance, aFromSlot, aToSlot);
+		updateGlobalFilterMask(*this);
+		unlockGlobalFilters_internal();
+		unlockAudioMutex_internal();
+	}
+
 	float Soloud::getFilterParameter(handle aVoiceHandle, unsigned int aFilterId, unsigned int aAttributeId)
 	{
 		float ret = INVALID_PARAMETER;
@@ -183,6 +218,38 @@ namespace SoLoud
 		{
 			mVoice[ch]->mFilter[aFilterId] = aFilter->createInstance();
 			// ###### flutter_soloud local patch (retroactive re-mix) ######
+			voiceStateChanged_internal(ch);
+		}
+		FOR_ALL_VOICES_POST
+	}
+
+	// ###### flutter_soloud local patch (filter order) ######
+	void Soloud::insertVoiceFilter(handle aVoiceHandle, unsigned int aSlot, Filter *aFilter)
+	{
+		const unsigned int last = FILTERS_PER_STREAM - 1;
+		if (aSlot > last || aFilter == NULL)
+			return;
+
+		FOR_ALL_VOICES_PRE
+		if (mVoice[ch] && mVoice[ch]->mFilter[last] == NULL)
+		{
+			mVoice[ch]->mFilter[last] = aFilter->createInstance();
+			rotateSlots_internal(mVoice[ch]->mFilter, last, aSlot);
+			// The checkpoints of the voice hold its filters slot by slot.
+			voiceStateChanged_internal(ch);
+		}
+		FOR_ALL_VOICES_POST
+	}
+
+	void Soloud::reorderVoiceFilter(handle aVoiceHandle, unsigned int aFromSlot, unsigned int aToSlot)
+	{
+		if (aFromSlot >= FILTERS_PER_STREAM || aToSlot >= FILTERS_PER_STREAM || aFromSlot == aToSlot)
+			return;
+
+		FOR_ALL_VOICES_PRE
+		if (mVoice[ch])
+		{
+			rotateSlots_internal(mVoice[ch]->mFilter, aFromSlot, aToSlot);
 			voiceStateChanged_internal(ch);
 		}
 		FOR_ALL_VOICES_POST

@@ -95,6 +95,15 @@ namespace SoLoud
 		// leaving aFromSlot empty. Unlike setFilter, the live instance is
 		// moved as-is, preserving its current parameter values.
 		virtual void moveFilter(unsigned int aFromSlot, unsigned int aToSlot);
+		// ###### flutter_soloud local patch (filter order) ######
+		// Set aFilter at aSlot and move the filters from aSlot up by one slot,
+		// live instances included, in one hold of the audio mutex. Does nothing
+		// when the last slot is taken.
+		void insertFilter(unsigned int aSlot, Filter *aFilter);
+		// Move the filter at aFromSlot to aToSlot, and the ones between by one
+		// slot toward aFromSlot, live instances included, in one hold of the
+		// audio mutex. The instances keep their parameters and fades.
+		void reorderFilter(unsigned int aFromSlot, unsigned int aToSlot);
 		// Play sound through the bus
 		handle play(AudioSource &aSound, float aVolume = 1.0f, float aPan = 0.0f, bool aPaused = 0);
 		// Play sound through the bus, delayed in relation to other sounds called via this function.

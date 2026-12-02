@@ -693,7 +693,21 @@ external int wasmGetFilterParamNames(
 );
 
 @JS('Module_soloud._addFilter')
-external int wasmAddFilter(int soundHash, int busId, int filterType);
+external int wasmAddFilter(
+  int soundHash,
+  int busId,
+  int filterType,
+  int position,
+);
+
+@JS('Module_soloud._moveFilter')
+external int wasmMoveFilter(
+  int soundHash,
+  int busId,
+  int filterType,
+  int customFilterId,
+  int position,
+);
 
 @JS('Module_soloud._removeFilter')
 external int wasmRemoveFilter(int soundHash, int busId, int filterType);
@@ -1039,7 +1053,12 @@ external int wasmCreateCustomAudioSource(
 );
 
 @JS('Module_soloud._addCustomFilter')
-external int wasmAddCustomFilter(int soundHash, int busId, int customFilterId);
+external int wasmAddCustomFilter(
+  int soundHash,
+  int busId,
+  int customFilterId,
+  int position,
+);
 
 @JS('Module_soloud._removeCustomFilter')
 external int wasmRemoveCustomFilter(

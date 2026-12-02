@@ -37,7 +37,19 @@ public:
 
   int isFilterActive(FilterType filter, int customFilterId = 0);
 
-  PlayerErrors addFilter(FilterType filterType, int customFilterId = -1);
+  /// Adds [filterType] at [position] in the stack, `0` first: the filters
+  /// from there move up by one. `-1` adds it last. A position past the
+  /// number of active filters is invalidParameter.
+  PlayerErrors addFilter(FilterType filterType, int customFilterId = -1,
+                         int position = -1);
+
+  /// Moves the active [filterType] to [position] in the stack, and the
+  /// filters between by one. The live instances move as they are, so the
+  /// parameter values, fades and oscillations are kept. Returns
+  /// filterNotFound when it is not active and invalidParameter when
+  /// [position] is not the index of an active filter.
+  PlayerErrors moveFilter(FilterType filterType, int customFilterId,
+                          int position);
 
   bool removeFilter(FilterType filterType, int customFilterId = 0);
 

@@ -1301,6 +1301,8 @@ abstract class FlutterSoLoud {
   /// Add the filter [filterType].
   ///
   /// [filterType] filter to add.
+  /// [index] where to add it in the stack, `0` first: the filters from there
+  /// move up by one. `-1` adds it last.
   /// Returns:
   /// [PlayerErrors.noError] if no errors.
   /// [PlayerErrors.filterNotFound] if the [filterType] does not exits.
@@ -1308,11 +1310,31 @@ abstract class FlutterSoLoud {
   /// added filter.
   /// [PlayerErrors.maxNumberOfFiltersReached] when the maximum number of
   /// filters has been reached (default is 8).
+  /// [PlayerErrors.invalidParameter] when [index] is past the stack.
   @mustBeOverridden
   PlayerErrors addFilter(
     FilterType filterType, {
     SoundHash? soundHash,
     int? busId,
+    int index = -1,
+  });
+
+  /// Move the active filter [filterType] (the custom filter slot
+  /// [customFilterId] for [FilterType.customFilter]) to [index] in its
+  /// stack, `0` first. The filters between move by one, and every filter
+  /// keeps its parameter values, fades and oscillations.
+  /// Returns:
+  /// [PlayerErrors.noError] if no errors.
+  /// [PlayerErrors.filterNotFound] if the filter is not active.
+  /// [PlayerErrors.invalidParameter] if [index] is not the index of an
+  /// active filter.
+  @mustBeOverridden
+  PlayerErrors moveFilter(
+    FilterType filterType,
+    int index, {
+    SoundHash? soundHash,
+    int? busId,
+    int customFilterId = 0,
   });
 
   /// Remove the filter [filterType].
@@ -1889,12 +1911,14 @@ abstract class FlutterSoLoud {
     bool singleInstance = false,
   });
 
-  /// Add a custom filter slot (`0..7`) to global, bus, or single-sound scope.
+  /// Add a custom filter slot (`0..7`) to global, bus, or single-sound scope,
+  /// at [index] in the stack (see [addFilter]).
   @mustBeOverridden
   PlayerErrors addCustomFilter(
     int customFilterId, {
     SoundHash? soundHash,
     int? busId,
+    int index = -1,
   });
 
   /// Remove a custom filter slot (`0..7`).

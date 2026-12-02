@@ -123,6 +123,28 @@ namespace SoLoud
 
 	// Convert to 16-bit and interlace samples in a buffer. From 11112222 to 12121212
 	void interlace_samples_s16(const float *aSourceBuffer, short *aDestBuffer, unsigned int aSamples, unsigned int aChannels, unsigned int aStride);
+
+	// ###### flutter_soloud local patch (filter order) ######
+	// Moves the entry at aFrom to aTo, and the entries between them by one
+	// slot toward aFrom. Used on a filter array and on its live instances,
+	// so the instances move as they are, with their parameters and fades.
+	template <typename T>
+	inline void rotateSlots_internal(T *aSlots, unsigned int aFrom, unsigned int aTo)
+	{
+		T moved = aSlots[aFrom];
+		unsigned int i;
+		if (aFrom < aTo)
+		{
+			for (i = aFrom; i < aTo; i++)
+				aSlots[i] = aSlots[i + 1];
+		}
+		else
+		{
+			for (i = aFrom; i > aTo; i--)
+				aSlots[i] = aSlots[i - 1];
+		}
+		aSlots[aTo] = moved;
+	}
 };
 
 #define FOR_ALL_VOICES_PRE \

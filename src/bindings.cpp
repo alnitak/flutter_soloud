@@ -4245,10 +4245,13 @@ extern "C"
   /// [busId] the bus to check the filter.
   /// If both [soundHash] and [busId] are =0 this function searches in the global filters.
   /// [filterType] filter to add.
+  /// [position] where to add it in the stack, `0` first: the filters from
+  /// there move up by one. `-1` adds it last.
   /// Returns [PlayerErrors.noError] if no errors.
   FFI_PLUGIN_EXPORT enum PlayerErrors addFilter(unsigned int soundHash,
                                                 unsigned int busId,
-                                                enum FilterType filterType)
+                                                enum FilterType filterType,
+                                                int position)
   {
     if (player.get() == nullptr || !player.get()->isInited())
       return backendNotInited;
@@ -4256,7 +4259,7 @@ extern "C"
       return invalidParameter;
     if (soundHash == 0 && busId == 0)
       return noThrow([&]
-                   { return player.get()->mFilters.addFilter(filterType); });
+                   { return player.get()->mFilters.addFilter(filterType, -1, position); });
 
     if (soundHash != 0)
     {
@@ -4264,7 +4267,7 @@ extern "C"
       if (s == nullptr)
         return soundHashNotFound;
       return noThrow([&]
-                   { auto lk = player.get()->lockSounds(); return s->filters->addFilter(filterType); });
+                   { auto lk = player.get()->lockSounds(); return s->filters->addFilter(filterType, -1, position); });
     }
     else
     {
@@ -4272,9 +4275,48 @@ extern "C"
       if (busFilters == nullptr)
         return busIdNotFound;
       return noThrow([&]
-                   { return busFilters->filters.addFilter(filterType); });
+                   { return busFilters->filters.addFilter(filterType, -1, position); });
     }
     return PlayerErrors::noError;
+  }
+
+  /// Move the active filter [filterType] (with [customFilterId] for a custom
+  /// filter) of [soundHash], [busId] or the global filters to [position] in
+  /// the stack, `0` first. The filters between move by one, and every
+  /// filter keeps its parameter values, fades and oscillations.
+  /// Returns [PlayerErrors.filterNotFound] when the filter is not active and
+  /// [PlayerErrors.invalidParameter] when [position] is not the index of an
+  /// active filter.
+  FFI_PLUGIN_EXPORT enum PlayerErrors moveFilter(unsigned int soundHash,
+                                                 unsigned int busId,
+                                                 enum FilterType filterType,
+                                                 int customFilterId,
+                                                 int position)
+  {
+    if (player.get() == nullptr || !player.get()->isInited())
+      return backendNotInited;
+    if (!isValidFilterType(filterType))
+      return invalidParameter;
+    if (filterType == FilterType::CustomFilter &&
+        (customFilterId < 0 || customFilterId >= FILTERS_PER_STREAM))
+      return invalidParameter;
+    if (soundHash == 0 && busId == 0)
+      return noThrow([&]
+                   { return player.get()->mFilters.moveFilter(filterType, customFilterId, position); });
+
+    if (soundHash != 0)
+    {
+      auto const s = player.get()->findByHash(soundHash);
+      if (s == nullptr)
+        return soundHashNotFound;
+      return noThrow([&]
+                   { auto lk = player.get()->lockSounds(); return s->filters->moveFilter(filterType, customFilterId, position); });
+    }
+    auto *busFilters = player.get()->findBusData(busId);
+    if (busFilters == nullptr)
+      return busIdNotFound;
+    return noThrow([&]
+                 { return busFilters->filters.moveFilter(filterType, customFilterId, position); });
   }
 
   /// Remove the filter [filterType] from [soundHash]. If [soundHash]==0 the
@@ -4569,7 +4611,7 @@ extern "C"
 
   FFI_PLUGIN_EXPORT enum PlayerErrors
   addCustomFilter(unsigned int soundHash, unsigned int busId,
-                  int customFilterId)
+                  int customFilterId, int position)
   {
     if (player.get() == nullptr || !player.get()->isInited())
       return backendNotInited;
@@ -4578,7 +4620,7 @@ extern "C"
     if (soundHash == 0 && busId == 0)
       return noThrow([&]
                    { return player.get()->mFilters.addFilter(FilterType::CustomFilter,
-                                              customFilterId); });
+                                              customFilterId, position); });
 
     if (soundHash != 0)
     {
@@ -4586,7 +4628,7 @@ extern "C"
       if (s == nullptr)
         return soundHashNotFound;
       return noThrow([&]
-                   { auto lk = player.get()->lockSounds(); return s->filters->addFilter(FilterType::CustomFilter, customFilterId); });
+                   { auto lk = player.get()->lockSounds(); return s->filters->addFilter(FilterType::CustomFilter, customFilterId, position); });
     }
     else
     {
@@ -4595,7 +4637,7 @@ extern "C"
         return busIdNotFound;
       return noThrow([&]
                    { return busFilters->filters.addFilter(FilterType::CustomFilter,
-                                           customFilterId); });
+                                           customFilterId, position); });
     }
   }
 

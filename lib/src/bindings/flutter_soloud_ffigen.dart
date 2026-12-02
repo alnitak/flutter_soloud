@@ -33,13 +33,23 @@ PlayerErrors addAudioDataStream(
 }
 
 @ffi.Native<
-  ffi.UnsignedInt Function(ffi.UnsignedInt, ffi.UnsignedInt, ffi.Int)
+  ffi.UnsignedInt Function(ffi.UnsignedInt, ffi.UnsignedInt, ffi.Int, ffi.Int)
 >(symbol: 'addCustomFilter')
-external int _addCustomFilter(int soundHash, int busId, int customFilterId);
+external int _addCustomFilter(
+  int soundHash,
+  int busId,
+  int customFilterId,
+  int position,
+);
 
-PlayerErrors addCustomFilter(int soundHash, int busId, int customFilterId) {
+PlayerErrors addCustomFilter(
+  int soundHash,
+  int busId,
+  int customFilterId,
+  int position,
+) {
   return PlayerErrors.fromValue(
-    _addCustomFilter(soundHash, busId, customFilterId),
+    _addCustomFilter(soundHash, busId, customFilterId, position),
   );
 }
 
@@ -51,14 +61,28 @@ PlayerErrors addCustomFilter(int soundHash, int busId, int customFilterId) {
 /// If both [soundHash] and [busId] are =0 this function searches in the
 /// global filters.
 /// [filterType] filter to add.
+/// [position] where to add it in the stack, `0` first: the filters from
+/// there move up by one. `-1` adds it last.
 /// Returns [PlayerErrors.noError] if no errors.
 @ffi.Native<
-  ffi.UnsignedInt Function(ffi.UnsignedInt, ffi.UnsignedInt, ffi.UnsignedInt)
+  ffi.UnsignedInt Function(
+    ffi.UnsignedInt,
+    ffi.UnsignedInt,
+    ffi.UnsignedInt,
+    ffi.Int,
+  )
 >(symbol: 'addFilter')
-external int _addFilter(int soundHash, int busId, int filterType);
+external int _addFilter(int soundHash, int busId, int filterType, int position);
 
-PlayerErrors addFilter(int soundHash, int busId, FilterType filterType) {
-  return PlayerErrors.fromValue(_addFilter(soundHash, busId, filterType.value));
+PlayerErrors addFilter(
+  int soundHash,
+  int busId,
+  FilterType filterType,
+  int position,
+) {
+  return PlayerErrors.fromValue(
+    _addFilter(soundHash, busId, filterType.value, position),
+  );
 }
 
 /// Add a chunk of audio data to the pull buffer stream.
@@ -1250,6 +1274,42 @@ PlayerErrors loadWaveform(
   );
 }
 
+/// Move the active filter [filterType] (with [customFilterId] for a custom
+/// filter) of [soundHash], [busId] or the global filters to [position] in
+/// the stack, `0` first. The filters between move by one, and every
+/// filter keeps its parameter values, fades and oscillations.
+/// Returns [PlayerErrors.filterNotFound] when the filter is not active and
+/// [PlayerErrors.invalidParameter] when [position] is not the index of an
+/// active filter.
+@ffi.Native<
+  ffi.UnsignedInt Function(
+    ffi.UnsignedInt,
+    ffi.UnsignedInt,
+    ffi.UnsignedInt,
+    ffi.Int,
+    ffi.Int,
+  )
+>(symbol: 'moveFilter')
+external int _moveFilter(
+  int soundHash,
+  int busId,
+  int filterType,
+  int customFilterId,
+  int position,
+);
+
+PlayerErrors moveFilter(
+  int soundHash,
+  int busId,
+  FilterType filterType,
+  int customFilterId,
+  int position,
+) {
+  return PlayerErrors.fromValue(
+    _moveFilter(soundHash, busId, filterType.value, customFilterId, position),
+  );
+}
+
 /// ///////////////////////////////////////////////////////////
 /// Dart callbacks, engine lifecycle and mixer output capture
 @ffi.Native<ffi.Void Function(ffi.Pointer<ffi.Void>)>()
@@ -2091,8 +2151,9 @@ PlayerErrors playClocked(
 /// [pan] 0.0f centered
 /// [scale] relative playback speed multiplier (1.0f = normal speed)
 /// [handle] pointer to the handle for this new sound
-/// Return [notImplemented] if the sound is not decoded in memory (a
-/// stream, a waveform), [invalidParameter] if [repeatEvery] is not
+/// Return [notImplemented] if the sound is not held decoded in memory (a
+/// disk stream, a buffer stream that is not preserved or still receives
+/// data, a waveform), [invalidParameter] if [repeatEvery] is not
 /// positive, is shorter than one frame of the sound or would make more
 /// than 256 passes sound at once, any other error of the play calls, and
 /// a new [handle] of this sound.
