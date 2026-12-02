@@ -42,6 +42,15 @@ typedef void (*AnalyzerDataCallback)(Analyzer &source,
 /// Packets are only produced from new audio: when nothing is captured (a
 /// paused or stopped bus, or a stopped device) nothing is sent, rather than
 /// the last window again.
+///
+/// The engine output is captured as the device reads it, so its latest window
+/// is what is being heard. A bus is captured when it is mixed, after its own
+/// filters and scaled by its volume: with the render-ahead ring that is ahead
+/// of the device. Its ring is indexed by engine frame, and the window analyzed
+/// is the one that ends at the playhead the device callback publishes
+/// ([publishPlayheadFrame]), so a bus is in time with what is heard too, and a
+/// new window comes with every device period. A retroactive re-mix writes its
+/// frames again, as they now sound.
 class Analyzer : public SoLoud::BusAudioTap {
  public:
   static constexpr int kMaxChannels = 8;
@@ -52,7 +61,11 @@ class Analyzer : public SoLoud::BusAudioTap {
   /// The analyzer of the engine's mixed output.
   static Analyzer &instance();
 
-  explicit Analyzer(int32_t sourceId);
+  /// [aheadFrames] is how far ahead of the playhead the engine mixes a bus:
+  /// its render-ahead ring capacity plus a mix buffer. Only used by a bus
+  /// analyzer ([sourceId] not [kEngineSourceId]), to keep the frames up to
+  /// the playhead while newer ones are written.
+  explicit Analyzer(int32_t sourceId, unsigned int aheadFrames = 0);
   ~Analyzer() override;
 
   Analyzer(const Analyzer &) = delete;
@@ -93,12 +106,21 @@ class Analyzer : public SoLoud::BusAudioTap {
   /// device callback.
   void onAudioData(const float *data, unsigned int frames, int channels);
 
-  /// SoLoud::BusAudioTap: planar frames a bus has just mixed, on the audio
-  /// thread.
+  /// SoLoud::BusAudioTap: planar frames that leave a bus, after its filters,
+  /// starting at engine frame [aFrame], on the audio thread. They are stored
+  /// scaled by [aGain], the bus volume.
   void onBusAudio(const float *aBuffer,
                   unsigned int aSamples,
                   unsigned int aStride,
-                  unsigned int aChannels) override;
+                  unsigned int aChannels,
+                  long long aFrame,
+                  float aGain) override;
+
+  /// The engine frame at the end of what the device has read, from the
+  /// device callback (SoLoud::Soloud::ringPlayheadFrame_internal()), or -1
+  /// when the device reads what is mixed at once (no render-ahead ring). The
+  /// bus analyzers analyze up to it.
+  static void publishPlayheadFrame(long long frame);
 
   /// Set the FFT smoothing factor [0.0, 1.0] of every analyzer.
   static void setSmoothing(float smooth);
@@ -179,11 +201,17 @@ class Analyzer : public SoLoud::BusAudioTap {
   void disableLocked(bool stopIdleWorker);
   void cleanupBuffers();
 
+  /// Stores [frames] frames from engine frame [frame], or right after the
+  /// newest one when [frame] is -1, scaled by [gain].
   void capture(const float *data,
                unsigned int frames,
                size_t frameStep,
                size_t channelStep,
-               int channels);
+               int channels,
+               long long frame,
+               float gain);
+  bool admitCapture();
+  bool pickWindow(size_t &pos0, long long &end, uint32_t &seq);
   bool isDartDispatchInFlight() const;
   bool analyzeLatestWindow(float *packet);
   void computeFftMagnitudes(int channelIdx, float *magnitudes);
@@ -193,6 +221,7 @@ class Analyzer : public SoLoud::BusAudioTap {
 #endif
 
   const int32_t m_sourceId;
+  const unsigned int m_aheadFrames;
 
   std::atomic<bool> m_running{false};
   std::atomic<int> m_inFlightAudioCallbacks{0};
@@ -214,20 +243,27 @@ class Analyzer : public SoLoud::BusAudioTap {
   int m_waveSamples{0};
   int m_fftSamples{0};
 
-  // Ring buffer, m_lanes lanes of m_ringFrames frames each, written by the
-  // audio thread only. The analyzing thread reads frames the audio thread may
-  // be overwriting (and then drops the torn copy, see m_writeReserve), so the
-  // samples are relaxed atomics: plain loads and stores on every target.
+  // Ring buffer, m_lanes lanes of m_ringFrames frames each, indexed by engine
+  // frame (the frame modulo m_ringFrames), written by the audio thread only.
+  // The analyzing thread reads frames the audio thread may be overwriting
+  // (and then drops the torn copy, see m_writeSeq), so the samples are
+  // relaxed atomics: plain loads and stores on every target.
   std::atomic<float> *m_ring{nullptr};
   size_t m_ringFrames{0};
-  alignas(64) std::atomic<size_t> m_writeIndex{0};
-  // Where the capture in progress will have written up to, announced before
-  // it writes, so a torn copy of the window can be detected.
-  std::atomic<size_t> m_writeReserve{0};
+  // Odd while the audio thread writes (a seqlock), so a copy of the window
+  // made meanwhile can be dropped.
+  alignas(64) std::atomic<uint32_t> m_writeSeq{0};
+  // The frame after the newest one written, and the first one written, or
+  // -1 before any.
+  std::atomic<long long> m_writtenEnd{-1};
+  std::atomic<long long> m_firstFrame{-1};
+  // Set by the first bus capture: the window then ends at the playhead.
+  std::atomic<bool> m_followsPlayhead{false};
   // Channel count of the latest capture, for downmixing.
   std::atomic<int> m_capturedChannels{0};
-  // End of the latest analyzed window. Only touched by the thread analyzing.
-  alignas(64) size_t m_readIndex{0};
+  // End of the latest analyzed window, or -1. Only touched by the thread
+  // analyzing.
+  alignas(64) long long m_readEnd{-1};
   // Aligned scratch lane buffer for contiguous ring reads / peak detection.
   float *m_laneScratch{nullptr};
 

@@ -4503,7 +4503,16 @@ PlayerErrors Player::busSetVisualizationEnabled(unsigned int busId,
     }
 
     if (!busData.analyzer)
-        busData.analyzer = std::make_unique<Analyzer>(static_cast<int32_t>(busId));
+    {
+        // How far ahead of the playhead a bus is mixed: the render-ahead
+        // ring, or one mix buffer without it.
+        const unsigned int ahead =
+            soloud.isRenderAheadEnabled()
+                ? soloud.mRenderRing.getCapacity() + soloud.mBufferSize
+                : soloud.mBufferSize;
+        busData.analyzer = std::make_unique<Analyzer>(
+            static_cast<int32_t>(busId), ahead);
+    }
     const PlayerErrors error = busData.analyzer->setVisualizationEnabled(
         true, windowSize, kind, channel,
         static_cast<int>(busData.bus.mChannels));

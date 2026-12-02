@@ -1747,8 +1747,10 @@ extern "C"
   /// Enable or disable visualization for this bus. Its packets go to the
   /// visualization callback with the bus ID as source.
   ///
-  /// The data is what is mixed into the bus, before the bus's own filters,
-  /// volume and pan. Nothing is sent while nothing is mixed through the bus.
+  /// The data is what leaves the bus: after its own filters, scaled by its
+  /// volume, before its pan. With the render-ahead ring each window ends at
+  /// the frame the device has just read, so it is in time with what is
+  /// heard. Nothing is sent while nothing is mixed through the bus.
   ///
   /// [busId] the bus ID.
   /// [enabled] enable or disable it

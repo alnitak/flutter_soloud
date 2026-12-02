@@ -140,10 +140,10 @@ final left = musicBus.getChannelVolume(0); // peak, like getApproximateVolume
 ```
 
 - `bus.setVisualizationEnabled(bool enabled, {windowSize, kind, channel})`, `bus.getVisualizationEnabled()`, `bus.audioVisualizationEvents` — same options and packets as the engine-wide ones. Throws `SoLoudCppException` on bad params or before `init()`.
-- The data is **pre-bus-filter, pre-bus-volume, pre-bus-pan**: what is mixed *into* the bus. To visualize after the bus's filters, play it through an outer bus and visualize that one.
+- The data is what **leaves** the bus: **after its filters, scaled by its volume** (fades included), **before its pan**. A low-pass on the bus removes the treble from its data; a bus faded out reads silence.
 - **Nothing is emitted while nothing is mixed through the bus**: before `playOnEngine()`, while the bus (or an outer bus) is paused or stopped, or the device is stopped. A playing bus with no sound in it emits **silent** packets — that is how to tell "silence" from "not playing".
 - A bus mixes at the engine's sample rate (`SoLoud.instance.sampleRate`): FFT bin `k` is centered at `k * sampleRate / windowSize` Hz, as for the engine output.
-- The audio is captured when it is mixed: with `init(renderAheadFrames:)` the bus packets lead what is heard by up to that many frames.
+- The packets are **in time with what is heard**: with `init(renderAheadFrames:)` the bus is mixed ahead, and each window ends at the frame the device has just read, so a new window comes every device period, as for the engine output.
 - The visualization belongs to the bus: it survives `stopAll()` and replaying the bus, and ends on `bus.setVisualizationEnabled(false)`, `bus.dispose()` (which also closes the stream) or `deinit()`.
 
 ### Offline

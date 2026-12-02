@@ -4,7 +4,12 @@
 //
 // What these tests pin down:
 //
-//   * the tap sees what is mixed into the bus, before the bus's own volume;
+//   * the tap sees what leaves the bus: after the bus's own filters, scaled
+//     by its volume;
+//   * with the render-ahead ring, a bus is analyzed up to the playhead the
+//     device callback publishes, not up to what is mixed ahead: a sound
+//     started at the playhead (a retroactive re-mix) shows up only once it
+//     is heard, and a new window comes with every device period;
 //   * nothing is captured -- so no packet is sent -- while nothing is mixed
 //     through the bus: the bus voice paused or stopped, an outer bus paused,
 //     or no mix running at all (a stopped device);
@@ -220,11 +225,16 @@ unsigned int ConstantInstance::getAudio(float *aBuffer,
 
 /// Play [source] through [bus] with unit gain on both channels, so the bus
 /// receives exactly the source's values rather than equal-power panned ones.
-SoLoud::handle playUnpanned(Engine &engine, SoLoud::Bus &bus,
+SoLoud::handle playUnpanned(SoLoud::Soloud &soloud, SoLoud::Bus &bus,
                             ConstantSource &source) {
     const SoLoud::handle handle = bus.play(source);
-    engine.soloud.setPanAbsolute(handle, 1.0f, 1.0f);
+    soloud.setPanAbsolute(handle, 1.0f, 1.0f);
     return handle;
+}
+
+SoLoud::handle playUnpanned(Engine &engine, SoLoud::Bus &bus,
+                            ConstantSource &source) {
+    return playUnpanned(engine.soloud, bus, source);
 }
 
 /// Every wave sample of [packet]'s [channel] is [value].
@@ -239,12 +249,31 @@ bool waveIs(const Packet &packet, int channel, float value) {
 // ---------------------------------------------------------------------------
 // Tests
 
-void testTapIsBeforeBusVolume() {
-    std::printf("the tap sees what is mixed into the bus, before its volume\n");
+/// Halves the signal, so a test can tell the bus's filters were applied.
+class HalfInstance : public SoLoud::FilterInstance {
+public:
+    void filterChannel(float *aBuffer, unsigned int aSamples, float, double,
+                       unsigned int, unsigned int) override {
+        for (unsigned int i = 0; i < aSamples; i++) aBuffer[i] *= 0.5f;
+    }
+};
+
+class HalfFilter : public SoLoud::Filter {
+public:
+    SoLoud::FilterInstance *createInstance() override {
+        return new HalfInstance();
+    }
+};
+
+void testTapIsAfterBusFiltersAndVolume() {
+    std::printf("the tap sees what leaves the bus, after its filters and "
+                "volume\n");
     clearPackets();
     Engine engine;
     if (!engine.ok) { EXPECT(false, "soloud.init failed"); return; }
     SoLoud::Bus bus;
+    HalfFilter half;
+    bus.setFilter(0, &half);
     ConstantSource source(0.5f, 0.5f);
     Analyzer analyzer(1);
 
@@ -269,16 +298,201 @@ void testTapIsBeforeBusVolume() {
            "a merged wave packet should hold one wave window (got %d ch, %d "
            "wave, %d fft)",
            packet.channels, packet.waveSamples, packet.fftSamples);
-    EXPECT(waveIs(packet, 0, 0.5f),
-           "the wave should be the unscaled 0.5, not scaled by the bus volume "
-           "(first sample %f)",
+    // 0.5, halved by the filter, times the bus volume 0.1.
+    EXPECT(waveIs(packet, 0, 0.025f),
+           "the wave should be 0.5 halved by the filter and scaled by the bus "
+           "volume, 0.025 (first sample %f)",
            packet.waveSamples ? packet.wave(0)[0] : -1.0f);
-    EXPECT(isNear(analyzer.getChannelPeak(0), 0.5f) &&
-               isNear(analyzer.getChannelPeak(1), 0.5f),
-           "the peaks should be 0.5 (got %f, %f)", analyzer.getChannelPeak(0),
+    EXPECT(isNear(analyzer.getChannelPeak(0), 0.025f) &&
+               isNear(analyzer.getChannelPeak(1), 0.025f),
+           "the peaks should be 0.025 (got %f, %f)", analyzer.getChannelPeak(0),
            analyzer.getChannelPeak(1));
 
     bus.setAudioTap(nullptr);
+    bus.stop();
+}
+
+/// An engine with the render-ahead ring on the null driver. The test plays the
+/// device: it reads the ring a period at a time and publishes the playhead,
+/// as the miniaudio callback does.
+struct RingEngine {
+    static constexpr unsigned int kPeriod = 128;
+    SoLoud::Soloud soloud;
+    bool ok = false;
+    std::vector<float> out = std::vector<float>(kPeriod * kChannels);
+
+    RingEngine() {
+        soloud.setRenderAheadConfig(kPeriod, 2048);
+        ok = soloud.init(SoLoud::Soloud::CLIP_ROUNDOFF,
+                         SoLoud::Soloud::NULLDRIVER, kSampleRate, kBlockFrames,
+                         kChannels) == SoLoud::SO_NO_ERROR &&
+             soloud.isRenderAheadEnabled();
+    }
+    ~RingEngine() {
+        Analyzer::publishPlayheadFrame(-1);
+        soloud.deinit();
+    }
+    unsigned int ahead() const {
+        return soloud.mRenderRing.getCapacity() + soloud.mBufferSize;
+    }
+    /// Read one device period and publish the playhead.
+    void readPeriod() {
+        soloud.renderRingTopUp_internal();
+        soloud.mRenderRing.read(out.data(), kPeriod);
+        Analyzer::publishPlayheadFrame(soloud.ringPlayheadFrame_internal());
+    }
+};
+
+/// The last wave sample of [packet], the frame just before the playhead.
+float lastSample(const Packet &packet) {
+    return packet.waveSamples > 0 ? packet.wave(0)[packet.waveSamples - 1]
+                                  : -1.0f;
+}
+
+void testRingWindowEndsAtThePlayhead() {
+    std::printf("with the ring, a bus is analyzed up to the playhead\n");
+    clearPackets();
+    RingEngine engine;
+    if (!engine.ok) { EXPECT(false, "the ring engine failed to start"); return; }
+    SoLoud::Bus bus;
+    ConstantSource source(0.5f, 0.5f);
+    Analyzer analyzer(13, engine.ahead());
+    engine.soloud.play(bus);
+    analyzer.setVisualizationEnabled(true, kWindow, VISUALIZATION_WAVE,
+                                     VISUALIZATION_CHANNEL_MERGED, kChannels);
+    bus.setAudioTap(&analyzer);
+
+    for (int i = 0; i < 24; i++) {
+        engine.readPeriod();
+        std::this_thread::sleep_for(std::chrono::milliseconds(4));
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    EXPECT(packetCount(13) > 0 && lastSample(lastPacket(13)) == 0.0f,
+           "an empty bus is analyzed as silence (%d packets)", packetCount(13));
+
+    // Started at the playhead: a re-mix writes it into the frames the ring
+    // holds ahead. None of them is heard yet, so no window may show it.
+    // Centered in the bus (a pan set now would only apply past the ring), so
+    // each channel carries 0.5 at equal power, about 0.354.
+    bus.play(source);
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    EXPECT(lastSample(lastPacket(13)) == 0.0f,
+           "the sound mixed ahead is not shown before it is heard (%f)",
+           lastSample(lastPacket(13)));
+
+    // The device reads on: the sound shows up once the playhead reaches it,
+    // within a period or two (it starts about one period after the play).
+    unsigned int frames = 0;
+    bool shown = false;
+    while (frames < 8 * kBlockFrames && !shown) {
+        engine.readPeriod();
+        frames += RingEngine::kPeriod;
+        const auto deadline =
+            std::chrono::steady_clock::now() + std::chrono::milliseconds(40);
+        while (!shown && std::chrono::steady_clock::now() < deadline) {
+            shown = isNear(lastSample(lastPacket(13)), 0.354f, 0.02f);
+            if (!shown) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+    }
+    EXPECT(shown, "the sound shows up once it is heard");
+    EXPECT(frames <= kWindow + 3 * RingEngine::kPeriod,
+           "within about a window and a period of the play (%u frames)",
+           frames);
+
+    bus.setAudioTap(nullptr);
+    bus.stop();
+}
+
+void testRingWindowEveryPeriod() {
+    std::printf("with the ring, a bus gives a new window every device "
+                "period\n");
+    clearPackets();
+    RingEngine engine;
+    if (!engine.ok) { EXPECT(false, "the ring engine failed to start"); return; }
+    SoLoud::Bus bus;
+    ConstantSource source(0.5f, 0.5f);
+    Analyzer analyzer(14, engine.ahead());
+    engine.soloud.play(bus);
+    playUnpanned(engine.soloud, bus, source);
+    analyzer.setVisualizationEnabled(true, kWindow, VISUALIZATION_WAVE,
+                                     VISUALIZATION_CHANNEL_MERGED, kChannels);
+    bus.setAudioTap(&analyzer);
+    for (int i = 0; i < 8; i++) engine.readPeriod();
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+
+    // 48 periods of 128 frames, slower than the worker's 12 ms between
+    // packets. A window is 256 frames, so one every two periods: 24. Mixed a
+    // 512-frame buffer at a time and analyzed as mixed, the bus would give
+    // one every four periods.
+    const int before = packetCount(14);
+    for (int i = 0; i < 48; i++) {
+        engine.readPeriod();
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    const int got = packetCount(14) - before;
+    EXPECT(got >= 20 && got <= 25,
+           "about one window every two periods (%d in 48 periods)", got);
+
+    bus.setAudioTap(nullptr);
+    bus.stop();
+}
+
+/// A bus voice made inaudible by 3D attenuation is not mixed, only ticked:
+/// what leaves it is silence, and a visualized bus inside it still sends its
+/// own data.
+void testInaudibleBusIsSilence() {
+    std::printf("an inaudible 3D bus sends silence, a bus inside it its own "
+                "data\n");
+    clearPackets();
+    Engine engine;
+    if (!engine.ok) { EXPECT(false, "soloud.init failed"); return; }
+    SoLoud::Bus outer;
+    SoLoud::Bus inner;
+    ConstantSource source(0.5f, 0.5f);
+    Analyzer outerAnalyzer(15);
+    Analyzer innerAnalyzer(16);
+
+    outer.set3dAttenuation(SoLoud::AudioSource::LINEAR_DISTANCE, 1.0f);
+    outer.set3dMinMaxDistance(1.0f, 10.0f);
+    const SoLoud::handle outerHandle =
+        engine.soloud.play3d(outer, 0.0f, 0.0f, 0.0f);
+    outer.play(inner);
+    playUnpanned(engine, inner, source);
+    outerAnalyzer.setVisualizationEnabled(true, kWindow, VISUALIZATION_WAVE,
+                                          VISUALIZATION_CHANNEL_MERGED,
+                                          kChannels);
+    innerAnalyzer.setVisualizationEnabled(true, kWindow, VISUALIZATION_WAVE,
+                                          VISUALIZATION_CHANNEL_MERGED,
+                                          kChannels);
+    outer.setAudioTap(&outerAnalyzer);
+    inner.setAudioTap(&innerAnalyzer);
+    engine.soloud.update3dAudio();
+    // The inner bus voice is mixed into the outer one with equal-power pan.
+    EXPECT(engine.pumpUntil(
+               [] { return waveIs(lastPacket(15), 0, 0.5f * 0.70710678f); }),
+           "the audible 3D bus should send the sound (first sample %f)",
+           lastPacket(15).waveSamples ? lastPacket(15).wave(0)[0] : -1.0f);
+
+    // Past its max distance the linear model attenuates it to 0.
+    engine.soloud.set3dSourcePosition(outerHandle, 100.0f, 0.0f, 0.0f);
+    engine.soloud.update3dAudio();
+    EXPECT(engine.pumpUntil([] { return waveIs(lastPacket(15), 0, 0.0f); }),
+           "the inaudible bus should send silence (first sample %f)",
+           lastPacket(15).waveSamples ? lastPacket(15).wave(0)[0] : -1.0f);
+    const int before = packetCount(15);
+    EXPECT(engine.pumpUntil([&] { return packetCount(15) > before + 2; }),
+           "and keep sending it");
+    EXPECT(engine.pumpUntil([] { return waveIs(lastPacket(16), 0, 0.5f); }),
+           "the bus inside it should still send its own data");
+    const int innerBefore = packetCount(16);
+    EXPECT(engine.pumpUntil([&] { return packetCount(16) > innerBefore + 2; }) &&
+               waveIs(lastPacket(16), 0, 0.5f),
+           "with whole windows");
+
+    inner.setAudioTap(nullptr);
+    outer.setAudioTap(nullptr);
+    outer.stop();
 }
 
 void testNothingIsSentWhileNothingIsMixed() {
@@ -841,7 +1055,10 @@ void testWorkerIdlesWhileNothingIsCaptured() {
 int main() {
     Analyzer::setDataCallback(onPacket);
 
-    testTapIsBeforeBusVolume();
+    testTapIsAfterBusFiltersAndVolume();
+    testRingWindowEndsAtThePlayhead();
+    testRingWindowEveryPeriod();
+    testInaudibleBusIsSilence();
     testNothingIsSentWhileNothingIsMixed();
     testEmptyBusIsSilence();
     testEngineDeletingTheBusVoice();

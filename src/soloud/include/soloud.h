@@ -767,6 +767,17 @@ namespace SoLoud
 		// Engine time of the sample currently reaching the device. Caller
 		// must hold the audio mutex.
 		time playheadTimeLocked_internal();
+		// ###### flutter_soloud local patch (per-bus visualization) ######
+		// The engine frame, on the mix clock, at the end of what the device
+		// has read from the render-ahead ring, or -1 without the ring. Takes
+		// no lock, for the device callback: the frames of BusAudioTap blocks
+		// count on the same clock.
+		long long ringPlayheadFrame_internal() const;
+		// The engine frame the block being mixed starts at, for the bus
+		// taps: the quantum's first frame, moved by the output offset of
+		// each bus voice block read while a bus mixes its voices. Audio
+		// mutex held.
+		long long mMixBlockFrame;
 #if defined(SOLOUD_RETRO_TEST_HOOKS)
 		// ###### flutter_soloud local patch (retroactive re-mix) ######
 		// Test builds only: called by playheadTimeLocked_internal() before

@@ -105,6 +105,8 @@ namespace SoLoud
 		mLeftoverSamples = 0;
 		// ###### flutter_soloud local patch (voice tail) ######
 		mSourceDrained = false;
+		// ###### flutter_soloud local patch (per-bus visualization) ######
+		mIsBus = false;
 		mDelaySamples = 0;
 		mStopSamplesLeft = -1;
 		// ###### flutter_soloud local patch (retired voices) ######

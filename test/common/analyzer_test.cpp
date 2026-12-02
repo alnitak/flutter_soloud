@@ -437,7 +437,7 @@ void casePlanar() {
     CHECK(feed(a, inter, 2, pa), "no interleaved packet");
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
     const size_t before = packetCount();
-    b.onBusAudio(planar.data(), window, stride, 2);
+    b.onBusAudio(planar.data(), window, stride, 2, /*aFrame=*/0, /*aGain=*/1.0f);
     CHECK(waitPacket(before, pb), "no planar packet");
     CHECK(pb.source == 109, "planar packet source %d", pb.source);
     CHECK(pa.data == pb.data, "planar and interleaved captures differ");

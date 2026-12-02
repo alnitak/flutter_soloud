@@ -7,6 +7,20 @@ import 'common.dart';
 
 bool _isSilent(Float32List data) => data.every((sample) => sample == 0);
 
+/// The mean of the FFT bins of [packets] above about 2.7 kHz, 0 to 1.
+double _trebleLevel(List<AudioVisualizationData> packets) {
+  var sum = 0.0;
+  var count = 0;
+  for (final packet in packets) {
+    final fft = packet.fftData!;
+    for (var i = fft.length ~/ 8; i < fft.length; i++) {
+      sum += fft[i];
+      count++;
+    }
+  }
+  return count == 0 ? 0 : sum / count;
+}
+
 /// Collects the packets [bus] emits during [ms] milliseconds.
 Future<List<AudioVisualizationData>> _collect(Bus bus, int ms) async {
   final packets = <AudioVisualizationData>[];
@@ -77,12 +91,28 @@ Future<OutputBuffer> testBusVisualization() async {
     ..writeln('Packets in 300 ms: ${packets.length}')
     ..writeln('Channel volumes - Left: $left, Right: $right')
     // ======================================================================
-    ..writeln('=== Taken before the bus volume ===');
+    ..writeln('=== Taken after the bus filters ===');
+  final open = _trebleLevel(packets);
+  final lowPass = bus.filters.biquadResonantFilter..activate();
+  lowPass.type().value = 0; // LOWPASS
+  lowPass.frequency().value = 200;
+  packets = await _collectAfterSettling(bus, 300);
+  final filtered = _trebleLevel(packets);
+  assert(
+    open > 0.01 && filtered < open * 0.5,
+    'A low-pass on the bus should take the treble out of its FFT data '
+    '(treble $open without it, $filtered with it)',
+  );
+  lowPass.deactivate();
+  strBuf
+    ..writeln('Treble without and with a low-pass: $open, $filtered')
+    // ======================================================================
+    ..writeln('=== Taken after the bus volume ===');
   SoLoud.instance.setVolume(busHandle, 0);
   packets = await _collectAfterSettling(bus, 300);
   assert(
-    packets.any((p) => !_isSilent(p.waveData!)),
-    'A muted bus should still be visualized: the data is pre-volume',
+    packets.isNotEmpty && packets.every((p) => _isSilent(p.waveData!)),
+    'A muted bus should send silence: the data is after its volume',
   );
   SoLoud.instance.setVolume(busHandle, 1);
 

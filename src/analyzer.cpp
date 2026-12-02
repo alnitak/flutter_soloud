@@ -25,6 +25,8 @@ std::atomic<float> gMaxDecibels{-30.0f};
 std::atomic<uint32_t> gNextSerial{0};
 // Advanced by Analyzer::abandonDartDispatches().
 std::atomic<uint32_t> gDartDispatchEpoch{0};
+// See Analyzer::publishPlayheadFrame().
+std::atomic<long long> gPlayheadFrame{-1};
 
 #ifdef SOLOUD_ANALYZER_TEST_HOOKS
 std::atomic<uint64_t> gWorkerPasses{0};
@@ -33,6 +35,9 @@ std::atomic<uint64_t> gWorkerPasses{0};
 // The ring keeps four windows, and at least this many frames: a device
 // callback can deliver thousands of frames at once.
 constexpr size_t kMinRingFrames = 2048;
+// A bus ring also keeps what the engine mixes ahead of the playhead, and this
+// margin for the blocks a bus voice reads ahead of its output.
+constexpr size_t kBusBlockMargin = 1024;
 
 size_t nextPowerOfTwo(size_t value) {
   size_t power = 1;
@@ -184,7 +189,8 @@ Analyzer &Analyzer::instance() {
   return *engineOutput;
 }
 
-Analyzer::Analyzer(int32_t sourceId) : m_sourceId(sourceId) {
+Analyzer::Analyzer(int32_t sourceId, unsigned int aheadFrames)
+    : m_sourceId(sourceId), m_aheadFrames(aheadFrames) {
   for (auto &peak : m_channelPeak) {
     peak.store(0.0f, std::memory_order_relaxed);
   }
@@ -216,6 +222,10 @@ void Analyzer::setMinMaxDecibels(float minDecibels, float maxDecibels) {
     gMinDecibels.store(minDecibels, std::memory_order_relaxed);
     gMaxDecibels.store(maxDecibels, std::memory_order_relaxed);
   }
+}
+
+void Analyzer::publishPlayheadFrame(long long frame) {
+  gPlayheadFrame.store(frame, std::memory_order_release);
 }
 
 void Analyzer::setDataCallback(AnalyzerDataCallback callback) {
@@ -344,8 +354,13 @@ PlayerErrors Analyzer::enableLocked(int windowSize,
   m_activeChannels = (channel == VISUALIZATION_CHANNEL_ALL) ? channels : 1;
   m_waveSamples = (kind != VISUALIZATION_FFT) ? windowSize : 0;
   m_fftSamples = (kind != VISUALIZATION_WAVE) ? windowSize / 2 : 0;
-  m_ringFrames = nextPowerOfTwo(
-      std::max(static_cast<size_t>(windowSize) * 4, kMinRingFrames));
+  size_t ringFrames =
+      std::max(static_cast<size_t>(windowSize) * 4, kMinRingFrames);
+  if (m_aheadFrames > 0) {
+    ringFrames = std::max(ringFrames, static_cast<size_t>(windowSize) +
+                                          m_aheadFrames + kBusBlockMargin);
+  }
+  m_ringFrames = nextPowerOfTwo(ringFrames);
 
   // Value-initialized, so the ring starts out silent.
   m_ring = new (std::nothrow)
@@ -411,10 +426,12 @@ PlayerErrors Analyzer::enableLocked(int windowSize,
     }
   }
 
-  m_writeIndex.store(0, std::memory_order_relaxed);
-  m_writeReserve.store(0, std::memory_order_relaxed);
   m_capturedChannels.store(channels, std::memory_order_relaxed);
-  m_readIndex = 0;
+  m_writeSeq.store(0, std::memory_order_relaxed);
+  m_followsPlayhead.store(false, std::memory_order_relaxed);
+  m_writtenEnd.store(-1, std::memory_order_relaxed);
+  m_firstFrame.store(-1, std::memory_order_relaxed);
+  m_readEnd = -1;
   m_packetIndex = 0;
   m_dispatchInFlight.store(false, std::memory_order_relaxed);
   m_dartPacket.store(nullptr, std::memory_order_relaxed);
@@ -469,108 +486,101 @@ void Analyzer::cleanupBuffers() {
 
 void Analyzer::onAudioData(const float *data, unsigned int frames, int channels) {
   capture(data, frames, static_cast<size_t>(channels > 0 ? channels : 1), 1,
-          channels);
+          channels, -1, 1.0f);
 }
 
 void Analyzer::onBusAudio(const float *aBuffer,
                           unsigned int aSamples,
                           unsigned int aStride,
-                          unsigned int aChannels) {
-  capture(aBuffer, aSamples, 1, aStride, static_cast<int>(aChannels));
+                          unsigned int aChannels,
+                          long long aFrame,
+                          float aGain) {
+  if (aFrame < 0) {
+    return;
+  }
+  // Mixed ahead of the device with the render-ahead ring: analyzed up to the
+  // playhead from now on.
+  m_followsPlayhead.store(true, std::memory_order_relaxed);
+  capture(aBuffer, aSamples, 1, aStride, static_cast<int>(aChannels), aFrame,
+          aGain);
+}
+
+bool Analyzer::admitCapture() {
+  if (!m_running.load(std::memory_order_acquire)) {
+    return false;
+  }
+  m_inFlightAudioCallbacks.fetch_add(1, std::memory_order_seq_cst);
+  if (!m_running.load(std::memory_order_seq_cst)) {
+    m_inFlightAudioCallbacks.fetch_sub(1, std::memory_order_release);
+    return false;
+  }
+  return true;
 }
 
 void Analyzer::capture(const float *data,
                        unsigned int frames,
                        size_t frameStep,
                        size_t channelStep,
-                       int channels) {
-  if (data == nullptr || frames == 0 || channels <= 0 ||
-      !m_running.load(std::memory_order_acquire)) {
+                       int channels,
+                       long long frame,
+                       float gain) {
+  if (data == nullptr || frames == 0 || channels <= 0 || !admitCapture()) {
     return;
   }
 
-  m_inFlightAudioCallbacks.fetch_add(1, std::memory_order_seq_cst);
-  if (!m_running.load(std::memory_order_seq_cst)) {
-    m_inFlightAudioCallbacks.fetch_sub(1, std::memory_order_release);
-    return;
-  }
-
+  const long long ringFrames = static_cast<long long>(m_ringFrames);
   const size_t mask = m_ringFrames - 1;
-  const size_t writeIdx = m_writeIndex.load(std::memory_order_relaxed);
-  // Announce the frames about to be overwritten before writing them, so the
-  // analyzing thread can tell when the window it copied was torn.
-  m_writeReserve.store(writeIdx + frames, std::memory_order_relaxed);
+  const long long count = static_cast<long long>(frames);
+  long long written = m_writtenEnd.load(std::memory_order_relaxed);
+  if (frame < 0) {
+    // In sequence: the frames the device reads follow each other.
+    frame = written < 0 ? 0 : written;
+  }
+
+  // Seqlock: odd while writing, so a window copied meanwhile is dropped.
+  const uint32_t seq = m_writeSeq.load(std::memory_order_relaxed);
+  m_writeSeq.store(seq + 1, std::memory_order_relaxed);
   std::atomic_thread_fence(std::memory_order_release);
 
-  // Only the newest m_ringFrames frames can ever be analyzed.
-  const unsigned int first =
-      frames > m_ringFrames ? frames - static_cast<unsigned int>(m_ringFrames)
-                            : 0;
-  const size_t count = static_cast<size_t>(frames - first);
-  const size_t pos0 = (writeIdx + first) & mask;
-  const size_t span1 = std::min(count, m_ringFrames - pos0);
-  const size_t span2 = count - span1;
-  const int captured = std::min(channels, m_lanes);
-
-  if (frameStep == 2 && channelStep == 1 && captured >= 2) {
-    // Fast stereo interleaved capture path (engine output tap)
-    std::atomic<float> *lane0 = m_ring;
-    std::atomic<float> *lane1 = m_ring + m_ringFrames;
-    const float *src0 = data + static_cast<size_t>(first) * 2u;
-    for (size_t i = 0; i < span1; ++i) {
-      lane0[pos0 + i].store(src0[2u * i], std::memory_order_relaxed);
-      lane1[pos0 + i].store(src0[2u * i + 1u], std::memory_order_relaxed);
-    }
-    const float *src1 = src0 + span1 * 2u;
-    for (size_t i = 0; i < span2; ++i) {
-      lane0[i].store(src1[2u * i], std::memory_order_relaxed);
-      lane1[i].store(src1[2u * i + 1u], std::memory_order_relaxed);
-    }
-    for (int c = 2; c < m_lanes; ++c) {
-      std::atomic<float> *lane = m_ring + static_cast<size_t>(c) * m_ringFrames;
-      for (size_t i = 0; i < span1; ++i) {
-        lane[pos0 + i].store(0.0f, std::memory_order_relaxed);
-      }
-      for (size_t i = 0; i < span2; ++i) {
-        lane[i].store(0.0f, std::memory_order_relaxed);
-      }
-    }
-  } else {
+  auto zero = [&](long long from, long long to) {
     for (int c = 0; c < m_lanes; c++) {
       std::atomic<float> *lane = m_ring + static_cast<size_t>(c) * m_ringFrames;
-      if (c < captured) {
-        const float *src =
-            data + static_cast<size_t>(c) * channelStep +
-            static_cast<size_t>(first) * frameStep;
-        if (frameStep == 1) {
-          for (size_t i = 0; i < span1; ++i) {
-            lane[pos0 + i].store(src[i], std::memory_order_relaxed);
-          }
-          const float *src2 = src + span1;
-          for (size_t i = 0; i < span2; ++i) {
-            lane[i].store(src2[i], std::memory_order_relaxed);
-          }
-        } else {
-          for (size_t i = 0; i < span1; ++i) {
-            lane[pos0 + i].store(src[i * frameStep], std::memory_order_relaxed);
-          }
-          const float *src2 = src + span1 * frameStep;
-          for (size_t i = 0; i < span2; ++i) {
-            lane[i].store(src2[i * frameStep], std::memory_order_relaxed);
-          }
-        }
-      } else {
-        for (size_t i = 0; i < span1; ++i) {
-          lane[pos0 + i].store(0.0f, std::memory_order_relaxed);
-        }
-        for (size_t i = 0; i < span2; ++i) {
-          lane[i].store(0.0f, std::memory_order_relaxed);
-        }
+      for (long long f = from; f < to; ++f) {
+        lane[static_cast<size_t>(f) & mask].store(0.0f, std::memory_order_relaxed);
       }
+    }
+  };
+
+  if (written < 0 || frame + count < written - ringFrames) {
+    // The first block, or the engine clock started over.
+    m_firstFrame.store(frame, std::memory_order_relaxed);
+    written = frame;
+  } else if (frame > written) {
+    // Nothing was mixed through the bus in between: silence.
+    zero(std::max(written, frame - ringFrames), frame);
+  }
+
+  // Only the newest ringFrames frames can ever be analyzed.
+  const long long from = frame + std::max(0LL, count - ringFrames);
+  const long long to = frame + count;
+  const int captured = std::min(channels, m_lanes);
+  for (int c = 0; c < m_lanes; c++) {
+    std::atomic<float> *lane = m_ring + static_cast<size_t>(c) * m_ringFrames;
+    if (c >= captured) {
+      for (long long f = from; f < to; ++f) {
+        lane[static_cast<size_t>(f) & mask].store(0.0f, std::memory_order_relaxed);
+      }
+      continue;
+    }
+    const float *src = data + static_cast<size_t>(c) * channelStep;
+    for (long long f = from; f < to; ++f) {
+      const float v = src[static_cast<size_t>(f - frame) * frameStep] * gain;
+      lane[static_cast<size_t>(f) & mask].store(v, std::memory_order_relaxed);
     }
   }
   m_capturedChannels.store(captured, std::memory_order_relaxed);
-  m_writeIndex.store(writeIdx + frames, std::memory_order_release);
+  m_writtenEnd.store(std::max(written, to), std::memory_order_relaxed);
+  m_writeSeq.store(seq + 2, std::memory_order_release);
 
 #ifdef __EMSCRIPTEN__
   analyzeOnAudioThread();
@@ -594,19 +604,52 @@ void Analyzer::analyzeOnAudioThread() {
 }
 #endif
 
+bool Analyzer::pickWindow(size_t &pos0, long long &end, uint32_t &seq) {
+  seq = m_writeSeq.load(std::memory_order_acquire);
+  if ((seq & 1u) != 0) {
+    return false;
+  }
+  const long long written = m_writtenEnd.load(std::memory_order_relaxed);
+  const long long first = m_firstFrame.load(std::memory_order_relaxed);
+  if (written < 0 || first < 0) {
+    return false;
+  }
+  // A bus up to the playhead with the render-ahead ring; otherwise up to the
+  // newest frame, which is then what the device is reading.
+  const long long playhead = gPlayheadFrame.load(std::memory_order_acquire);
+  end = (m_followsPlayhead.load(std::memory_order_relaxed) && playhead >= 0 &&
+         playhead < written)
+            ? playhead
+            : written;
+  const long long window = static_cast<long long>(m_windowSize);
+  if (m_readEnd > end) {
+    // The engine clock started over.
+    m_readEnd = -1;
+  }
+  // Only analyze a full window of audio since the previous one.
+  if (m_readEnd >= 0 && end - m_readEnd < window) {
+    return false;
+  }
+  const long long start = end - window;
+  if (start < first ||
+      written - start > static_cast<long long>(m_ringFrames)) {
+    return false;
+  }
+  pos0 = static_cast<size_t>(start) & (m_ringFrames - 1);
+  return true;
+}
+
 bool Analyzer::analyzeLatestWindow(float *packet) {
   const size_t windowSize = static_cast<size_t>(m_windowSize);
-  const size_t writeIdx = m_writeIndex.load(std::memory_order_acquire);
-  // Only analyze a full window of audio captured since the previous one.
-  if (writeIdx - m_readIndex < windowSize) {
+  size_t pos0 = 0;
+  long long end = 0;
+  uint32_t seq = 0;
+  if (!pickWindow(pos0, end, seq)) {
     return false;
   }
 
   soloud_simd::ScopedFlushDenormals flushDenormals;
 
-  const size_t mask = m_ringFrames - 1;
-  const size_t start = writeIdx - windowSize;
-  const size_t pos0 = start & mask;
   const size_t span1 = std::min(windowSize, m_ringFrames - pos0);
   const size_t span2 = windowSize - span1;
 
@@ -677,14 +720,15 @@ bool Analyzer::analyzeLatestWindow(float *packet) {
     }
   }
 
-  // The audio thread kept writing during the copy. If it got to the frames
-  // of this window, the copy may be torn: drop it, a newer one comes next.
+  // The audio thread may have written during the copy: a bus writes ahead of
+  // the window, but a re-mix rewrites frames up to the playhead, and the ring
+  // wraps. Drop any copy made while a block was written; a newer one comes
+  // next.
   std::atomic_thread_fence(std::memory_order_acquire);
-  if (m_writeReserve.load(std::memory_order_relaxed) - start > m_ringFrames) {
+  if (m_writeSeq.load(std::memory_order_relaxed) != seq) {
     return false;
   }
-
-  m_readIndex = writeIdx;
+  m_readEnd = end;
   for (int c = 0; c < m_lanes; c++) {
     m_channelPeak[c].store(peaks[c], std::memory_order_relaxed);
   }
