@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-custom-dsp
-version: 3
+version: 4
 description: Teaches how to build, compile, and bind custom synchronous C/C++/Rust audio generators (SoLoudSourceDspCallback_t) and real-time DSP filter effects (SoLoudFilterDspCallback_t) in flutter_soloud using Dart Native Assets (hook/build.dart), manual CMake/Cargo compilation, package:ffigen, and Web dart:js_interop. Use when the user asks to write custom DSP algorithms or effects the built-in filters do not provide (custom distortion, bit crusher, ring modulator, physical-model or chiptune synth, engine/weapon sound generator), custom synthesizers/oscillators in C or Rust, compile native audio callbacks with build hooks, generate FFI bindings with ffigen, or create custom audio sources or custom filter slots (createCustomAudioSource, filters.customFilter).
 ---
 
@@ -556,7 +556,7 @@ rewrite working code, and do not propose it when the simpler call is enough.
 - **`activate()` before `setNativeCallback`.** `deactivate()` keeps the parameter definitions but clears the callback: bind it again after the next `activate()`.
 - **15 user parameters at most.** `configureParameters` with more than 15 specs throws `ArgumentError`; index 0 is always `Wet`.
 - **Parameter values must be finite.** `fadeFilterParameter`/`oscillateFilterParameter` throw `ArgumentError` for NaN or infinite values; a NaN or out-of-range `.value` is ignored with a logged warning. Pass `min:`/`max:` to `param()` to get the range check.
-- **A slot counts against the 8 filters of its scope**, shared with the built-in filters active on the same scope (global, bus or sound).
+- **A slot counts against the 8 filters of its scope**, shared with the built-in filters active on the same scope (global, bus or sound). It takes a position in that chain like any filter: `slot.activate(index: 0)` puts it first, and `slot.moveTo(i)` moves it with its callback and parameters (since 5.5.0).
 - **Custom sources and filters need `init()` first**; `createCustomAudioSource` throws `SoLoudNotInitializedException` otherwise.
 
 ---

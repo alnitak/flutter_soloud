@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-visualization
-version: 3
+version: 4
 description: Teaches flutter_soloud's two visualization paths — live FFT/wave data via setVisualizationEnabled + the audioVisualizationEvents stream (of the engine output, or of one mixing bus via Bus.setVisualizationEnabled), and offline waveform extraction via readSamplesFromFile/readSamplesFromMem (plus getApproximateVolume / Bus.getChannelVolume for VU meters). Use when the user asks for a spectrum analyzer, equalizer bars, oscilloscope/waveform display, audio-reactive UI or game visuals (pulsing to the music), a VU/level meter, a per-group (music/SFX) visualizer, or a static waveform preview or seek bar of an audio file, and when code computes levels or an FFT in Dart from decoded samples or fakes the bars with random values.
 ---
 
