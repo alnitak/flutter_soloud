@@ -260,8 +260,14 @@ struct Soak
         case 1: bus = anyBus(); if (bus == 0) return; break;
         default: break; // global
         }
-        if (pick(2) == 0) addFilter(sound, bus, f);
-        else removeFilter(sound, bus, f);
+        // A position from -1 (last) to 8, past the stack included, so the
+        // refusals run too.
+        switch (pick(3))
+        {
+        case 0: addFilter(sound, bus, f, (int)pick(10) - 1); break;
+        case 1: moveFilter(sound, bus, f, 0, (int)pick(10) - 1); break;
+        default: removeFilter(sound, bus, f); break;
+        }
     }
 
     void step()

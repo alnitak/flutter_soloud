@@ -1148,6 +1148,18 @@ namespace SoLoud
 		return t > 0 ? t : 0;
 	}
 
+	// ###### flutter_soloud local patch (per-bus visualization) ######
+	long long Soloud::ringPlayheadFrame_internal() const
+	{
+		if (!isRenderAheadEnabled() || !mRenderRing.isInited() || mSamplerate == 0)
+			return -1;
+		// See renderRingTopUp_internal(): the ring origin is the engine time of
+		// ring frame 0, so the frame of the read position is on the mix clock.
+		const double origin = mRenderRingTimeOrigin.load(std::memory_order_acquire);
+		return (long long)llround(origin * (double)mSamplerate) +
+			(long long)mRenderRing.getReadPosition();
+	}
+
 	void Soloud::journalBirth_internal(unsigned int aSlot, time aBirthTime)
 	{
 		SOLOUD_ASSERT(mInsideAudioThreadMutex);

@@ -1987,8 +1987,32 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     FilterType filterType, {
     SoundHash? soundHash,
     int? busId,
+    int index = -1,
   }) {
-    final e = wasmAddFilter(soundHash?.hash ?? 0, busId ?? 0, filterType.index);
+    final e = wasmAddFilter(
+      soundHash?.hash ?? 0,
+      busId ?? 0,
+      filterType.index,
+      index,
+    );
+    return PlayerErrors.values[e];
+  }
+
+  @override
+  PlayerErrors moveFilter(
+    FilterType filterType,
+    int index, {
+    SoundHash? soundHash,
+    int? busId,
+    int customFilterId = 0,
+  }) {
+    final e = wasmMoveFilter(
+      soundHash?.hash ?? 0,
+      busId ?? 0,
+      filterType.index,
+      customFilterId,
+      index,
+    );
     return PlayerErrors.values[e];
   }
 
@@ -2923,11 +2947,13 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     int customFilterId, {
     SoundHash? soundHash,
     int? busId,
+    int index = -1,
   }) {
     final e = wasmAddCustomFilter(
       soundHash?.hash ?? 0,
       busId ?? 0,
       customFilterId,
+      index,
     );
     return PlayerErrors.values[e];
   }

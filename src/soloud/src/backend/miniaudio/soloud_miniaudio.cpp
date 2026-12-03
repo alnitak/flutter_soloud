@@ -1496,6 +1496,8 @@ namespace SoLoud
         soloud->mix((float *)pOutput, frameCount);
         MixerOutput::instance().onAudioData((float *)pOutput, frameCount);
         Analyzer::instance().onAudioData((float *)pOutput, frameCount, outChannels);
+        // No render-ahead ring on the web: a bus is heard as it is mixed.
+        Analyzer::publishPlayheadFrame(-1);
         // Use the SoLoud unlock (not raw pthread_mutex_unlock) so the
         // ended-voice queue is drained with correct bookkeeping.
         soloud->unlockAudioMutex_internal();
@@ -1538,12 +1540,16 @@ namespace SoLoud
             // what was actually played, including any retroactive rewrite.
             MixerOutput::instance().onAudioData((float *)pOutput, frameCount);
             Analyzer::instance().onAudioData((float *)pOutput, frameCount, outChannels);
+            // The bus analyzers, captured when the buses are mixed ahead,
+            // analyze up to what the device has now read.
+            Analyzer::publishPlayheadFrame(soloud->ringPlayheadFrame_internal());
         }
         else
         {
             soloud->mix((float *)pOutput, frameCount);
             MixerOutput::instance().onAudioData((float *)pOutput, frameCount);
             Analyzer::instance().onAudioData((float *)pOutput, frameCount, outChannels);
+            Analyzer::publishPlayheadFrame(-1);
         }
 #endif
     }

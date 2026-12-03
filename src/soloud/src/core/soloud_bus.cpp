@@ -33,6 +33,8 @@ namespace SoLoud
 	{
 		mParent = aParent;
 		mFlags |= PROTECTED | INAUDIBLE_TICK;		
+		// ###### flutter_soloud local patch (per-bus visualization) ######
+		mIsBus = true;
 		for (int i = 0; i < MAX_CHANNELS; i++)
 			mVisualizationChannelVolume[i] = 0;
 		for (int i = 0; i < 256; i++)
@@ -48,16 +50,12 @@ namespace SoLoud
 		{
 			// Avoid reuse of scratch data if this bus hasn't played anything yet
 			memset(aBuffer, 0, sizeof(float) * (size_t)aBufferSize * mChannels);
-			// ###### flutter_soloud local patch (per-bus visualization) ######
-			tapAudio_internal(aBuffer, aSamplesToRead, aBufferSize);
 			return aSamplesToRead;
 		}
 		
 		Soloud *s = mParent->mSoloud;
 		
 		s->mixBus_internal(aBuffer, aSamplesToRead, aBufferSize, mScratch.mData, handle, mSamplerate, mChannels, mParent->mResampler);
-		// ###### flutter_soloud local patch (per-bus visualization) ######
-		tapAudio_internal(aBuffer, aSamplesToRead, aBufferSize);
 
 		int i;
 		if (mParent->mFlags & AudioSource::VISUALIZATION_DATA)
@@ -101,12 +99,13 @@ namespace SoLoud
 	}
 
 	// ###### flutter_soloud local patch (per-bus visualization) ######
-	void BusInstance::tapAudio_internal(float *aBuffer, unsigned int aSamples, unsigned int aBufferSize)
+	void BusInstance::tapAudio_internal(const float *aBuffer, unsigned int aSamples, unsigned int aBufferSize, long long aFrame, float aGain)
 	{
-		// The bus is being mixed, so this is what plays into it, silence
-		// included. A re-mixed quantum replays audio the tap already had.
-		if (mParent->mAudioTap && !mParent->mSoloud->mRemixing)
-			mParent->mAudioTap->onBusAudio(aBuffer, aSamples, aBufferSize, mChannels);
+		// The bus voice is being mixed, so this is what leaves the bus,
+		// silence included. A re-mix hands its frames again, as they now
+		// sound.
+		if (mParent->mAudioTap)
+			mParent->mAudioTap->onBusAudio(aBuffer, aSamples, aBufferSize, mChannels, aFrame, aGain);
 	}
 
 	bool BusInstance::hasEnded()
@@ -412,6 +411,56 @@ namespace SoLoud
 			}
 			mSoloud->unlockAudioMutex_internal();
 		}
+	}
+
+	// ###### flutter_soloud local patch (filter order) ######
+	void Bus::insertFilter(unsigned int aSlot, Filter *aFilter)
+	{
+		const unsigned int last = FILTERS_PER_STREAM - 1;
+		if (aSlot > last || aFilter == NULL || mFilter[last] != NULL)
+			return;
+
+		if (!mSoloud)
+		{
+			mFilter[last] = aFilter;
+			rotateSlots_internal(mFilter, last, aSlot);
+			return;
+		}
+
+		// The filter pointers change under the lock too, so a bus voice
+		// created meanwhile takes them all in the new order.
+		mSoloud->lockAudioMutex_internal();
+		mFilter[last] = aFilter;
+		rotateSlots_internal(mFilter, last, aSlot);
+		if (mInstance)
+		{
+			delete mInstance->mFilter[last];
+			mInstance->mFilter[last] = aFilter->createInstance();
+			rotateSlots_internal(mInstance->mFilter, last, aSlot);
+			retireBusVoiceCheckpoints(mSoloud, mInstance);
+		}
+		mSoloud->unlockAudioMutex_internal();
+	}
+
+	void Bus::reorderFilter(unsigned int aFromSlot, unsigned int aToSlot)
+	{
+		if (aFromSlot >= FILTERS_PER_STREAM || aToSlot >= FILTERS_PER_STREAM || aFromSlot == aToSlot)
+			return;
+
+		if (!mSoloud)
+		{
+			rotateSlots_internal(mFilter, aFromSlot, aToSlot);
+			return;
+		}
+
+		mSoloud->lockAudioMutex_internal();
+		rotateSlots_internal(mFilter, aFromSlot, aToSlot);
+		if (mInstance)
+		{
+			rotateSlots_internal(mInstance->mFilter, aFromSlot, aToSlot);
+			retireBusVoiceCheckpoints(mSoloud, mInstance);
+		}
+		mSoloud->unlockAudioMutex_internal();
 	}
 
 	result Bus::setChannels(unsigned int aChannels)

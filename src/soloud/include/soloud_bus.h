@@ -40,18 +40,26 @@ namespace SoLoud
 	};
 
 	// ###### flutter_soloud local patch (per-bus visualization) ######
-	// Receives the audio a bus has just mixed from its voices: before the bus
-	// voice's own filters, volume and pan, which are applied when the parent
-	// mixes the bus voice. Called on the audio thread with the audio mutex
-	// held, in SoLoud's planar layout: channel c starts at aBuffer + c * aStride.
+	// Receives what leaves a bus: each block of the bus voice after the bus's
+	// own filters, before its volume and pan, which are applied when the
+	// parent mixes it. aGain is the bus voice's volume (with its fade) for the
+	// block, 0 while the voice is inaudible and not mixed, for a tap that
+	// wants the level too. Called on the audio thread
+	// with the audio mutex held, in SoLoud's planar layout: channel c starts
+	// at aBuffer + c * aStride.
+	//
+	// aFrame is the engine frame the block starts at, on the mix clock: the
+	// frame of a ring read is Soloud::ringPlayheadFrame_internal(). With the
+	// render-ahead ring a block is mixed ahead of the playhead, and a
+	// retroactive re-mix hands the same frames again, as they now sound.
+	//
 	// Not called while nothing is mixed through the bus (the bus voice or an
-	// outer bus is paused or stopped, or the device is stopped), nor for the
-	// re-mixed quanta of a retroactive re-mix.
+	// outer bus is paused or stopped, or the device is stopped).
 	class BusAudioTap
 	{
 	public:
 		virtual ~BusAudioTap() {}
-		virtual void onBusAudio(const float *aBuffer, unsigned int aSamples, unsigned int aStride, unsigned int aChannels) = 0;
+		virtual void onBusAudio(const float *aBuffer, unsigned int aSamples, unsigned int aStride, unsigned int aChannels, long long aFrame, float aGain) = 0;
 	};
 
 	class BusInstance : public AudioSourceInstance
@@ -69,8 +77,10 @@ namespace SoLoud
 		BusInstance(Bus *aParent);
 		virtual unsigned int getAudio(float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize);
 		// ###### flutter_soloud local patch (per-bus visualization) ######
-		// Hand the mixed block to the parent's audio tap, if any.
-		void tapAudio_internal(float *aBuffer, unsigned int aSamples, unsigned int aBufferSize);
+		// Hand a block of this bus voice, after its filters, to the parent's
+		// audio tap, if any. Called by the mixer. See BusAudioTap. aGain is
+		// the voice's volume, 0 for an inaudible voice, which is not mixed.
+		void tapAudio_internal(const float *aBuffer, unsigned int aSamples, unsigned int aBufferSize, long long aFrame, float aGain);
 		virtual bool hasEnded();
 		virtual ~BusInstance();
 
@@ -95,6 +105,15 @@ namespace SoLoud
 		// leaving aFromSlot empty. Unlike setFilter, the live instance is
 		// moved as-is, preserving its current parameter values.
 		virtual void moveFilter(unsigned int aFromSlot, unsigned int aToSlot);
+		// ###### flutter_soloud local patch (filter order) ######
+		// Set aFilter at aSlot and move the filters from aSlot up by one slot,
+		// live instances included, in one hold of the audio mutex. Does nothing
+		// when the last slot is taken.
+		void insertFilter(unsigned int aSlot, Filter *aFilter);
+		// Move the filter at aFromSlot to aToSlot, and the ones between by one
+		// slot toward aFromSlot, live instances included, in one hold of the
+		// audio mutex. The instances keep their parameters and fades.
+		void reorderFilter(unsigned int aFromSlot, unsigned int aToSlot);
 		// Play sound through the bus
 		handle play(AudioSource &aSound, float aVolume = 1.0f, float aPan = 0.0f, bool aPaused = 0);
 		// Play sound through the bus, delayed in relation to other sounds called via this function.

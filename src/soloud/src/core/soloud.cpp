@@ -160,6 +160,8 @@ namespace SoLoud
 		mRenderWorkerWanted = false;
 		mRenderWorker.store(NULL, std::memory_order_relaxed);
 		mRenderRingTimeOrigin.store(0.0, std::memory_order_relaxed);
+		// ###### flutter_soloud local patch (per-bus visualization) ######
+		mMixBlockFrame = 0;
 		mGlobalFilterMask.store(0, std::memory_order_relaxed);
 		mRemixing = false;
 		mRemixSuppressEndedCount = 0;
@@ -2927,11 +2929,19 @@ namespace SoLoud
 						// Get a block of source data
 
 						unsigned int readcount = 0;
+						// ###### flutter_soloud local patch (per-bus visualization) ######
+						// A bus voice's block starts outofs frames into the block
+						// being mixed: its own voices count from there.
+						const long long blockFrame = mMixBlockFrame + (long long)outofs;
 						if (!voice->hasEnded() || voice->mFlags & AudioSourceInstance::LOOPING)
 						{
+							if (voice->mIsBus)
+								mMixBlockFrame = blockFrame;
 							readcount = readSourceSamples_internal(voice,
 								voice->mResampleData[0], SAMPLE_GRANULARITY,
 								SAMPLE_GRANULARITY);
+							if (voice->mIsBus)
+								mMixBlockFrame = blockFrame - (long long)outofs;
 						}
 						// ###### flutter_soloud local patch (voice tail) ######
 						// Nothing came back: everything read before this block has
@@ -2978,6 +2988,12 @@ namespace SoLoud
 									mStreamTime);
 							}
 						}
+						// ###### flutter_soloud local patch (per-bus visualization) ######
+						// What leaves a bus: its block after its own filters.
+						if (voice->mIsBus)
+							static_cast<BusInstance *>(voice)->tapAudio_internal(
+								voice->mResampleData[0], SAMPLE_GRANULARITY,
+								SAMPLE_GRANULARITY, blockFrame, voice->mOverallVolume);
 					}
 					else
 					{
@@ -3159,12 +3175,27 @@ namespace SoLoud
 						// Keep the read count, as the audible path does, so a
 						// ticking voice is auto-stopped in the same pass.
 						unsigned int readcount = 0;
+						// ###### flutter_soloud local patch (per-bus visualization) ######
+						// As in the audible branch: nested buses count from the
+						// block's frame.
+						const long long blockFrame = mMixBlockFrame + (long long)outofs;
 						if (!voice->hasEnded() || voice->mFlags & AudioSourceInstance::LOOPING)
 						{
+							if (voice->mIsBus)
+								mMixBlockFrame = blockFrame;
 							readcount = readSourceSamples_internal(voice,
 								voice->mResampleData[0], SAMPLE_GRANULARITY,
 								SAMPLE_GRANULARITY);
+							if (voice->mIsBus)
+								mMixBlockFrame = blockFrame - (long long)outofs;
 						}
+						// ###### flutter_soloud local patch (per-bus visualization) ######
+						// An inaudible bus voice is not mixed: what leaves it is
+						// silence.
+						if (voice->mIsBus)
+							static_cast<BusInstance *>(voice)->tapAudio_internal(
+								voice->mResampleData[0], SAMPLE_GRANULARITY,
+								SAMPLE_GRANULARITY, blockFrame, 0.0f);
 						firstEmptyRead = readcount == 0 && !voice->mSourceDrained;
 						voice->mSourceDrained = readcount == 0;
 
@@ -3599,6 +3630,11 @@ namespace SoLoud
 			}
 		}
 
+		// ###### flutter_soloud local patch (per-bus visualization) ######
+		// mStreamTime is already the end of this quantum.
+		mMixBlockFrame = mSamplerate > 0
+			? (long long)llround(mStreamTime * (time)mSamplerate) - (long long)aSamples
+			: 0;
 		mixBus_internal(mOutputScratch.mData, aSamples, aStride, mScratch.mData, 0, (float)mSamplerate, mChannels, mResampler);
 
 		// When mixing into mRenderRing (or re-mixing a rolled-back window),

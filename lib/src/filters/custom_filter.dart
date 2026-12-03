@@ -248,8 +248,13 @@ abstract class CustomFilterSlot extends FilterBase {
   /// The slot index (`0..7`) on the target filter chain.
   final int slotIndex;
 
+  /// Adds this slot to its filter chain, at [index] when given (see
+  /// [FilterBase.activate]).
+  ///
+  /// The chain position and [slotIndex] are unrelated: [slotIndex] names the
+  /// slot, [index] is where it runs among the active filters.
   @override
-  void activate() {
+  void activate({int? index}) {
     if (_kIsWeb && soundHash != null) {
       throw const SoLoudFilterForSingleSoundOnWebDartException();
     }
@@ -257,6 +262,7 @@ abstract class CustomFilterSlot extends FilterBase {
       slotIndex,
       soundHash: soundHash ?? const SoundHash.invalid(),
       busId: busId,
+      index: index ?? -1,
     );
     if (error != PlayerErrors.noError) {
       Logger.root.severe(
@@ -287,6 +293,10 @@ abstract class CustomFilterSlot extends FilterBase {
       throw SoLoudCppException.fromPlayerError(error);
     }
   }
+
+  @override
+  void moveTo(int index) =>
+      filterType.move(soundHash, busId, index, customFilterId: slotIndex);
 
   @override
   int get index => SoLoudController().soLoudFFI

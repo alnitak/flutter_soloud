@@ -539,13 +539,13 @@ class Bus {
   /// Enable or disable the visualization of this bus.
   ///
   /// While enabled, [audioVisualizationEvents] emits packets (wave and/or
-  /// FFT) of the audio mixed into this bus, like
+  /// FFT) of the audio that leaves this bus, like
   /// [SoLoud.audioVisualizationEvents] does for the engine output:
   ///
-  /// - The data is taken *before* the bus's own filters, volume and pan
-  ///   (those are applied when the bus is mixed into the engine or into an
-  ///   outer bus). To visualize a bus after its filters, play it through an
-  ///   outer bus and visualize that one instead.
+  /// - The data is what leaves the bus: after its own filters, scaled by its
+  ///   volume (fades included), before its pan. A low-pass on a music bus
+  ///   removes the treble from its data too, and a bus faded out reads
+  ///   silence.
   /// - Packets come only from newly mixed audio. Nothing is emitted while
   ///   nothing is mixed through the bus: before [playOnEngine], while the bus
   ///   or an outer bus it plays through is paused or stopped, or while the
@@ -553,9 +553,11 @@ class Bus {
   ///   silent packets, so silence and "not playing" can be told apart.
   /// - A bus mixes at the engine's sample rate ([SoLoud.sampleRate]), so FFT
   ///   bin `k` is centered at `k * sampleRate / windowSize` Hz.
-  /// - The audio is captured when SoLoud mixes it, so when the engine
-  ///   renders ahead (`renderAheadFrames` in [SoLoud.init]) the packets lead
-  ///   what is heard by up to that much.
+  /// - The packets are in time with what is heard. When the engine renders
+  ///   ahead (`renderAheadFrames` in [SoLoud.init]) the bus is mixed ahead of
+  ///   the device, and each window analyzed ends at the frame the device has
+  ///   just read: a sound started now shows up when it is heard, and a new
+  ///   window comes with every device period, as for the engine output.
   ///
   /// The visualization belongs to the bus: it survives the bus voice being
   /// stopped and played again, and stays enabled until it is disabled here,
@@ -626,9 +628,9 @@ class Bus {
   /// This is the peak (largest absolute sample) of [channel] over the latest
   /// window analyzed by the bus visualization, so it needs
   /// [setVisualizationEnabled] first and reads 0 while that is disabled.
-  /// Like the visualization it is taken before the bus's own filters, volume
-  /// and pan, and it holds its last value while nothing is mixed through the
-  /// bus.
+  /// Like the visualization it is taken after the bus's own filters and
+  /// volume, before its pan, and it holds its last value while nothing is
+  /// mixed through the bus.
   ///
   /// [channel] the output channel index (0 = left, 1 = right, etc.).
   /// Returns the approximate volume, or 0 if the bus is not found.

@@ -461,6 +461,15 @@ namespace SoLoud
 		// snapshot the source filters only at play time, so this is needed to
 		// make a filter added to a sound affect its already playing voices.
 		void addVoiceFilter(handle aVoiceHandle, unsigned int aFilterId, Filter *aFilter);
+		// ###### flutter_soloud local patch (filter order) ######
+		// Create a live instance of aFilter at aSlot for a voice and move the
+		// instances from aSlot up by one slot, in one hold of the audio mutex.
+		// Does nothing when the last slot of the voice is taken.
+		void insertVoiceFilter(handle aVoiceHandle, unsigned int aSlot, Filter *aFilter);
+		// Move the live filter instance of a voice at aFromSlot to aToSlot, and
+		// the ones between by one slot toward aFromSlot, in one hold of the
+		// audio mutex. The instances keep their parameters and fades.
+		void reorderVoiceFilter(handle aVoiceHandle, unsigned int aFromSlot, unsigned int aToSlot);
 
 		// Get current play time, in seconds.
 		time getStreamTime(handle aVoiceHandle);
@@ -577,6 +586,15 @@ namespace SoLoud
 		// leaving aFromSlot empty. Unlike setGlobalFilter, the live instance is
 		// moved as-is, preserving its current parameter values.
 		void moveGlobalFilter(unsigned int aFromSlot, unsigned int aToSlot);
+		// ###### flutter_soloud local patch (filter order) ######
+		// Set aFilter at aSlot and move the global filters from aSlot up by one
+		// slot, live instances included, in one hold of the audio mutex. Does
+		// nothing when the last slot is taken.
+		void insertGlobalFilter(unsigned int aSlot, Filter *aFilter);
+		// Move the global filter at aFromSlot to aToSlot, and the ones between
+		// by one slot toward aFromSlot, live instances included, in one hold of
+		// the audio mutex. The instances keep their parameters and fades.
+		void reorderGlobalFilter(unsigned int aFromSlot, unsigned int aToSlot);
 
 		// Enable or disable visualization data gathering
 		void setVisualizationEnable(bool aEnable);
@@ -749,6 +767,17 @@ namespace SoLoud
 		// Engine time of the sample currently reaching the device. Caller
 		// must hold the audio mutex.
 		time playheadTimeLocked_internal();
+		// ###### flutter_soloud local patch (per-bus visualization) ######
+		// The engine frame, on the mix clock, at the end of what the device
+		// has read from the render-ahead ring, or -1 without the ring. Takes
+		// no lock, for the device callback: the frames of BusAudioTap blocks
+		// count on the same clock.
+		long long ringPlayheadFrame_internal() const;
+		// The engine frame the block being mixed starts at, for the bus
+		// taps: the quantum's first frame, moved by the output offset of
+		// each bus voice block read while a bus mixes its voices. Audio
+		// mutex held.
+		long long mMixBlockFrame;
 #if defined(SOLOUD_RETRO_TEST_HOOKS)
 		// ###### flutter_soloud local patch (retroactive re-mix) ######
 		// Test builds only: called by playheadTimeLocked_internal() before

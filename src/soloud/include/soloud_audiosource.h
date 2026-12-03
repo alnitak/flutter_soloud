@@ -214,6 +214,10 @@ namespace SoLoud
 		// the output; the mixer auto-stops a voice only once this is also
 		// set, so the rest of that block is still played.
 		bool mSourceDrained;
+		// ###### flutter_soloud local patch (per-bus visualization) ######
+		// Set by BusInstance, so the mixer can hand a bus voice's filtered
+		// blocks to the bus's audio tap without a virtual call per voice.
+		bool mIsBus;
 		// Number of samples to delay streaming
 		unsigned int mDelaySamples;
 		// Samples this voice may still produce before being stopped by a
