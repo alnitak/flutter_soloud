@@ -1,4 +1,4 @@
-## 5.5.0 (unreleased)
+## 5.5.0 (3 Dec 2026)
 
 ### Added
 - **Filters**: `activate(index: ...)` puts a filter at a position in the stack of a sound, a bus or the global chain, `0` first, and `moveTo(index)` moves an active one. The filters process the audio in `index` order, so for example a limiter stays last when an equalizer is activated with `index: 0`. A moved filter keeps its parameter values and its running fades and oscillations, and the whole change happens at once on the audio thread.
