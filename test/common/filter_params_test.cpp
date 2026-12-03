@@ -37,6 +37,7 @@
 //
 //   ./test/common/filter_params_test.sh [--asan|--tsan] [scenario]
 
+#include "bindings.h"
 #include "enums.h"
 
 #include <chrono>
@@ -47,77 +48,6 @@
 #include <cstring>
 #include <thread>
 
-extern "C"
-{
-    void prepareEngineInit(int64_t owner_engine_id);
-    enum PlayerErrors initEngine(int deviceID, unsigned int sampleRate,
-                                 unsigned int bufferSize, unsigned int channels,
-                                 unsigned int lowLatency,
-                                 unsigned int devicePeriodFrames,
-                                 unsigned int renderAheadFrames);
-    void dispose();
-    enum PlayerErrors loadWaveform(int waveform, bool superWave, float scale,
-                                   float detune, unsigned int *hash);
-    enum PlayerErrors play(unsigned int soundHash, unsigned int busId, float volume,
-                           float pan, bool paused, bool looping,
-                           double loopingStartAt, double loopingEndAt,
-                           int loopingStartOffsetAt, int loopingEndOffsetAt,
-                           float scale, unsigned int *handle);
-    unsigned int createBus();
-    enum PlayerErrors busPlayOnEngine(unsigned int busId, float volume, bool paused,
-                                      unsigned int *handle);
-    enum PlayerErrors addFilter(unsigned int soundHash, unsigned int busId,
-                                enum FilterType filterType);
-    enum PlayerErrors setFilterParams(unsigned int handle, unsigned int busId,
-                                      enum FilterType filterType, int attributeId,
-                                      float value);
-    enum PlayerErrors getFilterParams(unsigned int handle, unsigned int busId,
-                                      enum FilterType filterType, int attributeId,
-                                      float *filterValue);
-    enum PlayerErrors addCustomFilter(unsigned int soundHash, unsigned int busId,
-                                      int customFilterId);
-    enum PlayerErrors setCustomFilterParams(unsigned int handle, unsigned int busId,
-                                            int customFilterId, int attributeId,
-                                            float value);
-    enum PlayerErrors getCustomFilterParams(unsigned int handle, unsigned int busId,
-                                            int customFilterId, int attributeId,
-                                            float *filterValue);
-    void disposeAllSound();
-    enum PlayerErrors isFilterActive(unsigned int soundHash, unsigned int busId,
-                                     enum FilterType filterType, int *index);
-    enum PlayerErrors isCustomFilterActive(unsigned int soundHash,
-                                           unsigned int busId,
-                                           int customFilterId, int *index);
-    enum PlayerErrors fadeFilterParameter(unsigned int handle, unsigned int busId,
-                                          enum FilterType filterType,
-                                          int attributeId, float to, float time);
-    enum PlayerErrors oscillateFilterParameter(unsigned int handle,
-                                               unsigned int busId,
-                                               enum FilterType filterType,
-                                               int attributeId, float from,
-                                               float to, float time);
-    enum PlayerErrors setCustomFilterParamDefinition(
-        unsigned int soundHash, unsigned int busId, int customFilterId,
-        unsigned int paramIndex, const char *name, float minVal, float maxVal,
-        float defaultVal);
-    enum PlayerErrors fadeCustomFilterParameter(unsigned int handle,
-                                                unsigned int busId,
-                                                int customFilterId,
-                                                int attributeId, float to,
-                                                float time);
-    enum PlayerErrors oscillateCustomFilterParameter(unsigned int handle,
-                                                     unsigned int busId,
-                                                     int customFilterId,
-                                                     int attributeId, float from,
-                                                     float to, float time);
-    void nativeFree(void *pointer);
-    enum PlayerErrors getFilterParamNames(enum FilterType filterType,
-                                          int *paramsCount, char **names);
-    enum PlayerErrors getFilterParamNamesBounded(enum FilterType filterType,
-                                                 int *paramsCount,
-                                                 char **names,
-                                                 int namesCapacity);
-}
 
 namespace {
 
@@ -177,7 +107,7 @@ void testZeroParameterReadsBack() {
         return;
 
     const unsigned int hash = loadSound();
-    EXPECT(addFilter(hash, 0, EchoFilter) == noError, "addFilter on the sound");
+    EXPECT(addFilter(hash, 0, EchoFilter, -1) == noError, "addFilter on the sound");
     const unsigned int voice = playPaused(hash);
     EXPECT(setFilterParams(voice, 0, EchoFilter, kEchoWet, 0.0f) == noError,
            "set the voice's echo wet to 0");
@@ -187,7 +117,7 @@ void testZeroParameterReadsBack() {
            "the voice's echo wet reads back as error %d, value %g", e, value);
 
     const unsigned int bus = createBus();
-    EXPECT(addFilter(0, bus, EchoFilter) == noError, "addFilter on the bus");
+    EXPECT(addFilter(0, bus, EchoFilter, -1) == noError, "addFilter on the bus");
     playBus(bus);
     EXPECT(setFilterParams(0, bus, EchoFilter, kEchoWet, 0.0f) == noError,
            "set the bus's echo wet to 0");
@@ -214,7 +144,7 @@ void testNoValueMeansMissing() {
         return;
 
     const unsigned int hash = loadSound();
-    EXPECT(addFilter(hash, 0, ParametricEQFilter) == noError,
+    EXPECT(addFilter(hash, 0, ParametricEQFilter, -1) == noError,
            "addFilter on the sound");
     const unsigned int voice = playPaused(hash);
     EXPECT(setFilterParams(voice, 0, ParametricEQFilter, kEqBand0Freq,
@@ -227,7 +157,7 @@ void testNoValueMeansMissing() {
            "the voice's band 0 reads back as error %d, value %g", e, value);
 
     const unsigned int bus = createBus();
-    EXPECT(addFilter(0, bus, ParametricEQFilter) == noError,
+    EXPECT(addFilter(0, bus, ParametricEQFilter, -1) == noError,
            "addFilter on the bus");
     playBus(bus);
     EXPECT(setFilterParams(0, bus, ParametricEQFilter, kEqBand0Freq,
@@ -238,7 +168,7 @@ void testNoValueMeansMissing() {
     EXPECT(e == noError && value == 9999.0f,
            "the bus's band 0 reads back as error %d, value %g", e, value);
 
-    EXPECT(addFilter(0, 0, ParametricEQFilter) == noError,
+    EXPECT(addFilter(0, 0, ParametricEQFilter, -1) == noError,
            "addFilter globally");
     EXPECT(setFilterParams(0, 0, ParametricEQFilter, kEqBand0Freq, 9999.0f) ==
                noError,
@@ -248,7 +178,7 @@ void testNoValueMeansMissing() {
     EXPECT(e == noError && value == 9999.0f,
            "the global band 0 reads back as error %d, value %g", e, value);
 
-    EXPECT(addCustomFilter(0, 0, 0) == noError, "addCustomFilter globally");
+    EXPECT(addCustomFilter(0, 0, 0, -1) == noError, "addCustomFilter globally");
     EXPECT(setCustomFilterParams(0, 0, 0, 1, 9999.0f) == noError,
            "set the global custom filter's parameter 1 to 9999");
     value = -1.0f;
@@ -292,8 +222,8 @@ void testDisposeAllSoundForgetsGlobalFilters() {
     if (!initPluginEngine())
         return;
 
-    EXPECT(addFilter(0, 0, EchoFilter) == noError, "addFilter globally");
-    EXPECT(addCustomFilter(0, 0, 2) == noError, "addCustomFilter globally");
+    EXPECT(addFilter(0, 0, EchoFilter, -1) == noError, "addFilter globally");
+    EXPECT(addCustomFilter(0, 0, 2, -1) == noError, "addCustomFilter globally");
     int index = -2;
     isFilterActive(0, 0, EchoFilter, &index);
     EXPECT(index == 0, "the global echo is at index %d before", index);
@@ -311,9 +241,9 @@ void testDisposeAllSoundForgetsGlobalFilters() {
            index);
 
     // Added again, the filters work.
-    PlayerErrors e = addFilter(0, 0, EchoFilter);
+    PlayerErrors e = addFilter(0, 0, EchoFilter, -1);
     EXPECT(e == noError, "adding the global echo again gives error %d", e);
-    e = addCustomFilter(0, 0, 2);
+    e = addCustomFilter(0, 0, 2, -1);
     EXPECT(e == noError, "adding the global custom filter again gives error %d",
            e);
     EXPECT(setFilterParams(0, 0, EchoFilter, kEchoWet, 0.5f) == noError,
@@ -339,16 +269,16 @@ void testUnplayedBusFilters() {
 
     // Global filters in the slots the bus's filters will use: an echo in
     // slot 0 and custom filter 0 in slot 1.
-    EXPECT(addFilter(0, 0, EchoFilter) == noError, "addFilter globally");
+    EXPECT(addFilter(0, 0, EchoFilter, -1) == noError, "addFilter globally");
     EXPECT(setFilterParams(0, 0, EchoFilter, kEchoWet, 0.25f) == noError,
            "set the global echo wet to 0.25");
-    EXPECT(addCustomFilter(0, 0, 0) == noError, "addCustomFilter globally");
+    EXPECT(addCustomFilter(0, 0, 0, -1) == noError, "addCustomFilter globally");
     EXPECT(setCustomFilterParams(0, 0, 0, 1, 7.0f) == noError,
            "set the global custom filter's parameter 1 to 7");
 
     const unsigned int bus = createBus();
-    EXPECT(addFilter(0, bus, EchoFilter) == noError, "addFilter on the bus");
-    EXPECT(addCustomFilter(0, bus, 0) == noError, "addCustomFilter on the bus");
+    EXPECT(addFilter(0, bus, EchoFilter, -1) == noError, "addFilter on the bus");
+    EXPECT(addCustomFilter(0, bus, 0, -1) == noError, "addCustomFilter on the bus");
 
     PlayerErrors e = setFilterParams(0, bus, EchoFilter, kEchoWet, 0.75f);
     EXPECT(e == soundHandleNotFound, "setting the bus's echo gives error %d", e);
@@ -438,7 +368,7 @@ void testBusParameterIsTheBusVoices() {
         return;
 
     const unsigned int bus = createBus();
-    EXPECT(addFilter(0, bus, EchoFilter) == noError, "addFilter on the bus");
+    EXPECT(addFilter(0, bus, EchoFilter, -1) == noError, "addFilter on the bus");
     playBus(bus);
     // A voice playing on the bus, without filters of its own.
     const unsigned int voice = playPaused(loadSound(), bus);

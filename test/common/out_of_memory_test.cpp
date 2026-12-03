@@ -648,7 +648,7 @@ void scenarioBindings() {
       alive);
 
   // A sound with a filter: the filter instance is created with the voice.
-  addFilter(playHash, 0, EchoFilter);
+  addFilter(playHash, 0, EchoFilter, -1);
   exportCountdown(
       "play with a sound filter",
       [&] {
