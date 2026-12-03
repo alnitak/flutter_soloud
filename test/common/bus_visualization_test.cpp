@@ -424,15 +424,33 @@ void testRingWindowEveryPeriod() {
     // packets. A window is 256 frames, so one every two periods: 24. Mixed a
     // 512-frame buffer at a time and analyzed as mixed, the bus would give
     // one every four periods.
+    //
+    // The worker sends only the latest window: if it runs late, once the
+    // playhead has moved 384 or 512 frames, two windows make one packet. So
+    // after each period, once the 12 ms have passed, wait for a worker pass
+    // that started after it, instead of trusting the scheduler (a loaded CI
+    // runner under ThreadSanitizer can leave the worker asleep for longer than
+    // two periods).
+    auto waitForWorkerPass = [] {
+        const uint64_t passes = Analyzer::workerPassesForTest();
+        const auto deadline =
+            std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (Analyzer::workerPassesForTest() - passes < 2 &&
+               std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    };
+    waitForWorkerPass();
     const int before = packetCount(14);
     for (int i = 0; i < 48; i++) {
         engine.readPeriod();
         std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        waitForWorkerPass();
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(40));
     const int got = packetCount(14) - before;
-    EXPECT(got >= 20 && got <= 25,
-           "about one window every two periods (%d in 48 periods)", got);
+    EXPECT(got >= 23 && got <= 25,
+           "one window every two periods (%d in 48 periods)", got);
 
     bus.setAudioTap(nullptr);
     bus.stop();
