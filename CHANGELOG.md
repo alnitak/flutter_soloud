@@ -2,6 +2,7 @@
 
 ### Added
 - **Filters**: `activate(index: ...)` puts a filter at a position in the stack of a sound, a bus or the global chain, `0` first, and `moveTo(index)` moves an active one. The filters process the audio in `index` order, so for example a limiter stays last when an equalizer is activated with `index: 0`. A moved filter keeps its parameter values and its running fades and oscillations, and the whole change happens at once on the audio thread.
+- help with diagnose native library load error #631
 
 ### Changed
 - **Mixing bus visualization**: the data of `Bus.setVisualizationEnabled` is now what leaves the bus, after its filters and scaled by its volume (fades included), before its pan. A low-pass on the bus now removes the treble from its FFT and wave data, and a bus faded out reads silence. It used to be what was mixed into the bus, before its filters and volume.
