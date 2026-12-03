@@ -591,9 +591,19 @@ void testSyntheticSeekJustPastBuffer() {
         // Let the ring fill, then slow the decoder down: the frames right
         // after it are coming, but not soon.
         EXPECT(waitFor([&] { return buffered(soloud, h) >= kSampleRate * 9 / 10; }, 3000), "ring should fill");
-        control.readDelayUs = 200000;
+        // A read that started before the decoder slowed down can still land
+        // after buffered() is read, and put the target inside the ring: it
+        // would then play at once and underrun. So hold the worker at the
+        // gate first: once it starts another read, the one before it is in
+        // the ring. If it does not within 500 ms, the ring is full and the
+        // worker idles.
+        control.closeGate();
+        const int reads = control.reads.load();
+        waitFor([&] { return control.reads.load() > reads; }, 500);
         const uint64_t target = played + buffered(soloud, h) + 100;
+        control.readDelayUs = 200000;
         soloud.seek(h, double(target) / kSampleRate);
+        control.openGate();
         out = mixPaced(soloud, {h}, 8 * kBufferSize, 0);
         control.readDelayUs = 0;
         std::vector<float> rest = mixPaced(soloud, {h}, 8 * kBufferSize);
