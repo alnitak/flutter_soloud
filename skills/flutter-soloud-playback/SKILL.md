@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-playback
-version: 6
+version: 7
 description: Teaches everyday playback control in the flutter_soloud package — play()/playSource, pause/stop/seek, looping regions, play speed, per-play pitch/volume variation, voice limit and protection, and voice groups. Use when the user asks to play a sound or sound effect, play the same sound many times (gunshots, footsteps, hits, UI clicks), loop music or an engine hum, pause/resume/stop playback or build a pause menu, seek or show position, loop a region of a track, change playback speed, or manage concurrent voices with flutter_soloud. For repeated sounds on a regular cadence, the lowest latency on a tap, or sample-accurate timing (playClocked, playScheduled), see flutter-soloud-scheduling.
 ---
 
@@ -136,6 +136,11 @@ SoLoud.instance.setLoopEndPoint(h, const Duration(seconds: 5)); // null = natura
 final looping = SoLoud.instance.getLooping(h);
 final start = SoLoud.instance.getLoopPoint(h);
 Duration? end = SoLoud.instance.getLoopEndPoint(h);
+
+// A region that the user marks anywhere, such as a passage to practise,
+// clicks at the wrap; a few milliseconds of fade avoid it. Keep the default
+// zero for sample instruments and music with prepared loop points.
+SoLoud.instance.setLoopFadeTime(h, const Duration(milliseconds: 5));
 ```
 
 Live `setLoopPoint`/`setLoopEndPoint` changes are reflected in the getters immediately but only apply to playback at the next source refill — up to ~512 already-decoded frames plus backend latency still use the old region. Pass the bounds to `play()` when they must hold from sample one.

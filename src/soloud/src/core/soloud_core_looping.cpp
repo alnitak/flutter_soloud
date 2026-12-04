@@ -33,6 +33,43 @@ namespace SoLoud
 		return (uint64_t)(aRoundUp ? ceil(frame - 1e-6) : floor(frame + 1e-6));
 	}
 
+	// ###### flutter_soloud local patch (loop fade) ######
+	// Scales the [aFrames] frames of [aVoice] in [aBuffer], the first at
+	// source frame [aFirstFrame], down to silence towards the end of the loop
+	// region and up from silence after it wrapped to its start, linearly over
+	// the voice's loop fade time, so that the wrap joins two quiet points
+	// instead of jumping between two arbitrary ones, which clicks. Each fade
+	// takes at most a quarter of the region.
+	static void applyLoopFade(AudioSourceInstance *aVoice, float *aBuffer,
+		unsigned int aFrames, unsigned int aBufferSize, uint64_t aFirstFrame,
+		uint64_t aLoopStart, uint64_t aLoopEnd)
+	{
+		uint64_t fadeFrames =
+			(uint64_t)(aVoice->mLoopFadeTime * aVoice->mBaseSamplerate + 0.5);
+		const uint64_t quarter = (aLoopEnd - aLoopStart) / 4;
+		if (fadeFrames > quarter)
+			fadeFrames = quarter;
+		if (fadeFrames == 0)
+			return;
+		// Only after a wrap, not when playback reaches the region from before
+		// its start.
+		const bool fadesIn = aVoice->mLoopCount > 0;
+		const float steps = (float)(fadeFrames + 1);
+		for (unsigned int i = 0; i < aFrames; i++)
+		{
+			const uint64_t frame = aFirstFrame + i;
+			float gain = 1;
+			if (frame < aLoopEnd && aLoopEnd - frame <= fadeFrames)
+				gain *= (float)(aLoopEnd - frame) / steps;
+			if (fadesIn && frame >= aLoopStart && frame - aLoopStart < fadeFrames)
+				gain *= (float)(frame - aLoopStart + 1) / steps;
+			if (gain == 1)
+				continue;
+			for (unsigned int ch = 0; ch < aVoice->mChannels; ch++)
+				aBuffer[ch * aBufferSize + i] *= gain;
+		}
+	}
+
 	unsigned int Soloud::readSourceSamples_internal(AudioSourceInstance *aVoice,
 		float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize)
 	{
@@ -89,6 +126,12 @@ namespace SoLoud
 				aBuffer + readCount, requested, aBufferSize);
 			if (decoded > requested)
 				decoded = requested;
+			// ###### flutter_soloud local patch (loop fade) ######
+			if (boundedLoop && aVoice->mLoopFadeTime > 0 && decoded > 0)
+			{
+				applyLoopFade(aVoice, aBuffer + readCount, decoded, aBufferSize,
+					aVoice->mSourceSamplePosition, loopStartFrame, loopEndFrame);
+			}
 			aVoice->mSourceSamplePosition += decoded;
 			readCount += decoded;
 

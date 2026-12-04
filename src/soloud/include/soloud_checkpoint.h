@@ -191,6 +191,8 @@ namespace SoLoud
 		long long mLoopStartFrame;
 		long long mLoopEndFrame;
 		uint64_t mSourceSamplePosition;
+		// ###### flutter_soloud local patch (loop fade) ######
+		time mLoopFadeTime;
 		// Resample pool block indices mResampleData[0..1] pointed to, -1 for
 		// NULL. The ping-pong order is significant: [0] holds the current
 		// block, [1] the previous one.

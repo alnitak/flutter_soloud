@@ -292,6 +292,15 @@ namespace SoLoud
 		FOR_ALL_VOICES_POST
 	}
 
+	// ###### flutter_soloud local patch (loop fade) ######
+	void Soloud::setLoopFadeTime(handle aVoiceHandle, time aFadeTime)
+	{
+		FOR_ALL_VOICES_PRE
+			mVoice[ch]->mLoopFadeTime = aFadeTime > 0 ? aFadeTime : 0;
+			voiceStateChanged_internal(ch);
+		FOR_ALL_VOICES_POST
+	}
+
 	void Soloud::setLooping(handle aVoiceHandle, bool aLooping)
 	{
 		FOR_ALL_VOICES_PRE

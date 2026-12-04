@@ -3589,6 +3589,32 @@ extern "C"
     player.get()->setLoopEndPoint(handle, time);
   }
 
+  /// Get how long the sound fades at the wrap of its loop region.
+  ///
+  /// [handle]
+  /// Returns the time in seconds, or zero for a sample-exact wrap.
+  FFI_PLUGIN_EXPORT double getLoopFadeTime(unsigned int handle)
+  {
+    if (player.get() == nullptr || !player.get()->isInited() ||
+        !player.get()->isValidHandle(handle))
+      return 0;
+    return player.get()->getLoopFadeTime(handle);
+  }
+
+  /// Set how long the sound fades out before the end of its loop region and
+  /// in after it wraps to the loop point. Applies only with a loop end point.
+  ///
+  /// [handle]
+  /// [time] in seconds, or zero for a sample-exact wrap.
+  FFI_PLUGIN_EXPORT void setLoopFadeTime(unsigned int handle, double time)
+  {
+    if (player.get() == nullptr || !player.get()->isInited() ||
+        !player.get()->isValidHandle(handle) || !(time >= 0) ||
+        std::isinf(time))
+      return;
+    player.get()->setLoopFadeTime(handle, time);
+  }
+
   /// Enable or disable the visualization of the engine output
   ///
   /// [enabled] enable or disable it

@@ -244,6 +244,11 @@ namespace SoLoud
 		long long mLoopEndFrame;
 		// Number of source frames decoded since the last seek.
 		uint64_t mSourceSamplePosition;
+		// ###### flutter_soloud local patch (loop fade) ######
+		// How long the voice fades out before the end of a loop region and
+		// in after it wraps to the loop point, see Soloud::setLoopFadeTime.
+		// Zero keeps the wrap sample-exact.
+		time mLoopFadeTime;
 
 		// Get N samples from the stream to the buffer. Report samples written.
 		virtual unsigned int getAudio(float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize) = 0;
