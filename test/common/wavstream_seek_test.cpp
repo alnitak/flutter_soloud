@@ -8,9 +8,9 @@
 // bisecting the file.
 //
 // MP3: without a seek table, dr_mp3 seeks backwards by decoding the file
-// from its first frame up to the target, in the same way. A WavStream voice
-// now builds a seek table when it opens the file, from the frame headers,
-// and seeks from the nearest point before the target.
+// from its first frame up to the target, in the same way. A WavStream sound
+// now builds a seek table when it is loaded, from the frame headers, and
+// every voice of it seeks from the nearest point before the target.
 //
 // A WavStream voice (LoadMode.disk) seeks under the audio mutex, so no voice
 // played while such a seek ran.
@@ -18,7 +18,9 @@
 // For 19 targets from 5% to 95% of each file, each sought from near its
 // end, the test counts the bytes the seek reads, and checks that the voice
 // then plays exactly what a voice reading the file from its start plays
-// there.
+// there. Starting a voice must not read the whole file either (building the
+// table does, so it belongs to the load), and a voice started after the
+// first one ended seeks in the same way.
 //
 // Null backend, no audio hardware. Build and run from the flutter_soloud
 // repository root with:
@@ -143,8 +145,14 @@ void checkSeeks(const char *path, int filetype, const char *decoder)
 	if (!complete)
 		return;
 
+	// play() starts a voice on the caller's thread: it reads the head of the
+	// file, not all of it.
+	file.mBytesRead = 0;
 	SoLoud::AudioSourceInstance *voice = ws.createInstance();
 	voice->init(ws, 0);
+	check(file.mBytesRead < file.length() / 10,
+		  std::string(path) + ": starting a voice reads less than a tenth of the file, not " +
+			  std::to_string(100.0 * file.mBytesRead / file.length()) + "%");
 	std::vector<float> scratch(SAMPLE_GRANULARITY * MAX_CHANNELS);
 	size_t bytesRead = 0;
 	size_t mostRead = 0;
@@ -166,6 +174,27 @@ void checkSeeks(const char *path, int filetype, const char *decoder)
 						" of " + std::to_string(total) + ", the voice plays what is there");
 	}
 	delete voice;
+
+	// A voice started after the first one ended seeks in the same way: what
+	// a seek needs is the sound's, not a voice's.
+	{
+		file.mBytesRead = 0;
+		SoLoud::AudioSourceInstance *second = ws.createInstance();
+		second->init(ws, 0);
+		const unsigned int target = total / 2 + 4321;
+		second->seek((total - 10000) / rate, scratch.data(), (unsigned int)scratch.size());
+		const size_t before = file.mBytesRead;
+		second->seek(target / rate, scratch.data(), (unsigned int)scratch.size());
+		check(file.mBytesRead - before < file.length() / 5,
+			  std::string(path) + ": a seek of a second voice reads less than a fifth of the file");
+		std::vector<std::vector<float>> played;
+		readFrames(second, channels, kBlock, played);
+		bool same = played.size() == channels && played[0].size() == kBlock;
+		for (unsigned int ch = 0; same && ch < channels; ch++)
+			same = std::equal(played[ch].begin(), played[ch].end(), expected[ch].begin() + target);
+		check(same, std::string(path) + ": after a seek, a second voice plays what is there");
+		delete second;
+	}
 
 	// Decoding from the first frame, the 19 seeks read the file 9.5 times
 	// over. Bisecting or from a seek table, each reads a few frames, unless

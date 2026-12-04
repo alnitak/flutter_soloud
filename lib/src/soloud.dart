@@ -3785,9 +3785,9 @@ interface class SoLoud {
   /// [SoLoudBufferStreamWithReleasedBufferTypeCannotBeSeekedCppException]
   /// when the sound is a buffer stream using [BufferingType.released].
   ///
-  /// A voice of an MP3 file loaded with [LoadMode.disk] builds a seek table
-  /// from the frame headers of the file when it starts, so that a seek does
-  /// not decode the file from its start.
+  /// An MP3 file loaded with [LoadMode.disk] gets a seek table, built from
+  /// its frame headers when it is loaded, so that a seek does not decode the
+  /// file from its start.
   void seek(SoundHandle handle, Duration time) {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();

@@ -4,7 +4,7 @@
 - **Web**: `LoadMode.disk` is no longer ignored: the sound keeps its compressed bytes and each voice decodes them while it plays, as on the other platforms. It takes far less memory (1 MB instead of about 30 MB for a 90 s stereo Ogg) and more CPU while playing, and it cannot repeat with `repeatEvery`. `playSource` uses `disk` by default. M4A/MP4 and AAC are still decoded when loaded. Thanks to @18thletter #633
 
 ### Fixes
-- **`LoadMode.disk`**: seeking an MP3 backwards no longer decodes the file from its start. A voice now builds a seek table from the frame headers when it starts, and seeks from the nearest point before the target. A seek near the end of a long MP3 used to read most of the file while holding the audio mutex, so a seek slider stuttered and every voice dropped out until the seek finished.
+- **`LoadMode.disk`**: seeking an MP3 backwards no longer decodes the file from its start. The sound now builds a seek table from the frame headers when it is loaded, and its voices seek from the nearest point before the target. A seek near the end of a long MP3 used to read most of the file while holding the audio mutex, so a seek slider stuttered and every voice dropped out until the seek finished. Thanks to @Fmarschall #634
 
 ## 5.5.0 (3 Dec 2026)
 

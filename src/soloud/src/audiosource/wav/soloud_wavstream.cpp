@@ -129,7 +129,6 @@ namespace SoLoud
 		mCodec.mFlac = 0;
 		mFile = 0;
 		mStreamEnded = false;
-		mMp3SeekPoints = 0;
 		if (aParent->mMemFile)
 		{
 			MemoryFile *mf = new MemoryFile();
@@ -253,27 +252,16 @@ namespace SoLoud
 					mFile = 0;
 				}
 				else
+				if (mParent->mMp3SeekPoints)
 				{
 					// ###### flutter_soloud local patch (MP3 seek table) ######
 					// Without a seek table, dr_mp3 seeks backwards by decoding the
 					// file from its first frame up to the target, under the audio
 					// mutex: a seek near the end of a song stalls the playback.
-					// Building the table parses the frame headers of the file once,
-					// without decoding the audio. Four points a second keep a seek
-					// to decoding at most a quarter of a second, in 24 bytes per
-					// point; at most 16384 points, one every 0.7 s for a 3-hour file.
-					const double seconds = (double)mParent->mSampleCount / mParent->mBaseSamplerate;
-					drmp3_uint32 count = (drmp3_uint32)std::min(16384.0, std::max(1.0, std::ceil(seconds * 4)));
-					drmp3_seek_point *points = new (std::nothrow) drmp3_seek_point[count];
-					if (points && drmp3_calculate_seek_points(mCodec.mMp3, &count, points) && count > 0)
-					{
-						drmp3_bind_seek_table(mCodec.mMp3, count, points);
-						mMp3SeekPoints = points;
-					}
-					else
-					{
-						delete[] points;
-					}
+					// The table is the sound's (see WavStream::loadmp3), so
+					// binding it reads nothing from the file.
+					drmp3_bind_seek_table(mCodec.mMp3, mParent->mMp3SeekPointCount,
+										  (drmp3_seek_point *)mParent->mMp3SeekPoints);
 				}
 			}
 			else
@@ -311,8 +299,6 @@ namespace SoLoud
 				delete mCodec.mMp3;
 				mCodec.mMp3 = 0;
 			}
-			delete[] (drmp3_seek_point *)mMp3SeekPoints;
-			mMp3SeekPoints = 0;
 			break;
 		case WAVSTREAM_WAV:
 			if (mCodec.mWav)
@@ -502,7 +488,7 @@ namespace SoLoud
 				return 0;
 			case WAVSTREAM_MP3:
 				// Seeks from the nearest point of the seek table before
-				// [pos] (see openCodec_internal), or, when the table could
+				// [pos] (see WavStream::loadmp3), or, when the table could
 				// not be built, by decoding from the start of the file.
 				drmp3_seek_to_pcm_frame(mCodec.mMp3, pos);
 				mOffset = pos;
@@ -600,13 +586,24 @@ namespace SoLoud
 		mFiletype = WAVSTREAM_WAV;
 		mMemFile = 0;
 		mStreamFile = 0;
+		mMp3SeekPoints = 0;
+		mMp3SeekPointCount = 0;
 	}
 	
 	WavStream::~WavStream()
 	{
+		// The voices, whose decoders read the seek table, end here.
 		stop();
 		delete[] mFilename;
 		delete mMemFile;
+		freeMp3SeekPoints();
+	}
+
+	void WavStream::freeMp3SeekPoints()
+	{
+		delete[] (drmp3_seek_point *)mMp3SeekPoints;
+		mMp3SeekPoints = 0;
+		mMp3SeekPointCount = 0;
 	}
 	
 #define MAKEDWORD(a,b,c,d) (((d) << 24) | ((c) << 16) | ((b) << 8) | (a))
@@ -701,6 +698,30 @@ namespace SoLoud
 		mBaseSamplerate = (float)decoder.sampleRate;
 		mSampleCount = (unsigned int)samples;
 		mFiletype = WAVSTREAM_MP3;
+
+		// ###### flutter_soloud local patch (MP3 seek table) ######
+		// The seek table that every voice of this sound binds to its decoder
+		// (see WavStreamInstance::openCodec_internal). Building it parses the
+		// frame headers of the file, without decoding the audio; it is done
+		// here, once, and not when a voice starts, because it reads the whole
+		// file. Four points a second keep a seek to decoding at most a
+		// quarter of a second, in 24 bytes per point; at most 16384 points,
+		// one every 0.7 s for a 3-hour file. Without memory for the table, or
+		// when it cannot be built, the voices seek by decoding from the
+		// start. A failure can leave [decoder] anywhere in the file: it is
+		// closed below and no voice uses it.
+		const double seconds = mBaseSamplerate > 0 ? (double)samples / mBaseSamplerate : 0;
+		drmp3_uint32 count = (drmp3_uint32)std::min(16384.0, std::max(1.0, std::ceil(seconds * 4)));
+		drmp3_seek_point *points = new (std::nothrow) drmp3_seek_point[count];
+		if (points && drmp3_calculate_seek_points(&decoder, &count, points) && count > 0)
+		{
+			mMp3SeekPoints = points;
+			mMp3SeekPointCount = count;
+		}
+		else
+		{
+			delete[] points;
+		}
 		drmp3_uninit(&decoder);
 
 		return SO_NO_ERROR;
@@ -849,6 +870,8 @@ namespace SoLoud
 
 	result WavStream::parse(File *aFile)
 	{
+		// A table of the file loaded before, if any.
+		freeMp3SeekPoints();
 		int tag = aFile->read32();
 		int res = SO_NO_ERROR;
 		if (tag == MAKEDWORD('O', 'g', 'g', 'S'))
