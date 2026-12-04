@@ -994,17 +994,6 @@ abstract class FlutterSoLoud {
   /// [time] the time position to seek to.
   /// [handle] the sound handle.
   /// Returns [PlayerErrors.noError] if success.
-  ///
-  /// NOTE: when seeking an MP3 file loaded using `mode`=`LoadMode.disk` the
-  /// seek operation is performed but there will be delays. This occurs because
-  /// the MP3 codec must compute each frame length to gain a new position.
-  /// The problem is explained in souloud_wavstream.cpp
-  /// in `WavStreamInstance::seek` function.
-  ///
-  /// This mode is useful ie for background music, not for a music player
-  /// where a seek slider for MP3s is a must.
-  /// If you need to seek MP3s without lags, please, use
-  /// `mode`=`LoadMode.memory` instead or other supported audio formats!
   @mustBeOverridden
   int seek(SoundHandle handle, Duration time);
 

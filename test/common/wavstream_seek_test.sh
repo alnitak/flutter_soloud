@@ -1,8 +1,8 @@
 #!/bin/bash
-# Build and run the regression test for seeking a disk-streamed FLAC file
-# (see test/common/wavstream_seek_test.cpp). Uses the null backend, so no audio
-# hardware is needed. FLAC streams through dr_flac, so it builds without
-# the Xiph libraries.
+# Build and run the regression test for seeking a disk-streamed FLAC or MP3
+# file (see test/common/wavstream_seek_test.cpp). Uses the null backend, so no
+# audio hardware is needed. FLAC and MP3 stream through dr_flac and dr_mp3, so
+# it builds without the Xiph libraries.
 #
 # Pass --asan to build under AddressSanitizer and UndefinedBehaviorSanitizer.
 

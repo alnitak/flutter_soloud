@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-playback
-version: 5
+version: 6
 description: Teaches everyday playback control in the flutter_soloud package — play()/playSource, pause/stop/seek, looping regions, play speed, per-play pitch/volume variation, voice limit and protection, and voice groups. Use when the user asks to play a sound or sound effect, play the same sound many times (gunshots, footsteps, hits, UI clicks), loop music or an engine hum, pause/resume/stop playback or build a pause menu, seek or show position, loop a region of a track, change playback speed, or manage concurrent voices with flutter_soloud. For repeated sounds on a regular cadence, the lowest latency on a tap, or sample-accurate timing (playClocked, playScheduled), see flutter-soloud-scheduling.
 ---
 
@@ -206,7 +206,6 @@ rewrite working code, and do not propose it when the simpler call is enough.
 - **Voice limit kills quietly.** At the max active voice count (default 16), playing a sound whose source already has voices stops its oldest unprotected voice; if that source has no voice, or all its voices are protected, the new sound simply does not play — no exception, and the returned handle addresses nothing. Protect music with `setProtectVoice` and/or raise `setMaxActiveVoiceCount` (values of 0 or >1023 are silently ignored).
 - **`setRelativePlaySpeed(handle, 0)` is undefined behavior, likely a crash.** The lower clamp is 0.05, applied silently.
 - **Mixing Duration-based and frame-offset looping params** (`loopingStartAt`/`loopingEndAt` vs `loopingStartOffsetAt`/`loopingEndOffsetAt`) is mutually exclusive and fails an assert in debug builds; invalid offsets throw `ArgumentError`.
-- **MP3 + `LoadMode.disk` seek lag.** Seeking a disk-loaded MP3 is slow (the codec must walk frames to find the position). For a music-player-style seek bar, load with `LoadMode.memory` or use a seekable format.
 - **Released buffer streams can't seek.** `seek()` on a stream created with `BufferingType.released` throws `SoLoudBufferStreamWithReleasedBufferTypeCannotBeSeekedCppException`; an unseekable handle throws `SoLoudInvalidParameterException`.
 - **`stopAll()`/`stopAudioSource()` do not free memory.** Sources stay loaded; forgetting `disposeSource()` is the common leak.
 - **`play()` latency is up to one output buffer (~46 ms at 2048 samples).** Fine for ordinary reactive sounds; if the user asks for the lowest possible latency on click/press or complains about latency, use the render-ahead ring with `playScheduled(sound, Duration.zero)` from **flutter-soloud-scheduling** (configured via `renderAheadFrames` + `devicePeriodFrames: 512`), which achieves ~11 ms hardware latency via retroactive remixing. For rhythmic/scheduled playback, also use **flutter-soloud-scheduling**.

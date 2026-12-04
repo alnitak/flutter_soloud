@@ -1007,17 +1007,6 @@ extern "C"
   /// [time]
   /// [handle] the sound handle
   /// Returns [PlayerErrors.noError] if success
-  ///
-  /// NOTE: when seeking an mp3 file loaded using `loadIntoMem`=false
-  /// the seek operation is not performed due to lags. This occurs because the
-  /// mp3 codec must compute each frame length to gain a new position.
-  /// The problem is explained in souloud_wavstream.cpp
-  /// in `WavStreamInstance::seek` function.
-  ///
-  /// This mode is useful ie for background music, not for a music player
-  /// where a seek slider for mp3s is a must.
-  /// If you need seeking mp3, please, use `loadIntoMem`=true instead
-  /// or other audio formats!
   FFI_PLUGIN_EXPORT enum PlayerErrors seek(unsigned int handle, float time);
 
   /// Get current sound position  in seconds

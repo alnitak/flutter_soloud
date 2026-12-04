@@ -84,12 +84,22 @@ namespace SoLoud
 		result loadogg(File *fp);
 		result loadflac(File *fp);
 		result loadmp3(File *fp);
+		void freeMp3SeekPoints();
 	public:
 		int mFiletype;
 		char *mFilename;
 		File *mMemFile;
 		File *mStreamFile;
 		unsigned int mSampleCount;
+		// ###### flutter_soloud local patch (MP3 seek table) ######
+		// The seek table of an MP3: mMp3SeekPointCount drmp3_seek_point,
+		// built once by loadmp3() and bound to the decoder of every voice,
+		// which only reads it. Null when the sound is not an MP3 or the
+		// table could not be built: a voice then seeks by decoding from the
+		// start of the file. Void because dr_mp3 declares the type without
+		// a tag.
+		void *mMp3SeekPoints;
+		unsigned int mMp3SeekPointCount;
 
 		WavStream();
 		virtual ~WavStream();

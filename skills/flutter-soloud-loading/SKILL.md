@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-loading
-version: 5
+version: 6
 description: Teaches how to load audio into flutter_soloud via loadAsset/loadMem/loadFile/loadUrl and joinTwoSources, choose between LoadMode.memory and LoadMode.disk, and manage the AudioSource lifecycle (disposeSource, autoDispose, allInstancesFinished). Use when a user asks to load or play an audio file, asset, URL, or byte buffer, to preload game sound effects (gunshots, footsteps, UI clicks) or background music, to fix load errors, "no sound" bugs or sounds that start late because they are loaded when played, to handle web platform constraints, or to clean up/dispose loaded sounds.
 ---
 
@@ -49,7 +49,7 @@ enum LoadMode {
 }
 ```
 
-Use `memory` (the default) for sound effects and anything you seek. Use `disk` for large background music — but note that with `disk` mode, seeking lags with MP3s.
+Use `memory` (the default) for sound effects and short sounds. Use `disk` for long tracks such as background music or the songs of a music player: seeking is quick in every format that `disk` streams, MP3 included.
 
 `disk` and the OS-decoded formats: M4A/MP4 files stream from disk on Android, iOS and macOS (sample-accurate seek, gapless loops). Raw AAC, AC-3 and E-AC-3 files, and M4A/MP4 on Windows and Linux, cannot be streamed from disk: they are fully decoded into memory when loaded, exactly like `memory`.
 
@@ -130,7 +130,7 @@ rewrite working code, and do not propose it when the simpler call is enough.
 |---|---|---|
 | `loadAsset`/`loadFile`/`loadUrl` inside a tap, fire or collision callback, or a new `AudioSource` loaded for every shot | Load each sound once at startup or level load (in parallel with `.wait`), keep the `AudioSource`, and call `play()` on it every time | `play()` is synchronous and one source plays any number of overlapping voices; loading reads and decodes the file each time, and loading the same path again makes a second copy in memory (and logs a warning). Costs the memory of the preloaded sounds |
 | `playSource(asset: ...)` for a gunshot, footstep, UI click or any sound that must start on the event | Preload with `loadAsset(..., mode: LoadMode.memory)` and `play()` | `playSource` loads first, so the sound starts after the load time; it is meant for one-off playback where that lag does not matter |
-| Short sound effects loaded with `LoadMode.disk`, or long background music/ambience loaded with the default `LoadMode.memory` | `LoadMode.memory` for SFX, `LoadMode.disk` for long tracks | `memory` keeps decoded PCM in RAM: lowest CPU per voice and instant start, but minutes of music take a lot of RAM. `disk` keeps RAM low at the cost of decoding while playing, and MP3 seeks lag. Same on web, where `disk` keeps the compressed bytes in memory |
+| Short sound effects loaded with `LoadMode.disk`, or long background music/ambience loaded with the default `LoadMode.memory` | `LoadMode.memory` for SFX, `LoadMode.disk` for long tracks | `memory` keeps decoded PCM in RAM: lowest CPU per voice and instant start, but minutes of music take a lot of RAM. `disk` keeps RAM low at the cost of decoding while playing. Same on web, where `disk` keeps the compressed bytes in memory |
 | `Future.delayed(length)` followed by `disposeSource`, or one-off sounds that are never disposed | `autoDispose: true` on the loader, or `source.allInstancesFinished.first.then(...)` | The source is freed when its last voice really ends (also after a `stop()`), with no timer to keep in sync. Do not use it for sounds you replay |
 | Many sequential `await loadAsset(...)` calls on a loading screen | `await [loadAsset(a), loadAsset(b), ...].wait` | The loads run in parallel; the plugin docs measure it 20 to 40% faster |
 | Two files (intro + loop) stitched with a timer or a completion callback for looping music | One file and `play(source, looping: true, loopingStartAt: introLength)` (**flutter-soloud-playback**) | The engine jumps back to the loop point by itself, so there is no gap or overlap at the seam and only one file to load |
@@ -148,7 +148,6 @@ rewrite working code, and do not propose it when the simpler call is enough.
 - **Playing a disposed source fails.** After `disposeSource`, do not `play()` that `AudioSource` again — check with `isValidAudioSource` if unsure. Same after `autoDispose` has fired.
 - **`autoDispose` + looping never fires.** A looping handle never finishes, so the source is never auto-disposed until every handle is stopped.
 - **Loading the same path again loads a second copy.** The call logs a warning and returns a new, independent `AudioSource` with its own decoded data: twice the memory, and disposing one does not stop or free the other. Load once, reuse.
-- **MP3 + `LoadMode.disk` seek lag.** Documented native-side behavior; use `LoadMode.memory` if you need responsive `seek()`.
 - **`disposeSource` closes the event streams.** After disposal, `source.soundEvents`/`allInstancesFinished` are closed — don't add listeners to a disposed source.
 
 ## More depth
