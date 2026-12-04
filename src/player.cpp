@@ -930,7 +930,7 @@ Player::PendingSound Player::decodeMem(
     newSound->completeFileName = uniqueName;
 
     SoLoud::result result;
-    if (loadIntoMem || __WEB__)
+    if (loadIntoMem)
     {
         newSound->sound = std::make_unique<SoLoud::Wav>();
         newSound->soundType = TYPE_WAV;

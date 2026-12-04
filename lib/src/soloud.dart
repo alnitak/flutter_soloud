@@ -1449,9 +1449,10 @@ interface class SoLoud {
   /// See the [seek] note problem when using [LoadMode.disk].
   /// The default is [LoadMode.memory].
   ///
-  /// NOTE: on Web the [mode] parameter is ignored. The audio data is fed
-  /// to the engine in chunks, yielding to the event loop between each
-  /// chunk to keep the UI responsive.
+  /// NOTE: on Web, [LoadMode.memory] feeds the audio data to the engine in
+  /// chunks, yielding to the event loop between each chunk to keep the UI
+  /// responsive, and keeps every decoded sample. [LoadMode.disk] keeps the
+  /// compressed data and decodes it as it plays, as on the other platforms.
   ///
   /// This is the only choice to load a file when using this plugin on the Web
   /// because browsers cannot read directly files from the loal storage.
@@ -1492,13 +1493,16 @@ interface class SoLoud {
           ..ignore();
 
     final ret = kIsWeb
-        ? await _loadMemWeb(
-            path: path,
-            buffer: buffer,
-            mode: mode,
-            sampleRate: _sampleRate,
-            channels: _channels,
-          )
+        ? mode == LoadMode.disk
+              // A stream keeps the compressed bytes and decodes as it plays.
+              ? _controller.soLoudFFI.loadMem(path, buffer, mode)
+              : await _loadMemWeb(
+                  path: path,
+                  buffer: buffer,
+                  mode: mode,
+                  sampleRate: _sampleRate,
+                  channels: _channels,
+                )
         : await compute(_loadMem, {
             'path': path,
             'buffer': buffer,
