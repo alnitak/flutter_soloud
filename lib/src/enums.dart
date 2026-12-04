@@ -328,7 +328,7 @@ enum LoadMode {
   memory,
 
   /// Keep the file on disk and only load chunks as needed.
-  /// More CPU, less memory allocated, seeking lags with MP3s.
+  /// More CPU, less memory allocated.
   ///
   /// M4A/MP4 files (AAC, and AC-3/E-AC-3 where the device has a decoder)
   /// stream from disk on Android, iOS and macOS: loading decodes only the

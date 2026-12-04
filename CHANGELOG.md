@@ -1,3 +1,8 @@
+## Unreleased
+
+### Fixes
+- **`LoadMode.disk`**: seeking an MP3 backwards no longer decodes the file from its start. A voice now builds a seek table from the frame headers when it starts, and seeks from the nearest point before the target. A seek near the end of a long MP3 used to read most of the file while holding the audio mutex, so a seek slider stuttered and every voice dropped out until the seek finished.
+
 ## 5.5.0 (3 Dec 2026)
 
 ### Added

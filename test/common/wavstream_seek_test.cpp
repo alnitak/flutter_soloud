@@ -1,17 +1,24 @@
-// Regression test: seeking a disk-streamed FLAC file.
+// Regression test: seeking a disk-streamed FLAC or MP3 file.
 //
-// dr_flac was built with DR_FLAC_NO_CRC, which also turns off its binary
-// search. Without a SEEKTABLE, which encoders write only when asked and
-// sample-FLAC.flac does not have, a seek then decoded the file from its first
-// frame up to the target: a seek near the end of a file read almost all of
-// it. A WavStream voice (LoadMode.disk) seeks under the audio mutex, so no
-// voice played while it ran. dr_flac now checks the frames' checksums, and
-// seeks by bisecting the file.
+// FLAC: dr_flac was built with DR_FLAC_NO_CRC, which also turns off its
+// binary search. Without a SEEKTABLE, which encoders write only when asked
+// and sample-FLAC.flac does not have, a seek then decoded the file from its
+// first frame up to the target: a seek near the end of a file read almost
+// all of it. dr_flac now checks the frames' checksums, and seeks by
+// bisecting the file.
 //
-// For 19 targets from 5% to 95% of sample-FLAC.flac, each sought from near
-// its end, the test counts the bytes the seek reads, and checks that the
-// voice then plays exactly what a voice reading the file from its start
-// plays there.
+// MP3: without a seek table, dr_mp3 seeks backwards by decoding the file
+// from its first frame up to the target, in the same way. A WavStream voice
+// now builds a seek table when it opens the file, from the frame headers,
+// and seeks from the nearest point before the target.
+//
+// A WavStream voice (LoadMode.disk) seeks under the audio mutex, so no voice
+// played while such a seek ran.
+//
+// For 19 targets from 5% to 95% of each file, each sought from near its
+// end, the test counts the bytes the seek reads, and checks that the voice
+// then plays exactly what a voice reading the file from its start plays
+// there.
 //
 // Null backend, no audio hardware. Build and run from the flutter_soloud
 // repository root with:
@@ -45,7 +52,6 @@ void check(bool ok, const std::string &what)
 	}
 }
 
-const char *const kFile = "example/assets/audio/sample-FLAC.flac";
 constexpr unsigned int kBlock = 1024;
 
 // A file on disk that counts the bytes read from it.
@@ -106,42 +112,36 @@ void readFrames(SoLoud::AudioSourceInstance *voice, unsigned int channels, unsig
 	}
 }
 
-} // namespace
-
-int main()
+// Seeks a voice of [path] backwards to 19 targets, and checks what each seek
+// reads and what the voice then plays.
+void checkSeeks(const char *path, int filetype, const char *decoder)
 {
-	const std::vector<int> types = metadataBlockTypes(kFile);
-	check(!types.empty() && std::find(types.begin(), types.end(), 3) == types.end(),
-		  std::string(kFile) + " is a FLAC file without a SEEKTABLE, which a seek would use");
-
 	CountingFile file;
-	if (file.mFile.open(kFile) != SoLoud::SO_NO_ERROR)
+	if (file.mFile.open(path) != SoLoud::SO_NO_ERROR)
 	{
-		std::printf("FAIL: %s could not be opened\n", kFile);
-		return 1;
+		check(false, std::string(path) + " opens");
+		return;
 	}
 	SoLoud::WavStream ws;
-	check(ws.loadFile(&file) == SoLoud::SO_NO_ERROR, std::string(kFile) + " loads");
-	check(ws.mFiletype == SoLoud::WAVSTREAM_FLAC, std::string(kFile) + " streams through dr_flac");
+	check(ws.loadFile(&file) == SoLoud::SO_NO_ERROR, std::string(path) + " loads");
+	check(ws.mFiletype == filetype, std::string(path) + " streams through " + decoder);
 	const unsigned int channels = ws.mChannels;
 	const unsigned int total = ws.mSampleCount;
 	const double rate = ws.mBaseSamplerate;
 
 	// What a voice reading from the start plays.
 	SoLoud::WavStream reference;
-	check(reference.load(kFile) == SoLoud::SO_NO_ERROR, std::string(kFile) + " loads again");
+	check(reference.load(path) == SoLoud::SO_NO_ERROR, std::string(path) + " loads again");
 	SoLoud::AudioSourceInstance *linear = reference.createInstance();
 	linear->init(reference, 0);
 	std::vector<std::vector<float>> expected;
 	readFrames(linear, channels, total, expected);
 	delete linear;
-	check(expected.size() == channels && expected[0].size() == total,
-		  "a voice reading from the start plays all " + std::to_string(total) + " frames");
-	if (gFailures > 0)
-	{
-		std::printf("\n%d assertions, %d failures\n", gAssertions, gFailures);
-		return 1;
-	}
+	const bool complete = expected.size() == channels && expected[0].size() == total;
+	check(complete, std::string(path) + ": a voice reading from the start plays all " +
+						std::to_string(total) + " frames");
+	if (!complete)
+		return;
 
 	SoLoud::AudioSourceInstance *voice = ws.createInstance();
 	voice->init(ws, 0);
@@ -162,18 +162,33 @@ int main()
 		bool same = played.size() == channels && played[0].size() == kBlock;
 		for (unsigned int ch = 0; same && ch < channels; ch++)
 			same = std::equal(played[ch].begin(), played[ch].end(), expected[ch].begin() + target);
-		check(same, "after a seek to frame " + std::to_string(target) + " of " +
-						std::to_string(total) + ", the voice plays what is there");
+		check(same, std::string(path) + ": after a seek to frame " + std::to_string(target) +
+						" of " + std::to_string(total) + ", the voice plays what is there");
 	}
 	delete voice;
 
 	// Decoding from the first frame, the 19 seeks read the file 9.5 times
-	// over. Bisecting, each reads a few frames, unless dr_flac falls back
-	// to decoding from the start, as it does for a few targets in a hundred.
+	// over. Bisecting or from a seek table, each reads a few frames, unless
+	// dr_flac falls back to decoding from the start, as it does for a few
+	// targets in a hundred.
 	const double files = (double)bytesRead / file.length();
-	std::printf("the 19 seeks read %.2f times the file, one seek %.1f%% of it at most\n", files,
-				100.0 * mostRead / file.length());
-	check(files < 4, "the 19 seeks read less than 4 times the file, not " + std::to_string(files));
+	std::printf("%s: the 19 seeks read %.2f times the file, one seek %.1f%% of it at most\n",
+				path, files, 100.0 * mostRead / file.length());
+	check(files < 4, std::string(path) + ": the 19 seeks read less than 4 times the file, not " +
+						 std::to_string(files));
+}
+
+} // namespace
+
+int main()
+{
+	const char *const flac = "example/assets/audio/sample-FLAC.flac";
+	const std::vector<int> types = metadataBlockTypes(flac);
+	check(!types.empty() && std::find(types.begin(), types.end(), 3) == types.end(),
+		  std::string(flac) + " is a FLAC file without a SEEKTABLE, which a seek would use");
+	checkSeeks(flac, SoLoud::WAVSTREAM_FLAC, "dr_flac");
+
+	checkSeeks("example/assets/audio/8_bit_mentality.mp3", SoLoud::WAVSTREAM_MP3, "dr_mp3");
 
 	std::printf("\n%d assertions, %d failures\n", gAssertions, gFailures);
 	return gFailures == 0 ? 0 : 1;

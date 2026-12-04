@@ -58,6 +58,10 @@ namespace SoLoud
 			drwav *mWav;
 		} mCodec;
 		bool mStreamEnded; // Set to true when decoder reaches end of stream
+		// ###### flutter_soloud local patch (MP3 seek table) ######
+		// The drmp3_seek_point array bound to mCodec.mMp3, which must outlive
+		// it; void because dr_mp3 declares the type without a tag.
+		void *mMp3SeekPoints;
 		// Opens mCodec on mFile (constructor body; may throw std::bad_alloc).
 		void openCodec_internal();
 		

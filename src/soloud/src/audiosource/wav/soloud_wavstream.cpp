@@ -22,6 +22,9 @@ freely, subject to the following restrictions:
    distribution.
 */
 
+#include <algorithm>
+#include <cmath>
+#include <new>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -126,6 +129,7 @@ namespace SoLoud
 		mCodec.mFlac = 0;
 		mFile = 0;
 		mStreamEnded = false;
+		mMp3SeekPoints = 0;
 		if (aParent->mMemFile)
 		{
 			MemoryFile *mf = new MemoryFile();
@@ -248,6 +252,29 @@ namespace SoLoud
 						delete mFile;
 					mFile = 0;
 				}
+				else
+				{
+					// ###### flutter_soloud local patch (MP3 seek table) ######
+					// Without a seek table, dr_mp3 seeks backwards by decoding the
+					// file from its first frame up to the target, under the audio
+					// mutex: a seek near the end of a song stalls the playback.
+					// Building the table parses the frame headers of the file once,
+					// without decoding the audio. Four points a second keep a seek
+					// to decoding at most a quarter of a second, in 24 bytes per
+					// point; at most 16384 points, one every 0.7 s for a 3-hour file.
+					const double seconds = (double)mParent->mSampleCount / mParent->mBaseSamplerate;
+					drmp3_uint32 count = (drmp3_uint32)std::min(16384.0, std::max(1.0, std::ceil(seconds * 4)));
+					drmp3_seek_point *points = new (std::nothrow) drmp3_seek_point[count];
+					if (points && drmp3_calculate_seek_points(mCodec.mMp3, &count, points) && count > 0)
+					{
+						drmp3_bind_seek_table(mCodec.mMp3, count, points);
+						mMp3SeekPoints = points;
+					}
+					else
+					{
+						delete[] points;
+					}
+				}
 			}
 			else
 			{
@@ -284,6 +311,8 @@ namespace SoLoud
 				delete mCodec.mMp3;
 				mCodec.mMp3 = 0;
 			}
+			delete[] (drmp3_seek_point *)mMp3SeekPoints;
+			mMp3SeekPoints = 0;
 			break;
 		case WAVSTREAM_WAV:
 			if (mCodec.mWav)
@@ -472,12 +501,9 @@ namespace SoLoud
 				mStreamPosition = float(pos / mBaseSamplerate);
 				return 0;
 			case WAVSTREAM_MP3:
-				// When using TYPE_WAVSTREAM for mp3 and seeking backward,
-				// dr_mp3.h uses `drmp3_seek_to_pcm_frame__brute_force()` function which
-				// move to the start of the stream and then move forward to [time]. This
-				// implies some lag and queue subsequent seeks request if the previous seek is not yet
-				// complete (especially when using a slider) impacting the main UI thread.
-				// To have no lags, please use TYPE_WAV instead if possible!
+				// Seeks from the nearest point of the seek table before
+				// [pos] (see openCodec_internal), or, when the table could
+				// not be built, by decoding from the start of the file.
 				drmp3_seek_to_pcm_frame(mCodec.mMp3, pos);
 				mOffset = pos;
 				mStreamPosition = float(pos / mBaseSamplerate);

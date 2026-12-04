@@ -3761,17 +3761,9 @@ interface class SoLoud {
   /// [SoLoudBufferStreamWithReleasedBufferTypeCannotBeSeekedCppException]
   /// when the sound is a buffer stream using [BufferingType.released].
   ///
-  /// **Note**: when seeking an MP3 file loaded using [LoadMode.disk], the
-  /// seek operation is performed but there will be a delay. This occurs because
-  /// the MP3 codec must compute each frame length to gain a new position.
-  /// The problem is explained in `souloud_wavstream.cpp`,
-  /// in the `WavStreamInstance::seek` function.
-  ///
-  /// Therefore, [LoadMode.disk] is useful for things like the background music,
-  /// and not for things like a music player where the user
-  /// expects being able to seek anywhere inside a playing track immediately.
-  /// If you need to seek MP3s without lags, please, use
-  /// [LoadMode.memory] instead, or use other supported audio formats.
+  /// A voice of an MP3 file loaded with [LoadMode.disk] builds a seek table
+  /// from the frame headers of the file when it starts, so that a seek does
+  /// not decode the file from its start.
   void seek(SoundHandle handle, Duration time) {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
