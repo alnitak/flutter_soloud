@@ -9,7 +9,9 @@
 // Checks: valid M4A (mono 44.1 kHz, stereo 48 kHz), ADTS AAC and an MP4 load
 // with the expected duration and play; truncated M4A, an 'ftyp' header with
 // garbage, AC-3 and E-AC-3 fail with a SoLoud exception and leave nothing
-// behind; LoadMode.disk behaves like memory on the web.
+// behind; with LoadMode.disk these formats still go to the browser's decoder
+// (the engine streams the other formats, see web_disk_stream_test.dart, but
+// has no decoder for these), and AC-3 still fails with its own error.
 //
 // Browser only: ./test/support/web_tests.sh test/common/web_decoders_test.dart [--wasm]
 @TestOn('browser')
@@ -84,7 +86,7 @@ void main() {
     expect(diff, lessThan(100));
   });
 
-  test('LoadMode.disk on the web decodes like memory', () async {
+  test('M4A with LoadMode.disk is decoded by the browser', () async {
     const name = 'aac_lc_stereo_48000.m4a';
     final s = await soloud.loadMem(
       '$name-disk',
@@ -93,6 +95,30 @@ void main() {
     );
     expect(soloud.getLength(s).inMilliseconds, inInclusiveRange(1995, 2050));
     await expectPlays(s);
+  });
+
+  for (final name in ['sample-AAC.aac', 'sample-AAC.mp4']) {
+    test('$name with LoadMode.disk loads and plays', () async {
+      final s = await soloud.loadMem(
+        '$name-disk',
+        files[name]!,
+        mode: LoadMode.disk,
+      );
+      expect(soloud.getLength(s), greaterThan(const Duration(seconds: 1)));
+      await expectPlays(s);
+    });
+  }
+
+  test('AC-3 with LoadMode.disk fails as not supported', () async {
+    for (final name in ['sample-AC3.ac3', 'sample-EAC3.eac3']) {
+      final before = soloud.activeSounds.length;
+      await expectLater(
+        soloud.loadMem('$name-disk', files[name]!, mode: LoadMode.disk),
+        throwsA(isA<SoLoudException>()),
+        reason: name,
+      );
+      expect(soloud.activeSounds.length, before, reason: name);
+    }
   });
 
   Future<void> expectCleanFailure(String what, Uint8List bytes) async {

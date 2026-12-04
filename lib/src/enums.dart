@@ -345,6 +345,10 @@ enum LoadMode {
   /// and E-AC-3 streams, and M4A/MP4 on Windows and Linux) cannot be streamed
   /// from disk: they are fully decoded to PCM in memory when loaded, exactly
   /// like [memory].
+  ///
+  /// On the Web there is no disk to read from: the compressed bytes are kept
+  /// in memory and each playing voice decodes them as it plays. M4A/MP4 and
+  /// AAC are decoded by the browser when loaded, exactly like [memory].
   disk,
 }
 

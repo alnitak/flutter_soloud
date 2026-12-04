@@ -1,3 +1,8 @@
+## 5.5.1 (unreleased)
+
+### Behaviour changes
+- **Web**: `LoadMode.disk` is no longer ignored: the sound keeps its compressed bytes and each voice decodes them while it plays, as on the other platforms. It takes far less memory (1 MB instead of about 30 MB for a 90 s stereo Ogg) and more CPU while playing, and it cannot repeat with `repeatEvery`. `playSource` uses `disk` by default. M4A/MP4 and AAC are still decoded when loaded. Thanks to @18thletter #633
+
 ## 5.5.0 (3 Dec 2026)
 
 ### Added
