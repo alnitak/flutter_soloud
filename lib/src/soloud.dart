@@ -60,6 +60,36 @@ void _loadFile(Map<String, dynamic> args) {
   );
 }
 
+/// Whether [buffer] is an ISO BMFF container (M4A / MP4).
+bool _isM4aOrMp4(Uint8List buffer) =>
+    buffer.length >= 8 &&
+    buffer[4] == 0x66 && // 'f'
+    buffer[5] == 0x74 && // 't'
+    buffer[6] == 0x79 && // 'y'
+    buffer[7] == 0x70; // 'p'
+
+/// Whether [buffer] is a raw AAC stream (ADTS or ADIF).
+bool _isAac(Uint8List buffer) =>
+    buffer.length >= 4 &&
+    ((buffer[0] == 0xFF && (buffer[1] & 0xF6) == 0xF0) || // ADTS (layer 00)
+        (buffer[0] == 0x41 &&
+            buffer[1] == 0x44 &&
+            buffer[2] == 0x49 &&
+            buffer[3] == 0x46)); // ADIF
+
+/// Whether [buffer] is a raw AC-3 or E-AC-3 stream.
+bool _isAc3OrEac3(Uint8List buffer) =>
+    buffer.length >= 2 &&
+    ((buffer[0] == 0x0B && buffer[1] == 0x77) ||
+        (buffer[0] == 0x77 && buffer[1] == 0x0B));
+
+/// Whether [buffer] is in a format the engine has no decoder for on the Web:
+/// M4A / MP4 and AAC, which [_loadMemWeb] hands to the browser's decoder, and
+/// AC-3 / E-AC-3, which it refuses. The engine cannot stream these, so they
+/// go through [_loadMemWeb] also with [LoadMode.disk].
+bool _needsWebLoader(Uint8List buffer) =>
+    _isM4aOrMp4(buffer) || _isAac(buffer) || _isAc3OrEac3(buffer);
+
 /// Web-specific loader that uses `setBufferStream` with chunked
 /// `addAudioDataStream` calls to avoid blocking the UI thread.
 ///
@@ -68,7 +98,6 @@ void _loadFile(Map<String, dynamic> args) {
 Future<({PlayerErrors error, SoundHash soundHash})> _loadMemWeb({
   required String path,
   required Uint8List buffer,
-  required LoadMode mode,
   required int sampleRate,
   required Channels channels,
 }) async {
@@ -82,25 +111,10 @@ Future<({PlayerErrors error, SoundHash soundHash})> _loadMemWeb({
   // AAC / AC-3 / E-AC-3.
   // Using decodeAudioDataWeb decodes standard formats via the browser's native
   // audio decoder without requiring chunk-by-chunk streaming latency.
-  final isM4aOrMp4 =
-      buffer.length >= 8 &&
-      buffer[4] == 0x66 && // 'f'
-      buffer[5] == 0x74 && // 't'
-      buffer[6] == 0x79 && // 'y'
-      buffer[7] == 0x70; // 'p'
-  final isAac =
-      buffer.length >= 4 &&
-      ((buffer[0] == 0xFF && (buffer[1] & 0xF6) == 0xF0) || // ADTS (layer 00)
-          (buffer[0] == 0x41 &&
-              buffer[1] == 0x44 &&
-              buffer[2] == 0x49 &&
-              buffer[3] == 0x46)); // ADIF
-  final isAc3OrEac3 =
-      buffer.length >= 2 &&
-      ((buffer[0] == 0x0B && buffer[1] == 0x77) ||
-          (buffer[0] == 0x77 && buffer[1] == 0x0B));
+  final isM4aOrMp4 = _isM4aOrMp4(buffer);
+  final isAac = _isAac(buffer);
 
-  if (isAc3OrEac3) {
+  if (_isAc3OrEac3(buffer)) {
     SoLoud._log.severe(
       'AC-3 and E-AC-3 audio formats are not supported on Web '
       '(Chrome/Firefox lack Dolby licensing; Safari WebCodecs fails on '
@@ -1452,7 +1466,11 @@ interface class SoLoud {
   /// NOTE: on Web, [LoadMode.memory] feeds the audio data to the engine in
   /// chunks, yielding to the event loop between each chunk to keep the UI
   /// responsive, and keeps every decoded sample. [LoadMode.disk] keeps the
-  /// compressed data and decodes it as it plays, as on the other platforms.
+  /// compressed data and decodes it as it plays, as on the other platforms:
+  /// the load is quick and takes little memory, and each playing voice
+  /// decodes in the audio callback, which runs on the main thread unless the
+  /// page is cross-origin isolated. M4A/MP4 and AAC are decoded by the
+  /// browser when loaded and are held decoded in memory with either [mode].
   ///
   /// This is the only choice to load a file when using this plugin on the Web
   /// because browsers cannot read directly files from the loal storage.
@@ -1492,22 +1510,24 @@ interface class SoLoud {
             })
           ..ignore();
 
-    final ret = kIsWeb
-        ? mode == LoadMode.disk
-              // A stream keeps the compressed bytes and decodes as it plays.
-              ? _controller.soLoudFFI.loadMem(path, buffer, mode)
-              : await _loadMemWeb(
-                  path: path,
-                  buffer: buffer,
-                  mode: mode,
-                  sampleRate: _sampleRate,
-                  channels: _channels,
-                )
-        : await compute(_loadMem, {
-            'path': path,
-            'buffer': buffer,
-            'mode': mode.index,
-          });
+    final ({PlayerErrors error, SoundHash soundHash}) ret;
+    if (!kIsWeb) {
+      ret = await compute(_loadMem, {
+        'path': path,
+        'buffer': buffer,
+        'mode': mode.index,
+      });
+    } else if (mode == LoadMode.disk && !_needsWebLoader(buffer)) {
+      // A stream keeps the compressed bytes and decodes as it plays.
+      ret = _controller.soLoudFFI.loadMem(path, buffer, mode);
+    } else {
+      ret = await _loadMemWeb(
+        path: path,
+        buffer: buffer,
+        sampleRate: _sampleRate,
+        channels: _channels,
+      );
+    }
 
     /// There is not a callback in cpp that is supposed to add the
     /// "load file event". Manually send this event to have only one
