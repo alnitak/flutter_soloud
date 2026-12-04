@@ -7,7 +7,6 @@ library;
 
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -375,8 +374,8 @@ void main() {
         await loadTestWaveform(),
         open,
         released,
-        // The web holds every loaded sound in memory.
-        if (!kIsWeb) await loadTestSound(mode: LoadMode.disk),
+        // A disk stream, also on the web.
+        await loadTestSound(mode: LoadMode.disk),
       ];
       for (final sound in sounds) {
         expect(

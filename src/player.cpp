@@ -33,12 +33,6 @@
 #include <unistd.h>
 #endif
 
-#ifdef __EMSCRIPTEN__
-#define __WEB__ 1
-#else
-#define __WEB__ 0
-#endif
-
 namespace
 {
     constexpr unsigned int kOggXiphBufferStreamMaxBytes = 512u * 1024u * 1024u;
@@ -839,8 +833,7 @@ Player::PendingSound Player::decodeFile(
     newSound->completeFileName = completeFileName;
 
     SoLoud::result result;
-    // This function is never called when running on the Web, but [__WEB__] is checked for consistency with [loadMem].
-    if (loadIntoMem || __WEB__)
+    if (loadIntoMem)
     {
         newSound->sound = std::make_unique<SoLoud::Wav>();
         newSound->soundType = TYPE_WAV;
@@ -930,7 +923,7 @@ Player::PendingSound Player::decodeMem(
     newSound->completeFileName = uniqueName;
 
     SoLoud::result result;
-    if (loadIntoMem || __WEB__)
+    if (loadIntoMem)
     {
         newSound->sound = std::make_unique<SoLoud::Wav>();
         newSound->soundType = TYPE_WAV;
