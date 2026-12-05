@@ -964,9 +964,10 @@ abstract class FlutterSoLoud {
 
   /// Smooth FFT data, of the engine output and of every bus.
   ///
-  /// [smooth] must be in the [0.0 ~ 1.0] range.
+  /// [smooth] is the factor for a bin that falls and [attack] the factor
+  /// for a bin that rises, both in the [0.0 ~ 1.0] range.
   @mustBeOverridden
-  void setFftSmoothing(double smooth);
+  void setFftSmoothing(double smooth, double attack);
 
   /// Sets the decibel range for FFT magnitude normalization, of the engine
   /// output and of every bus.

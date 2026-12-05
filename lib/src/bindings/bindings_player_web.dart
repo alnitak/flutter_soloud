@@ -1645,8 +1645,8 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
   }
 
   @override
-  void setFftSmoothing(double smooth) {
-    wasmSetFftSmoothing(smooth);
+  void setFftSmoothing(double smooth, double attack) {
+    wasmSetFftSmoothing(smooth, attack);
   }
 
   @override

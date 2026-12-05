@@ -122,8 +122,11 @@ class Analyzer : public SoLoud::BusAudioTap {
   /// bus analyzers analyze up to it.
   static void publishPlayheadFrame(long long frame);
 
-  /// Set the FFT smoothing factor [0.0, 1.0] of every analyzer.
-  static void setSmoothing(float smooth);
+  /// Set the FFT smoothing of every analyzer, each factor in [0.0, 1.0]:
+  /// [decay] for a bin that falls, [attack] for a bin that rises. 0 follows
+  /// the new magnitude at once, 1 never moves. With [attack] equal to
+  /// [decay] this is the smoothing of the W3C Web Audio API AnalyserNode.
+  static void setSmoothing(float decay, float attack = 0.0f);
 
   /// Set the FFT decibel range [minDecibels, maxDecibels] for magnitude
   /// normalization, for every analyzer. Conforms to W3C Web Audio API

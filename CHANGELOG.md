@@ -1,6 +1,10 @@
 ## 5.5.1 (unreleased)
 
+### Added
+- **FFT smoothing**: `setFftSmoothing(smooth, attack: ...)` smooths a bin that rises with a factor of its own. `smooth` is the factor for a bin that falls (the decay), so a visualization can rise softly and fall slowly, or follow a beat at once and sink back.
+
 ### Behaviour changes
+- **FFT smoothing**: a bin that rises is now followed at once by default. `setFftSmoothing(smooth)` and the default of `0.8` used to smooth rises and falls with the same factor; they now smooth the falls only, as `attack` is `0` when left out. Pass `attack` equal to `smooth` for the previous behaviour, which is the smoothing of the Web Audio API `AnalyserNode`.
 - **Web**: `LoadMode.disk` is no longer ignored: the sound keeps its compressed bytes and each voice decodes them while it plays, as on the other platforms. It takes far less memory (1 MB instead of about 30 MB for a 90 s stereo Ogg) and more CPU while playing, and it cannot repeat with `repeatEvery`. `playSource` uses `disk` by default. M4A/MP4 and AAC are still decoded when loaded. Thanks to @18thletter #633
 
 ### Fixes

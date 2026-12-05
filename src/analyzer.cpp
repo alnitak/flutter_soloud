@@ -19,7 +19,9 @@ namespace {
 
 // Shared by every analyzer.
 std::atomic<AnalyzerDataCallback> gDataCallback{nullptr};
-std::atomic<float> gFftSmoothing{0.8f};
+// The smoothing of a bin that falls, and of a bin that rises.
+std::atomic<float> gFftDecay{0.8f};
+std::atomic<float> gFftAttack{0.0f};
 std::atomic<float> gMinDecibels{-100.0f};
 std::atomic<float> gMaxDecibels{-30.0f};
 std::atomic<uint32_t> gNextSerial{0};
@@ -211,10 +213,13 @@ float Analyzer::getChannelPeak(int channel) const {
   return m_channelPeak[channel].load(std::memory_order_relaxed);
 }
 
-void Analyzer::setSmoothing(float smooth) {
-  if (smooth < 0.0f) smooth = 0.0f;
-  if (smooth > 1.0f) smooth = 1.0f;
-  gFftSmoothing.store(smooth, std::memory_order_relaxed);
+void Analyzer::setSmoothing(float decay, float attack) {
+  if (decay < 0.0f) decay = 0.0f;
+  if (decay > 1.0f) decay = 1.0f;
+  if (attack < 0.0f) attack = 0.0f;
+  if (attack > 1.0f) attack = 1.0f;
+  gFftDecay.store(decay, std::memory_order_relaxed);
+  gFftAttack.store(attack, std::memory_order_relaxed);
 }
 
 void Analyzer::setMinMaxDecibels(float minDecibels, float maxDecibels) {
@@ -779,6 +784,8 @@ bool Analyzer::analyzeLatestWindow(float *packet) {
 ///    (for DC bin 0: |X[0]| = |real[0]| / N).
 /// 2. Temporal smoothing on linear magnitude:
 ///    X_smoothed[k] = tau * X_smoothed_prev[k] + (1 - tau) * |X[k]|
+///    where tau is the attack for a bin that rises and the decay for a bin
+///    that falls. The W3C smoothing has one tau: attack equal to decay.
 /// 3. Conversion to decibels:
 ///    dB[k] = 20 * log10(X_smoothed[k])
 /// 4. Linear scaling from [minDecibels, maxDecibels] to [0.0, 1.0]:
@@ -786,7 +793,8 @@ bool Analyzer::analyzeLatestWindow(float *packet) {
 void Analyzer::computeFftMagnitudes(int channelIdx, float *magnitudes) {
   const int numBins = m_fftSamples;
   const float norm = 1.0f / static_cast<float>(m_windowSize);
-  const float smooth = gFftSmoothing.load(std::memory_order_relaxed);
+  const float decay = gFftDecay.load(std::memory_order_relaxed);
+  const float attack = gFftAttack.load(std::memory_order_relaxed);
   const float minDb = gMinDecibels.load(std::memory_order_relaxed);
   const float maxDb = gMaxDecibels.load(std::memory_order_relaxed);
   const float range = maxDb - minDb;
@@ -797,7 +805,12 @@ void Analyzer::computeFftMagnitudes(int channelIdx, float *magnitudes) {
   // Any magnitude below or equal to minMag yields val = 0.0f.
   const float minMag = powf(10.0f, minDb / 20.0f);
   constexpr float kLog2ToDb = 6.020599913279624f;
-  const float oneMinusSmooth = 1.0f - smooth;
+
+  // A bin that rises moves by the attack, a bin that falls by the decay.
+  auto smoothToward = [&](float prev, float mag) {
+    const float tau = mag > prev ? attack : decay;
+    return tau * prev + (1.0f - tau) * mag;
+  };
 
   auto normalize = [&](float smoothedMag) {
     if (smoothedMag <= minMag) {
@@ -812,15 +825,18 @@ void Analyzer::computeFftMagnitudes(int channelIdx, float *magnitudes) {
 
   // DC component (bin 0)
   const float dcMag = fabsf(m_fftOutput[0]) * norm;
-  smoothed[0] = smooth * smoothed[0] + oneMinusSmooth * dcMag;
+  smoothed[0] = smoothToward(smoothed[0], dcMag);
   magnitudes[0] = normalize(smoothed[0]);
 
   int k = 1;
 #if defined(SOLOUD_SIMD_ENABLED)
   const soloud_simd::f32x4 vNorm = soloud_simd::f32x4::splat(norm);
-  const soloud_simd::f32x4 vSmooth = soloud_simd::f32x4::splat(smooth);
-  const soloud_simd::f32x4 vOneMinus =
-      soloud_simd::f32x4::splat(oneMinusSmooth);
+  const soloud_simd::f32x4 vDecay = soloud_simd::f32x4::splat(decay);
+  const soloud_simd::f32x4 vOneMinusDecay =
+      soloud_simd::f32x4::splat(1.0f - decay);
+  const soloud_simd::f32x4 vAttack = soloud_simd::f32x4::splat(attack);
+  const soloud_simd::f32x4 vOneMinusAttack =
+      soloud_simd::f32x4::splat(1.0f - attack);
   for (; k + 4 <= numBins; k += 4) {
     alignas(16) float reArr[4];
     alignas(16) float imArr[4];
@@ -834,8 +850,16 @@ void Analyzer::computeFftMagnitudes(int channelIdx, float *magnitudes) {
     const soloud_simd::f32x4 mag =
         soloud_simd::sqrt(soloud_simd::fma(re, re, im * im)) * vNorm;
     const soloud_simd::f32x4 prev = soloud_simd::f32x4::loadu(smoothed + k);
-    const soloud_simd::f32x4 sm =
-        soloud_simd::fma(vSmooth, prev, vOneMinus * mag);
+    // Both smoothings lie between prev and mag, and the one with the
+    // smaller factor is the nearer to mag: the attack applies to a bin that
+    // rises, so it is the larger of the two when attack <= decay.
+    const soloud_simd::f32x4 up = soloud_simd::fma(
+        soloud_simd::mul(vOneMinusAttack, mag), vAttack, prev);
+    const soloud_simd::f32x4 down = soloud_simd::fma(
+        soloud_simd::mul(vOneMinusDecay, mag), vDecay, prev);
+    const soloud_simd::f32x4 sm = attack <= decay
+                                      ? soloud_simd::max(up, down)
+                                      : soloud_simd::min(up, down);
     sm.storeu(smoothed + k);
     magnitudes[k + 0] = normalize(smoothed[k + 0]);
     magnitudes[k + 1] = normalize(smoothed[k + 1]);
@@ -850,8 +874,8 @@ void Analyzer::computeFftMagnitudes(int channelIdx, float *magnitudes) {
     const float imag = m_fftOutput[2 * k + 1];
     const float mag = sqrtf(real * real + imag * imag) * norm;
 
-    // Temporal smoothing on linear magnitude (per W3C spec):
-    smoothed[k] = smooth * smoothed[k] + oneMinusSmooth * mag;
+    // Temporal smoothing on linear magnitude.
+    smoothed[k] = smoothToward(smoothed[k], mag);
     magnitudes[k] = normalize(smoothed[k]);
   }
 }

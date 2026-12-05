@@ -526,7 +526,7 @@ external int wasmSetVisualizationEnabled(
 external int wasmGetVisualizationEnabled();
 
 @JS('Module_soloud._setFftSmoothing')
-external void wasmSetFftSmoothing(double smooth);
+external void wasmSetFftSmoothing(double smooth, double attack);
 
 @JS('Module_soloud._setFftDecibelRange')
 external void wasmSetFftDecibelRange(double minDecibels, double maxDecibels);

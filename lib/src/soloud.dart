@@ -4229,25 +4229,37 @@ interface class SoLoud {
     _controller.soLoudFFI.setAudioDeviceIdleTimeout(timeout);
   }
 
-  /// Smooth FFT data.
-  /// When new data is read and the values are decreasing, the new value
-  /// will be decreased with an amplitude between the old and the new value.
-  /// This will resul on a less shaky visualization.
+  /// Smooths the FFT data over time, for a less shaky visualization.
   ///
-  /// [smooth] must be in the 0.0 ~ 1.0 range.
-  /// 0 = no smooth
-  /// 1 = full smooth
-  /// the new value is calculated with:
-  /// newFreq = smooth * oldFreq + (1 - smooth) * newFreq
+  /// With each analyzed window, the magnitude of a bin becomes
+  /// `factor * old + (1 - factor) * new`. The factor is [smooth] for a bin
+  /// that falls (the decay) and [attack] for a bin that rises. Both are in
+  /// the 0.0 ~ 1.0 range, and a value outside it is clamped:
+  /// - 0 = no smoothing: the bin follows the new magnitude at once
+  /// - 1 = full smoothing: the bin does not move
+  ///
+  /// Before any call the bins fall with a factor of 0.8 and rise at once,
+  /// so a beat shows as soon as it sounds and sinks back. Every call sets
+  /// both factors: leaving [attack] out sets it to 0.
+  ///
+  /// ```dart
+  /// SoLoud.instance.setFftSmoothing(0.9);              // slower fall
+  /// SoLoud.instance.setFftSmoothing(0.8, attack: 0.5); // softer rise too
+  /// SoLoud.instance.setFftSmoothing(0);                // raw data
+  /// ```
+  ///
+  /// With [attack] equal to [smooth] this is the smoothing of the Web Audio
+  /// API `AnalyserNode` (`smoothingTimeConstant`). The magnitudes are
+  /// smoothed before they are converted to decibels.
   ///
   /// Applies to the engine output's visualization and to every bus's.
   ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
-  void setFftSmoothing(double smooth) {
+  void setFftSmoothing(double smooth, {double attack = 0.0}) {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
     }
-    _controller.soLoudFFI.setFftSmoothing(smooth);
+    _controller.soLoudFFI.setFftSmoothing(smooth, attack);
   }
 
   double _minDecibels = -100;

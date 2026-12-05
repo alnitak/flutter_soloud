@@ -982,15 +982,15 @@ extern "C"
   FFI_PLUGIN_EXPORT int getVisualizationEnabled();
 
   /// Smooth FFT data.
-  /// When new data is read and the values are decreasing, the new value will
-  /// be decreased with an amplitude between the old and the new value.
-  /// This will result on a less shaky visualization.
+  /// Smooths the FFT data over time, for a less shaky visualization: each
+  /// new magnitude is `factor * old + (1 - factor) * new`.
   ///
-  /// [smooth] must be in the [0.0 ~ 1.0] range.
+  /// [smooth] is the factor for a bin that falls (the decay), [attack] the
+  /// factor for a bin that rises. Both must be in the [0.0 ~ 1.0] range.
   /// 0 = no smooth
   /// 1 = full smooth
   /// Applies to the engine output's visualization and every bus's.
-  FFI_PLUGIN_EXPORT void setFftSmoothing(float smooth);
+  FFI_PLUGIN_EXPORT void setFftSmoothing(float smooth, float attack);
 
   /// Set the decibel range [minDecibels, maxDecibels] for FFT normalization.
   /// Conforms to W3C Web Audio API (default: minDecibels = -100.0f, maxDecibels = -30.0f).

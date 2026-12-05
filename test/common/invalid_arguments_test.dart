@@ -344,6 +344,13 @@ void main() {
           ),
           returnsNormally,
         );
+        expect(
+          () => _rejectOrAccept(
+            'setFftSmoothing(0.5, attack: $v)',
+            () => soloud.setFftSmoothing(0.5, attack: v),
+          ),
+          returnsNormally,
+        );
       }
     });
 
