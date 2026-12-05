@@ -3058,16 +3058,16 @@ external void setDelaySamples(int handle, int samples);
 external void setFftDecibelRange(double minDecibels, double maxDecibels);
 
 /// Smooth FFT data.
-/// When new data is read and the values are decreasing, the new value will
-/// be decreased with an amplitude between the old and the new value.
-/// This will result on a less shaky visualization.
+/// Smooths the FFT data over time, for a less shaky visualization: each
+/// new magnitude is `factor * old + (1 - factor) * new`.
 ///
-/// [smooth] must be in the [0.0 ~ 1.0] range.
+/// [smooth] is the factor for a bin that falls (the decay), [attack] the
+/// factor for a bin that rises. Both must be in the [0.0 ~ 1.0] range.
 /// 0 = no smooth
 /// 1 = full smooth
 /// Applies to the engine output's visualization and every bus's.
-@ffi.Native<ffi.Void Function(ffi.Float)>()
-external void setFftSmoothing(double smooth);
+@ffi.Native<ffi.Void Function(ffi.Float, ffi.Float)>()
+external void setFftSmoothing(double smooth, double attack);
 
 /// Set the effect parameter with id [attributeId]
 /// of [filterType] with [value] value.

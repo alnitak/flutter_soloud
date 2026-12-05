@@ -228,9 +228,9 @@ void main() {
   });
 
   group('FFT smoothing', () {
-    test('1 keeps the bins at their initial zero', () async {
+    test('an attack of 1 keeps the bins at their initial zero', () async {
       soloud
-        ..setFftSmoothing(1)
+        ..setFftSmoothing(1, attack: 1)
         ..setVisualizationEnabled(
           true,
           windowSize: _window,
@@ -262,9 +262,63 @@ void main() {
       expect(silent.last.fftData![_bin], 0);
     });
 
+    test('without an attack a rise is followed at once, and an attack '
+        'slows it', () async {
+      // The level of the tone's bin in the eighth packet after it starts.
+      Future<double> afterEightPackets({required double attack}) async {
+        soloud
+          ..setFftSmoothing(0.98, attack: attack)
+          ..setVisualizationEnabled(
+            true,
+            windowSize: _window,
+            kind: VisualizationKind.fft,
+          );
+        final h = soloud.play(tone);
+        final packets = await _packets(
+          soloud.audioVisualizationEvents,
+          count: 8,
+        );
+        await soloud.stop(h);
+        // Enabling it again starts from zero.
+        soloud.setVisualizationEnabled(false);
+        expect(packets, hasLength(8));
+        return packets.last.fftData![_bin];
+      }
+
+      final followed = await afterEightPackets(attack: 0);
+      final slowed = await afterEightPackets(attack: 0.98);
+      expect(followed, greaterThan(0.7));
+      // After 8 packets a bin rising with a factor of 0.98 is at
+      // 1 - 0.98^8 = 0.15 of the magnitude, 16.5 dB lower: 0.24 of the
+      // default 70 dB range.
+      expect(followed - slowed, inInclusiveRange(0.15, 0.32));
+    });
+
+    test('the decay slows a fall whatever the attack', () async {
+      soloud
+        ..setFftSmoothing(0.98)
+        ..setVisualizationEnabled(
+          true,
+          windowSize: _window,
+          kind: VisualizationKind.fft,
+        );
+      final h = soloud.play(tone);
+      final playing = await _packets(soloud.audioVisualizationEvents, count: 8);
+      final level = playing.last.fftData![_bin];
+      expect(level, greaterThan(0.7));
+      // Keep the device busy with silence so packets keep coming.
+      soloud.play(await loadSilence(duration: const Duration(seconds: 5)));
+      await soloud.stop(h);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      final silent = await _packets(soloud.audioVisualizationEvents, count: 3);
+      expect(silent, isNotEmpty);
+      // A factor of 0.98 loses 0.18 dB a packet: far from silent yet.
+      expect(silent.last.fftData![_bin], greaterThan(level * 0.8));
+    });
+
     test('values out of 0..1 are clamped', () async {
       soloud
-        ..setFftSmoothing(5)
+        ..setFftSmoothing(5, attack: 5)
         ..setVisualizationEnabled(
           true,
           windowSize: _window,

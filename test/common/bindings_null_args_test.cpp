@@ -753,8 +753,9 @@ CASE("setVisualizationEnabled") {
   ERR(setVisualizationEnabled(true, 256, 0, -3)); // -1, -2: merged / all
   ERR(setVisualizationEnabled(true, 256, 0, 1000));
   CALL(getVisualizationEnabled());
-  CALL((setFftSmoothing(kNaN), 0));
-  CALL((setFftSmoothing(-5.0f), 0));
+  CALL((setFftSmoothing(kNaN, 0.0f), 0));
+  CALL((setFftSmoothing(0.5f, kNaN), 0));
+  CALL((setFftSmoothing(-5.0f, 7.0f), 0));
   CALL((setFftDecibelRange(kNaN, kNaN), 0));
   CALL((setFftDecibelRange(10.0f, -10.0f), 0));
 }

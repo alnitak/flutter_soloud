@@ -19,8 +19,9 @@
 //              each peaking at its own tone; a selected channel gives just
 //              that one; channel peaks are per channel;
 //   kinds      wave-only and FFT-only packets have the other count at 0;
-//   smoothing  with smoothing s, a tone followed by silence decays by s per
-//              packet (in linear magnitude), and setSmoothing clamps to
+//   smoothing  a bin rises by the attack and falls by the decay per packet
+//              (in linear magnitude): the same factor for both, a decay
+//              alone, an attack of its own; setSmoothing clamps both to
 //              [0, 1];
 //   planar     onBusAudio() (planar, with a stride) gives the same result as
 //              onAudioData() (interleaved);
@@ -365,7 +366,8 @@ void caseSmoothing() {
     const double f = bin * kSr / window;
     Analyzer::setMinMaxDecibels(-160.f, 0.f);
     const float s = 0.5f;
-    Analyzer::setSmoothing(s);
+    // The same factor for a rise and a fall: the W3C smoothing.
+    Analyzer::setSmoothing(s, s);
     CHECK(a.setVisualizationEnabled(true, window, VISUALIZATION_FFT, VISUALIZATION_CHANNEL_MERGED, 1) == noError,
           "enable");
     // The smoothed magnitudes start at zero: after n packets of the same tone
@@ -392,16 +394,47 @@ void caseSmoothing() {
         CHECK(std::fabs(step - 6.02f) < 0.2f, "decay step %d: %f dB", i, step);
         prev = v;
     }
-    std::printf("    smoothing %.1f: rise", s);
+    std::printf("    smoothing %.1f, attack %.1f: rise", s, s);
     for (float v : vals) std::printf(" %.3f", v);
     std::printf(", then -6.02 dB per silent packet\n");
-    // Clamping: values outside [0, 1] are clamped (1 = frozen).
-    Analyzer::setSmoothing(5.f);
-    const float frozen = prev;
+
+    // A decay alone (no attack, the default): a rise is followed at once,
+    // and a fall still halves.
+    Analyzer::setSmoothing(s);
     CHECK(feed(a, tones(window, {f}, {0.5f}), 1, p), "no packet");
-    CHECK(std::fabs(p.fftOf(0)[bin] - frozen) < 1e-6f, "smoothing 5 not clamped to 1 (%f vs %f)",
+    CHECK(std::fabs(p.fftOf(0)[bin] - normalizedDb(steadyDb, -160, 0)) < 0.01f,
+          "no attack: the rise is not followed at once (%f vs %f)", p.fftOf(0)[bin],
+          normalizedDb(steadyDb, -160, 0));
+    prev = p.fftOf(0)[bin];
+    CHECK(feed(a, std::vector<float>(window, 0.f), 1, p), "no packet");
+    CHECK(std::fabs((prev - p.fftOf(0)[bin]) * 160.f - 6.02f) < 0.2f, "no attack: decay step %f dB",
+          (prev - p.fftOf(0)[bin]) * 160.f);
+    // An attack of its own: from half the steady value, a quarter of the
+    // way up per packet (0.625 of it), then half of that in silence.
+    Analyzer::setSmoothing(s, 0.75f);
+    CHECK(feed(a, tones(window, {f}, {0.5f}), 1, p), "no packet");
+    const double risenDb = steadyDb + 20 * std::log10(0.625);
+    CHECK(std::fabs(p.fftOf(0)[bin] - normalizedDb(risenDb, -160, 0)) < 0.01f,
+          "attack 0.75: rise %f vs %f", p.fftOf(0)[bin], normalizedDb(risenDb, -160, 0));
+    prev = p.fftOf(0)[bin];
+    CHECK(feed(a, std::vector<float>(window, 0.f), 1, p), "no packet");
+    CHECK(std::fabs((prev - p.fftOf(0)[bin]) * 160.f - 6.02f) < 0.2f, "attack 0.75: decay step %f dB",
+          (prev - p.fftOf(0)[bin]) * 160.f);
+    std::printf("    decay %.1f alone follows a rise at once; attack 0.75 rises a quarter per packet\n", s);
+
+    // Clamping: values outside [0, 1] are clamped (1 = frozen). A decay of
+    // 5 is 1: the bin does not fall.
+    Analyzer::setSmoothing(5.f);
+    float frozen = p.fftOf(0)[bin];
+    CHECK(feed(a, std::vector<float>(window, 0.f), 1, p), "no packet");
+    CHECK(std::fabs(p.fftOf(0)[bin] - frozen) < 1e-6f, "decay 5 not clamped to 1 (%f vs %f)",
           p.fftOf(0)[bin], frozen);
-    Analyzer::setSmoothing(-3.f);
+    // An attack of 5 is 1: the bin does not rise.
+    Analyzer::setSmoothing(0.f, 5.f);
+    CHECK(feed(a, tones(window, {f}, {0.5f}), 1, p), "no packet");
+    CHECK(std::fabs(p.fftOf(0)[bin] - frozen) < 1e-6f, "attack 5 not clamped to 1 (%f vs %f)",
+          p.fftOf(0)[bin], frozen);
+    Analyzer::setSmoothing(-3.f, -3.f);
     CHECK(feed(a, tones(window, {f}, {0.5f}), 1, p), "no packet");
     CHECK(std::fabs(p.fftOf(0)[bin] - normalizedDb(steadyDb, -160, 0)) < 0.01f,
           "smoothing -3 not clamped to 0 (%f)", p.fftOf(0)[bin]);

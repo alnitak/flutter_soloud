@@ -1456,8 +1456,8 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
   }
 
   @override
-  void setFftSmoothing(double smooth) {
-    return native.setFftSmoothing(smooth);
+  void setFftSmoothing(double smooth, double attack) {
+    return native.setFftSmoothing(smooth, attack);
   }
 
   @override

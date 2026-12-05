@@ -3626,19 +3626,19 @@ extern "C"
     return Analyzer::instance().isVisualizationEnabled() ? 1 : 0;
   }
 
-  /// Smooth FFT data, of the engine output and of every bus.
-  /// When new data is read and the values are decreasing, the new value will be
-  /// decreased with an amplitude between the old and the new value.
-  /// This will result on a less shaky visualization.
+  /// Smooth FFT data, of the engine output and of every bus: each new
+  /// magnitude is `factor * old + (1 - factor) * new`, for a less shaky
+  /// visualization.
   ///
-  /// [smooth] must be in the [0.0 ~ 1.0] range.
+  /// [smooth] is the factor for a bin that falls (the decay), [attack] the
+  /// factor for a bin that rises. Both must be in the [0.0 ~ 1.0] range.
   /// 0 = no smooth
   /// 1 = full smooth
-  FFI_PLUGIN_EXPORT void setFftSmoothing(float smooth)
+  FFI_PLUGIN_EXPORT void setFftSmoothing(float smooth, float attack)
   {
-    if (!allFinite(smooth))
+    if (!allFinite(smooth, attack))
       return;
-    Analyzer::setSmoothing(smooth);
+    Analyzer::setSmoothing(smooth, attack);
   }
 
   /// Set the FFT decibel range, of the engine output and of every bus.
