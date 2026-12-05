@@ -169,15 +169,7 @@ void AmplitudeModulatorInstance::filter(float *aBuffer, unsigned int aSamples,
       }
       for (unsigned int ch = 0; ch < aChannels; ++ch) {
         float *chBuf = aBuffer + (size_t)ch * stride + base;
-        unsigned int i = 0;
-#if defined(SOLOUD_SIMD_ENABLED)
-        for (; i + 4 <= count; i += 4) {
-          (soloud_simd::f32x4::loadu(chBuf + i) *
-           soloud_simd::f32x4::loadu(gains + i))
-              .storeu(chBuf + i);
-        }
-#endif
-        for (; i < count; ++i) {
+        for (unsigned int i = 0; i < count; ++i) {
           chBuf[i] *= gains[i];
         }
       }

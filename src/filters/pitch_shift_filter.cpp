@@ -86,19 +86,7 @@ void PitchShiftInstance::filter(float *aBuffer, unsigned int aSamples,
       float *channelOut = mOutputChannels[ch];
 
       if (wetRatio < 1.0f) {
-        unsigned int j = 0;
-#if defined(SOLOUD_SIMD_ENABLED)
-        const soloud_simd::f32x4 vDry = soloud_simd::f32x4::splat(dryRatio);
-        const soloud_simd::f32x4 vWet = soloud_simd::f32x4::splat(wetRatio);
-        for (; j + 4 <= count; j += 4) {
-          const soloud_simd::f32x4 inV =
-              soloud_simd::f32x4::loadu(channelIn + j);
-          const soloud_simd::f32x4 outV =
-              soloud_simd::f32x4::loadu(channelOut + j);
-          soloud_simd::fma(outV, vWet, inV * vDry).storeu(channelIn + j);
-        }
-#endif
-        for (; j < count; j++) {
+        for (unsigned int j = 0; j < count; j++) {
           channelIn[j] = channelIn[j] * dryRatio + channelOut[j] * wetRatio;
         }
       } else {

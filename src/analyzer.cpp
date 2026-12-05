@@ -685,29 +685,14 @@ bool Analyzer::analyzeLatestWindow(float *packet) {
       copyLaneWindow(c, m_laneScratch);
       peaks[c] = SoLoud::peakAbsF32(m_laneScratch, windowSize);
       if (c < count) {
-        size_t i = 0;
-#if defined(SOLOUD_SIMD_ENABLED)
-        for (; i + 4 <= windowSize; i += 4) {
-          (soloud_simd::f32x4::loadu(out + i) +
-           soloud_simd::f32x4::loadu(m_laneScratch + i))
-              .storeu(out + i);
-        }
-#endif
-        for (; i < windowSize; i++) {
+        for (size_t i = 0; i < windowSize; i++) {
           out[i] += m_laneScratch[i];
         }
       }
     }
     if (count > 1) {
       const float scale = 1.0f / static_cast<float>(count);
-      size_t i = 0;
-#if defined(SOLOUD_SIMD_ENABLED)
-      const soloud_simd::f32x4 vScale = soloud_simd::f32x4::splat(scale);
-      for (; i + 4 <= windowSize; i += 4) {
-        (soloud_simd::f32x4::loadu(out + i) * vScale).storeu(out + i);
-      }
-#endif
-      for (; i < windowSize; i++) {
+      for (size_t i = 0; i < windowSize; i++) {
         out[i] *= scale;
       }
     }
@@ -749,15 +734,7 @@ bool Analyzer::analyzeLatestWindow(float *packet) {
     float *fft = packet + static_cast<size_t>(m_activeChannels) * m_waveSamples;
     for (int c = 0; c < m_activeChannels; c++) {
       const float *winSrc = m_window[c];
-      size_t i = 0;
-#if defined(SOLOUD_SIMD_ENABLED)
-      for (; i + 4 <= windowSize; i += 4) {
-        (soloud_simd::f32x4::loadu(winSrc + i) *
-         soloud_simd::f32x4::loadu(m_windowTable + i))
-            .storeu(m_windowedInput + i);
-      }
-#endif
-      for (; i < windowSize; i++) {
+      for (size_t i = 0; i < windowSize; i++) {
         m_windowedInput[i] = winSrc[i] * m_windowTable[i];
       }
       pffft_transform_ordered(
@@ -828,48 +805,8 @@ void Analyzer::computeFftMagnitudes(int channelIdx, float *magnitudes) {
   smoothed[0] = smoothToward(smoothed[0], dcMag);
   magnitudes[0] = normalize(smoothed[0]);
 
-  int k = 1;
-#if defined(SOLOUD_SIMD_ENABLED)
-  const soloud_simd::f32x4 vNorm = soloud_simd::f32x4::splat(norm);
-  const soloud_simd::f32x4 vDecay = soloud_simd::f32x4::splat(decay);
-  const soloud_simd::f32x4 vOneMinusDecay =
-      soloud_simd::f32x4::splat(1.0f - decay);
-  const soloud_simd::f32x4 vAttack = soloud_simd::f32x4::splat(attack);
-  const soloud_simd::f32x4 vOneMinusAttack =
-      soloud_simd::f32x4::splat(1.0f - attack);
-  for (; k + 4 <= numBins; k += 4) {
-    alignas(16) float reArr[4];
-    alignas(16) float imArr[4];
-    const float *p = m_fftOutput + 2 * k;
-    reArr[0] = p[0]; imArr[0] = p[1];
-    reArr[1] = p[2]; imArr[1] = p[3];
-    reArr[2] = p[4]; imArr[2] = p[5];
-    reArr[3] = p[6]; imArr[3] = p[7];
-    const soloud_simd::f32x4 re = soloud_simd::f32x4::loadu(reArr);
-    const soloud_simd::f32x4 im = soloud_simd::f32x4::loadu(imArr);
-    const soloud_simd::f32x4 mag =
-        soloud_simd::sqrt(soloud_simd::fma(re, re, im * im)) * vNorm;
-    const soloud_simd::f32x4 prev = soloud_simd::f32x4::loadu(smoothed + k);
-    // Both smoothings lie between prev and mag, and the one with the
-    // smaller factor is the nearer to mag: the attack applies to a bin that
-    // rises, so it is the larger of the two when attack <= decay.
-    const soloud_simd::f32x4 up = soloud_simd::fma(
-        soloud_simd::mul(vOneMinusAttack, mag), vAttack, prev);
-    const soloud_simd::f32x4 down = soloud_simd::fma(
-        soloud_simd::mul(vOneMinusDecay, mag), vDecay, prev);
-    const soloud_simd::f32x4 sm = attack <= decay
-                                      ? soloud_simd::max(up, down)
-                                      : soloud_simd::min(up, down);
-    sm.storeu(smoothed + k);
-    magnitudes[k + 0] = normalize(smoothed[k + 0]);
-    magnitudes[k + 1] = normalize(smoothed[k + 1]);
-    magnitudes[k + 2] = normalize(smoothed[k + 2]);
-    magnitudes[k + 3] = normalize(smoothed[k + 3]);
-  }
-#endif
-
   // Remaining frequency bins
-  for (; k < numBins; k++) {
+  for (int k = 1; k < numBins; k++) {
     const float real = m_fftOutput[2 * k];
     const float imag = m_fftOutput[2 * k + 1];
     const float mag = sqrtf(real * real + imag * imag) * norm;
