@@ -3689,6 +3689,43 @@ interface class SoLoud {
     _controller.soLoudFFI.setLoopEndPoint(handle, time);
   }
 
+  /// Get how long the voice of [handle] fades at the wrap of its loop region,
+  /// see [setLoopFadeTime].
+  ///
+  /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
+  Duration getLoopFadeTime(SoundHandle handle) {
+    if (!isInitialized) {
+      throw const SoLoudNotInitializedException();
+    }
+    return _controller.soLoudFFI.getLoopFadeTime(handle);
+  }
+
+  /// Fade the voice of [handle] out for [time] before the end of its loop
+  /// region and in for as long after it wraps to the loop point.
+  ///
+  /// A region cut at any point, such as a passage of a song that the user
+  /// marks to practise, wraps between two unrelated samples, which clicks.
+  /// A few milliseconds of fade join two quiet points instead. Each fade
+  /// takes at most a quarter of the region.
+  ///
+  /// It applies only with a loop end point ([setLoopEndPoint], or
+  /// `loopingEndAt` of [play]), not to a sound that loops at its end, and
+  /// not when playback reaches the region from before its start. The
+  /// default, [Duration.zero], keeps the wrap sample-exact, as sample
+  /// instruments and music with prepared loop points need.
+  ///
+  /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
+  /// Throws [ArgumentError] if [time] is negative.
+  void setLoopFadeTime(SoundHandle handle, Duration time) {
+    if (!isInitialized) {
+      throw const SoLoudNotInitializedException();
+    }
+    if (time.isNegative) {
+      throw ArgumentError.value(time, 'time', 'must not be negative');
+    }
+    _controller.soLoudFFI.setLoopFadeTime(handle, time);
+  }
+
   /// Enable or disable audio visualization of the engine output.
   ///
   /// When enabled, audio data packets (wave and/or FFT) will be emitted on the

@@ -1432,6 +1432,16 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
   }
 
   @override
+  Duration getLoopFadeTime(SoundHandle handle) {
+    return native.getLoopFadeTime(handle.id).toDuration();
+  }
+
+  @override
+  void setLoopFadeTime(SoundHandle handle, Duration time) {
+    native.setLoopFadeTime(handle.id, time.toDouble());
+  }
+
+  @override
   PlayerErrors setVisualizationEnabled(
     bool enabled, {
     int windowSize = 256,

@@ -156,6 +156,21 @@ namespace SoLoud
 		return v;
 	}
 
+	// ###### flutter_soloud local patch (loop fade) ######
+	time Soloud::getLoopFadeTime(handle aVoiceHandle)
+	{
+		lockAudioMutex_internal();
+		int ch = getVoiceFromHandle_internal(aVoiceHandle);
+		if (ch == -1)
+		{
+			unlockAudioMutex_internal();
+			return 0;
+		}
+		time v = mVoice[ch]->mLoopFadeTime;
+		unlockAudioMutex_internal();
+		return v;
+	}
+
 	bool Soloud::getLooping(handle aVoiceHandle)
 	{
 		lockAudioMutex_internal();

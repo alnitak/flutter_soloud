@@ -90,6 +90,8 @@ namespace SoLoud
 		mLoopStartFrame = -1;
 		mLoopEndFrame = -1;
 		mSourceSamplePosition = 0;
+		// ###### flutter_soloud local patch (loop fade) ######
+		mLoopFadeTime = 0;
 		for (i = 0; i < FILTERS_PER_STREAM; i++)
 		{
 			mFilter[i] = NULL;

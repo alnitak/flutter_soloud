@@ -3155,6 +3155,21 @@ PlayerErrors setLinuxAudioBackend(int backend) {
 @ffi.Native<ffi.Void Function(ffi.UnsignedInt, ffi.Double)>()
 external void setLoopEndPoint(int handle, double time);
 
+/// Get how long the sound fades at the wrap of its loop region.
+///
+/// [handle]
+/// Returns the time in seconds, or zero for a sample-exact wrap.
+@ffi.Native<ffi.Double Function(ffi.UnsignedInt)>()
+external double getLoopFadeTime(int handle);
+
+/// Set how long the sound fades out before the end of its loop region and
+/// in after it wraps to the loop point. Applies only with a loop end point.
+///
+/// [handle]
+/// [time] in seconds, or zero for a sample-exact wrap.
+@ffi.Native<ffi.Void Function(ffi.UnsignedInt, ffi.Double)>()
+external void setLoopFadeTime(int handle, double time);
+
 /// Set sound loop point value.
 ///
 /// [handle]

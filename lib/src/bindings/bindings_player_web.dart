@@ -1555,6 +1555,16 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     wasmSetLoopEndPoint(handle.id, timestamp?.toDouble() ?? 0);
   }
 
+  @override
+  Duration getLoopFadeTime(SoundHandle handle) {
+    return wasmGetLoopFadeTime(handle.id).toDuration();
+  }
+
+  @override
+  void setLoopFadeTime(SoundHandle handle, Duration time) {
+    wasmSetLoopFadeTime(handle.id, time.toDouble());
+  }
+
   void Function(int sourceId, AudioVisualizationData data)?
   _visualizationCallback;
 

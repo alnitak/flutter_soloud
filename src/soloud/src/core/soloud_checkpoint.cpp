@@ -564,6 +564,8 @@ namespace SoLoud
 		cv.mLoopStartFrame = v->mLoopStartFrame;
 		cv.mLoopEndFrame = v->mLoopEndFrame;
 		cv.mSourceSamplePosition = v->mSourceSamplePosition;
+		// ###### flutter_soloud local patch (loop fade) ######
+		cv.mLoopFadeTime = v->mLoopFadeTime;
 
 		// Resample ping-pong pointers become pool block indices.
 		for (i = 0; i < 2; i++)
@@ -707,6 +709,8 @@ namespace SoLoud
 		v->mLoopStartFrame = cv.mLoopStartFrame;
 		v->mLoopEndFrame = cv.mLoopEndFrame;
 		v->mSourceSamplePosition = cv.mSourceSamplePosition;
+		// ###### flutter_soloud local patch (loop fade) ######
+		v->mLoopFadeTime = cv.mLoopFadeTime;
 		// mBaseSamplerate is immutable; mFilter pointers are instance
 		// identity.
 	}
