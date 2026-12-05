@@ -1,4 +1,4 @@
-## 5.5.1 (unreleased)
+## 5.5.1 (5 Dec 2026)
 
 ### Added
 - **FFT smoothing**: `setFftSmoothing(smooth, attack: ...)` smooths a bin that rises with a factor of its own. `smooth` is the factor for a bin that falls (the decay), so a visualization can rise softly and fall slowly, or follow a beat at once and sink back.
