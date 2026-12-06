@@ -123,7 +123,9 @@ plugin_lib() {
     fi
     x86_64-w64-mingw32-ar rcs "$PLUGIN_LIB" "$OUT"/plugin_obj/*.o "$OUT/pffft.o"
 }
-PLUGIN_LIBS=(-lmfuuid -lshlwapi -lole32 -luuid -lpropsys -luser32 -ladvapi32 -lwinmm -loleaut32)
+# Not PLUGIN_LIBS: plugin_sources (test/support/engine_sources.sh) sets that
+# one, and emptied this list before the tests below were linked.
+WIN_PLUGIN_LIBS=(-lmfuuid -lshlwapi -lole32 -luuid -lpropsys -luser32 -ladvapi32 -lwinmm -loleaut32)
 
 if { [ -z "${WIN_NATIVE_FILTER:-}" ] || [[ wasapi_device_change_test =~ $WIN_NATIVE_FILTER ]] ||
      [[ unicode_paths_test =~ $WIN_NATIVE_FILTER ]]; } && ! plugin_lib; then
@@ -131,7 +133,7 @@ if { [ -z "${WIN_NATIVE_FILTER:-}" ] || [[ wasapi_device_change_test =~ $WIN_NAT
 fi
 
 if [ -f "$PLUGIN_LIB" ] && build wasapi_device_change_test -I src -I src/audiobuffer \
-    test/windows/wasapi_device_change_test.cpp "$PLUGIN_LIB" "${PLUGIN_LIBS[@]}"; then
+    test/windows/wasapi_device_change_test.cpp "$PLUGIN_LIB" "${WIN_PLUGIN_LIBS[@]}"; then
     run wasapi_device_change_test "$OUT/wasapi_device_change_test.exe"
     # Wine with its audio driver disabled has no render endpoint at all.
     wine reg add 'HKCU\Software\Wine\Drivers' /v Audio /d '' /f >/dev/null 2>&1
@@ -140,7 +142,7 @@ if [ -f "$PLUGIN_LIB" ] && build wasapi_device_change_test -I src -I src/audiobu
 fi
 
 if [ -f "$PLUGIN_LIB" ] && build unicode_paths_test -I src -I src/audiobuffer \
-    test/windows/unicode_paths_test.cpp "$PLUGIN_LIB" "${PLUGIN_LIBS[@]}"; then
+    test/windows/unicode_paths_test.cpp "$PLUGIN_LIB" "${WIN_PLUGIN_LIBS[@]}"; then
     mkdir -p "$OUT/unicode_work"
     run unicode_paths_test "$OUT/unicode_paths_test.exe" 'Z:\work\example\assets\audio' "Z:${OUT//\//\\}\\unicode_work"
 fi
