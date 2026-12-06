@@ -213,13 +213,27 @@ float Analyzer::getChannelPeak(int channel) const {
   return m_channelPeak[channel].load(std::memory_order_relaxed);
 }
 
+namespace {
+// Written so that NaN becomes 0 too.
+float clampFactor(float factor) {
+  if (!(factor > 0.0f)) return 0.0f;
+  return factor > 1.0f ? 1.0f : factor;
+}
+}  // namespace
+
 void Analyzer::setSmoothing(float decay, float attack) {
-  if (decay < 0.0f) decay = 0.0f;
-  if (decay > 1.0f) decay = 1.0f;
-  if (attack < 0.0f) attack = 0.0f;
-  if (attack > 1.0f) attack = 1.0f;
-  gFftDecay.store(decay, std::memory_order_relaxed);
-  gFftAttack.store(attack, std::memory_order_relaxed);
+  gFftDecay.store(clampFactor(decay), std::memory_order_relaxed);
+  gFftAttack.store(clampFactor(attack), std::memory_order_relaxed);
+}
+
+void Analyzer::setOwnSmoothing(float decay, float attack) {
+  // The attack first: a window that sees the new decay sees it too.
+  m_ownAttack.store(clampFactor(attack), std::memory_order_relaxed);
+  m_ownDecay.store(clampFactor(decay), std::memory_order_relaxed);
+}
+
+void Analyzer::clearOwnSmoothing() {
+  m_ownDecay.store(-1.0f, std::memory_order_relaxed);
 }
 
 void Analyzer::setMinMaxDecibels(float minDecibels, float maxDecibels) {
@@ -770,8 +784,12 @@ bool Analyzer::analyzeLatestWindow(float *packet) {
 void Analyzer::computeFftMagnitudes(int channelIdx, float *magnitudes) {
   const int numBins = m_fftSamples;
   const float norm = 1.0f / static_cast<float>(m_windowSize);
-  const float decay = gFftDecay.load(std::memory_order_relaxed);
-  const float attack = gFftAttack.load(std::memory_order_relaxed);
+  // This analyzer's own smoothing, or the shared one.
+  const float ownDecay = m_ownDecay.load(std::memory_order_relaxed);
+  const bool own = ownDecay >= 0.0f;
+  const float decay = own ? ownDecay : gFftDecay.load(std::memory_order_relaxed);
+  const float attack = own ? m_ownAttack.load(std::memory_order_relaxed)
+                           : gFftAttack.load(std::memory_order_relaxed);
   const float minDb = gMinDecibels.load(std::memory_order_relaxed);
   const float maxDb = gMaxDecibels.load(std::memory_order_relaxed);
   const float range = maxDb - minDb;

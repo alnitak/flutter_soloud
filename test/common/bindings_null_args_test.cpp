@@ -1214,6 +1214,8 @@ CASE("buses") {
     CALL(busSetChannels(b, 2));
     ERR(busSetVisualizationEnabled(b, true, 256, 0, 0));
     CALL(busGetVisualizationEnabled(b));
+    CALL((busSetFftSmoothing(b, 0.5f, 0.5f), 0));
+    CALL((busResetFftSmoothing(b), 0));
     CALL(busGetApproximateVolume(b, 0));
     CALL((busAnnexSound(b, 0x0BAD0BAD), 0));
     ZERO(busGetActiveVoiceCount(b));
@@ -1233,6 +1235,10 @@ CASE("buses") {
   ERR(busSetVisualizationEnabled(bus, true, -1, 0, 0));
   ERR(busSetVisualizationEnabled(bus, true, 256, 99, 0));
   ERR(busSetVisualizationEnabled(bus, true, 256, 0, 1000));
+  CALL((busSetFftSmoothing(bus, kNaN, 0.0f), 0));
+  CALL((busSetFftSmoothing(bus, 0.5f, kNaN), 0));
+  CALL((busSetFftSmoothing(bus, -5.0f, 7.0f), 0));
+  CALL((busResetFftSmoothing(bus), 0));
   CALL(busGetApproximateVolume(bus, 0xFFFFFFFF));
   FOR_HANDLES { CALL((busAnnexSound(bus, h), 0)); }
   ctx("valid bus");

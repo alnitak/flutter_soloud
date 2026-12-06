@@ -1728,6 +1728,20 @@ abstract class FlutterSoLoud {
   @mustBeOverridden
   bool busGetVisualizationEnabled(int busId);
 
+  /// Smooth the FFT data of this bus with factors of its own, in place of
+  /// the ones of [setFftSmoothing].
+  ///
+  /// [busId] the bus ID.
+  /// [smooth] the factor for a bin that falls, [attack] for one that rises.
+  @mustBeOverridden
+  void busSetFftSmoothing(int busId, double smooth, double attack);
+
+  /// Make the FFT data of this bus follow [setFftSmoothing] again.
+  ///
+  /// [busId] the bus ID.
+  @mustBeOverridden
+  void busResetFftSmoothing(int busId);
+
   /// Get the approximate output volume for a specific channel of this bus:
   /// the peak of the channel over the latest window analyzed by the bus
   /// visualization, which must be enabled.

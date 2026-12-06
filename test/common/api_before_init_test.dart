@@ -181,6 +181,8 @@ const _exempt = {
   'get isMixerOutputStreamRunning': 'false before init',
   'get minDecibels': 'the last set value',
   'get maxDecibels': 'the last set value',
+  'get fftSmoothing': 'the last set value',
+  'get fftAttack': 'the last set value',
   'get isRenderAheadEnabled': 'false before init',
   // Lifecycle.
   'init': 'starts the engine',

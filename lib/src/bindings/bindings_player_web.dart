@@ -2582,6 +2582,16 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
   }
 
   @override
+  void busSetFftSmoothing(int busId, double smooth, double attack) {
+    wasmBusSetFftSmoothing(busId, smooth, attack);
+  }
+
+  @override
+  void busResetFftSmoothing(int busId) {
+    wasmBusResetFftSmoothing(busId);
+  }
+
+  @override
   double busGetApproximateVolume(int busId, int channel) {
     return wasmBusGetApproximateVolume(busId, channel);
   }

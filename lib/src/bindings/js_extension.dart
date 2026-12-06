@@ -967,6 +967,12 @@ external int wasmBusSetVisualizationEnabled(
 @JS('Module_soloud._busGetVisualizationEnabled')
 external int wasmBusGetVisualizationEnabled(int busId);
 
+@JS('Module_soloud._busSetFftSmoothing')
+external void wasmBusSetFftSmoothing(int busId, double smooth, double attack);
+
+@JS('Module_soloud._busResetFftSmoothing')
+external void wasmBusResetFftSmoothing(int busId);
+
 @JS('Module_soloud._busGetApproximateVolume')
 external double wasmBusGetApproximateVolume(int busId, int channel);
 

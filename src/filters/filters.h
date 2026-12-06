@@ -138,6 +138,12 @@ struct BusData {
   // than by the BusInstance, which the engine deletes whenever it stops the
   // bus voice, and attached to [bus] as its audio tap.
   std::unique_ptr<Analyzer> analyzer;
+  // The bus's own FFT smoothing, kept here so it outlives [analyzer], which
+  // only exists while the visualization is enabled. Without one the bus
+  // follows the smoothing every visualization shares.
+  bool hasFftSmoothing = false;
+  float fftDecay = 0.0f;
+  float fftAttack = 0.0f;
 
   explicit BusData(unsigned int busId, SoLoud::Soloud *soloud)
       : id(busId), filters(soloud, nullptr, this) {}

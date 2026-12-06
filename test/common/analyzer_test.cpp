@@ -23,6 +23,9 @@
 //              (in linear magnitude): the same factor for both, a decay
 //              alone, an attack of its own; setSmoothing clamps both to
 //              [0, 1];
+//   own        an analyzer with a smoothing of its own ignores the shared
+//              one, before and after it is enabled, until it is cleared;
+//              another analyzer keeps the shared one;
 //   planar     onBusAudio() (planar, with a stride) gives the same result as
 //              onAudioData() (interleaved);
 //   invalid    window sizes that are not powers of two in 128..8192, bad
@@ -447,6 +450,85 @@ void caseSmoothing() {
     resetGlobals();
 }
 
+void caseOwnSmoothing() {
+    Analyzer own(110), shared(111);
+    const int window = 1024, bin = 64;
+    const double f = bin * kSr / window;
+    Analyzer::setMinMaxDecibels(-160.f, 0.f);
+    const double steadyDb = 20 * std::log10(0.5 / 2 * 0.42);
+    const float steady = normalizedDb(steadyDb, -160, 0);
+    const auto tone = [&] { return tones(window, {f}, {0.5f}); };
+    const std::vector<float> silence(window, 0.f);
+    // A fall of one packet, in dB.
+    const auto fallDb = [&](Analyzer &a) {
+        Packet p;
+        CHECK(feed(a, tone(), 1, p), "no packet");
+        const float before = p.fftOf(0)[bin];
+        CHECK(feed(a, silence, 1, p), "no packet");
+        return (before - p.fftOf(0)[bin]) * 160.f;
+    };
+
+    // Set before enabling: it is there from the first window. The shared
+    // smoothing freezes every bin, so only an analyzer that ignores it moves.
+    own.setOwnSmoothing(0.5f);
+    Analyzer::setSmoothing(1.f, 1.f);
+    CHECK(own.setVisualizationEnabled(true, window, VISUALIZATION_FFT, VISUALIZATION_CHANNEL_MERGED, 1) ==
+              noError,
+          "enable own");
+    CHECK(shared.setVisualizationEnabled(true, window, VISUALIZATION_FFT, VISUALIZATION_CHANNEL_MERGED, 1) ==
+              noError,
+          "enable shared");
+    Packet p;
+    CHECK(feed(own, tone(), 1, p), "no packet");
+    CHECK(std::fabs(p.fftOf(0)[bin] - steady) < 0.01f, "own: the rise is not followed at once (%f vs %f)",
+          p.fftOf(0)[bin], steady);
+    CHECK(feed(own, silence, 1, p), "no packet");
+    CHECK(std::fabs((steady - p.fftOf(0)[bin]) * 160.f - 6.02f) < 0.2f, "own: decay step %f dB",
+          (steady - p.fftOf(0)[bin]) * 160.f);
+    CHECK(feed(shared, tone(), 1, p), "no packet");
+    CHECK(p.fftOf(0)[bin] == 0.f, "shared: a frozen bin moved (%f)", p.fftOf(0)[bin]);
+
+    // Changing the shared smoothing does not reach it, and its own attack
+    // does: a quarter of the way up per packet.
+    Analyzer::setSmoothing(0.f);
+    own.setOwnSmoothing(0.f);
+    CHECK(feed(own, silence, 1, p), "no packet");
+    own.setOwnSmoothing(0.5f, 0.75f);
+    CHECK(feed(own, tone(), 1, p), "no packet");
+    const float quarter = normalizedDb(steadyDb + 20 * std::log10(0.25), -160, 0);
+    CHECK(std::fabs(p.fftOf(0)[bin] - quarter) < 0.01f, "own attack 0.75: rise %f vs %f", p.fftOf(0)[bin],
+          quarter);
+
+    // It is kept across a restart of the analyzer.
+    own.setOwnSmoothing(0.5f);
+    own.setVisualizationEnabled(false);
+    CHECK(own.setVisualizationEnabled(true, window, VISUALIZATION_FFT, VISUALIZATION_CHANNEL_MERGED, 1) ==
+              noError,
+          "enable own again");
+    const float kept = fallDb(own);
+    CHECK(std::fabs(kept - 6.02f) < 0.2f, "own after a restart: decay step %f dB", kept);
+
+    // Values outside [0, 1] are clamped: a decay of 5 never falls.
+    own.setOwnSmoothing(5.f, -3.f);
+    const float frozen = fallDb(own);
+    CHECK(std::fabs(frozen) < 1e-3f, "own decay 5 not clamped to 1 (%f dB)", frozen);
+
+    // Cleared, it follows the shared one again: no smoothing, so the bin
+    // falls to the floor at once.
+    own.clearOwnSmoothing();
+    CHECK(feed(own, tone(), 1, p), "no packet");
+    CHECK(feed(own, silence, 1, p), "no packet");
+    CHECK(p.fftOf(0)[bin] == 0.f, "cleared: the bin did not fall at once (%f)", p.fftOf(0)[bin]);
+    Analyzer::setSmoothing(0.5f);
+    const float again = fallDb(own);
+    CHECK(std::fabs(again - 6.02f) < 0.2f, "cleared: shared decay step %f dB", again);
+    std::printf("    an own smoothing ignores the shared one until cleared, and survives a restart\n");
+
+    own.setVisualizationEnabled(false);
+    shared.setVisualizationEnabled(false);
+    resetGlobals();
+}
+
 void casePlanar() {
     resetGlobals();
     Analyzer a(108), b(109);
@@ -533,7 +615,8 @@ int main(int argc, char **argv) {
     const struct { const char *name; void (*fn)(); } cases[] = {
         {"peak", casePeak}, {"level", caseLevel}, {"window", caseWindow},
         {"wave", caseWave}, {"channels", caseChannels}, {"kinds", caseKinds},
-        {"smoothing", caseSmoothing}, {"planar", casePlanar}, {"invalid", caseInvalid},
+        {"smoothing", caseSmoothing}, {"own", caseOwnSmoothing}, {"planar", casePlanar},
+        {"invalid", caseInvalid},
     };
     const char *only = argc > 1 ? argv[1] : nullptr;
     int ran = 0;

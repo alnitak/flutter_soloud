@@ -1756,6 +1756,23 @@ extern "C"
   /// Return 1 if enabled.
   FFI_PLUGIN_EXPORT int busGetVisualizationEnabled(unsigned int busId);
 
+  /// Smooth the FFT data of this bus with factors of its own, in place of
+  /// the ones of [setFftSmoothing], which the bus no longer follows. They
+  /// are kept while the bus exists, with its visualization enabled or not.
+  ///
+  /// [busId] the bus ID. An unknown one is ignored.
+  /// [smooth] is the factor for a bin that falls (the decay), [attack] the
+  /// factor for a bin that rises. Both must be in the [0.0 ~ 1.0] range.
+  /// 0 = no smooth
+  /// 1 = full smooth
+  FFI_PLUGIN_EXPORT void busSetFftSmoothing(unsigned int busId, float smooth,
+                                            float attack);
+
+  /// Make the FFT data of this bus follow [setFftSmoothing] again.
+  ///
+  /// [busId] the bus ID. An unknown one is ignored.
+  FFI_PLUGIN_EXPORT void busResetFftSmoothing(unsigned int busId);
+
   /// Get the approximate output volume for a specific channel of this bus.
   /// Useful for VU meters or level indicators.
   /// Bus visualization must be enabled first: this is the peak of the channel

@@ -206,6 +206,12 @@ PlayerErrors busPlayOnEngine(
   );
 }
 
+/// Make the FFT data of this bus follow [setFftSmoothing] again.
+///
+/// [busId] the bus ID. An unknown one is ignored.
+@ffi.Native<ffi.Void Function(ffi.UnsignedInt)>()
+external void busResetFftSmoothing(int busId);
+
 /// Set the number of output channels for the bus (default is 2 = stereo).
 /// A running visualization of the bus restarts for the new count, or is
 /// disabled if the channel it was set to no longer exists.
@@ -214,6 +220,18 @@ PlayerErrors busPlayOnEngine(
 /// [channels] number of channels (1 = mono, 2 = stereo, etc.).
 @ffi.Native<ffi.Int Function(ffi.UnsignedInt, ffi.UnsignedInt)>()
 external int busSetChannels(int busId, int channels);
+
+/// Smooth the FFT data of this bus with factors of its own, in place of
+/// the ones of [setFftSmoothing], which the bus no longer follows. They
+/// are kept while the bus exists, with its visualization enabled or not.
+///
+/// [busId] the bus ID. An unknown one is ignored.
+/// [smooth] is the factor for a bin that falls (the decay), [attack] the
+/// factor for a bin that rises. Both must be in the [0.0 ~ 1.0] range.
+/// 0 = no smooth
+/// 1 = full smooth
+@ffi.Native<ffi.Void Function(ffi.UnsignedInt, ffi.Float, ffi.Float)>()
+external void busSetFftSmoothing(int busId, double smooth, double attack);
 
 /// Enable or disable visualization for this bus. Its packets go to the
 /// visualization callback with the bus ID as source.

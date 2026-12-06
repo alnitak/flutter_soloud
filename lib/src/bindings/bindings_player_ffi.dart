@@ -2441,6 +2441,16 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
     return native.busGetVisualizationEnabled(busId) == 1;
   }
 
+  @override
+  void busSetFftSmoothing(int busId, double smooth, double attack) {
+    native.busSetFftSmoothing(busId, smooth, attack);
+  }
+
+  @override
+  void busResetFftSmoothing(int busId) {
+    native.busResetFftSmoothing(busId);
+  }
+
   /// Get the approximate output volume for a specific channel of this bus:
   /// the peak of the channel over the latest window analyzed by the bus
   /// visualization, which must be enabled.
