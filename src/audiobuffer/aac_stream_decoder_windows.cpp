@@ -6,20 +6,17 @@
 
 #include "aac_stream_decoder.h"
 #include "../native_decoder/native_audio_decoder.h"
+#include "../native_decoder/media_foundation_windows.h"
 #include "../simd/simd_pcm.h"
-#include <windows.h>
 #include <combaseapi.h>
-#include <mfapi.h>
 #include <mftransform.h>
 #include <mferror.h>
-#include <mfidl.h>
 #include <vector>
 #include <deque>
 #include <algorithm>
 #include <iostream>
 
-#pragma comment(lib, "mfplat.lib")
-#pragma comment(lib, "mfreadwrite.lib")
+// mfplat and mfreadwrite are not linked: see media_foundation_windows.h.
 #pragma comment(lib, "mfuuid.lib")
 #pragma comment(lib, "ole32.lib")
 
@@ -49,6 +46,12 @@ public:
         mTargetSampleRate = engineSamplerate;
         mTargetChannels = engineChannels;
 
+        mMf = mediaFoundation();
+        if (!mMf) {
+            std::cerr << "[flutter_soloud] " << mediaFoundationMissingMessage() << std::endl;
+            return false;
+        }
+
         // COM must be usable for the MFT on whatever thread initializes,
         // decodes and destroys this decoder, and those are often different
         // threads (a buffer stream is made on one, decoded on a worker and
@@ -62,7 +65,7 @@ public:
             mMtaCookie = nullptr;
         }
 
-        hr = MFStartup(MF_VERSION);
+        hr = mMf->Startup(MF_VERSION, MFSTARTUP_FULL);
         if (FAILED(hr)) {
             std::cerr << "[flutter_soloud] MFStartup failed: " << hr << std::endl;
             cleanup();
@@ -84,7 +87,7 @@ public:
         MFT_REGISTER_TYPE_INFO inType = { MFMediaType_Audio, subType };
         IMFActivate **ppActivate = nullptr;
         UINT32 count = 0;
-        hr = MFTEnumEx(
+        hr = mMf->TEnumEx(
             MFT_CATEGORY_AUDIO_DECODER,
             MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_LOCALMFT | MFT_ENUM_FLAG_SORTANDFILTER,
             &inType,
@@ -229,7 +232,7 @@ public:
 
             // Create media buffer and sample for this frame
             IMFMediaBuffer *pBuffer = nullptr;
-            HRESULT hr = MFCreateMemoryBuffer(static_cast<DWORD>(frameLen), &pBuffer);
+            HRESULT hr = mMf->CreateMemoryBuffer(static_cast<DWORD>(frameLen), &pBuffer);
             if (FAILED(hr) || !pBuffer) break;
 
             BYTE *pData = nullptr;
@@ -240,7 +243,7 @@ public:
                 pBuffer->SetCurrentLength(static_cast<DWORD>(frameLen));
 
                 IMFSample *pSample = nullptr;
-                hr = MFCreateSample(&pSample);
+                hr = mMf->CreateSample(&pSample);
                 if (SUCCEEDED(hr) && pSample) {
                     pSample->AddBuffer(pBuffer);
 
@@ -312,7 +315,7 @@ private:
             mTransform = nullptr;
         }
         if (mMfStarted) {
-            MFShutdown();
+            mMf->Shutdown();
             mMfStarted = false;
         }
         if (mMtaCookie) {
@@ -379,7 +382,7 @@ private:
 
         if (!pSelected) {
             IMFMediaType *pOutType = nullptr;
-            HRESULT hr = MFCreateMediaType(&pOutType);
+            HRESULT hr = mMf->CreateMediaType(&pOutType);
             if (SUCCEEDED(hr) && pOutType) {
                 pOutType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
                 pOutType->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_Float);
@@ -469,7 +472,7 @@ private:
         }
 
         if (!pInType) {
-            HRESULT hrCreate = MFCreateMediaType(&pInType);
+            HRESULT hrCreate = mMf->CreateMediaType(&pInType);
             if (FAILED(hrCreate) || !pInType) return false;
 
             pInType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
@@ -503,11 +506,11 @@ private:
 
         while (true) {
             IMFMediaBuffer *pBuffer = nullptr;
-            HRESULT hr = MFCreateMemoryBuffer(bufferSize, &pBuffer);
+            HRESULT hr = mMf->CreateMemoryBuffer(bufferSize, &pBuffer);
             if (FAILED(hr) || !pBuffer) break;
 
             IMFSample *pSample = nullptr;
-            hr = MFCreateSample(&pSample);
+            hr = mMf->CreateSample(&pSample);
             if (FAILED(hr) || !pSample) {
                 pBuffer->Release();
                 break;
@@ -591,6 +594,8 @@ private:
 
     IMFTransform *mTransform = nullptr;
     CO_MTA_USAGE_COOKIE mMtaCookie = nullptr;
+    // Media Foundation, nullptr where it is not installed.
+    const MediaFoundation *mMf = nullptr;
     bool mMfStarted = false;
     bool mInitialized = false;
     bool mFormatConfigured = false;

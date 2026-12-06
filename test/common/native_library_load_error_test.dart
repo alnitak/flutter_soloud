@@ -37,7 +37,8 @@ void main() {
       expect(message, contains('error code: 126'));
       expect(message, isNot(contains('This typically occurs when')));
       expect(message, contains('msvcp140.dll'));
-      expect(message, contains('mfplat.dll'));
+      // Issue #639: the DLL no longer depends on Media Foundation.
+      expect(message, isNot(contains('mfplat.dll')));
       expect(message, contains('only with `windows_use_system_libs: true`'));
       expect(message, contains('dumpbin /dependents'));
     });

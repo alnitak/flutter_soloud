@@ -6,6 +6,7 @@
 - **Looping regions**: `setLoopFadeTime` fades a voice out for a few milliseconds before the end of its loop region and in after it wraps to the loop point, so that a region cut at any point, such as a passage of a song marked to practise, no longer clicks at the wrap. It is off by default, which keeps the wrap sample-exact for sample instruments and music with prepared loop points. `getLoopFadeTime` reads it. Thanks to @Fmarschall #638
 
 ### Fixes
+- **Windows**: the plugin loads again on the N editions of Windows 10 and 11 without the Media Feature Pack. Since 5.2.0 its DLL imported Media Foundation (`mfplat.dll`, `mfreadwrite.dll`), which those editions do not have, so the DLL did not load and nothing played, also Ogg, MP3, WAV and FLAC. Media Foundation is now loaded when it is first used: without it only M4A/MP4, AAC, AC-3 and E-AC-3 fail, with `SoLoudAudioFormatNotSupportedCppException`, as on Linux without FFmpeg. Thanks to @Vahlin #639
 - **Web**: `deinit()` a few milliseconds after `init()` no longer leaves `Uncaught (in promise) InvalidStateError: AudioContext is closed.` in the browser console. It happened with the single-threaded build and was harmless: the pending start of the audio context was rejected when the context was closed, and nothing handled the rejection.
 
 ## 5.5.1 (5 Dec 2026)

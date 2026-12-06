@@ -43,7 +43,9 @@ build() {
     fi
 }
 
-MF_LIBS=(-lmfplat -lmfreadwrite -lmfuuid -lshlwapi -lole32 -luuid -lpropsys)
+# As hook/build.dart: without mfplat and mfreadwrite, which the plugin loads
+# when first used (src/native_decoder/media_foundation_windows.h).
+MF_LIBS=(-lmfuuid -lshlwapi -lole32 -luuid -lpropsys)
 
 
 "$CC" -O2 -w -c -I src/pffft -o "$OUT/pffft.o" src/pffft/pffft.c
@@ -90,6 +92,19 @@ if build aac_stream_decoder_windows_test \
     run aac_stream_decoder_windows_test "$OUT/aac_stream_decoder_windows_test.exe" example/assets/audio
 fi
 
+# Without Media Foundation, as on the N editions of Windows: once hidden by
+# the test itself, once with Wine's own DLLs disabled.
+if build no_media_foundation_test \
+    -I src -I src/native_decoder -I src/audiobuffer \
+    test/windows/no_media_foundation_test.cpp src/audiobuffer/aac_stream_decoder.cpp \
+    src/audiobuffer/aac_stream_decoder_windows.cpp src/audiobuffer/m4a_metadata.cpp \
+    src/native_decoder/os_decoder_windows.cpp src/native_stream/m4a_gapless.cpp \
+    "${MF_LIBS[@]}"; then
+    run no_media_foundation_test "$OUT/no_media_foundation_test.exe"
+    WINEDLLOVERRIDES="mfplat,mfreadwrite=" \
+        run no_media_foundation_test_really_missing "$OUT/no_media_foundation_test.exe" --really-missing
+fi
+
 # The whole plugin (bindings.cpp down to miniaudio) as a static library, for
 # the tests that drive the Dart entry points. Built once, in parallel.
 . test/support/engine_sources.sh
@@ -108,7 +123,7 @@ plugin_lib() {
     fi
     x86_64-w64-mingw32-ar rcs "$PLUGIN_LIB" "$OUT"/plugin_obj/*.o "$OUT/pffft.o"
 }
-PLUGIN_LIBS=(-lmfplat -lmfreadwrite -lmfuuid -lshlwapi -lole32 -luuid -lpropsys -luser32 -ladvapi32 -lwinmm -loleaut32)
+PLUGIN_LIBS=(-lmfuuid -lshlwapi -lole32 -luuid -lpropsys -luser32 -ladvapi32 -lwinmm -loleaut32)
 
 if { [ -z "${WIN_NATIVE_FILTER:-}" ] || [[ wasapi_device_change_test =~ $WIN_NATIVE_FILTER ]] ||
      [[ unicode_paths_test =~ $WIN_NATIVE_FILTER ]]; } && ! plugin_lib; then

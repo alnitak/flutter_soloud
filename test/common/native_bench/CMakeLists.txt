@@ -132,8 +132,6 @@ elseif(ANDROID)
 elseif(WIN32)
   target_link_libraries(native_bench_test PRIVATE
     ole32
-    mfplat
-    mfreadwrite
     mfuuid
     propsys
   )

@@ -151,6 +151,6 @@ function Get-PluginIncludes {
     return @('src\soloud\include', 'src\soloud\src', 'src\pffft', 'src', 'src\native_decoder', 'src\audiobuffer')
 }
 function Get-PluginLibs {
-    return @('mfplat.lib', 'mfreadwrite.lib', 'mfuuid.lib', 'shlwapi.lib', 'ole32.lib', 'oleaut32.lib',
+    return @('mfuuid.lib', 'shlwapi.lib', 'ole32.lib', 'oleaut32.lib',
         'uuid.lib', 'propsys.lib', 'user32.lib', 'advapi32.lib', 'winmm.lib')
 }
