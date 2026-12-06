@@ -39,40 +39,80 @@ namespace SoLoud
 	// region and up from silence after it wrapped to its start, linearly over
 	// the voice's loop fade time, so that the wrap joins two quiet points
 	// instead of jumping between two arbitrary ones, which clicks. Each fade
-	// takes at most a quarter of the region. Only the frames that follow a
-	// wrap at the loop end fade in (mLoopFadeIn).
+	// takes at most a quarter of the region.
+	//
+	// [aFades] tells whether the voice loops a region with a fade time, from
+	// [aLoopStart] to [aLoopEnd]: a fade out begins only then. One that began
+	// runs to its end with the values it began with, whatever changed since
+	// (looping turned off, another region or fade time), and a fade in of the
+	// same length follows it: at the loop point when the voice wrapped (set
+	// by the caller), or right after the fade out when it played on.
 	static void applyLoopFade(AudioSourceInstance *aVoice, float *aBuffer,
 		unsigned int aFrames, unsigned int aBufferSize, uint64_t aFirstFrame,
-		uint64_t aLoopStart, uint64_t aLoopEnd)
+		bool aFades, uint64_t aLoopStart, uint64_t aLoopEnd)
 	{
-		uint64_t fadeFrames =
-			(uint64_t)(aVoice->mLoopFadeTime * aVoice->mBaseSamplerate + 0.5);
-		const uint64_t quarter = (aLoopEnd - aLoopStart) / 4;
-		if (fadeFrames > quarter)
-			fadeFrames = quarter;
-		// Only after a wrap at the loop end, not when playback reaches the
-		// loop point from before it, with or without a seek.
-		const bool fadesIn = aVoice->mLoopFadeIn && fadeFrames > 0 &&
-			aFirstFrame >= aLoopStart;
-		// The fade in is over once playback is past it.
-		if (!fadesIn || aFirstFrame + aFrames >= aLoopStart + fadeFrames)
-			aVoice->mLoopFadeIn = false;
-		if (fadeFrames == 0)
+		const uint64_t blockEnd = aFirstFrame + aFrames;
+		// A seek to before a fade leaves it.
+		if (aVoice->mLoopFadeOutFrames > 0 &&
+			aFirstFrame + aVoice->mLoopFadeOutFrames < aVoice->mLoopFadeOutEnd)
+			aVoice->mLoopFadeOutFrames = 0;
+		if (aVoice->mLoopFadeInFrames > 0 && aFirstFrame < aVoice->mLoopFadeInStart)
+			aVoice->mLoopFadeInFrames = 0;
+
+		if (aFades && aVoice->mLoopFadeOutFrames == 0 && aFirstFrame < aLoopEnd)
+		{
+			uint64_t fadeFrames =
+				(uint64_t)(aVoice->mLoopFadeTime * aVoice->mBaseSamplerate + 0.5);
+			const uint64_t quarter = (aLoopEnd - aLoopStart) / 4;
+			if (fadeFrames > quarter)
+				fadeFrames = quarter;
+			// The fade out begins when these frames reach it.
+			if (fadeFrames > 0 && blockEnd + fadeFrames > aLoopEnd)
+			{
+				aVoice->mLoopFadeOutEnd = aLoopEnd;
+				aVoice->mLoopFadeOutFrames = fadeFrames;
+			}
+		}
+		if (aVoice->mLoopFadeOutFrames == 0 && aVoice->mLoopFadeInFrames == 0)
 			return;
-		const float steps = (float)(fadeFrames + 1);
+
 		for (unsigned int i = 0; i < aFrames; i++)
 		{
 			const uint64_t frame = aFirstFrame + i;
 			float gain = 1;
-			if (frame < aLoopEnd && aLoopEnd - frame <= fadeFrames)
-				gain *= (float)(aLoopEnd - frame) / steps;
-			if (fadesIn && frame >= aLoopStart && frame - aLoopStart < fadeFrames)
-				gain *= (float)(frame - aLoopStart + 1) / steps;
+			if (aVoice->mLoopFadeOutFrames > 0)
+			{
+				const uint64_t end = aVoice->mLoopFadeOutEnd;
+				const uint64_t frames = aVoice->mLoopFadeOutFrames;
+				if (frame >= end)
+				{
+					// The voice played on past the fade out instead of
+					// wrapping: it fades back in from there.
+					aVoice->mLoopFadeInStart = end;
+					aVoice->mLoopFadeInFrames = frames;
+					aVoice->mLoopFadeOutFrames = 0;
+				}
+				else if (end - frame <= frames)
+				{
+					gain *= (float)(end - frame) / (float)(frames + 1);
+				}
+			}
+			if (aVoice->mLoopFadeInFrames > 0 &&
+				frame >= aVoice->mLoopFadeInStart &&
+				frame - aVoice->mLoopFadeInStart < aVoice->mLoopFadeInFrames)
+			{
+				gain *= (float)(frame - aVoice->mLoopFadeInStart + 1) /
+					(float)(aVoice->mLoopFadeInFrames + 1);
+			}
 			if (gain == 1)
 				continue;
 			for (unsigned int ch = 0; ch < aVoice->mChannels; ch++)
 				aBuffer[ch * aBufferSize + i] *= gain;
 		}
+		// The fade in is over once playback is past it.
+		if (aVoice->mLoopFadeInFrames > 0 &&
+			blockEnd >= aVoice->mLoopFadeInStart + aVoice->mLoopFadeInFrames)
+			aVoice->mLoopFadeInFrames = 0;
 	}
 
 	unsigned int Soloud::readSourceSamples_internal(AudioSourceInstance *aVoice,
@@ -112,7 +152,11 @@ namespace SoLoud
 				}
 				aVoice->mLoopCount++;
 				// ###### flutter_soloud local patch (loop fade) ######
-				aVoice->mLoopFadeIn = true;
+				// The fade out that ran up to this wrap goes on as a fade in
+				// from the loop point.
+				aVoice->mLoopFadeInStart = loopStartFrame;
+				aVoice->mLoopFadeInFrames = aVoice->mLoopFadeOutFrames;
+				aVoice->mLoopFadeOutFrames = 0;
 				restartedWithoutProgress = true;
 				continue;
 			}
@@ -134,18 +178,15 @@ namespace SoLoud
 			if (decoded > requested)
 				decoded = requested;
 			// ###### flutter_soloud local patch (loop fade) ######
-			if (decoded > 0)
+			// A fade that began is finished also when the voice no longer
+			// loops a region with a fade time.
+			const bool loopFades = boundedLoop && aVoice->mLoopFadeTime > 0;
+			if (decoded > 0 && (loopFades || aVoice->mLoopFadeOutFrames > 0 ||
+				aVoice->mLoopFadeInFrames > 0))
 			{
-				if (boundedLoop && aVoice->mLoopFadeTime > 0)
-				{
-					applyLoopFade(aVoice, aBuffer + readCount, decoded, aBufferSize,
-						aVoice->mSourceSamplePosition, loopStartFrame, loopEndFrame);
-				}
-				else
-				{
-					// Frames read without a fade: none is pending.
-					aVoice->mLoopFadeIn = false;
-				}
+				applyLoopFade(aVoice, aBuffer + readCount, decoded, aBufferSize,
+					aVoice->mSourceSamplePosition, loopFades, loopStartFrame,
+					loopEndFrame);
 			}
 			aVoice->mSourceSamplePosition += decoded;
 			readCount += decoded;
@@ -170,8 +211,10 @@ namespace SoLoud
 			aVoice->mSourceSamplePosition = loopStartFrame;
 			aVoice->mLoopCount++;
 			// ###### flutter_soloud local patch (loop fade) ######
-			// A wrap at the source's end had no fade out: no fade in either.
-			aVoice->mLoopFadeIn = false;
+			// A wrap at the source's end is not one of the region: no fade
+			// in after it.
+			aVoice->mLoopFadeOutFrames = 0;
+			aVoice->mLoopFadeInFrames = 0;
 			restartedWithoutProgress = decoded == 0;
 		}
 

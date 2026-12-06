@@ -250,11 +250,20 @@ namespace SoLoud
 		// Zero keeps the wrap sample-exact.
 		time mLoopFadeTime;
 		// ###### flutter_soloud local patch (loop fade) ######
-		// True from a wrap at the loop end point until the fade in after it
-		// is over. The frames after the loop point fade in only then, not
-		// when playback reaches them in another way (from before the region,
-		// after a seek, or after a wrap at the source's end).
-		bool mLoopFadeIn;
+		// The fade out that runs: the source frame it ends before and its
+		// length in frames, zero for none. It is kept from its first frame
+		// so that it runs to its end with the values it began with, also
+		// when looping is turned off or the region or the fade time changes.
+		uint64_t mLoopFadeOutEnd;
+		uint64_t mLoopFadeOutFrames;
+		// The fade in that runs: the source frame it starts at and its
+		// length in frames, zero for none. It follows a fade out, at the
+		// loop point after a wrap, or at the end of the fade out when the
+		// voice plays on past it. Frames reached in another way do not fade
+		// in (from before the region, after a seek, or after a wrap at the
+		// source's end).
+		uint64_t mLoopFadeInStart;
+		uint64_t mLoopFadeInFrames;
 
 		// Get N samples from the stream to the buffer. Report samples written.
 		virtual unsigned int getAudio(float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize) = 0;

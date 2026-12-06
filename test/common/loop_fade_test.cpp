@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <vector>
 
 namespace {
@@ -92,12 +93,12 @@ public:
 
 // The first [frames] output frames of a voice that loops [loopStart] to
 // [loopEnd] (0 for the source's end) of a source [sourceFrames] long, with
-// [fadeSeconds] of loop fade. With [seekAfter], the voice seeks to source
-// frame [seekTo] after that many output frames.
-std::vector<float> render(unsigned int sourceFrames, unsigned int loopStart,
-                          unsigned int loopEnd, double fadeSeconds,
-                          unsigned int frames, unsigned int seekAfter = 0,
-                          unsigned int seekTo = 0) {
+// [fadeSeconds] of loop fade. With [splitAfter], [atSplit] changes the voice
+// after that many output frames.
+std::vector<float> render(
+    unsigned int sourceFrames, unsigned int loopStart, unsigned int loopEnd,
+    double fadeSeconds, unsigned int frames, unsigned int splitAfter = 0,
+    const std::function<void(SoLoud::Soloud&, SoLoud::handle)>& atSplit = {}) {
     // Declared first, so that it outlives the source, which stops its
     // voices in its destructor.
     SoLoud::Soloud engine;
@@ -115,11 +116,11 @@ std::vector<float> render(unsigned int sourceFrames, unsigned int loopStart,
     engine.setLoopFadeTime(handle, fadeSeconds);
     engine.setPause(handle, false);
     std::vector<float> output(frames, 0.0f);
-    if (seekAfter > 0) {
-        engine.mix(output.data(), seekAfter);
-        engine.seek(handle, static_cast<double>(seekTo) / kSampleRate);
+    if (splitAfter > 0) {
+        engine.mix(output.data(), splitAfter);
+        atSplit(engine, handle);
     }
-    engine.mix(output.data() + seekAfter, frames - seekAfter);
+    engine.mix(output.data() + splitAfter, frames - splitAfter);
     engine.deinit();
     return output;
 }
@@ -178,8 +179,11 @@ void testSeekingBeforeTheRegionAfterAWrapDoesNotFadeIn() {
     // Loops 1000..3000 of 4000 frames, with 100 frames of fade. The output
     // wraps at frame 3000; at 3500 the voice seeks to source frame 200, and
     // plays through the loop point again without a wrap.
-    const auto plain = render(4000, 1000, 3000, 0, 6000, 3500, 200);
-    const auto gain = gains(render(4000, 1000, 3000, 0.1, 6000, 3500, 200), plain);
+    const auto seek = [](SoLoud::Soloud& engine, SoLoud::handle handle) {
+        engine.seek(handle, 0.2);
+    };
+    const auto plain = render(4000, 1000, 3000, 0, 6000, 3500, seek);
+    const auto gain = gains(render(4000, 1000, 3000, 0.1, 6000, 3500, seek), plain);
 
     // The fade in after the wrap spans two blocks of source frames.
     for (unsigned int i = 0; i < 100; ++i) {
@@ -205,6 +209,66 @@ void testLoopEndPastTheSourceEndDoesNotFade() {
 
     for (unsigned int frame = 0; frame < 900; ++frame) {
         EXPECT(near(gain[frame], 1), "frame %u: gain %f", frame, gain[frame]);
+    }
+}
+
+void testLoopingTurnedOffInsideTheFadeOutFinishesIt() {
+    std::printf("Test: looping turned off inside the fade out lets it finish, "
+                "and the voice fades back in\n");
+    // Loops 100..1600 of 4000 frames, with 100 frames of fade. At output
+    // frame 1520 the fade out runs (it began at 1500) and the source frames
+    // from 1536 on are still to read, when looping is turned off: the voice
+    // plays on past the loop end at 1600 instead of wrapping.
+    unsigned int loopCount = 99;
+    const auto stopLooping = [&](SoLoud::Soloud& engine, SoLoud::handle handle) {
+        engine.setLooping(handle, false);
+        loopCount = engine.getLoopCount(handle);
+    };
+    const auto plain = render(4000, 100, 1600, 0, 2500, 1520, stopLooping);
+    const auto gain =
+        gains(render(4000, 100, 1600, 0.1, 2500, 1520, stopLooping), plain);
+
+    EXPECT(loopCount == 0, "the voice did not wrap before: %u", loopCount);
+    for (unsigned int i = 0; i < 100; ++i) {
+        const float out = (100.0f - i) / 101.0f;
+        const float in = (i + 1.0f) / 101.0f;
+        EXPECT(near(gain[1500 + i], out),
+               "frame %u of the fade out: gain %f, expected %f", i,
+               gain[1500 + i], out);
+        EXPECT(near(gain[1600 + i], in),
+               "frame %u after the loop end: gain %f, expected %f", i,
+               gain[1600 + i], in);
+    }
+    for (unsigned int frame = 1700; frame < 2500; ++frame) {
+        EXPECT(near(gain[frame], 1), "frame %u: gain %f after the fades", frame,
+               gain[frame]);
+    }
+}
+
+void testFadeTimeSetToZeroInsideTheFadeOutFinishesIt() {
+    std::printf("Test: a fade time set to zero inside the fade out lets it "
+                "finish, with its fade in\n");
+    // As above, but the voice keeps looping: it wraps at 1600 and fades in.
+    const auto noFade = [](SoLoud::Soloud& engine, SoLoud::handle handle) {
+        engine.setLoopFadeTime(handle, 0);
+    };
+    const auto plain = render(4000, 100, 1600, 0, 3400, 1520, noFade);
+    const auto gain = gains(render(4000, 100, 1600, 0.1, 3400, 1520, noFade), plain);
+
+    for (unsigned int i = 0; i < 100; ++i) {
+        const float out = (100.0f - i) / 101.0f;
+        const float in = (i + 1.0f) / 101.0f;
+        EXPECT(near(gain[1500 + i], out),
+               "frame %u of the fade out: gain %f, expected %f", i,
+               gain[1500 + i], out);
+        EXPECT(near(gain[1600 + i], in),
+               "frame %u after the wrap: gain %f, expected %f", i,
+               gain[1600 + i], in);
+    }
+    // The next wrap, at 3100, has no fade.
+    for (unsigned int frame = 1700; frame < 3400; ++frame) {
+        EXPECT(near(gain[frame], 1), "frame %u: gain %f after the fades", frame,
+               gain[frame]);
     }
 }
 
@@ -265,6 +329,8 @@ int main() {
     testReachingTheRegionFromBeforeDoesNotFadeIn();
     testSeekingBeforeTheRegionAfterAWrapDoesNotFadeIn();
     testLoopEndPastTheSourceEndDoesNotFade();
+    testLoopingTurnedOffInsideTheFadeOutFinishesIt();
+    testFadeTimeSetToZeroInsideTheFadeOutFinishesIt();
     testWithoutFadeTheWrapStaysExact();
     testLoopingAtTheSourceEndDoesNotFade();
     testFadesTakeAQuarterOfAShortRegionAtMost();

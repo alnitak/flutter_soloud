@@ -3714,6 +3714,12 @@ interface class SoLoud {
   /// default, [Duration.zero], keeps the wrap sample-exact, as sample
   /// instruments and music with prepared loop points need.
   ///
+  /// A fade out that began runs to its end, also when looping is turned
+  /// off or the region or [time] change meanwhile. If the voice then plays
+  /// on past the loop end instead of wrapping, it fades back in from there.
+  /// [time] is measured on the sound: at a relative play speed of `2` the
+  /// fades last half as long.
+  ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
   /// Throws [ArgumentError] if [time] is negative.
   void setLoopFadeTime(SoundHandle handle, Duration time) {
