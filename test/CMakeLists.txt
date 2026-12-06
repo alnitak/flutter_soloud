@@ -1960,6 +1960,38 @@ target_link_libraries(loop_end_point_test PRIVATE Threads::Threads ${SOLOUD_PLAT
 add_test(NAME loop_end_point_test COMMAND loop_end_point_test WORKING_DIRECTORY ${REPO_ROOT})
 set_tests_properties(loop_end_point_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
 
+# ---- test/common/loop_fade_test.sh
+add_executable(loop_fade_test
+  ${REPO_ROOT}/test/common/loop_fade_test.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_audiosource.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_bus.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_checkpoint.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_3d.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_basicops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_faderops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_filterops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_getters.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_looping.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_setters.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_voicegroup.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_voiceops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_fader.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_fft.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_fft_lut.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_file.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_filter.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_misc.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_queue.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_thread.cpp
+  ${REPO_ROOT}/src/soloud/src/backend/null/soloud_null.cpp
+)
+target_compile_definitions(loop_fade_test PRIVATE WITH_NULL)
+target_include_directories(loop_fade_test PRIVATE ${REPO_ROOT}/src/soloud/include)
+target_link_libraries(loop_fade_test PRIVATE Threads::Threads ${SOLOUD_PLATFORM_LIBS})
+add_test(NAME loop_fade_test COMMAND loop_fade_test WORKING_DIRECTORY ${REPO_ROOT})
+set_tests_properties(loop_fade_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
+
 # ---- test/common/m4a_gapless_test.sh
 add_executable(m4a_gapless_test
   ${REPO_ROOT}/test/common/m4a_gapless_test.cpp

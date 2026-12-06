@@ -514,6 +514,12 @@ external double wasmGetLoopEndPoint(int handle);
 @JS('Module_soloud._setLoopEndPoint')
 external void wasmSetLoopEndPoint(int handle, double time);
 
+@JS('Module_soloud._getLoopFadeTime')
+external double wasmGetLoopFadeTime(int handle);
+
+@JS('Module_soloud._setLoopFadeTime')
+external void wasmSetLoopFadeTime(int handle, double time);
+
 @JS('Module_soloud._setVisualizationEnabled')
 external int wasmSetVisualizationEnabled(
   int enabled,

@@ -941,6 +941,16 @@ abstract class FlutterSoLoud {
   @mustBeOverridden
   void setLoopEndPoint(SoundHandle handle, Duration? timestamp);
 
+  /// Get how long the sound fades at the wrap of its loop region.
+  @mustBeOverridden
+  Duration getLoopFadeTime(SoundHandle handle);
+
+  /// Set how long the sound fades out before the end of its loop region and
+  /// in after it wraps to the loop point, [Duration.zero] for a
+  /// sample-exact wrap.
+  @mustBeOverridden
+  void setLoopFadeTime(SoundHandle handle, Duration time);
+
   /// Enable or disable audio visualization.
   ///
   /// [enabled] whether visualization is enabled.

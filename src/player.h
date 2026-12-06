@@ -781,6 +781,17 @@ public:
   /// @param time in seconds, or zero to use the natural stream end.
   void setLoopEndPoint(unsigned int handle, double time);
 
+  /// @brief Get how long the sound fades at the wrap of its loop region.
+  /// @param handle handle of the sound.
+  /// @return the time in seconds, zero for a sample-exact wrap.
+  double getLoopFadeTime(unsigned int handle);
+
+  /// @brief Set how long the sound fades out before the end of its loop
+  /// region and in after it wraps to the loop point.
+  /// @param handle handle of the sound.
+  /// @param time in seconds, zero for a sample-exact wrap.
+  void setLoopFadeTime(unsigned int handle, double time);
+
   /// @brief Speech the given text.
   /// @param textToSpeech the text to be spoken.
   /// @param handle handle of the sound. Set to -1 if error.

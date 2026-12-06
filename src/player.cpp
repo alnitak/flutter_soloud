@@ -3474,6 +3474,16 @@ void Player::setLoopEndPoint(unsigned int handle, double time)
     soloud.setLoopEndPoint(handle, time);
 }
 
+double Player::getLoopFadeTime(unsigned int handle)
+{
+    return soloud.getLoopFadeTime(handle);
+}
+
+void Player::setLoopFadeTime(unsigned int handle, double time)
+{
+    soloud.setLoopFadeTime(handle, time);
+}
+
 PlayerErrors Player::textToSpeech(const std::string &textToSpeech, unsigned int &handle)
 {
     handle = 0;

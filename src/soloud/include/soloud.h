@@ -519,6 +519,15 @@ namespace SoLoud
 		// Live playback applies the change at the next source refill; the getter
 		// reflects it immediately.
 		void setLoopEndPoint(handle aVoiceHandle, time aLoopEndPoint);
+		// ###### flutter_soloud local patch (loop fade) ######
+		// Fade the voice out for aFadeTime before the end of its loop region
+		// and in for as long after it wraps to the loop point, so that a
+		// region cut at any point does not click. Applies only with a loop
+		// end point; zero keeps the wrap sample-exact, as sample instruments
+		// with prepared loop points need.
+		void setLoopFadeTime(handle aVoiceHandle, time aFadeTime);
+		// ###### flutter_soloud local patch (loop fade) ######
+		time getLoopFadeTime(handle aVoiceHandle);
 		// Set voice's loop state
 		void setLooping(handle aVoiceHandle, bool aLooping);
 		// Set whether sound should auto-stop when it ends

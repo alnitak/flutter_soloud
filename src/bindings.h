@@ -964,6 +964,19 @@ extern "C"
   /// [time] in seconds, or zero to use the natural stream end.
   FFI_PLUGIN_EXPORT void setLoopEndPoint(unsigned int handle, double time);
 
+  /// Get how long the sound fades at the wrap of its loop region.
+  ///
+  /// [handle]
+  /// Returns the time in seconds, or zero for a sample-exact wrap.
+  FFI_PLUGIN_EXPORT double getLoopFadeTime(unsigned int handle);
+
+  /// Set how long the sound fades out before the end of its loop region and
+  /// in after it wraps to the loop point. Applies only with a loop end point.
+  ///
+  /// [handle]
+  /// [time] in seconds, or zero for a sample-exact wrap.
+  FFI_PLUGIN_EXPORT void setLoopFadeTime(unsigned int handle, double time);
+
   /// Enable or disable visualization
   ///
   /// [enabled] enable or disable it
