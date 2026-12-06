@@ -39,7 +39,8 @@ namespace SoLoud
 	// region and up from silence after it wrapped to its start, linearly over
 	// the voice's loop fade time, so that the wrap joins two quiet points
 	// instead of jumping between two arbitrary ones, which clicks. Each fade
-	// takes at most a quarter of the region.
+	// takes at most a quarter of the region. Only the frames that follow a
+	// wrap at the loop end fade in (mLoopFadeIn).
 	static void applyLoopFade(AudioSourceInstance *aVoice, float *aBuffer,
 		unsigned int aFrames, unsigned int aBufferSize, uint64_t aFirstFrame,
 		uint64_t aLoopStart, uint64_t aLoopEnd)
@@ -49,11 +50,15 @@ namespace SoLoud
 		const uint64_t quarter = (aLoopEnd - aLoopStart) / 4;
 		if (fadeFrames > quarter)
 			fadeFrames = quarter;
+		// Only after a wrap at the loop end, not when playback reaches the
+		// loop point from before it, with or without a seek.
+		const bool fadesIn = aVoice->mLoopFadeIn && fadeFrames > 0 &&
+			aFirstFrame >= aLoopStart;
+		// The fade in is over once playback is past it.
+		if (!fadesIn || aFirstFrame + aFrames >= aLoopStart + fadeFrames)
+			aVoice->mLoopFadeIn = false;
 		if (fadeFrames == 0)
 			return;
-		// Only after a wrap, not when playback reaches the region from before
-		// its start.
-		const bool fadesIn = aVoice->mLoopCount > 0;
 		const float steps = (float)(fadeFrames + 1);
 		for (unsigned int i = 0; i < aFrames; i++)
 		{
@@ -106,6 +111,8 @@ namespace SoLoud
 					break;
 				}
 				aVoice->mLoopCount++;
+				// ###### flutter_soloud local patch (loop fade) ######
+				aVoice->mLoopFadeIn = true;
 				restartedWithoutProgress = true;
 				continue;
 			}
@@ -127,10 +134,18 @@ namespace SoLoud
 			if (decoded > requested)
 				decoded = requested;
 			// ###### flutter_soloud local patch (loop fade) ######
-			if (boundedLoop && aVoice->mLoopFadeTime > 0 && decoded > 0)
+			if (decoded > 0)
 			{
-				applyLoopFade(aVoice, aBuffer + readCount, decoded, aBufferSize,
-					aVoice->mSourceSamplePosition, loopStartFrame, loopEndFrame);
+				if (boundedLoop && aVoice->mLoopFadeTime > 0)
+				{
+					applyLoopFade(aVoice, aBuffer + readCount, decoded, aBufferSize,
+						aVoice->mSourceSamplePosition, loopStartFrame, loopEndFrame);
+				}
+				else
+				{
+					// Frames read without a fade: none is pending.
+					aVoice->mLoopFadeIn = false;
+				}
 			}
 			aVoice->mSourceSamplePosition += decoded;
 			readCount += decoded;
@@ -154,6 +169,9 @@ namespace SoLoud
 			}
 			aVoice->mSourceSamplePosition = loopStartFrame;
 			aVoice->mLoopCount++;
+			// ###### flutter_soloud local patch (loop fade) ######
+			// A wrap at the source's end had no fade out: no fade in either.
+			aVoice->mLoopFadeIn = false;
 			restartedWithoutProgress = decoded == 0;
 		}
 
