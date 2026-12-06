@@ -1,3 +1,9 @@
+## 5.5.2 (unreleased)
+
+### Added
+- **Mixing bus visualization**: `Bus.setFftSmoothing(smooth, attack: ...)` gives one bus FFT smoothing factors of its own, in place of those of `SoLoud.setFftSmoothing`, which is one setting for every visualization. The music bars can sink slowly while another bus gives raw data, and a package that analyzes a bus can turn its smoothing off without touching the app's. The factors are kept while the bus exists, with its visualization enabled or not, and `Bus.resetFftSmoothing()` goes back to the shared ones.
+- **FFT smoothing**: `SoLoud.fftSmoothing` and `fftAttack` read the factors back, as `minDecibels` and `maxDecibels` do for the decibel range, and `Bus.fftSmoothing` and `fftAttack` read those of a bus, null while it has none of its own. Code that changes the smoothing for a while can put it back as it was.
+
 ## 5.5.1 (5 Dec 2026)
 
 ### Added

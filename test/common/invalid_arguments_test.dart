@@ -354,6 +354,20 @@ void main() {
       }
     });
 
+    test('Bus.setFftSmoothing', () {
+      final bus = soloud.createMixingBus();
+      addTearDown(bus.dispose);
+      for (final v in [..._badDoubles, 2.0]) {
+        expect(
+          () => _rejectOrAccept(
+            'Bus.setFftSmoothing($v, attack: $v)',
+            () => bus.setFftSmoothing(v, attack: v),
+          ),
+          returnsNormally,
+        );
+      }
+    });
+
     test('setFftDecibelRange', () async {
       for (final (min, max) in [
         (0.0, -100.0),

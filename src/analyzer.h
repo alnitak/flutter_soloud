@@ -126,7 +126,16 @@ class Analyzer : public SoLoud::BusAudioTap {
   /// [decay] for a bin that falls, [attack] for a bin that rises. 0 follows
   /// the new magnitude at once, 1 never moves. With [attack] equal to
   /// [decay] this is the smoothing of the W3C Web Audio API AnalyserNode.
+  /// An analyzer with a smoothing of its own ([setOwnSmoothing]) ignores it.
   static void setSmoothing(float decay, float attack = 0.0f);
+
+  /// Give this analyzer an FFT smoothing of its own, in place of the one
+  /// every analyzer shares ([setSmoothing]). Takes effect with the next
+  /// window, running or not.
+  void setOwnSmoothing(float decay, float attack = 0.0f);
+
+  /// Go back to the smoothing every analyzer shares.
+  void clearOwnSmoothing();
 
   /// Set the FFT decibel range [minDecibels, maxDecibels] for magnitude
   /// normalization, for every analyzer. Conforms to W3C Web Audio API
@@ -292,6 +301,12 @@ class Analyzer : public SoLoud::BusAudioTap {
   int m_packetIndex{0};
 
   std::atomic<float> m_channelPeak[kMaxChannels];
+
+  // This analyzer's own FFT smoothing. The decay is negative while it uses
+  // the shared one; the attack is always a valid factor, so whatever pair a
+  // window reads while they change is one that can be applied.
+  std::atomic<float> m_ownDecay{-1.0f};
+  std::atomic<float> m_ownAttack{0.0f};
 
   // When the worker may next send a packet. Only touched under its lock.
   Clock::time_point m_nextDispatch{};

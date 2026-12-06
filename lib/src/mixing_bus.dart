@@ -561,9 +561,11 @@ class Bus {
   ///
   /// The visualization belongs to the bus: it survives the bus voice being
   /// stopped and played again, and stays enabled until it is disabled here,
-  /// the bus is disposed, or the engine is deinitialized. Smoothing and the
-  /// decibel range are shared with the engine output's visualization, see
-  /// [SoLoud.setFftSmoothing] and [SoLoud.setFftDecibelRange].
+  /// the bus is disposed, or the engine is deinitialized. The decibel range
+  /// is shared with the engine output's visualization
+  /// ([SoLoud.setFftDecibelRange]), and so is the smoothing
+  /// ([SoLoud.setFftSmoothing]) unless the bus has its own
+  /// ([setFftSmoothing]).
   ///
   /// Calling this while enabled restarts the visualization with the new
   /// settings.
@@ -620,6 +622,88 @@ class Bus {
       throw const SoLoudBusDisposedDartException();
     }
     return SoLoudController().soLoudFFI.busGetVisualizationEnabled(busId);
+  }
+
+  /// Smooths the FFT data of this bus with factors of its own, in place of
+  /// those of [SoLoud.setFftSmoothing], which this bus no longer follows.
+  ///
+  /// [smooth] is the factor for a bin that falls (the decay) and [attack]
+  /// the one for a bin that rises, both from 0.0 (follow the new magnitude
+  /// at once) to 1.0 (never move), as in [SoLoud.setFftSmoothing]. A value
+  /// outside that range is clamped. Every call sets both factors: leaving
+  /// [attack] out sets it to 0.
+  ///
+  /// ```dart
+  /// // The music bars sink slowly, whatever the other visualizations use.
+  /// musicBus.setFftSmoothing(0.9);
+  /// // Raw data from this bus only, for code that smooths it itself.
+  /// analyzedBus.setFftSmoothing(0);
+  /// ```
+  ///
+  /// The factors belong to the bus: they can be set before its visualization
+  /// is enabled, and they are kept while it is disabled and enabled again,
+  /// until [resetFftSmoothing] or until the bus is disposed. [fftSmoothing]
+  /// and [fftAttack] read them back.
+  ///
+  /// A call with a NaN or infinite value changes nothing.
+  ///
+  /// Throws [SoLoudBusDisposedDartException] if the bus has already
+  /// been disposed.
+  void setFftSmoothing(double smooth, {double attack = 0.0}) {
+    if (!_isValid) {
+      _log.warning('bus $busId is already disposed');
+      throw const SoLoudBusDisposedDartException();
+    }
+    SoLoudController().soLoudFFI.busSetFftSmoothing(busId, smooth, attack);
+    // What the engine does with them: it ignores the call if either is not
+    // finite, and clamps both.
+    if (smooth.isFinite && attack.isFinite) {
+      _fftSmoothing = smooth.clamp(0.0, 1.0);
+      _fftAttack = attack.clamp(0.0, 1.0);
+    }
+  }
+
+  double? _fftSmoothing;
+  double? _fftAttack;
+
+  /// The FFT smoothing factor of this bus for a bin that falls (the decay),
+  /// from 0.0 to 1.0, or null while the bus has none of its own and follows
+  /// [SoLoud.fftSmoothing].
+  ///
+  /// With [fftAttack] it lets code that takes over the smoothing of a bus
+  /// for a while put it back as it was:
+  ///
+  /// ```dart
+  /// final smooth = bus.fftSmoothing;
+  /// final attack = bus.fftAttack;
+  /// bus.setFftSmoothing(0);
+  /// // ...
+  /// if (smooth == null) {
+  ///   bus.resetFftSmoothing();
+  /// } else {
+  ///   bus.setFftSmoothing(smooth, attack: attack!);
+  /// }
+  /// ```
+  double? get fftSmoothing => _fftSmoothing;
+
+  /// The FFT smoothing factor of this bus for a bin that rises, from 0.0 to
+  /// 1.0, or null while the bus has none of its own and follows
+  /// [SoLoud.fftAttack]. It is null exactly when [fftSmoothing] is.
+  double? get fftAttack => _fftAttack;
+
+  /// Makes the FFT data of this bus follow [SoLoud.setFftSmoothing] again,
+  /// as before any call to [setFftSmoothing].
+  ///
+  /// Throws [SoLoudBusDisposedDartException] if the bus has already
+  /// been disposed.
+  void resetFftSmoothing() {
+    if (!_isValid) {
+      _log.warning('bus $busId is already disposed');
+      throw const SoLoudBusDisposedDartException();
+    }
+    SoLoudController().soLoudFFI.busResetFftSmoothing(busId);
+    _fftSmoothing = null;
+    _fftAttack = null;
   }
 
   /// Get the approximate output volume for a specific channel of this bus.

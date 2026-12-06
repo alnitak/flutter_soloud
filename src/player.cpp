@@ -4505,6 +4505,9 @@ PlayerErrors Player::busSetVisualizationEnabled(unsigned int busId,
                 : soloud.mBufferSize;
         busData.analyzer = std::make_unique<Analyzer>(
             static_cast<int32_t>(busId), ahead);
+        if (busData.hasFftSmoothing)
+            busData.analyzer->setOwnSmoothing(busData.fftDecay,
+                                              busData.fftAttack);
     }
     const PlayerErrors error = busData.analyzer->setVisualizationEnabled(
         true, windowSize, kind, channel,
@@ -4518,6 +4521,30 @@ PlayerErrors Player::busSetVisualizationEnabled(unsigned int busId,
     }
     busData.bus.setAudioTap(busData.analyzer.get());
     return noError;
+}
+
+void Player::busSetFftSmoothing(unsigned int busId, float decay, float attack)
+{
+    auto it = busMap.find(busId);
+    if (it == busMap.end())
+        return;
+    BusData &busData = it->second;
+    busData.hasFftSmoothing = true;
+    busData.fftDecay = decay;
+    busData.fftAttack = attack;
+    if (busData.analyzer)
+        busData.analyzer->setOwnSmoothing(decay, attack);
+}
+
+void Player::busResetFftSmoothing(unsigned int busId)
+{
+    auto it = busMap.find(busId);
+    if (it == busMap.end())
+        return;
+    BusData &busData = it->second;
+    busData.hasFftSmoothing = false;
+    if (busData.analyzer)
+        busData.analyzer->clearOwnSmoothing();
 }
 
 bool Player::busIsVisualizationEnabled(unsigned int busId)

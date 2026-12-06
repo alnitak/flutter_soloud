@@ -1238,6 +1238,14 @@ public:
                                           int windowSize,
                                           VisualizationKind kind, int channel);
   bool busIsVisualizationEnabled(unsigned int busId);
+
+  /// Give the visualization of this bus an FFT smoothing of its own, kept
+  /// while the bus exists, enabled or not. Does nothing for an unknown bus.
+  void busSetFftSmoothing(unsigned int busId, float decay, float attack);
+
+  /// Make the visualization of this bus follow the shared FFT smoothing
+  /// again.
+  void busResetFftSmoothing(unsigned int busId);
   /// @brief The peak of [channel] over the latest window analyzed by the bus
   /// visualization, or zero if it is disabled or [busId] is unknown.
   float busGetApproximateVolume(unsigned int busId, unsigned int channel);

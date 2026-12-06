@@ -4252,7 +4252,11 @@ interface class SoLoud {
   /// API `AnalyserNode` (`smoothingTimeConstant`). The magnitudes are
   /// smoothed before they are converted to decibels.
   ///
-  /// Applies to the engine output's visualization and to every bus's.
+  /// Applies to the engine output's visualization and to every bus's,
+  /// except a bus that has a smoothing of its own ([Bus.setFftSmoothing]).
+  /// [fftSmoothing] and [fftAttack] read the factors back.
+  ///
+  /// A call with a NaN or infinite value changes nothing.
   ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
   void setFftSmoothing(double smooth, {double attack = 0.0}) {
@@ -4260,7 +4264,37 @@ interface class SoLoud {
       throw const SoLoudNotInitializedException();
     }
     _controller.soLoudFFI.setFftSmoothing(smooth, attack);
+    // What the engine does with them: it ignores the call if either is not
+    // finite, and clamps both.
+    if (smooth.isFinite && attack.isFinite) {
+      _fftSmoothing = smooth.clamp(0.0, 1.0);
+      _fftAttack = attack.clamp(0.0, 1.0);
+    }
   }
+
+  double _fftSmoothing = 0.8;
+  double _fftAttack = 0;
+
+  /// The FFT smoothing factor for a bin that falls (the decay), from 0.0 to
+  /// 1.0: the `smooth` last given to [setFftSmoothing], clamped, or 0.8
+  /// before any call.
+  ///
+  /// With [fftAttack] it lets code that changes the smoothing for a while
+  /// put it back as it was:
+  ///
+  /// ```dart
+  /// final smooth = SoLoud.instance.fftSmoothing;
+  /// final attack = SoLoud.instance.fftAttack;
+  /// SoLoud.instance.setFftSmoothing(0);
+  /// // ...
+  /// SoLoud.instance.setFftSmoothing(smooth, attack: attack);
+  /// ```
+  double get fftSmoothing => _fftSmoothing;
+
+  /// The FFT smoothing factor for a bin that rises, from 0.0 to 1.0: the
+  /// `attack` of the last call to [setFftSmoothing], clamped, or 0.0 before
+  /// any call.
+  double get fftAttack => _fftAttack;
 
   double _minDecibels = -100;
   double _maxDecibels = -30;
