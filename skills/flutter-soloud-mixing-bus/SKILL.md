@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-mixing-bus
-version: 6
+version: 7
 description: Teaches how to use flutter_soloud mixing buses (Bus/Buses) to route groups of sounds through a shared sub-mix for collective volume, pause, fades and shared filters. Use when the user asks for separate music/SFX/UI/voice volume sliders, a per-category audio mixer or settings screen, ducking music under dialogue, pausing or muting all gameplay sounds for a pause menu, one effect (reverb, low-pass) on a whole category, filters that must work on web, a per-group level meter, or routing playing sounds between categories at runtime in a game or app using flutter_soloud, and when code loops over handles or multiplies per-sound volumes to do any of this.
 ---
 
@@ -93,6 +93,10 @@ Future<void> main() async {
 - `bus.setVisualizationEnabled(true)` / `bus.getVisualizationEnabled()` /
   `bus.audioVisualizationEvents` — wave/FFT of what plays through this bus,
   with the same options and packets as `SoLoud.instance.setVisualizationEnabled`.
+  `bus.setFftSmoothing(smooth, attack: ...)` (5.5.2) gives the bus FFT
+  smoothing factors of its own, and `bus.resetFftSmoothing()` follows
+  `SoLoud.instance.setFftSmoothing` again. `bus.fftSmoothing` /
+  `bus.fftAttack` read them, `null` while the bus has none.
   The data is taken *before* the bus's own filters, volume and pan; nothing is
   emitted while nothing is mixed through the bus (not playing, paused, outer
   bus paused), and a playing empty bus emits silence. See skill
