@@ -1316,10 +1316,40 @@ namespace SoLoud
     }
 #endif
 
+#if defined(__EMSCRIPTEN__) && defined(MA_SUPPORT_WEBAUDIO)
+    /// miniaudio starts its device with AudioContext.resume() and drops the
+    /// promise. When the device is closed while that resume is pending (a
+    /// deinit a few milliseconds after the init), the browser rejects it and
+    /// reports "Uncaught (in promise) InvalidStateError: AudioContext is
+    /// closed." in the console. miniaudio.h is not ours to change, so this
+    /// gives the resume() of the device's own context a handler for the
+    /// rejection; callers still get the promise as it is.
+    /// Call after every successful ma_device_init() of gDevice, before it is
+    /// started.
+    static void handleWebAudioResumeRejection()
+    {
+        EM_ASM({
+            var device = window.miniaudio && window.miniaudio.get_device_by_index($0);
+            var context = device && device.webaudio;
+            if (!context || context.soloudHandlesResume) return;
+            context.soloudHandlesResume = true;
+            var resume = context.resume;
+            context.resume = function () {
+                var promise = resume.apply(context, arguments);
+                promise.catch(function () {});
+                return promise;
+            };
+        }, gDevice.webaudio.deviceIndex);
+    }
+#endif
+
     /// Call after every successful ma_device_init() of gDevice, before it is
     /// started (nothing iterates its main loop yet).
     [[maybe_unused]] static void installDeviceLossHooks()
     {
+#if defined(__EMSCRIPTEN__) && defined(MA_SUPPORT_WEBAUDIO)
+        handleWebAudioResumeRejection();
+#endif
 #if defined(MA_HAS_PULSEAUDIO)
         if (gDevice.pContext == nullptr ||
             gDevice.pContext->backend != ma_backend_pulseaudio ||
@@ -2147,6 +2177,7 @@ namespace SoLoud
         }
         gDeviceInitialized = true;
 #ifdef __EMSCRIPTEN__
+        installDeviceLossHooks();
         // On the web the engine buffer size must match what miniaudio's
         // fixed-size callback aggregation actually delivers to the data
         // callback, which is `periodSizeInFrames` from the device config

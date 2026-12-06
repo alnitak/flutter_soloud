@@ -5,6 +5,9 @@
 - **FFT smoothing**: `SoLoud.fftSmoothing` and `fftAttack` read the factors back, as `minDecibels` and `maxDecibels` do for the decibel range, and `Bus.fftSmoothing` and `fftAttack` read those of a bus, null while it has none of its own. Code that changes the smoothing for a while can put it back as it was.
 - **Looping regions**: `setLoopFadeTime` fades a voice out for a few milliseconds before the end of its loop region and in after it wraps to the loop point, so that a region cut at any point, such as a passage of a song marked to practise, no longer clicks at the wrap. It is off by default, which keeps the wrap sample-exact for sample instruments and music with prepared loop points. `getLoopFadeTime` reads it. Thanks to @Fmarschall #638
 
+### Fixes
+- **Web**: `deinit()` a few milliseconds after `init()` no longer leaves `Uncaught (in promise) InvalidStateError: AudioContext is closed.` in the browser console. It happened with the single-threaded build and was harmless: the pending start of the audio context was rejected when the context was closed, and nothing handled the rejection.
+
 ## 5.5.1 (5 Dec 2026)
 
 ### Added
