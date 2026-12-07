@@ -36,7 +36,7 @@ Invoke-NativeBuild -Out $exe -Asan:$Asan `
         'src\native_decoder\os_decoder_windows.cpp',
         'src\native_stream\m4a_gapless.cpp',
         'src\audiobuffer\m4a_metadata.cpp') `
-    -Libs @('mfplat.lib', 'mfreadwrite.lib', 'mfuuid.lib', 'shlwapi.lib', 'ole32.lib', 'uuid.lib', 'propsys.lib')
+    -Libs @('mfuuid.lib', 'shlwapi.lib', 'ole32.lib', 'uuid.lib', 'propsys.lib')
 
 & $exe (Join-Path $RepoRoot 'example\assets\audio')
 exit $LASTEXITCODE

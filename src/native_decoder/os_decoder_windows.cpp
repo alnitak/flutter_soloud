@@ -5,12 +5,9 @@
 #endif
 
 #include "native_audio_decoder.h"
+#include "media_foundation_windows.h"
 #include "../audiobuffer/aac_stream_decoder.h"
 #include "../native_stream/m4a_gapless.h"
-#include <windows.h>
-#include <mfapi.h>
-#include <mfidl.h>
-#include <mfreadwrite.h>
 #include <shlwapi.h>
 #include <algorithm>
 #include <cstdio>
@@ -20,34 +17,38 @@
 #include <string>
 #include <fstream>
 
-#if defined(__MINGW32__)
-// mingw-w64's mfidl.h does not declare it, though libmfplat exports it.
-extern "C" HRESULT WINAPI MFCreateMFByteStreamOnStream(IStream *pStream, IMFByteStream **ppByteStream);
-#endif
-
-#pragma comment(lib, "mfplat.lib")
-#pragma comment(lib, "mfreadwrite.lib")
+// mfplat and mfreadwrite are not linked: see media_foundation_windows.h.
 #pragma comment(lib, "mfuuid.lib")
 #pragma comment(lib, "shlwapi.lib")
 
 namespace {
 
+/// The result of a decode on a system without Media Foundation.
+DecodedAudioData mediaFoundationMissing() {
+    DecodedAudioData result;
+    result.errorMessage = mediaFoundationMissingMessage();
+    result.formatNotSupported = true;
+    return result;
+}
+
 struct MFInitScope {
+    const MediaFoundation *mf = mediaFoundation();
     bool comInitialized = false;
     bool initialized = false;
     MFInitScope() {
+        if (!mf) return;
         HRESULT hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
         if (SUCCEEDED(hr)) {
             comInitialized = true;
         }
         if (comInitialized || hr == RPC_E_CHANGED_MODE) {
-            hr = MFStartup(MF_VERSION);
+            hr = mf->Startup(MF_VERSION, MFSTARTUP_FULL);
             initialized = SUCCEEDED(hr);
         }
     }
     ~MFInitScope() {
         if (initialized) {
-            MFShutdown();
+            mf->Shutdown();
         }
         if (comInitialized) {
             CoUninitialize();
@@ -55,9 +56,9 @@ struct MFInitScope {
     }
 };
 
-DecodedAudioData decodeFromReader(IMFSourceReader *pReader) {
+DecodedAudioData decodeFromReader(const MediaFoundation *mf, IMFSourceReader *pReader) {
     DecodedAudioData result;
-    if (!pReader) {
+    if (!mf || !pReader) {
         result.errorMessage = "Invalid IMFSourceReader";
         return result;
     }
@@ -72,7 +73,7 @@ DecodedAudioData decodeFromReader(IMFSourceReader *pReader) {
 
     // Request uncompressed 32-bit floating-point PCM
     IMFMediaType *pPartialType = nullptr;
-    hr = MFCreateMediaType(&pPartialType);
+    hr = mf->CreateMediaType(&pPartialType);
     if (FAILED(hr)) {
         result.errorMessage = "Failed to create partial media type";
         return result;
@@ -282,6 +283,7 @@ DecodedAudioData NativeAudioDecoder::decodeFile(const char *filePath) {
         result.errorMessage = "Invalid UTF-8 file path";
         return result;
     }
+    if (!mediaFoundation()) return mediaFoundationMissing();
 
     std::vector<wchar_t> wPath(wideLen);
     MultiByteToWideChar(CP_UTF8, 0, filePath, -1, wPath.data(), wideLen);
@@ -319,7 +321,7 @@ DecodedAudioData NativeAudioDecoder::decodeFile(const char *filePath) {
     }
 
     IMFSourceReader *pReader = nullptr;
-    HRESULT hr = MFCreateSourceReaderFromURL(wPath.data(), nullptr, &pReader);
+    HRESULT hr = mfScope.mf->CreateSourceReaderFromURL(wPath.data(), nullptr, &pReader);
     if ((FAILED(hr) || !pReader) && wcsncmp(wPath.data(), L"\\\\?\\", 4) == 0) {
         // Media Foundation treats the argument as a URL and does not accept
         // the \\?\ (long path) prefix: decode a copy under a short temporary
@@ -334,9 +336,9 @@ DecodedAudioData NativeAudioDecoder::decodeFile(const char *filePath) {
             DeleteFileW(tempFile);
             if (CopyFileW(wPath.data(), copy.c_str(), FALSE)) {
                 pReader = nullptr;
-                hr = MFCreateSourceReaderFromURL(copy.c_str(), nullptr, &pReader);
+                hr = mfScope.mf->CreateSourceReaderFromURL(copy.c_str(), nullptr, &pReader);
                 if (SUCCEEDED(hr) && pReader) {
-                    result = decodeFromReader(pReader);
+                    result = decodeFromReader(mfScope.mf, pReader);
                     pReader->Release();
                     trimM4aFile(result, wPath.data());
                 }
@@ -350,7 +352,7 @@ DecodedAudioData NativeAudioDecoder::decodeFile(const char *filePath) {
         return result;
     }
 
-    result = decodeFromReader(pReader);
+    result = decodeFromReader(mfScope.mf, pReader);
     pReader->Release();
     trimM4aFile(result, wPath.data());
     return result;
@@ -362,6 +364,7 @@ DecodedAudioData NativeAudioDecoder::decodeMemory(const unsigned char *bytes, si
         result.errorMessage = "Empty memory buffer";
         return result;
     }
+    if (!mediaFoundation()) return mediaFoundationMissing();
 
     const bool isM4a = NativeAudioDecoder::isM4aOrMp4(bytes, length);
     const size_t id3Skip = NativeAudioDecoder::skipId3Header(bytes, length);
@@ -398,7 +401,7 @@ DecodedAudioData NativeAudioDecoder::decodeMemory(const unsigned char *bytes, si
     }
 
     IMFByteStream *pByteStream = nullptr;
-    HRESULT hr = MFCreateMFByteStreamOnStream(pStream, &pByteStream);
+    HRESULT hr = mfScope.mf->CreateMFByteStreamOnStream(pStream, &pByteStream);
     pStream->Release();
 
     if (FAILED(hr) || !pByteStream) {
@@ -420,7 +423,7 @@ DecodedAudioData NativeAudioDecoder::decodeMemory(const unsigned char *bytes, si
     }
 
     IMFSourceReader *pReader = nullptr;
-    hr = MFCreateSourceReaderFromByteStream(pByteStream, nullptr, &pReader);
+    hr = mfScope.mf->CreateSourceReaderFromByteStream(pByteStream, nullptr, &pReader);
     pByteStream->Release();
 
     if (FAILED(hr) || !pReader) {
@@ -456,7 +459,7 @@ DecodedAudioData NativeAudioDecoder::decodeMemory(const unsigned char *bytes, si
         return result;
     }
 
-    result = decodeFromReader(pReader);
+    result = decodeFromReader(mfScope.mf, pReader);
     pReader->Release();
     if (isM4a) {
         M4aGaplessInfo info;

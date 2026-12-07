@@ -1,34 +1,35 @@
-## 5.5.2 (unreleased)
+## 5.5.2 (7 Dec 2026)
 
 ### Added
-- **Mixing bus visualization**: `Bus.setFftSmoothing(smooth, attack: ...)` gives one bus FFT smoothing factors of its own, in place of those of `SoLoud.setFftSmoothing`, which is one setting for every visualization. The music bars can sink slowly while another bus gives raw data, and a package that analyzes a bus can turn its smoothing off without touching the app's. The factors are kept while the bus exists, with its visualization enabled or not, and `Bus.resetFftSmoothing()` goes back to the shared ones.
-- **FFT smoothing**: `SoLoud.fftSmoothing` and `fftAttack` read the factors back, as `minDecibels` and `maxDecibels` do for the decibel range, and `Bus.fftSmoothing` and `fftAttack` read those of a bus, null while it has none of its own. Code that changes the smoothing for a while can put it back as it was.
-- **Looping regions**: `setLoopFadeTime` fades a voice out for a few milliseconds before the end of its loop region and in after it wraps to the loop point, so that a region cut at any point, such as a passage of a song marked to practise, no longer clicks at the wrap. It is off by default, which keeps the wrap sample-exact for sample instruments and music with prepared loop points. `getLoopFadeTime` reads it. Thanks to @Fmarschall #638
+- **Looping regions**: `setLoopFadeTime` adds a short fade around the wrap of a loop region, so a region cut at any point no longer clicks. Off by default; `getLoopFadeTime` reads it. Thanks to @Fmarschall #638
+- **Mixing bus visualization**: `Bus.setFftSmoothing(smooth, attack: ...)` gives a bus FFT smoothing of its own, in place of the shared one of `SoLoud.setFftSmoothing`. `Bus.resetFftSmoothing()` goes back to the shared one.
+- **FFT smoothing**: `SoLoud.fftSmoothing` and `fftAttack` read the current factors, and `Bus.fftSmoothing` and `fftAttack` those of a bus (null while it uses the shared ones).
 
 ### Fixes
-- **Web**: `deinit()` a few milliseconds after `init()` no longer leaves `Uncaught (in promise) InvalidStateError: AudioContext is closed.` in the browser console. It happened with the single-threaded build and was harmless: the pending start of the audio context was rejected when the context was closed, and nothing handled the rejection.
+- **Windows**: the plugin works again on the N editions of Windows 10 and 11 without the Media Feature Pack. Since 5.2.0 it did not load there and nothing played. Now only M4A/MP4, AAC, AC-3 and E-AC-3 fail on those systems, with `SoLoudAudioFormatNotSupportedCppException`. Thanks to @Vahlin #639 #641
+- **Web**: `deinit()` right after `init()` no longer logs `Uncaught (in promise) InvalidStateError: AudioContext is closed.` in the browser console. The error was harmless.
 
 ## 5.5.1 (5 Dec 2026)
 
 ### Added
-- **FFT smoothing**: `setFftSmoothing(smooth, attack: ...)` smooths a bin that rises with a factor of its own. `smooth` is the factor for a bin that falls (the decay), so a visualization can rise softly and fall slowly, or follow a beat at once and sink back.
+- **FFT smoothing**: `setFftSmoothing(smooth, attack: ...)` smooths rising bins with a factor of their own. `smooth` now applies to falling bins, so a visualization can follow a beat at once and sink back slowly.
 
 ### Behaviour changes
-- **FFT smoothing**: a bin that rises is now followed at once by default. `setFftSmoothing(smooth)` and the default of `0.8` used to smooth rises and falls with the same factor; they now smooth the falls only, as `attack` is `0` when left out. Pass `attack` equal to `smooth` for the previous behaviour, which is the smoothing of the Web Audio API `AnalyserNode`.
-- **Web**: `LoadMode.disk` is no longer ignored: the sound keeps its compressed bytes and each voice decodes them while it plays, as on the other platforms. It takes far less memory (1 MB instead of about 30 MB for a 90 s stereo Ogg) and more CPU while playing, and it cannot repeat with `repeatEvery`. `playSource` uses `disk` by default. M4A/MP4 and AAC are still decoded when loaded. Thanks to @18thletter #633
+- **FFT smoothing**: rising bins are no longer smoothed by default, as `attack` is `0` when left out. Pass `attack` equal to `smooth` for the previous behaviour.
+- **Web**: `LoadMode.disk` is no longer ignored: the sound is decoded while it plays, as on the other platforms. It takes far less memory (about 1 MB instead of 30 MB for a 90 s stereo Ogg) and more CPU, and it cannot repeat with `repeatEvery`. `playSource` uses `disk` by default. M4A/MP4 and AAC are still decoded when loaded. Thanks to @18thletter #633
 
 ### Fixes
-- **`LoadMode.disk`**: seeking an MP3 backwards no longer decodes the file from its start. The sound now builds a seek table from the frame headers when it is loaded, and its voices seek from the nearest point before the target. A seek near the end of a long MP3 used to read most of the file while holding the audio mutex, so a seek slider stuttered and every voice dropped out until the seek finished. Thanks to @Fmarschall #634
+- **`LoadMode.disk`**: seeking backwards in a long MP3 no longer stutters or makes every voice drop out until the seek ends. Thanks to @Fmarschall #634
 
 ## 5.5.0 (3 Dec 2026)
 
 ### Added
-- **Filters**: `activate(index: ...)` puts a filter at a position in the stack of a sound, a bus or the global chain, `0` first, and `moveTo(index)` moves an active one. The filters process the audio in `index` order, so for example a limiter stays last when an equalizer is activated with `index: 0`. A moved filter keeps its parameter values and its running fades and oscillations, and the whole change happens at once on the audio thread.
-- help with diagnose native library load error #631
+- **Filters**: `activate(index: ...)` puts a filter at a position in the stack of a sound, a bus or the global chain (`0` is first), and `moveTo(index)` moves an active one. Filters process the audio in that order, so for example a limiter can stay last. A moved filter keeps its parameters and its running fades and oscillations.
+- A clearer error message when the native library fails to load #631
 
 ### Changed
-- **Mixing bus visualization**: the data of `Bus.setVisualizationEnabled` is now what leaves the bus, after its filters and scaled by its volume (fades included), before its pan. A low-pass on the bus now removes the treble from its FFT and wave data, and a bus faded out reads silence. It used to be what was mixed into the bus, before its filters and volume.
-- **Mixing bus visualization**: with the render-ahead ring (`init(renderAheadFrames:)`) the bus data is in time with what is heard. Each window ends at the frame the device has just read, and a new one comes every device period, as for the engine output. The data used to lead what was heard by up to the ring size, and with a large ring came in bursts.
+- **Mixing bus visualization**: the data of `Bus.setVisualizationEnabled` is now what leaves the bus, after its filters and volume (fades included), before its pan. It used to be what entered the bus.
+- **Mixing bus visualization**: with the render-ahead ring (`init(renderAheadFrames:)`) the bus data is in time with what is heard. It used to run ahead by up to the ring size, and came in bursts with a large ring.
 
 ## 5.4.3 (30 Nov 2026)
 

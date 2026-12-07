@@ -36,7 +36,7 @@ Invoke-NativeBuild -Out $exe -Asan:$Asan `
         'src\native_decoder\os_decoder_windows.cpp',
         'src\native_stream\m4a_gapless.cpp',
         'src\audiobuffer\m4a_metadata.cpp') `
-    -Libs @('mfplat.lib', 'mfreadwrite.lib', 'mfuuid.lib', 'shlwapi.lib', 'ole32.lib', 'uuid.lib')
+    -Libs @('mfuuid.lib', 'shlwapi.lib', 'ole32.lib', 'uuid.lib')
 
 $work = Join-Path ([IO.Path]::GetTempPath()) ('os_decoder_windows_test_' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work | Out-Null

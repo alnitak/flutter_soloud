@@ -34,7 +34,7 @@ Invoke-NativeBuild -Out $exe -Asan:$Asan `
         'src\native_stream\m4a_gapless.cpp',
         'src\audiobuffer\mp3_stream_decoder.cpp',
         'src\audiobuffer\m4a_metadata.cpp') `
-    -Libs @('mfplat.lib', 'mfreadwrite.lib', 'mfuuid.lib', 'shlwapi.lib', 'ole32.lib', 'uuid.lib')
+    -Libs @('mfuuid.lib', 'shlwapi.lib', 'ole32.lib', 'uuid.lib')
 
 # The source opens example/assets/audio/... relative to the repo root.
 & $exe

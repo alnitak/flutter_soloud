@@ -390,8 +390,10 @@ void main(List<String> args) async {
         if (isApple) 'flutter_soloud_miniaudio_objc',
         if (os == OS.android) ...['log', 'android', 'mediandk'],
         if (os == OS.windows) ...[
-          'mfplat',
-          'mfreadwrite',
+          // Not mfplat and mfreadwrite: the DLL would import them and not
+          // load on the N editions of Windows, which have no Media
+          // Foundation. They are loaded when first used, see
+          // src/native_decoder/media_foundation_windows.h.
           'mfuuid',
           'shlwapi',
           'ole32',
