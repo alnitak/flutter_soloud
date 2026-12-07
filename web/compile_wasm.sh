@@ -243,7 +243,7 @@ build_flavor() {
         -s NO_EXIT_RUNTIME=1 \
         -s STACK_SIZE=4194304 \
         -s ALLOW_MEMORY_GROWTH=1 \
-        -s INITIAL_MEMORY=67108864 \
+        -s INITIAL_MEMORY=16777216 \
         -s MAXIMUM_MEMORY=2147483648 \
         -s MODULARIZE=1 \
         -s EXPORT_NAME="'Module_soloud'" \
