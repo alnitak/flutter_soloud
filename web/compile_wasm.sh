@@ -243,7 +243,7 @@ build_flavor() {
         -s NO_EXIT_RUNTIME=1 \
         -s STACK_SIZE=4194304 \
         -s ALLOW_MEMORY_GROWTH=1 \
-        -s INITIAL_MEMORY=67108864 \
+        -s INITIAL_MEMORY=16777216 \
         -s MAXIMUM_MEMORY=2147483648 \
         -s MODULARIZE=1 \
         -s EXPORT_NAME="'Module_soloud'" \
@@ -264,6 +264,14 @@ fi
 # emscripten_sleep() while the worklet thread starts up, see
 # ma_device_init__webaudio in miniaudio.h; only initEngine/changeDevice can
 # reach that sleep, and on web they are invoked via async ccall from Dart).
+# PTHREAD_POOL_SIZE=0: no workers are started ahead of need. On web the only
+# threads SoLoud can start are the detached idle-timeout worker
+# (setAudioDeviceIdleTimeout) and the engine teardown worker; the
+# pause scheduler, analyzer, mixer-output and background decode threads are
+# native only. A detached thread gets its worker on demand when the main
+# thread next yields. A pool of 8 started 8 idle workers in every isolated
+# page, each with its own copy of this module's JS and instance: 73-97 MB of
+# an iPhone 11 tab's peak in Safari.
 # NOTE: no SAFE_HEAP here — SAFE_HEAP aborts on legitimate TLS accesses
 # (errno/__pthread_self) made by libc on the AudioWorklet rendering thread.
 # NOTE: SoLoud mutexes in this flavor are NOT pthread mutexes (see
@@ -278,7 +286,7 @@ if [ "${SKIP_MT:-0}" != "1" ]; then
         -pthread \
         -DMA_ENABLE_AUDIO_WORKLETS \
         -s SHARED_MEMORY=1 \
-        -s PTHREAD_POOL_SIZE=8 \
+        -s PTHREAD_POOL_SIZE=0 \
         -s ALLOW_BLOCKING_ON_MAIN_THREAD=1 \
         -s AUDIO_WORKLET=1 \
         -s WASM_WORKERS=1 \
