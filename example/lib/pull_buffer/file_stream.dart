@@ -58,7 +58,7 @@ class _FileStreamExampleState extends State<FileStreamExample> {
   /// Decoded circular buffer size. At 44.1 kHz stereo float PCM this holds
   /// roughly 14 seconds of audio. The encoded chunk size is independent of this
   /// value because decoded samples that do not fit are queued for later.
-  static const _bufferSizeBytes = 5 * 1024 * 1024;
+  static const _bufferSizeBytes = 1 * 1024 * 1024;
   static const _bufferTriggerPosition = 0.75;
 
   /// To run the example on the web, you could set up the following nginx

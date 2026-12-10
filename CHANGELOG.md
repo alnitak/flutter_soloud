@@ -1,8 +1,8 @@
 ## 5.5.3 (unreleased)
 
 ### Fixes
-- **Pull and buffer streams**: no more click, sometimes loud, in the right channel when a stream starts playing, or when its data turns out to have more channels than the stream was set up with. Thanks to @Zekfad #643
-- **Pull streams**: `setRelativePlaySpeed` now holds; before, the speed went back to normal after a few milliseconds. Thanks to @Zekfad #644
+- **Pull and buffer streams**: no more click, sometimes loud, in the right channel when a stream starts playing, or when its data turns out to have more channels than the stream was set up with #646. Thanks to @Zekfad #643
+- **Pull streams**: `setRelativePlaySpeed` now holds; before, the speed went back to normal after a few milliseconds #647. Thanks to @Zekfad #644
 - **Pull streams**: a stream no longer stops before its end when its last data arrives after playback has run out of buffered audio.
 
 ## 5.5.2 (7 Dec 2026)
