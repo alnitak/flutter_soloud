@@ -3643,6 +3643,32 @@ namespace SoLoud
 					stopVoice_internal(i);
 				}
 			}
+			// ###### flutter_soloud local patch (scheduled stop of virtual voices) ######
+			// mixBus_internal counts a scheduled stop down for the voices it
+			// reads, and the fader pass above for the inaudible ones that do
+			// not tick. A voice beyond the active voice count is in neither:
+			// its stop waited until the voice was mixed again. A voice that
+			// fades out before its stop is the quietest, so the first to go
+			// that way. It cannot be heard now: count here, and stop it when
+			// the stop is due. A paused voice keeps its stop for when it
+			// resumes, as everywhere, and so does a voice under a paused
+			// bus, like the mixed voices there, which are not read either.
+			for (i = 0; i < (signed)mHighestVoice; i++)
+			{
+				AudioSourceInstance *voice = mVoice[i];
+				if (voice && !mixed[i] && voice->mStopSamplesLeft >= 0 &&
+					!(voice->mFlags & AudioSourceInstance::PAUSED) &&
+					(voice->mFlags & (AudioSourceInstance::INAUDIBLE | AudioSourceInstance::INAUDIBLE_TICK)) != AudioSourceInstance::INAUDIBLE &&
+					!isHeldByBus_internal(i))
+				{
+					voice->mStopSamplesLeft -= aSamples;
+					if (voice->mStopSamplesLeft <= 0)
+					{
+						voice->mStopSamplesLeft = -1;
+						stopVoice_internal(i);
+					}
+				}
+			}
 		}
 
 		// ###### flutter_soloud local patch (per-bus visualization) ######

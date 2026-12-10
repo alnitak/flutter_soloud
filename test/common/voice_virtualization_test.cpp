@@ -27,12 +27,17 @@
 //   inaudible_3d  a 3D voice below the audibility threshold: default
 //                 freezes and resumes in place; tick keeps advancing and
 //                 resumes at the elapsed position; kill stops it.
+//   scheduled_stop  a scheduled stop (scheduleStopAt, scheduleStop, a fade
+//                 out followed by a stop) ends the voice when it is due
+//                 also when the voice is not mixed: one that fades out is
+//                 the quietest, so the first to leave the mixed set.
 //
 // No audio device and no assets are used.
 //
 //   ./test/common/voice_virtualization_test.sh [--asan] [--strict] [case]
 
 #include "soloud.h"
+#include "soloud_bus.h"
 
 #include "../support/c_tests_checks.h"
 
@@ -321,6 +326,107 @@ void inaudible3d() {
   }
 }
 
+// A scheduled stop is counted down where the voice is mixed
+// (Soloud::mixBus_internal). A voice beyond the active voice count is not
+// mixed, and its stop never came: the voice stayed alive until it was mixed
+// again. A voice that fades out before its stop goes that way by itself
+// with more voices than slots, as it becomes the quietest.
+void scheduledStop() {
+  const char *names[] = {
+      "scheduleStopAt on a virtual voice",
+      "scheduleStop on a virtual voice",
+      "fadeVolume + scheduleStop on the loudest voice",
+      "scheduleFadeAt(thenStop) on the loudest voice",
+  };
+  const double stopIn = 0.1;  // seconds
+  const int blocksToStop = (int)std::ceil(stopIn * kRate / kBlock);
+  for (int mode = 0; mode < 4; mode++) {
+    Engine e(4);
+    const float vols[] = {0.9f, 0.8f, 0.7f, 0.6f, 0.5f, 0.4f};
+    std::vector<std::unique_ptr<CountSource>> srcs;
+    std::vector<SoLoud::handle> h;
+    for (int i = 0; i < 6; i++) {
+      srcs.emplace_back(new CountSource(0.1f));
+      h.push_back(e.s.play(*srcs.back(), vols[i]));
+    }
+    e.mix(2);
+    std::vector<bool> m = mixedSet(e, srcs);
+    CHECK(setString(m) == "111100", "%s: mixed set %s before the stop, "
+          "expected 111100", names[mode], setString(m).c_str());
+    // The quietest voice is virtual from the start; the loudest one becomes
+    // virtual while it fades out.
+    const SoLoud::handle target = mode < 2 ? h[5] : h[0];
+    switch (mode) {
+      case 0:
+        e.s.scheduleStopAt(target, e.s.getEngineTime() + stopIn);
+        break;
+      case 1:
+        e.s.scheduleStop(target, stopIn);
+        break;
+      case 2:
+        e.s.fadeVolume(target, 0.0f, stopIn);
+        e.s.scheduleStop(target, stopIn);
+        break;
+      case 3:
+        e.s.scheduleFadeAt(target, 0, 0.0f, stopIn, true);
+        break;
+    }
+    e.mix(blocksToStop / 2);
+    CHECK(e.s.isValidVoiceHandle(target), "%s: the voice is alive before its "
+          "stop is due", names[mode]);
+    if (mode >= 2) {
+      m = mixedSet(e, srcs);
+      CHECK(!m[0], "%s: the fading voice has left the mixed set (%s)",
+            names[mode], setString(m).c_str());
+    }
+    e.mix(blocksToStop);  // past the stop, with some blocks to spare
+    CHECK(!e.s.isValidVoiceHandle(target), "%s: the voice must end when its "
+          "stop is due, also while it is not mixed", names[mode]);
+    CHECK(e.s.getVoiceCount() == 5, "%s: %u voices left, expected 5",
+          names[mode], e.s.getVoiceCount());
+  }
+
+  // A paused voice keeps its stop for when it resumes, mixed or not: the
+  // count above must not touch it.
+  Engine e(4);
+  std::vector<std::unique_ptr<CountSource>> srcs;
+  std::vector<SoLoud::handle> h;
+  const float vols[] = {0.9f, 0.8f, 0.7f, 0.6f, 0.5f};
+  for (int i = 0; i < 5; i++) {
+    srcs.emplace_back(new CountSource(0.1f));
+    h.push_back(e.s.play(*srcs.back(), vols[i]));
+  }
+  e.mix(2);
+  e.s.scheduleStopAt(h[4], e.s.getEngineTime() + stopIn);
+  e.s.setPause(h[4], true);
+  e.mix(blocksToStop * 2);
+  CHECK(e.s.isValidVoiceHandle(h[4]), "a paused voice keeps its scheduled "
+        "stop while it is paused");
+
+  // So does every voice under a paused bus, where none is read: also one
+  // that is not among the mixed ones.
+  Engine e2(4);
+  SoLoud::Bus bus;
+  const SoLoud::handle busVoice = e2.s.play(bus);
+  std::vector<std::unique_ptr<CountSource>> busSrcs;
+  std::vector<SoLoud::handle> bh;
+  for (int i = 0; i < 5; i++) {
+    busSrcs.emplace_back(new CountSource(0.1f));
+    bh.push_back(bus.play(*busSrcs.back(), vols[i]));
+  }
+  e2.mix(2);
+  // The bus voice takes a slot: the two quietest voices are not mixed.
+  e2.s.scheduleStopAt(bh[4], e2.s.getEngineTime() + stopIn);
+  e2.s.setPause(busVoice, true);
+  e2.mix(blocksToStop * 2);
+  CHECK(e2.s.isValidVoiceHandle(bh[4]), "under a paused bus, a voice that is "
+        "not mixed keeps its scheduled stop");
+  e2.s.setPause(busVoice, false);
+  e2.mix(blocksToStop + 2);
+  CHECK(!e2.s.isValidVoiceHandle(bh[4]), "once the bus resumes, the voice "
+        "ends when its stop is due");
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -331,5 +437,6 @@ int main(int argc, char **argv) {
   if (ctest::selected("resume_point")) resumePoint();
   if (ctest::selected("must_tick")) mustTick();
   if (ctest::selected("inaudible_3d")) inaudible3d();
+  if (ctest::selected("scheduled_stop")) scheduledStop();
   return ctest::summary("voice_virtualization_test");
 }
