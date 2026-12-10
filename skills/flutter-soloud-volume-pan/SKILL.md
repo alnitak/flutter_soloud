@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-volume-pan
-version: 4
+version: 5
 description: Teaches volume, pan, fade, oscillator, and scheduled-stop control in the flutter_soloud package, including the handle-based model, setPanAbsolute, getApproximateVolume for VU meters, and the limiter filter as the anti-clipping tool. Use when the user asks to change a sound's volume, pan a sound left/right, fade music in or out, crossfade two tracks, duck music under dialogue, stop a sound without a click, add tremolo/auto-pan/siren effects, build a VU meter, or stop clipping when many sounds play at once, or when code changes volume from a Timer or animation ticks.
 ---
 
@@ -103,8 +103,9 @@ Stop without a click:
   with `fadeOut` the sound fades to silence and stops at the end of the
   fade; the future completes then. 10 to 20 ms remove the click of a sound
   cut while it plays. A sound that is not heard (paused, not started yet, at
-  volume 0) is stopped at once. Do not change the volume of the handle
-  during the fade.
+  volume 0) is stopped at once. This fade is not the volume of the handle:
+  `getVolume` does not change, and a `setVolume` or a `fadeVolume` during it
+  changes the level without undoing the fade.
 
 Metering:
 
@@ -177,11 +178,12 @@ rewrite working code, and do not propose it when the simpler call is enough.
   `Future.delayed` with the same duration. The exception is
   `stop(handle, fadeOut: d)`: its future completes when the fade-out has
   ended and the voice is gone.
-- **A fade-out that ends with a stop keeps its stop.** After
-  `stop(handle, fadeOut: d)`, `fadeVolume(..., thenStop: true)` or
-  `fadeScheduled(..., thenStop: true)`, a `setVolume` or another fade on
-  that handle changes the level but the sound still stops when the first
-  fade would have ended, at whatever level it has then (a click).
+- **A volume fade that ends with a stop keeps its stop.** After
+  `fadeVolume(..., thenStop: true)` or `fadeScheduled(..., thenStop: true)`,
+  a `setVolume` or another fade on that handle changes the level but the
+  sound still stops when the first fade would have ended, at whatever level
+  it has then (a click). `stop(handle, fadeOut: d)` is not affected: its
+  fade is not the volume of the handle.
 
 ## More depth
 
