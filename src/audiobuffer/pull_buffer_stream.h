@@ -248,6 +248,12 @@ private:
 
   std::atomic<bool> mIsDestroyed{false};
   std::atomic<bool> mDataIsEnded{false};
+  /// Set once the data has ended and a decode with room in the circular
+  /// buffer gave no more samples: only then does an empty buffer mean the
+  /// voice has ended (see hasEnded()). The data can end while what is left of
+  /// it is still being decoded, by a delivery that holds mDecodeMutex, or is
+  /// still in the decoder; cleared wherever mDataIsEnded is.
+  std::atomic<bool> mDecoderDrained{false};
   std::atomic<bool> mIsBuffering{false};
   std::atomic<bool> mWaitingForData{false};
   std::atomic<bool> mMetadataReceived{false};

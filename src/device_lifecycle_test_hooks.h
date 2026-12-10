@@ -76,10 +76,10 @@ namespace soloud_test
     /// buffered audio and the queued bytes are discarded. SoLoud applies seeks
     /// (and rewinds a looping voice) with its audio mutex held.
     pullSeekDiscarding,
-    /// In PullBufferStream::decodePendingDataLocked(), for raw PCM, after the
-    /// queued bytes have been converted and before they are written to the
-    /// buffer and dropped from the queue: a delivery, or the mixer
-    /// (tryDecodePendingData()), is decoding.
+    /// In PullBufferStream::decodePendingDataLocked(), after the queued bytes
+    /// have been converted (raw PCM) or decoded (AUTO) and before they are
+    /// written to the buffer and dropped from the queue: a delivery, or the
+    /// mixer (tryDecodePendingData()), is decoding.
     pullDecoding,
     /// In Player::addPullBufferDataStream(), right after the stream has been
     /// looked up by hash and before data is added to it. A disposal started
