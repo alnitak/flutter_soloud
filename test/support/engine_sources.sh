@@ -87,11 +87,23 @@ engine_sources() {
     fi
 }
 
+# Whether a .cpp file that <source> includes is newer than <object>: the
+# Objective-C++ shim src/soloud_miniaudio_objc.mm is only an #include of the
+# miniaudio backend's .cpp.
+engine_included_cpp_newer() {
+    local inc
+    for inc in $(sed -n 's/^#include "\(.*\.cpp\)".*/\1/p' "$1"); do
+        [ "$(dirname "$1")/$inc" -nt "$2" ] && return 0
+    done
+    return 1
+}
+
 # engine_objects <object dir> <cc> <cxx> [extra flags...]
 # Compiles ENGINE_C_SOURCES / ENGINE_SOURCES (call engine_sources first) into
 # a subdirectory of <object dir> keyed by the state of src/'s headers, in
-# parallel, reusing objects newer than their source, and sets ENGINE_OBJECTS.
-# <cc>/<cxx> may carry flags ("clang --target=...").
+# parallel, reusing objects newer than their source (and than the .cpp files
+# it includes), and sets ENGINE_OBJECTS. <cc>/<cxx> may carry flags
+# ("clang --target=...").
 engine_objects() {
     local cc="$2" cxx="$3"
     local key
@@ -106,7 +118,7 @@ engine_objects() {
     for f in "${ENGINE_C_SOURCES[@]}" "${ENGINE_SOURCES[@]}"; do
         obj="$dir/$(echo "$f" | tr '/' '_').o"
         ENGINE_OBJECTS+=("$obj")
-        if [ ! -f "$obj" ] || [ "$f" -nt "$obj" ]; then
+        if [ ! -f "$obj" ] || [ "$f" -nt "$obj" ] || engine_included_cpp_newer "$f" "$obj"; then
             jobs+=("$f")
         fi
     done

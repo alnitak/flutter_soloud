@@ -977,6 +977,53 @@ namespace SoLoud
         on_notification(&notification);
     }
 
+    // TODO(miniaudio#1210): remove detachMiniaudioRouteChangeHandler(),
+    // observeIosRouteChanges() and their calls (registerIosLifecycleObservers()
+    // and installDeviceLossHooks()) once the vendored miniaudio.h no longer
+    // reads the session in -[ma_ios_notification_handler handle_route_change:]
+    // (https://github.com/mackron/miniaudio/issues/1210).
+    //
+    // Why they are here: on every route change (headphones, Bluetooth, a
+    // category change) that handler formats a debug log line with
+    // AVAudioSession.inputNumberOfChannels and outputNumberOfChannels, whatever
+    // the log level. Each read is a synchronous XPC call to the audio server,
+    // which can take seconds to answer while the route is changing, and iOS
+    // sometimes delivers the notification on the main thread: the app hangs
+    // (flutter_soloud#645). Besides logging, the handler only reports
+    // "rerouted". So after every ma_device_init() the engine takes the device's
+    // handler off AVAudioSessionRouteChangeNotification (its interruption
+    // observer stays) and reports "rerouted" from an observer of its own that
+    // reads nothing from the session. miniaudio.h is not ours to change.
+
+    /// Call after every successful ma_device_init() of gDevice.
+    static void detachMiniaudioRouteChangeHandler()
+    {
+        if (gDevice.coreaudio.pNotificationHandler == NULL)
+            return;
+        id handler = (__bridge id)gDevice.coreaudio.pNotificationHandler;
+        [[NSNotificationCenter defaultCenter] removeObserver:handler
+                                                        name:AVAudioSessionRouteChangeNotification
+                                                      object:nil];
+    }
+
+    /// Reports "rerouted" for the open device, as miniaudio's handler would,
+    /// on the thread that posts the notification.
+    static id observeIosRouteChanges(NSNotificationCenter *center)
+    {
+        return [center addObserverForName:AVAudioSessionRouteChangeNotification
+                                   object:[AVAudioSession sharedInstance]
+                                    queue:nil
+                               usingBlock:^(NSNotification * _Nonnull note) {
+                                   (void)note;
+                                   if (!gDeviceInitialized.load(std::memory_order_acquire))
+                                       return;
+                                   ma_device_notification notification = {};
+                                   notification.pDevice = &gDevice;
+                                   notification.type = ma_device_notification_type_rerouted;
+                                   on_notification(&notification);
+                               }];
+    }
+
     static void registerIosLifecycleObservers()
     {
         if (gIosLifecycleObservers != nil)
@@ -984,6 +1031,11 @@ namespace SoLoud
 
         gIosLifecycleObservers = [[NSMutableArray alloc] init];
         NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+
+        // TODO(miniaudio#1210): remove with detachMiniaudioRouteChangeHandler().
+        id routeChangeObs = observeIosRouteChanges(center);
+        if (routeChangeObs != nil)
+            [gIosLifecycleObservers addObject:routeChangeObs];
 
         // Observe with queue: nil so this runs synchronously during notification
         // posting alongside miniaudio's own ma_ios_notification_handler, then
@@ -1349,6 +1401,10 @@ namespace SoLoud
     {
 #if defined(__EMSCRIPTEN__) && defined(MA_SUPPORT_WEBAUDIO)
         handleWebAudioResumeRejection();
+#endif
+#if defined(MA_APPLE_MOBILE)
+        // TODO(miniaudio#1210): remove with detachMiniaudioRouteChangeHandler().
+        detachMiniaudioRouteChangeHandler();
 #endif
 #if defined(MA_HAS_PULSEAUDIO)
         if (gDevice.pContext == nullptr ||
@@ -2078,6 +2134,7 @@ namespace SoLoud
             close_engine_context();
             return UNKNOWN_ERROR;
         }
+        installDeviceLossHooks();
         gDeviceInitialized = true;
 #if defined(MA_APPLE_MOBILE)
         registerIosLifecycleObservers();
