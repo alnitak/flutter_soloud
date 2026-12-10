@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-playback
-version: 7
+version: 8
 description: Teaches everyday playback control in the flutter_soloud package — play()/playSource, pause/stop/seek, looping regions, play speed, per-play pitch/volume variation, voice limit and protection, and voice groups. Use when the user asks to play a sound or sound effect, play the same sound many times (gunshots, footsteps, hits, UI clicks), loop music or an engine hum, pause/resume/stop playback or build a pause menu, seek or show position, loop a region of a track, change playback speed, or manage concurrent voices with flutter_soloud. For repeated sounds on a regular cadence, the lowest latency on a tap, or sample-accurate timing (playClocked, playScheduled), see flutter-soloud-scheduling.
 ---
 
@@ -88,11 +88,14 @@ final isPaused = SoLoud.instance.getPause(handle);
 
 ```dart
 await SoLoud.instance.stop(handle);   // Future completes when the voice has actually ended
+// No click: fade to silence, then stop. Completes after the fade.
+await SoLoud.instance.stop(handle, fadeOut: const Duration(milliseconds: 20));
 SoLoud.instance.stopAll();            // every voice, synchronous
 SoLoud.instance.stopAudioSource(source);  // every voice playing that source
 ```
 
 - `stop()` awaits the native voice-ended event (with an internal ~300 ms fallback). Stopping an already-ended handle is a no-op, not an error.
+- `stop()` cuts the sound where it is, which is heard as a click when the sound is loud at that moment. `fadeOut` (off by default, 10 to 20 ms are enough) fades it to silence first. A sound that is not heard (paused, not started yet, at volume 0) is stopped at once anyway, and a second `stop` during the fade never makes the sound last longer. It works on a voice group too. For a long, audible fade-out use `fadeVolume(handle, 0, d, thenStop: true)` (**flutter-soloud-volume-pan**).
 - None of these dispose the source — it stays loaded and replayable. Use `disposeSource(source)` to free memory.
 - Do not confuse with `stopAudioDevice()`, which suspends the output device but leaves voices untouched.
 
