@@ -25,12 +25,17 @@
 //                   voice on time and without a step;
 //   zero_negative   duration 0 and negative apply the target at once
 //                   (fades, oscillations, schedulePause/Stop, global).
+//   stop_with_fade  stopWithFade fades a voice that is heard to 0 and stops
+//                   it at the end of the fade, without a step; a voice that
+//                   is not heard is stopped at once; a voice with a stop
+//                   already scheduled keeps the nearest end.
 //
 // No audio device and no assets are used.
 //
 //   ./test/common/fader_ops_test.sh [--asan] [--strict] [case]
 
 #include "soloud.h"
+#include "soloud_bus.h"
 
 #include "../support/c_tests_checks.h"
 
@@ -427,6 +432,209 @@ void zeroNegative() {
         e.s.getVolume(h));
 }
 
+/// Samples of [v] that are not silent.
+size_t sounding(const std::vector<float> &v) {
+  size_t n = 0;
+  for (float x : v)
+    if (std::fabs(x) > 1e-6f) n++;
+  return n;
+}
+
+void stopWithFade() {
+  const double T = 0.02;
+  const size_t fadeSamples = (size_t)(T * kRate + 0.5);  // 882
+
+  // What the fade is for: stop() cuts a voice at its level.
+  {
+    Engine e;
+    DcSource src;
+    SoLoud::handle h;
+    const float L = start(e, src, h);
+    e.s.stop(h);
+    std::vector<float> a = e.mix(kBlock * 2);
+    a.insert(a.begin(), L);
+    CHECK(maxStep(a) >= 0.99 * L, "stop() cuts at full level (step %g of %g)",
+          maxStep(a), L);
+  }
+  // A voice that is heard: alive during the fade, stopped at its end, no
+  // step, and silent after exactly the fade time, whatever the block size.
+  {
+    Engine e;
+    DcSource src;
+    SoLoud::handle h;
+    const float L = start(e, src, h);
+    e.s.stopWithFade(h, T);
+    CHECK(e.s.isValidVoiceHandle(h), "alive at the start of the fade");
+    std::vector<float> a = e.mix(kBlock);
+    CHECK(e.s.isValidVoiceHandle(h), "alive during the fade");
+    std::vector<float> b = e.mix(kBlock * 3);
+    CHECK(!e.s.isValidVoiceHandle(h), "stopped after the fade");
+    a.insert(a.end(), b.begin(), b.end());
+    a.insert(a.begin(), L);
+    CHECK(maxStep(a) <= 2.0 * L / fadeSamples,
+          "no step: largest sample change %g (%g allowed)", maxStep(a),
+          2.0 * L / fadeSamples);
+    const size_t n = sounding(a) - 1;
+    CHECK(n + 2 >= fadeSamples && n <= fadeSamples,
+          "the fade lasts %zu samples, expected %zu", n, fadeSamples);
+  }
+  // No fade time: as stop().
+  for (double t : {0.0, -1.0, std::nan("")}) {
+    Engine e;
+    DcSource src;
+    SoLoud::handle h;
+    start(e, src, h);
+    e.s.stopWithFade(h, t);
+    CHECK(!e.s.isValidVoiceHandle(h), "fade time %g stops at once", t);
+  }
+  // A voice that is not heard is stopped at once: a fade would keep it
+  // alive (paused: a scheduled stop waits for the resume) or let it be
+  // heard (not started yet).
+  {
+    Engine e;
+    DcSource src;
+    SoLoud::handle h;
+    start(e, src, h);
+    e.s.setPause(h, true);
+    e.mix(kBlock);
+    e.s.stopWithFade(h, T);
+    CHECK(!e.s.isValidVoiceHandle(h), "a paused voice stops at once");
+  }
+  {
+    Engine e;
+    DcSource src;
+    e.mix(kBlock);
+    SoLoud::handle h = e.s.play(src, 1.0f);
+    e.s.stopWithFade(h, T);
+    CHECK(!e.s.isValidVoiceHandle(h),
+          "a voice that was never mixed stops at once");
+    std::vector<float> a = e.mix(kBlock * 2);
+    CHECK(sounding(a) == 0, "and is not heard (%zu samples)", sounding(a));
+  }
+  {
+    Engine e;
+    DcSource src;
+    e.mix(kBlock);
+    SoLoud::handle h =
+        e.s.playScheduled(e.s.getEngineTime() + 0.05, src, 1.0f);
+    e.mix(kBlock);
+    CHECK(e.s.isValidVoiceHandle(h), "the scheduled voice is waiting");
+    e.s.stopWithFade(h, T);
+    CHECK(!e.s.isValidVoiceHandle(h),
+          "a voice that has not started yet stops at once");
+  }
+  {
+    Engine e;
+    DcSource src;
+    SoLoud::handle h = e.s.play(src, 0.0f);
+    e.mix(kBlock * 2);
+    e.s.stopWithFade(h, T);
+    CHECK(!e.s.isValidVoiceHandle(h), "a silent voice stops at once");
+  }
+  {
+    Engine e;
+    SoLoud::Bus bus;
+    DcSource src;
+    SoLoud::handle busHandle = e.s.play(bus);
+    SoLoud::handle h = bus.play(src, 1.0f);
+    e.mix(kBlock * 2);
+    e.s.setPause(busHandle, true);
+    e.mix(kBlock);
+    e.s.stopWithFade(h, T);
+    CHECK(!e.s.isValidVoiceHandle(h),
+          "a voice under a paused bus stops at once");
+    e.s.stop(busHandle);
+  }
+  // The nearest end wins: a stop already scheduled is not postponed.
+  {
+    Engine e;
+    DcSource src;
+    SoLoud::handle h;
+    const float L = start(e, src, h);
+    e.s.stopWithFade(h, 0.1);
+    e.s.stopWithFade(h, 0.5);
+    std::vector<float> a = e.mix(frames(0.2));
+    CHECK(!e.s.isValidVoiceHandle(h),
+          "a longer second fade does not postpone the stop");
+    a.insert(a.begin(), L);
+    CHECK(maxStep(a) <= 2.0 * L / (0.1 * kRate), "no step: %g", maxStep(a));
+  }
+  {
+    Engine e;
+    DcSource src;
+    SoLoud::handle h;
+    const float L = start(e, src, h);
+    e.s.stopWithFade(h, 0.5);
+    std::vector<float> a = e.mix(kBlock * 4);
+    e.s.stopWithFade(h, T);
+    std::vector<float> b = e.mix(kBlock * 3);
+    CHECK(!e.s.isValidVoiceHandle(h), "a shorter second fade ends sooner");
+    a.insert(a.end(), b.begin(), b.end());
+    a.insert(a.begin(), L);
+    CHECK(maxStep(a) <= 2.0 * L / fadeSamples, "no step: %g (%g allowed)",
+          maxStep(a), 2.0 * L / fadeSamples);
+  }
+  for (int relative = 0; relative < 2; relative++) {
+    Engine e;
+    DcSource src;
+    SoLoud::handle h;
+    const float L = start(e, src, h);
+    const double stopIn = 0.03;  // 1323 samples
+    if (relative)
+      e.s.scheduleStop(h, stopIn);
+    else
+      e.s.scheduleStopAt(h, e.s.getEngineTime() + stopIn);
+    e.s.stopWithFade(h, 0.5);
+    std::vector<float> a = e.mix(kBlock * 4);
+    CHECK(!e.s.isValidVoiceHandle(h),
+          "%s: the fade does not postpone the scheduled stop",
+          relative ? "scheduleStop" : "scheduleStopAt");
+    a.insert(a.begin(), L);
+    CHECK(maxStep(a) <= 2.0 * L / (stopIn * kRate),
+          "%s: the fade ends with the stop, no step: %g (%g allowed)",
+          relative ? "scheduleStop" : "scheduleStopAt", maxStep(a),
+          2.0 * L / (stopIn * kRate));
+  }
+  {
+    Engine e;
+    DcSource src;
+    SoLoud::handle h;
+    start(e, src, h);
+    e.s.stopWithFade(h, 0.5);
+    e.mix(kBlock);
+    e.s.stop(h);
+    CHECK(!e.s.isValidVoiceHandle(h), "stop() during the fade stops at once");
+  }
+  // A voice group: each voice by its own state.
+  {
+    Engine e;
+    DcSource src;
+    SoLoud::handle playing = e.s.play(src, 1.0f);
+    SoLoud::handle paused = e.s.play(src, 1.0f);
+    SoLoud::handle silent = e.s.play(src, 0.0f);
+    SoLoud::handle group = e.s.createVoiceGroup();
+    e.s.addVoiceToGroup(group, playing);
+    e.s.addVoiceToGroup(group, paused);
+    e.s.addVoiceToGroup(group, silent);
+    e.mix(kBlock * 4);
+    e.s.setPause(paused, true);
+    std::vector<float> a = e.mix(kBlock * 4);
+    const float L = a.back();
+    e.s.stopWithFade(group, T);
+    CHECK(!e.s.isValidVoiceHandle(paused), "group: the paused voice is gone");
+    CHECK(!e.s.isValidVoiceHandle(silent), "group: the silent voice is gone");
+    CHECK(e.s.isValidVoiceHandle(playing), "group: the playing voice fades");
+    std::vector<float> b = e.mix(kBlock * 3);
+    CHECK(!e.s.isValidVoiceHandle(playing),
+          "group: the playing voice stopped after the fade");
+    CHECK(e.s.isVoiceGroupEmpty(group), "group: empty");
+    b.insert(b.begin(), L);
+    CHECK(maxStep(b) <= 2.0 * L / fadeSamples, "group: no step: %g",
+          maxStep(b));
+    e.s.destroyVoiceGroup(group);
+  }
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -440,5 +648,6 @@ int main(int argc, char **argv) {
   if (ctest::selected("pause_fade")) pauseFade();
   if (ctest::selected("stop_fade")) stopFade();
   if (ctest::selected("zero_negative")) zeroNegative();
+  if (ctest::selected("stop_with_fade")) stopWithFade();
   return ctest::summary("fader_ops_test");
 }

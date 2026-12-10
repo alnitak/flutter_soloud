@@ -721,9 +721,13 @@ public:
 
   /// @brief Stop already loaded sound identified by [handle] and clear it.
   /// @param handle handle of the sound.
+  /// @param fadeTime if greater than 0, the voices that are being heard fade
+  /// to silence over that many seconds and stop at the end of the fade,
+  /// instead of being cut (see SoLoud::Soloud::stopWithFade). Without a
+  /// running audio device the fade could not advance: the stop is immediate.
   /// @return [noError] if success, [backendNotInited] if the engine is not
   /// initialized, [soundHandleNotFound] if [handle] is not valid.
-  PlayerErrors stop(unsigned int handle);
+  PlayerErrors stop(unsigned int handle, double fadeTime = 0);
 
   /// @brief Stop all playing voices without disposing the loaded sounds.
   /// Each stopped voice triggers the voice-ended callback, which removes

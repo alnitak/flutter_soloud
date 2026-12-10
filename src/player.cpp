@@ -3134,7 +3134,7 @@ void Player::fadeScheduled(unsigned int handle, double atTime, float to,
     soloud.scheduleFadeAt(handle, atTime, to, fadeTime, thenStop);
 }
 
-PlayerErrors Player::stop(unsigned int handle)
+PlayerErrors Player::stop(unsigned int handle, double fadeTime)
 {
     if (!mInited.load(std::memory_order_acquire) ||
         !mLifecycleRequestsAccepted.load(std::memory_order_acquire))
@@ -3153,10 +3153,17 @@ PlayerErrors Player::stop(unsigned int handle)
         return soundHandleNotFound;
     }
 
-    soloud.stop(handle);
+    // A fade is the work of the mixer: while the audio device is not running
+    // the volume does not move, and the stop at the end of the fade would
+    // wait for the device. Nothing is heard then, so the voice can be cut.
+    if (fadeTime > 0 && getAudioDeviceState() == audioDeviceStarted)
+        soloud.stopWithFade(handle, fadeTime);
+    else
+        soloud.stop(handle);
     // After stopping, check if there are any remaining active voices. If no
     // voices are active, let the idle policy stop the audio device so the OS
-    // can properly manage the audio session.
+    // can properly manage the audio session. A voice that is fading out is
+    // still active: the check runs again when it ends.
     evaluateAudioDeviceIdle();
 
     return noError;

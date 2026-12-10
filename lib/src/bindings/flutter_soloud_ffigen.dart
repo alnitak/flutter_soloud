@@ -801,6 +801,13 @@ external double getLength(int soundHash);
 @ffi.Native<ffi.Double Function(ffi.UnsignedInt)>()
 external double getLoopEndPoint(int handle);
 
+/// Get how long the sound fades at the wrap of its loop region.
+///
+/// [handle]
+/// Returns the time in seconds, or zero for a sample-exact wrap.
+@ffi.Native<ffi.Double Function(ffi.UnsignedInt)>()
+external double getLoopFadeTime(int handle);
+
 /// Get sound loop point value.
 ///
 /// [handle]
@@ -3173,13 +3180,6 @@ PlayerErrors setLinuxAudioBackend(int backend) {
 @ffi.Native<ffi.Void Function(ffi.UnsignedInt, ffi.Double)>()
 external void setLoopEndPoint(int handle, double time);
 
-/// Get how long the sound fades at the wrap of its loop region.
-///
-/// [handle]
-/// Returns the time in seconds, or zero for a sample-exact wrap.
-@ffi.Native<ffi.Double Function(ffi.UnsignedInt)>()
-external double getLoopFadeTime(int handle);
-
 /// Set how long the sound fades out before the end of its loop region and
 /// in after it wraps to the loop point. Applies only with a loop end point.
 ///
@@ -4121,6 +4121,30 @@ external void stopRepeating(int handle);
 /// should stop
 @ffi.Native<ffi.Void Function(ffi.UnsignedInt, ffi.Double)>()
 external void stopScheduled(int handle, double atTime);
+
+/// Stop the sound identified by [handle] at the end of a fade to silence,
+/// instead of cutting it as [stop] does (a cut waveform is a click).
+///
+/// [handle] a voice or a voice group.
+/// [fadeTime] the duration of the fade, in seconds. 0 stops at once, as
+/// [stop].
+///
+/// A voice that is not being heard (paused, under a paused bus, not started
+/// yet, silent) is stopped at once, and so is every voice while the audio
+/// device is not running. A voice with a stop already scheduled keeps the
+/// nearest end.
+/// Returns [PlayerErrors.noError] if success, [PlayerErrors.backendNotInited]
+/// if the engine is not initialized, [PlayerErrors.invalidParameter] if
+/// [fadeTime] is negative or not finite,
+/// [PlayerErrors.soundHandleNotFound] if [handle] is not valid.
+@ffi.Native<ffi.UnsignedInt Function(ffi.UnsignedInt, ffi.Double)>(
+  symbol: 'stopWithFade',
+)
+external int _stopWithFade(int handle, double fadeTime);
+
+PlayerErrors stopWithFade(int handle, double fadeTime) {
+  return PlayerErrors.fromValue(_stopWithFade(handle, fadeTime));
+}
 
 /// Claim the capture packet a mixer output notification names by [token].
 /// Returns its bytes, which the caller frees with nativeFree(), and sets

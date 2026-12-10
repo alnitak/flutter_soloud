@@ -1478,8 +1478,11 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
   }
 
   @override
-  PlayerErrors stop(SoundHandle handle) {
-    return PlayerErrors.values[wasmStop(handle.id)];
+  PlayerErrors stop(SoundHandle handle, {Duration fadeOut = Duration.zero}) {
+    if (fadeOut == Duration.zero) {
+      return PlayerErrors.values[wasmStop(handle.id)];
+    }
+    return PlayerErrors.values[wasmStopWithFade(handle.id, fadeOut.toDouble())];
   }
 
   @override

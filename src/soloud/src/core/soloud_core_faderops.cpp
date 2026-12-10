@@ -200,6 +200,87 @@ namespace SoLoud
 		}
 	}
 
+	// ###### flutter_soloud local patch (stop with fade out) ######
+	// stop() cuts the voice where it is, and a waveform cut away from zero
+	// is a click. Here the volume fades to 0 over aFadeTime and the voice
+	// stops at the end of the fade (scheduleFadeAt with aThenStop).
+	//
+	// The choice is made for each voice, since a voice group holds voices in
+	// different states. A voice that is not being heard is stopped at once,
+	// as stop() does: a fade would only keep it alive (a paused voice, or
+	// one under a paused bus, keeps a scheduled stop until it resumes) or
+	// let it be heard (one whose scheduled start is still to come, or one
+	// that was just played and never mixed, would play for the length of
+	// the fade). A voice that already has a stop scheduled keeps the
+	// nearest end, so a second call never makes a voice last longer.
+	void Soloud::stopWithFade(handle aVoiceHandle, time aFadeTime)
+	{
+		if (!(aFadeTime > 0))
+		{
+			stop(aVoiceHandle);
+			return;
+		}
+		// scheduleFadeAt takes the audio mutex, which is not recursive: the
+		// voices to fade are collected here and faded once it is released.
+		// A group does not list a voice twice, so VOICE_COUNT is enough.
+		handle fadeHandle[VOICE_COUNT];
+		time fadeTime[VOICE_COUNT];
+		unsigned int fadeCount = 0;
+		FOR_ALL_VOICES_PRE
+			AudioSourceInstance *voice = mVoice[ch];
+			bool heard = !(voice->mFlags & (AudioSourceInstance::PAUSED | AudioSourceInstance::INAUDIBLE)) &&
+				voice->mDelaySamples == 0 &&
+				voice->mStreamTime > 0 &&
+				!isHeldByBus_internal(ch);
+			if (heard)
+			{
+				heard = false;
+				unsigned int c;
+				for (c = 0; c < MAX_CHANNELS; c++)
+				{
+					if (voice->mCurrentChannelVolume[c] > 1e-5f || voice->mCurrentChannelVolume[c] < -1e-5f)
+					{
+						heard = true;
+						break;
+					}
+				}
+			}
+			if (!heard || fadeCount >= VOICE_COUNT)
+			{
+				// As stop().
+				if (!retroactiveStopVoiceAt_internal(ch, playheadTimeLocked_internal()))
+					stopVoice_internal(ch);
+			}
+			else
+			{
+				time t = aFadeTime;
+				if (voice->mStopSamplesLeft >= 0 && mSamplerate > 0)
+				{
+					const time left = (time)voice->mStopSamplesLeft / (time)mSamplerate;
+					if (left < t)
+						t = left;
+				}
+				if (voice->mStopScheduler.mActive > 0)
+				{
+					const time left = voice->mStopScheduler.mEndTime - voice->mStreamTime;
+					if (left < t)
+						t = left;
+				}
+				fadeHandle[fadeCount] = *h_;
+				fadeTime[fadeCount] = t;
+				fadeCount++;
+			}
+		FOR_ALL_VOICES_POST
+		unsigned int i;
+		for (i = 0; i < fadeCount; i++)
+		{
+			if (fadeTime[i] > 0)
+				scheduleFadeAt(fadeHandle[i], 0, 0.0f, fadeTime[i], true);
+			else
+				stop(fadeHandle[i]);
+		}
+	}
+
 	void Soloud::fadeVolume(handle aVoiceHandle, float aTo, time aTime)
 	{
 		if (aTime <= 0)

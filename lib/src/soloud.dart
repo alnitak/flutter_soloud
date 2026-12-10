@@ -3462,39 +3462,85 @@ interface class SoLoud {
   /// voice of the group is stopped, and the returned future completes when
   /// they have all been cleared from their sounds.
   ///
+  /// A sound stopped while it is playing is cut where it is, and that cut is
+  /// often heard as a click. With [fadeOut] greater than zero the sound
+  /// fades to silence over that time and stops at the end of the fade:
+  /// 10 to 20 milliseconds are enough to remove the click.
+  ///
+  /// ```dart
+  /// await SoLoud.instance.stop(
+  ///   handle,
+  ///   fadeOut: const Duration(milliseconds: 20),
+  /// );
+  /// ```
+  ///
+  /// With [fadeOut]:
+  /// - the returned future completes when the sound has ended, after the
+  ///   fade. Until then [getIsValidVoiceHandle] is true and the sound is
+  ///   still counted by [getActiveVoiceCount].
+  /// - a voice that is not being heard is stopped at once, as without
+  ///   [fadeOut]: a paused one (also one waiting for the data of its
+  ///   stream), one under a paused bus, one that has not started yet (see
+  ///   [playScheduled]) and one at volume 0. So is every voice while the
+  ///   audio device is not running.
+  /// - the fade moves the volume of the voice: do not change the volume
+  ///   during it ([setVolume] or [fadeVolume] would undo the fade, not the
+  ///   stop).
+  /// - calling [stop] again during the fade never makes the sound last
+  ///   longer: without [fadeOut] it stops at once, with a shorter one it
+  ///   ends sooner. The same holds for a stop already scheduled with
+  ///   [scheduleStop], [stopScheduled] or [fadeScheduled].
+  /// - with the render-ahead ring (`renderAheadFrames` of [init]) a fade of
+  ///   8 milliseconds or more starts after the audio that is already
+  ///   mixed, so the sound ends later than [fadeOut] by the depth of the
+  ///   ring.
+  ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
   ///
+  /// Throws [ArgumentError] if [fadeOut] is negative.
+  ///
   /// Throws a [SoLoudCppException] if the C++ side could not stop the sound.
-  Future<void> stop(SoundHandle handle) async {
+  Future<void> stop(
+    SoundHandle handle, {
+    Duration fadeOut = Duration.zero,
+  }) async {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
     }
+    if (fadeOut.isNegative) {
+      throw ArgumentError.value(fadeOut, 'fadeOut', 'must not be negative');
+    }
     if (_controller.soLoudFFI.isVoiceGroup(handle)) {
-      return _stopVoiceGroup(handle);
+      return _stopVoiceGroup(handle, fadeOut);
     }
 
     // A stop of this handle that still waits for its voice to end: wait with
     // it. A new completer in its place would leave that call without the
     // voice-ended event, to complete only by its timeout.
     final pending = voiceEndedCompleters[handle];
+    final Completer<void> completer;
     if (pending != null && !pending.isCompleted) {
-      return _waitForVoiceEnded(handle, pending);
+      completer = pending;
+    } else {
+      completer = voiceEndedCompleters[handle] = Completer<void>();
     }
-
-    final completer = Completer<void>();
-    voiceEndedCompleters[handle] = completer;
 
     // In the case this handle has been ended or stopped by [scheduleStop],
     // we should check if it is still valid.
     if (!getIsValidVoiceHandle(handle)) {
-      _log.finest(
-        () =>
-            'The handle $handle has already been removed by another '
-            'event like scheduleStop or ended sound.',
-      );
-      completer.complete();
+      // With a stop already waiting, its voice-ended event is on its way.
+      if (!identical(completer, pending)) {
+        _log.finest(
+          () =>
+              'The handle $handle has already been removed by another '
+              'event like scheduleStop or ended sound.',
+        );
+        completer.complete();
+      }
     } else {
-      final error = _controller.soLoudFFI.stop(handle);
+      // Also when a stop is already waiting: its voice may be fading out,
+      // and this call may ask for a nearer end.
+      final error = _controller.soLoudFFI.stop(handle, fadeOut: fadeOut);
       if (error == PlayerErrors.soundHandleNotFound) {
         // The voice ended by itself between the validity check above and the
         // native call. Stopping an already ended voice is a no-op, not a
@@ -3502,38 +3548,70 @@ interface class SoLoud {
         _log.finest(
           () => 'The handle $handle ended while it was being stopped.',
         );
-        if (!completer.isCompleted) completer.complete();
+        if (!identical(completer, pending) && !completer.isCompleted) {
+          completer.complete();
+        }
       } else if (error != PlayerErrors.noError) {
         // Don't leak the completer: nothing will ever complete it.
-        voiceEndedCompleters.remove(handle);
+        if (!identical(completer, pending)) {
+          voiceEndedCompleters.remove(handle);
+        }
         _logPlayerError(error, from: 'stop()');
         throw SoLoudCppException.fromPlayerError(error);
       }
     }
 
-    return _waitForVoiceEnded(handle, completer);
+    return _waitForVoiceEnded(handle, completer, fadeOut: fadeOut);
   }
 
   /// Stops every voice of the voice group [group], for [stop].
   ///
   /// A group has no voice-ended event of its own: this waits for the event
   /// of each voice the stop ended. Those are, of the voices that play before
-  /// the stop, the ones the engine no longer knows right after it.
-  Future<void> _stopVoiceGroup(SoundHandle group) async {
+  /// the stop, the ones the engine no longer knows after it.
+  ///
+  /// With [fadeOut] the voices that are heard end later, and the engine does
+  /// not tell which voices a group holds: the group is checked again at
+  /// every voice-ended event until it is empty.
+  Future<void> _stopVoiceGroup(SoundHandle group, Duration fadeOut) async {
     final playing = [
       for (final sound in _activeSounds.values)
         for (final voice in sound.handlesInternal)
           if (_controller.soLoudFFI.getIsValidVoiceHandle(voice)) voice,
     ];
-    final error = _controller.soLoudFFI.stop(group);
+    final error = _controller.soLoudFFI.stop(group, fadeOut: fadeOut);
     if (error != PlayerErrors.noError &&
         error != PlayerErrors.soundHandleNotFound) {
       _logPlayerError(error, from: 'stop()');
       throw SoLoudCppException.fromPlayerError(error);
     }
+    if (fadeOut > Duration.zero) {
+      final limit = fadeOut + _voiceEndedTimeout;
+      final elapsed = Stopwatch()..start();
+      while (isInitialized && !_controller.soLoudFFI.isVoiceGroupEmpty(group)) {
+        final left = limit - elapsed.elapsed;
+        if (left <= Duration.zero) {
+          // See _waitForVoiceEnded.
+          _log.fine(
+            () =>
+                'stop(): the fade out of the voice group $group did not '
+                'end in time, stopping it now.',
+          );
+          _controller.soLoudFFI.stop(group);
+          break;
+        }
+        await _controller.soLoudFFI.voiceEndedEvents.first.timeout(
+          left,
+          onTimeout: () => 0,
+        );
+      }
+      if (!isInitialized) return;
+    }
     await Future.wait([
       for (final voice in playing)
-        if (!_controller.soLoudFFI.getIsValidVoiceHandle(voice))
+        // A voice whose event already came is no longer in its sound.
+        if (!_controller.soLoudFFI.getIsValidVoiceHandle(voice) &&
+            findAudioSourceByHandle(voice) != null)
           _waitForVoiceEnded(
             voice,
             voiceEndedCompleters.putIfAbsent(voice, Completer<void>.new),
@@ -3541,32 +3619,59 @@ interface class SoLoud {
     ]);
   }
 
+  /// How long [stop] waits for the voice-ended event of a voice the engine
+  /// has stopped. The event should come at once.
+  static const _voiceEndedTimeout = Duration(milliseconds: 300);
+
   /// Waits for [completer], the entry of [handle] in [voiceEndedCompleters],
   /// which the voice-ended event of [handle] completes.
   ///
-  /// Gives up after 300 ms, with a severe log: the event should come at
-  /// once.
+  /// Gives up [_voiceEndedTimeout] after the voice should have ended, with a
+  /// severe log.
+  ///
+  /// With [fadeOut] the voice ends at the end of its fade, and the fade is
+  /// the work of the mixer: it does not advance while the audio device is
+  /// interrupted or, on the web, while the `AudioContext` is suspended. A
+  /// voice still alive when its fade should be over is stopped at once, so
+  /// that the future of [stop] completes and the voice does not start
+  /// fading when the device comes back.
   Future<void> _waitForVoiceEnded(
     SoundHandle handle,
-    Completer<void> completer,
-  ) {
-    return completer.future
-        .timeout(const Duration(milliseconds: 300))
-        .onError((e, s) {
-          _log.severe(
-            'stop() takes too much time for handle $handle. '
-            'This is not expected but not blocking. Worth to file a bug with '
-            'a simple reproducible code.',
+    Completer<void> completer, {
+    Duration fadeOut = Duration.zero,
+  }) async {
+    try {
+      if (fadeOut > Duration.zero) {
+        var ended = true;
+        await completer.future.timeout(
+          fadeOut + _voiceEndedTimeout,
+          onTimeout: () => ended = false,
+        );
+        if (ended || completer.isCompleted || !isInitialized) return;
+        if (_controller.soLoudFFI.getIsValidVoiceHandle(handle)) {
+          _log.fine(
+            () =>
+                'stop(): the fade out of $handle did not end in time, '
+                'stopping it now.',
           );
-          if (!completer.isCompleted) completer.complete();
-        })
-        .whenComplete(() {
-          // Several calls can wait for the same completer, and a later stop
-          // of the handle may have put its own in the map meanwhile.
-          if (identical(voiceEndedCompleters[handle], completer)) {
-            voiceEndedCompleters.remove(handle);
-          }
-        });
+          _controller.soLoudFFI.stop(handle);
+        }
+      }
+      await completer.future.timeout(_voiceEndedTimeout);
+    } on TimeoutException {
+      _log.severe(
+        'stop() takes too much time for handle $handle. '
+        'This is not expected but not blocking. Worth to file a bug with '
+        'a simple reproducible code.',
+      );
+    } finally {
+      if (!completer.isCompleted) completer.complete();
+      // Several calls can wait for the same completer, and a later stop
+      // of the handle may have put its own in the map meanwhile.
+      if (identical(voiceEndedCompleters[handle], completer)) {
+        voiceEndedCompleters.remove(handle);
+      }
+    }
   }
 
   /// Stops all currently playing voices.

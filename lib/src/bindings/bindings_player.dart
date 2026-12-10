@@ -863,12 +863,18 @@ abstract class FlutterSoLoud {
   /// Stop already loaded sound identified by [handle] and clear it.
   ///
   /// [handle] the sound handle.
+  /// [fadeOut] if greater than zero, the voices that are being heard fade to
+  /// silence over this time and stop at the end of the fade, instead of
+  /// being cut. A voice that is not heard (paused, under a paused bus, not
+  /// started yet, silent) stops at once, and so does every voice while the
+  /// audio device is not running.
   /// Returns [PlayerErrors.noError] if success,
   /// [PlayerErrors.backendNotInited] if the engine is not initialized,
+  /// [PlayerErrors.invalidParameter] if [fadeOut] is negative,
   /// [PlayerErrors.soundHandleNotFound] if [handle] is not valid (for
   /// example the voice has already ended).
   @mustBeOverridden
-  PlayerErrors stop(SoundHandle handle);
+  PlayerErrors stop(SoundHandle handle, {Duration fadeOut = Duration.zero});
 
   /// Stop all playing voices without disposing the loaded sounds.
   ///

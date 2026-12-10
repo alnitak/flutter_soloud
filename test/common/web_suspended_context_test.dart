@@ -2,6 +2,7 @@
 // autoplay permission, no user gesture yet), which is how a real page starts:
 // init must still complete (not hang waiting for the context), sounds load,
 // play returns a valid handle, and nothing advances until the context runs.
+// A stop with a fade out, which cannot advance either, still ends the voice.
 //
 // Needs Chrome WITHOUT --autoplay-policy=no-user-gesture-required, which
 // test/support/web_tests.sh always adds: run it with
@@ -51,6 +52,26 @@ void main() {
         lessThan(const Duration(milliseconds: 50)),
         reason: 'the suspended context must not advance',
       );
+    },
+    skip: _expectSuspended ? false : 'the AudioContext runs (autoplay allowed)',
+  );
+
+  test(
+    'stop with fadeOut while suspended ends the voice at once',
+    () async {
+      await soloud.init().timeout(const Duration(seconds: 10));
+      final s = await loadSine(duration: const Duration(seconds: 5));
+      final h = soloud.play(s);
+      final watch = Stopwatch()..start();
+      await soloud
+          .stop(h, fadeOut: const Duration(seconds: 3))
+          .timeout(const Duration(seconds: 10));
+      expect(
+        watch.elapsedMilliseconds,
+        lessThan(1000),
+        reason: 'the stop waited for a fade that cannot run',
+      );
+      expect(soloud.getIsValidVoiceHandle(h), isFalse);
     },
     skip: _expectSuspended ? false : 'the AudioContext runs (autoplay allowed)',
   );

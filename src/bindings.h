@@ -905,6 +905,24 @@ extern "C"
   /// [handle] is not valid (for example the voice has already ended).
   FFI_PLUGIN_EXPORT enum PlayerErrors stop(unsigned int handle);
 
+  /// Stop the sound identified by [handle] at the end of a fade to silence,
+  /// instead of cutting it as [stop] does (a cut waveform is a click).
+  ///
+  /// [handle] a voice or a voice group.
+  /// [fadeTime] the duration of the fade, in seconds. 0 stops at once, as
+  /// [stop].
+  ///
+  /// A voice that is not being heard (paused, under a paused bus, not started
+  /// yet, silent) is stopped at once, and so is every voice while the audio
+  /// device is not running. A voice with a stop already scheduled keeps the
+  /// nearest end.
+  /// Returns [PlayerErrors.noError] if success, [PlayerErrors.backendNotInited]
+  /// if the engine is not initialized, [PlayerErrors.invalidParameter] if
+  /// [fadeTime] is negative or not finite,
+  /// [PlayerErrors.soundHandleNotFound] if [handle] is not valid.
+  FFI_PLUGIN_EXPORT enum PlayerErrors stopWithFade(unsigned int handle,
+                                                   double fadeTime);
+
   /// Stop all playing voices without disposing the loaded sounds.
   ///
   /// Each stopped voice triggers the voice-ended callback (dispatched by

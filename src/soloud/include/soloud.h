@@ -579,6 +579,9 @@ namespace SoLoud
 		void scheduleStopAt(handle aVoiceHandle, time aEngineTime);
 		// Schedule a volume fade to start at an absolute engine time (see getEngineTime), fading from the current volume to aTo over aFadeTime seconds. If aThenStop is true, the voice is stopped when the fade ends.
 		void scheduleFadeAt(handle aVoiceHandle, time aEngineTime, float aTo, time aFadeTime, bool aThenStop);
+		// ###### flutter_soloud local patch (stop with fade out) ######
+		// Stop a voice at the end of a volume fade to 0 of aFadeTime seconds. A voice that is not being heard (paused, held by a paused bus, not started yet, inaudible or silent) and any voice when aFadeTime is 0 or less are stopped at once, as stop() does.
+		void stopWithFade(handle aVoiceHandle, time aFadeTime);
 
 		// Set up volume oscillator
 		void oscillateVolume(handle aVoiceHandle, float aFrom, float aTo, time aTime);

@@ -1,9 +1,9 @@
 // Test sounds generated in memory, so host tests need no asset files.
 //
-// `wavBytes` builds a 16-bit PCM WAV file (sine, noise or silence) and the
-// `load*` helpers hand it to `SoLoud.loadMem`, or create a synthetic
-// waveform with `SoLoud.loadWaveform`. Every loader needs an initialized
-// engine.
+// `wavBytes` builds a 16-bit PCM WAV file (sine, noise, silence or a constant
+// level) and the `load*` helpers hand it to `SoLoud.loadMem`, or create a
+// synthetic waveform with `SoLoud.loadWaveform`. Every loader needs an
+// initialized engine.
 
 import 'dart:io';
 import 'dart:math' as math;
@@ -23,6 +23,10 @@ enum TestSignal {
 
   /// Digital silence.
   silence,
+
+  /// A constant level (the amplitude): the output follows the gain of the
+  /// voice sample by sample, and a cut shows as a step of the whole level.
+  dc,
 }
 
 /// The samples of a generated sound, interleaved, in -1..1.
@@ -44,6 +48,7 @@ Float32List testSamples({
         amplitude * math.sin(2 * math.pi * frequency * f / sampleRate),
       TestSignal.noise => amplitude * (random.nextDouble() * 2 - 1),
       TestSignal.silence => 0.0,
+      TestSignal.dc => amplitude,
     };
     for (var c = 0; c < channels; c++) {
       out[f * channels + c] = value;

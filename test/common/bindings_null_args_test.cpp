@@ -706,7 +706,11 @@ CASE("voiceTimeAndSchedule") {
   CALL(isRenderAheadEnabled());
 }
 CASE("stop") {
-  FOR_HANDLES { ERR(stop(h)); }
+  FOR_HANDLES {
+    ERR(stop(h));
+    for (double fade : {0.0, 0.02, -1.0, (double)kNaN, (double)kInf})
+      ERR(stopWithFade(h, fade));
+  }
   CALL((stopAll(), 0));
   FOR_HASHES {
     CALL((stopAudioSource(s), 0));

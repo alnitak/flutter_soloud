@@ -3,7 +3,7 @@
 # volume, pan, speed and global volume fades and oscillations
 # (soloud_core_faderops.cpp with the local patches), a fade interrupted by
 # another, schedulePause/scheduleStop during a fade, durations 0 and
-# negative.
+# negative, stopWithFade (a fade to 0, then the stop).
 #
 # Device: none (null backend, mix() called directly). Assets: none.
 #

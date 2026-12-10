@@ -1374,8 +1374,13 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
   }
 
   @override
-  PlayerErrors stop(SoundHandle handle) {
-    return PlayerErrors.values[native.stop(handle.id).value];
+  PlayerErrors stop(SoundHandle handle, {Duration fadeOut = Duration.zero}) {
+    if (fadeOut == Duration.zero) {
+      return PlayerErrors.values[native.stop(handle.id).value];
+    }
+    return PlayerErrors.values[native
+        .stopWithFade(handle.id, fadeOut.toDouble())
+        .value];
   }
 
   @override

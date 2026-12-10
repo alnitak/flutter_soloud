@@ -484,6 +484,9 @@ external void wasmFadeScheduled(
 @JS('Module_soloud._stop')
 external int wasmStop(int handle);
 
+@JS('Module_soloud._stopWithFade')
+external int wasmStopWithFade(int handle, double fadeTime);
+
 @JS('Module_soloud._stopAll')
 external void wasmStopAll();
 
