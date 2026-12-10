@@ -2933,6 +2933,8 @@ namespace SoLoud
 						// A bus voice's block starts outofs frames into the block
 						// being mixed: its own voices count from there.
 						const long long blockFrame = mMixBlockFrame + (long long)outofs;
+						// ###### flutter_soloud local patch (channel count growth) ######
+						const unsigned int channelsBeforeRead = voice->mChannels;
 						if (!voice->hasEnded() || voice->mFlags & AudioSourceInstance::LOOPING)
 						{
 							if (voice->mIsBus)
@@ -2942,6 +2944,19 @@ namespace SoLoud
 								SAMPLE_GRANULARITY);
 							if (voice->mIsBus)
 								mMixBlockFrame = blockFrame - (long long)outofs;
+						}
+						// ###### flutter_soloud local patch (channel count growth) ######
+						// A stream that learns its format from its data (buffer and
+						// pull streams) can add channels in a read. The previous block,
+						// which the resampler reads for the first samples of this one,
+						// holds nothing of them: whatever the slot had there (another
+						// voice's audio, or memory never written) would start each new
+						// channel with a click.
+						if (voice->mChannels > channelsBeforeRead)
+						{
+							unsigned int k;
+							for (k = channelsBeforeRead; k < voice->mChannels && k < MAX_CHANNELS; k++)
+								memset(voice->mResampleData[1] + SAMPLE_GRANULARITY * k, 0, sizeof(float) * SAMPLE_GRANULARITY);
 						}
 						// ###### flutter_soloud local patch (voice tail) ######
 						// Nothing came back: everything read before this block has

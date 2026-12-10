@@ -1,3 +1,8 @@
+## 5.5.3 (unreleased)
+
+### Fixes
+- **Pull and buffer streams**: no more click, sometimes loud, in the right channel when a stream starts playing, or when its data turns out to have more channels than the stream was set up with. Thanks to @Zekfad #643
+
 ## 5.5.2 (7 Dec 2026)
 
 ### Added
@@ -8,6 +13,7 @@
 ### Fixes
 - **Windows**: the plugin works again on the N editions of Windows 10 and 11 without the Media Feature Pack. Since 5.2.0 it did not load there and nothing played. Now only M4A/MP4, AAC, AC-3 and E-AC-3 fail on those systems, with `SoLoudAudioFormatNotSupportedCppException`. Thanks to @Vahlin #639 #641
 - **Web**: `deinit()` right after `init()` no longer logs `Uncaught (in promise) InvalidStateError: AudioContext is closed.` in the browser console. The error was harmless.
+- **Web**: the engine takes less memory before any sound is loaded. Its memory starts at 16 MB instead of 64 MB and grows as sounds are loaded, and a cross-origin isolated page no longer starts 8 workers that were never used. Thanks to @18thletter #642
 
 ## 5.5.1 (5 Dec 2026)
 

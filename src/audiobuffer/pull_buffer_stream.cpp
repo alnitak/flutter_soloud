@@ -549,6 +549,12 @@ PlayerErrors PullBufferStream::setPullBufferStream(
     break;
   }
   mPCMformat = {sampleRate, channels, bytesPerSample, format};
+  // A voice takes its format from these when it starts (SoLoud's
+  // AudioSourceInstance::init()), over what PullBufferStreamInstance's
+  // constructor seeded: until the first decode updates them, they must be
+  // the declared format, not SoLoud's default of 44.1 kHz mono.
+  mBaseSamplerate = static_cast<float>(sampleRate);
+  mChannels = channels;
   mTotalReceivedBytes = 0;
   mSequentialReadOffset = 0;
   mDecodedSamplesRead = 0;
