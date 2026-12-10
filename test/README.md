@@ -107,6 +107,7 @@ on the web) for the long run, and `SOLOUD_STRESS_SEED` to replay a seed.
 ./test/linux/all.sh            # test/common + test/linux
 ./test/android/all.sh          # needs adb + a device; scripts take --build-only
 ./test/ios/all.sh              # boots an iOS simulator
+NATIVE_TEST_FILTER='audio_session|background' ./test/ios/all.sh -- --device   # the iOS engine tests on a connected iPhone or iPad
 ./test/android/android_abi_build_test.sh   # armeabi-v7a, arm64-v8a, x86_64 builds + bounds tests
 NATIVE_TEST_FILTER='decoder' ./test/macos/all.sh -- --asan
 ```
@@ -178,6 +179,7 @@ merged) and, if `genhtml` is installed, an HTML report.
 | An audio output device | Dart tests tagged `device`, `change_device_test` |
 | Android SDK + NDK, `adb`, a device or emulator | `test/android/*` (`--build-only` needs only the NDK) |
 | Xcode + an iOS simulator runtime | `test/ios/*` |
+| A paired iPhone or iPad with Developer Mode on, and a development provisioning profile for it (see `support/ios_device.sh`) | `test/ios/*` engine tests with `--device` |
 | Visual Studio / Build Tools (C++), CMake | `test/windows/*` |
 | `afconvert` (macOS), `lame`, `ffmpeg` (optional) | Extra fixtures. Cases that need them are skipped when they are missing. |
 
