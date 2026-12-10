@@ -1,3 +1,8 @@
+## 5.5.3 (unreleased)
+
+### Fixes
+- **Pull and buffer streams**: no more click, sometimes loud, in the right channel when a stream starts playing, or when its data turns out to have more channels than the stream was set up with. Thanks to @Zekfad #643
+
 ## 5.5.2 (7 Dec 2026)
 
 ### Added
