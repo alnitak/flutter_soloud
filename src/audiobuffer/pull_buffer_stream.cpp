@@ -182,7 +182,10 @@ unsigned int PullBufferStreamInstance::getAudio(float *aBuffer,
     std::unique_lock<std::mutex> lock(mParent->mDecodeMutex, std::try_to_lock);
     if (lock.owns_lock()) {
       mBaseSamplerate = static_cast<float>(mParent->mPCMformat.sampleRate);
-      mSamplerate = static_cast<float>(mParent->mPCMformat.sampleRate);
+      // The mixing rate includes the voice's relative play speed (doppler
+      // too), as updateVoiceRelativePlaySpeed_internal() sets it: the format
+      // read on every block must keep it.
+      mSamplerate = mBaseSamplerate * mOverallRelativePlaySpeed;
       mChannels = mParent->mPCMformat.channels;
     }
   }
@@ -355,6 +358,7 @@ void PullBufferStreamInstance::seekLocked(double aSeconds) {
       mParent->mPendingSeekTime = aSeconds;
       mParent->mPendingSeekByteOffset = newOffset;
       mParent->mDataIsEnded.store(false);
+      mParent->mDecoderDrained.store(false);
       mParent->mWaitingForData.store(false);
       mParent->resetDecoderForSeek(targetSample, newOffset);
       if (mParent->mAudioSizeBytes > 0 &&
@@ -364,6 +368,7 @@ void PullBufferStreamInstance::seekLocked(double aSeconds) {
         // the data instead, so the voice ends.
         mParent->mPendingSeek.store(false);
         mParent->mDataIsEnded.store(true);
+        mParent->mDecoderDrained.store(true);
       } else {
         // The buffer was just discarded, so this leaves the seek pending
         // until data at the target has been decoded.
@@ -418,6 +423,7 @@ void PullBufferStreamInstance::rewindLocked() {
   // delivery is refused. This covers the mixer's rewind of a looping voice
   // at its end too.
   mParent->mDataIsEnded.store(false);
+  mParent->mDecoderDrained.store(false);
   mParent->mPendingSeek.store(false);
   mParent->mPendingSeekTime = 0.0;
   mParent->mPendingSeekByteOffset = 0;
@@ -448,7 +454,11 @@ bool PullBufferStreamInstance::hasEnded() {
   if (mParent->mDeferredMove.load() != PullStreamMove::None) {
     return false;
   }
-  return mParent->isDataEnded() && mParent->mCircularBuffer.empty() &&
+  // The data having ended is not enough: what is left of it may still be
+  // decoding, on a delivery that holds the decode mutex, while the mixer
+  // finds the buffer empty.
+  return mParent->isDataEnded() && mParent->mDecoderDrained.load() &&
+         mParent->mCircularBuffer.empty() &&
          mParent->mDecodedBacklogSize.load(std::memory_order_relaxed) == 0;
 }
 
@@ -561,6 +571,7 @@ PlayerErrors PullBufferStream::setPullBufferStream(
   mDecodedSamplesWritten = 0;
   mBufferStartTime = 0.0;
   mDataIsEnded.store(false);
+  mDecoderDrained.store(false);
   mIsBuffering.store(false);
   mWaitingForData.store(false);
   mMetadataReceived.store(false);
@@ -650,6 +661,7 @@ void PullBufferStream::resetPullBufferStream() {
     mDecodedSamplesWritten = 0;
     mBufferStartTime = 0.0;
     mDataIsEnded.store(false);
+    mDecoderDrained.store(false);
     mIsBuffering.store(false);
     mWaitingForData.store(false);
     mMetadataReceived.store(false);
@@ -1078,7 +1090,10 @@ void PullBufferStream::decodePendingDataLocked(bool aUnderAudioMutex) {
   }
 
   if (mPCMformat.dataType == BufferType::AUTO) {
-    if (!mStreamDecoder) return;
+    if (!mStreamDecoder) {
+      if (mDataIsEnded.load()) mDecoderDrained.store(true);
+      return;
+    }
 
     // dr_mp3 can fail to decode the next frame when only a tiny chunk of
     // encoded data is available, especially with 1 KB input chunks. Wait until
@@ -1097,6 +1112,10 @@ void PullBufferStream::decodePendingDataLocked(bool aUnderAudioMutex) {
           if (this->mOnMetadataCallback != nullptr)
             this->mDeferredCallbacks.metadata.push_back(std::move(meta));
         }, maxAllowedSamples);
+    SOLOUD_TEST_BARRIER(pullDecoding);
+    // With room in the buffer and nothing more to give, after the end of the
+    // data (an error too: it would keep the voice from ever ending).
+    if (decoded.empty() && mDataIsEnded.load()) mDecoderDrained.store(true);
 
     switch (error) {
     case DecoderError::FormatNotSupported:
@@ -1159,7 +1178,11 @@ void PullBufferStream::decodePendingDataLocked(bool aUnderAudioMutex) {
     const size_t framesToProcess = std::min(
         mEncodedBuffer.size() / frameSize,
         maxAllowedSamples / mPCMformat.channels);
-    if (framesToProcess == 0) return;
+    if (framesToProcess == 0) {
+      // With room in the buffer: what is left is less than a frame.
+      if (mDataIsEnded.load()) mDecoderDrained.store(true);
+      return;
+    }
 
     const size_t samples = framesToProcess * mPCMformat.channels;
     mDecodeScratch.resize(samples * sizeof(float));
@@ -1267,6 +1290,7 @@ void PullBufferStream::applyPendingSeek(bool aUnderAudioMutex) {
     resetDecoderForSeek(targetSample, newOffset);
     mPendingSeekByteOffset = newOffset;
     mDataIsEnded.store(false);
+    mDecoderDrained.store(false);
     mWaitingForData.store(false);
   }
 

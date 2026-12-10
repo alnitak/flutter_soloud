@@ -26,6 +26,10 @@
 //   threads      a feeder answers requests, another thread resets and the
 //                test reads and seeks, all at once (no crash, no sanitizer
 //                report); then a new stream plays exactly
+//   last-chunk   AUTO (a WAV): the last chunk arrives while the voice waits
+//                with its buffer empty, and is decoded after the data has
+//                ended. The voice must not end while that decode holds the
+//                decode mutex, and must then play the chunk and end
 //
 // Needs no audio device and no assets (null backend, PCM made in memory).
 //
@@ -36,6 +40,7 @@
 #include "bindings.h"
 #include "player.h"
 #include "audiobuffer/pull_buffer_stream.h"
+#include "device_lifecycle_test_hooks.h"
 #include "enums.h"
 
 #include <algorithm>
@@ -177,6 +182,46 @@ Source makeSource(BufferType type, unsigned int rate, unsigned int channels,
     }
   }
   return s;
+}
+
+/// [frames] frames of f32le made by makeSource() in a WAV file, for an AUTO
+/// stream: the WAV decoder gives the same floats back.
+Source makeWavSource(unsigned int rate, unsigned int channels, size_t frames) {
+  Source s = makeSource(BufferType::PCM_F32LE, rate, channels, frames);
+  const size_t dataBytes = s.bytes.size();
+  std::vector<unsigned char> wav(44);
+  auto put = [&](size_t offset, uint32_t value, int count) {
+    for (int i = 0; i < count; ++i)
+      wav[offset + i] = static_cast<unsigned char>((value >> (8 * i)) & 255);
+  };
+  std::memcpy(wav.data(), "RIFF", 4);
+  put(4, static_cast<uint32_t>(36 + dataBytes), 4);
+  std::memcpy(wav.data() + 8, "WAVEfmt ", 8);
+  put(16, 16, 4);
+  put(20, 3, 2); // IEEE float
+  put(22, channels, 2);
+  put(24, rate, 4);
+  put(28, rate * channels * 4, 4);
+  put(32, channels * 4, 2);
+  put(34, 32, 2);
+  std::memcpy(wav.data() + 36, "data", 4);
+  put(40, static_cast<uint32_t>(dataBytes), 4);
+  wav.insert(wav.end(), s.bytes.begin(), s.bytes.end());
+  s.bytes = std::move(wav);
+  s.type = BufferType::AUTO;
+  return s;
+}
+
+/// Whether a thread parks on [barrier] within [ms] milliseconds.
+bool barrierReached(soloud_test::DeviceBarrier barrier, int ms) {
+  auto done = std::make_shared<std::atomic<bool>>(false);
+  std::thread([barrier, done] {
+    soloud_test::waitBarrierReached(barrier);
+    done->store(true);
+  }).detach();
+  for (int i = 0; i < ms / 5 && !done->load(); ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  return done->load();
 }
 
 /// One stream and the test's own voice on it.
@@ -635,6 +680,46 @@ void testThreads() {
         clean.size(), s.expected.size());
   again.close();
 }
+void testLastChunkDecodedWhileEmpty() {
+  std::printf("last chunk decoded after the data has ended\n");
+  // 8000 frames of 22.05 kHz stereo f32 in a WAV: 64044 bytes. The last
+  // chunk is under the 16 KB an AUTO stream waits for before decoding, so it
+  // is decoded only once the data has ended.
+  const Source s = makeWavSource(22050, 2, 8000);
+  const size_t lastChunk = 8000;
+  const size_t firstPart = s.bytes.size() - lastChunk;
+  Stream st;
+  if (!st.open(s, 1.0)) return;
+  st.answer(0, firstPart);
+  // The voice plays all of it and waits, its buffer empty.
+  std::vector<float> out;
+  while (st.read(256, &out) > 0) {
+  }
+  CHECK(!st.ended(), "the voice should wait for the rest of the data");
+
+  // The last delivery ends the data, then parks in its decode of the last
+  // chunk, holding the decode mutex: the mixer can neither decode nor read.
+  soloud_test::armBarrier(soloud_test::DeviceBarrier::pullDecoding);
+  std::thread feeder([&] { st.answer(firstPart, lastChunk); });
+  const bool parked =
+      barrierReached(soloud_test::DeviceBarrier::pullDecoding, 3000);
+  CHECK(parked, "the last delivery did not reach its decode");
+  if (parked) {
+    CHECK(st.read(256, &out) == 0,
+          "nothing should be readable while the last chunk decodes");
+    CHECK(!st.ended(), "the voice ended while its last chunk was decoding");
+  }
+  soloud_test::releaseBarrier(soloud_test::DeviceBarrier::pullDecoding);
+  feeder.join();
+
+  // The last chunk plays, then the voice ends.
+  for (int i = 0; i < 1000 && !st.ended(); ++i) st.read(256, &out);
+  const long d = firstDiff(out, s.expected);
+  CHECK(d < 0, "%zu of %zu samples played, first difference at %ld",
+        out.size(), s.expected.size(), d);
+  CHECK(st.ended(), "the voice should end after the last chunk");
+  st.close();
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -655,6 +740,7 @@ int main(int argc, char **argv) {
   testSeekFrameAlignment();
   testResetAndReuse();
   testThreads();
+  testLastChunkDecodedWhileEmpty();
 
   dispose();
   std::printf("\n%d checks, %d failures, %d known bugs\n", gChecks, gFailures,
