@@ -558,13 +558,21 @@ void main() {
 
         test('oscillateFilterParameter stays within its range', () async {
           f.activate();
-          final wet = filter.params.first.global()
-            ..oscillateFilterParameter(
-              from: 0.2,
-              to: 0.8,
-              time: const Duration(milliseconds: 80),
-            );
-          await Future<void>.delayed(const Duration(milliseconds: 100));
+          final wet = filter.params.first.global();
+          final before = wet.value;
+          wet.oscillateFilterParameter(
+            from: 0.2,
+            to: 0.8,
+            time: const Duration(milliseconds: 80),
+          );
+          // The value moves when the mixer runs, and the mixer can be held
+          // up for more than a fixed wait: another test process that starts
+          // its audio device does it.
+          expect(
+            await waitUntil(() => wet.value != before),
+            isTrue,
+            reason: 'the oscillation did not start: wet is ${wet.value}',
+          );
           final seen = <double>{};
           for (var i = 0; i < 12; i++) {
             await Future<void>.delayed(const Duration(milliseconds: 10));
