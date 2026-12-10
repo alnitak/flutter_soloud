@@ -1,5 +1,5 @@
-// Stops without a click: stop() with `fadeOut`, with the real engine and
-// generated sounds.
+// Stops without a click: stop() with `fadeOut` and fadeVolume() with
+// `thenStop`, with the real engine and generated sounds.
 //
 // A constant-level sound makes the mixer output equal to the gain of its
 // voice, so a cut shows in the captured output as a step of the whole level
@@ -12,7 +12,8 @@
 // - a second stop never makes the sound last longer;
 // - a fade that cannot end, because the device stopped during it, does not
 //   leave the future of stop() waiting;
-// - a voice group; a voice beyond the active voice limit.
+// - a voice group; a voice beyond the active voice limit;
+// - fadeVolume(thenStop: true) ends the voice at the end of the fade.
 @Tags(['device'])
 library;
 
@@ -149,6 +150,22 @@ void main() {
       expect(_maxStep(out), lessThan(level * 2 / fadeFrames));
       final ramp = out.where((s) => s.abs() > level * 0.01 && s.abs() < level);
       expect(ramp.length, inInclusiveRange(fadeFrames * 0.9, fadeFrames));
+    });
+
+    test('fadeVolume() with thenStop ramps to silence and stops', () async {
+      final handle = await playHeard();
+      final out = await outputAround(() async {
+        soloud.fadeVolume(handle, 0, fade, thenStop: true);
+        final ended = await waitUntil(
+          () => !soloud.getIsValidVoiceHandle(handle),
+        );
+        expect(ended, isTrue, reason: 'the voice did not stop');
+      });
+      final level = out.first.abs();
+      expect(level, greaterThan(0.01), reason: 'the sound is not heard');
+      expect(out.last, 0, reason: 'the sound still plays');
+      final fadeFrames = fade.inMicroseconds * soloud.sampleRate ~/ 1000000;
+      expect(_maxStep(out), lessThan(level * 2 / fadeFrames));
     });
   });
 
@@ -394,6 +411,80 @@ void main() {
       expect(voices.any(soloud.getIsValidVoiceHandle), isFalse);
       expect(sound.handles, isEmpty);
       soloud.destroyVoiceGroup(group);
+    });
+  });
+
+  group('fadeVolume() with thenStop', () {
+    const fadeTime = Duration(milliseconds: 200);
+
+    test(
+      'stops the voice at the end of the fade, whatever the target',
+      () async {
+        for (final to in [0.0, 0.5]) {
+          final handle = await playHeard();
+          final watch = Stopwatch()..start();
+          soloud.fadeVolume(handle, to, fadeTime, thenStop: true);
+          expect(soloud.getIsValidVoiceHandle(handle), isTrue);
+          final ended = await waitUntil(
+            () => !soloud.getIsValidVoiceHandle(handle),
+          );
+          expect(ended, isTrue, reason: 'to $to: the voice did not stop');
+          expect(watch.elapsedMilliseconds, greaterThan(100));
+          expect(watch.elapsedMilliseconds, lessThan(1000));
+          await waitUntil(() => sound.handles.isEmpty);
+          expect(sound.handles, isEmpty);
+        }
+      },
+    );
+
+    test('without thenStop the voice plays on at the target', () async {
+      final handle = await playHeard();
+      soloud.fadeVolume(handle, 0, fadeTime);
+      await waitUntil(() => soloud.getVolume(handle) == 0);
+      expect(soloud.getVolume(handle), 0);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(soloud.getIsValidVoiceHandle(handle), isTrue);
+    });
+
+    test('a fade time of zero stops at once', () async {
+      final handle = await playHeard();
+      soloud.fadeVolume(handle, 0, Duration.zero, thenStop: true);
+      expect(soloud.getIsValidVoiceHandle(handle), isFalse);
+    });
+
+    test('a voice group', () async {
+      final voices = [await playHeard(), await playHeard()];
+      final other = await playHeard();
+      final group = soloud.createVoiceGroup();
+      soloud
+        ..addVoicesToGroup(group, voices)
+        ..fadeVolume(group, 0, fadeTime, thenStop: true);
+      final ended = await waitUntil(
+        () => !voices.any(soloud.getIsValidVoiceHandle),
+      );
+      expect(ended, isTrue, reason: 'the voices did not stop');
+      expect(soloud.getIsValidVoiceHandle(other), isTrue);
+      soloud.destroyVoiceGroup(group);
+    });
+
+    test('a paused voice fades and stops after it resumes', () async {
+      final handle = await playHeard();
+      soloud
+        ..setPause(handle, true)
+        ..fadeVolume(handle, 0, fadeTime, thenStop: true);
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      expect(soloud.getIsValidVoiceHandle(handle), isTrue);
+      soloud.setPause(handle, false);
+      final ended = await waitUntil(
+        () => !soloud.getIsValidVoiceHandle(handle),
+      );
+      expect(ended, isTrue, reason: 'the voice did not stop');
+    });
+
+    test('a voice that has already ended is ignored', () async {
+      final handle = soloud.play(sound);
+      await soloud.stop(handle).timeout(timeout);
+      soloud.fadeVolume(handle, 0, fadeTime, thenStop: true);
     });
   });
 }

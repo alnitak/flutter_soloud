@@ -4680,12 +4680,45 @@ interface class SoLoud {
   /// Does nothing if [handle] is not a playing voice (for example a voice
   /// that has just ended).
   ///
+  /// If [thenStop] is true the sound is stopped when the fade ends,
+  /// whatever [to] is, as with [fadeScheduled]: a fade to 0 that also ends
+  /// the sound, without a second call to [scheduleStop]. With a [time] of
+  /// zero the sound is stopped at once. On a paused sound the fade and its
+  /// stop wait until the sound is resumed. To stop a sound without a click,
+  /// [stop] with its `fadeOut` is simpler, and it returns a future.
+  ///
+  /// ```dart
+  /// SoLoud.instance.fadeVolume(
+  ///   handle,
+  ///   0,
+  ///   const Duration(seconds: 2),
+  ///   thenStop: true,
+  /// );
+  /// ```
+  ///
   /// Throws [ArgumentError] if [to] is NaN or infinite.
-  void fadeVolume(SoundHandle handle, double to, Duration time) {
+  void fadeVolume(
+    SoundHandle handle,
+    double to,
+    Duration time, {
+    bool thenStop = false,
+  }) {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
     }
     checkFinite(to, 'to');
+    if (thenStop) {
+      // A fade scheduled in the past starts now, and one call sets the fade
+      // and its stop on the same clock.
+      _controller.soLoudFFI.fadeScheduled(
+        handle,
+        Duration.zero,
+        to,
+        time,
+        thenStop: true,
+      );
+      return;
+    }
     final error = _controller.soLoudFFI.fadeVolume(handle, to, time);
     _checkVoiceCommand('fadeVolume', error);
   }
