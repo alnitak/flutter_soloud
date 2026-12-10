@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-pull-streaming
-version: 3
+version: 4
 description: Teaches the pull-buffer streaming API of the flutter_soloud audio plugin — setPullBufferStream with its onMoreDataIsNeeded callback, addPullBufferDataStream with byte offsets, seek via engine re-requests, and bounded-memory playback of huge seekable sources (HTTP range requests, large files). Use when the user asks to stream a large remote/local audio file with seeking (podcast, audiobook, long music track or game soundtrack, encrypted audio), play multi-GB audio without loading it into memory, cut the memory or start-up delay of a big `loadUrl`/`loadMem`, or is deciding between push (setBufferStream) and pull streaming.
 ---
 
@@ -46,7 +46,7 @@ Future<void> playHugeFile(
   final handle = SoLoud.instance.play(source);
 
   // Seeking is free: the engine re-requests data at the new offset.
-  SoLoud.instance.seek(handle, const Duration(minutes: 2));
+  await SoLoud.instance.seek(handle, const Duration(minutes: 2));
 
   // No end-of-stream call exists: when sequential data reaches
   // audioSizeBytes the engine ends the stream itself. A seek to or past the

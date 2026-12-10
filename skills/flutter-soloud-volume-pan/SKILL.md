@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-volume-pan
-version: 5
+version: 6
 description: Teaches volume, pan, fade, oscillator, and scheduled-stop control in the flutter_soloud package, including the handle-based model, setPanAbsolute, getApproximateVolume for VU meters, and the limiter filter as the anti-clipping tool. Use when the user asks to change a sound's volume, pan a sound left/right, fade music in or out, crossfade two tracks, duck music under dialogue, stop a sound without a click, add tremolo/auto-pan/siren effects, build a VU meter, or stop clipping when many sounds play at once, or when code changes volume from a Timer or animation ticks.
 ---
 
@@ -106,6 +106,10 @@ Stop without a click:
   volume 0) is stopped at once. This fade is not the volume of the handle:
   `getVolume` does not change, and a `setVolume` or a `fadeVolume` during it
   changes the level without undoing the fade.
+- `seek(handle, time, fade: d)`, `setPause(handle, pause, fade: d)` and
+  `pauseSwitch(handle, fade: d)` remove the click of a seek and of a pause
+  or resume in the same way, without touching the volume of the handle: see
+  **flutter-soloud-playback**.
 
 Metering:
 

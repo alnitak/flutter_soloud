@@ -36,6 +36,7 @@ final h = bus.soundHandle!;
 SoLoud.instance.setVolume(h, 0.5);                                  // slider
 SoLoud.instance.fadeVolume(h, 0.3, const Duration(milliseconds: 300)); // duck
 SoLoud.instance.setPause(h, true);                                  // freeze the group
+SoLoud.instance.setPause(h, true, fade: const Duration(milliseconds: 20)); // the same, without a click
 ```
 
 Nesting:
