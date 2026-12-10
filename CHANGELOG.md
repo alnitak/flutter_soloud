@@ -1,5 +1,9 @@
 ## 5.5.3 (unreleased)
 
+### Added
+- **Stop without a click**: `stop(handle, fadeOut: ...)` fades the sound to silence before stopping it, so a sound stopped while it plays no longer clicks. 10 to 20 ms are enough. Off by default; the future completes when the fade has ended #643
+- **`fadeVolume`**: `fadeVolume(handle, to, time, thenStop: true)` stops the sound when the fade ends, as `fadeScheduled` does: a fade-out no longer needs a separate `scheduleStop`.
+
 ### Fixes
 - **iOS**: the app no longer freezes, sometimes for more than 2 seconds, when the audio route changes (headphones or a Bluetooth device connected or disconnected). Thanks to @AndrzejKaczynski #645
 - **Pull and buffer streams**: no more click, sometimes loud, in the right channel when a stream starts playing, or when its data turns out to have more channels than the stream was set up with #646. Thanks to @Zekfad #643
