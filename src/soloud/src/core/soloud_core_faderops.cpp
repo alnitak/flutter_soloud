@@ -151,10 +151,15 @@ namespace SoLoud
 		}
 		else if (tryRetro)
 		{
+			// ###### flutter_soloud local patch (fade then stop, refused re-mix) ######
+			// The write head when a voice took the fallback below, -1 if
+			// none did.
+			time refusedAt = -1;
 			FOR_ALL_VOICES_PRE
 			if (!retroactiveParam_internal(ch, RetroJournalEntry::PARAM_VOLUME, aTo, aFadeTime, aEngineTime))
 			{
 				// Gate declined: keep the legacy "fade from now" fallback.
+				refusedAt = mStreamTime;
 				const float from = mVoice[ch]->mSetVolume;
 				if (aFadeTime <= 0 || aTo == from)
 				{
@@ -169,6 +174,18 @@ namespace SoLoud
 				}
 			}
 			FOR_ALL_VOICES_POST
+			// ###### flutter_soloud local patch (fade then stop, refused re-mix) ######
+			// That fade runs from the write head, so the stop comes at its
+			// end there. aEngineTime + aFadeTime, below, is behind the
+			// write head for a fade this short: the stop was applied at
+			// once and cut the voice at full level. With a voice group, the
+			// voices that were re-mixed are silent from their own, earlier,
+			// end of the fade until this stop.
+			if (aThenStop && refusedAt >= 0)
+			{
+				scheduleStopAt(aVoiceHandle, refusedAt + aFadeTime);
+				return;
+			}
 		}
 		else
 		{

@@ -755,6 +755,57 @@ void testScheduledFadeInWindow()
     EXPECT(allSilent(buf, 2100, 0.02f), "fade not finished in window");
 }
 
+// A fade shorter than 8 ms followed by a stop (scheduleFadeAt with
+// aThenStop), asked for a time at or behind the playhead, is placed
+// retroactively. When the re-mix is refused, here by a voice that cannot be
+// restored, the fade goes forward from the write head, and its stop must come
+// at its end. It was left at the playhead plus the fade time, already behind
+// the write head: the voice was cut at once, at full level.
+void testShortFadeThenStopWhenTheRemixIsRefused()
+{
+    Rig rig;
+    NonRestorableDcSource dc;
+    const SoLoud::handle h = rig.engine.play(dc);
+    rig.topUp();
+    rig.discard(2048);
+
+    const unsigned int fadeFrames = 200;  // 4.5 ms
+    rig.engine.scheduleFadeAt(h, 0, 0.0f,
+                              static_cast<double>(fadeFrames) / kSampleRate,
+                              true);
+
+    // What the device plays from here on: the rest of the window, already
+    // mixed at full level, then the fade, then nothing.
+    std::vector<float> out = rig.readAll();
+    for (int i = 0; i < 3; ++i) {
+        rig.topUp();
+        const std::vector<float> more = rig.readAll();
+        out.insert(out.end(), more.begin(), more.end());
+    }
+    const unsigned int frames = (unsigned int)(out.size() / 2);
+    const float level = std::fabs(out[0]);
+    EXPECT(level > 0.05f, "the voice is not heard before its fade (%f)",
+           level);
+
+    float maxStep = 0.0f;
+    unsigned int fading = 0;
+    for (unsigned int i = 1; i < frames; ++i) {
+        maxStep = std::max(maxStep,
+                           std::fabs(out[i * 2] - out[(i - 1) * 2]));
+        const float a = std::fabs(out[i * 2]);
+        if (a > level * 0.01f && a < level * 0.99f)
+            ++fading;
+    }
+    EXPECT(maxStep < level * 0.05f,
+           "the voice was cut instead of faded: largest step %f at level %f",
+           maxStep, level);
+    EXPECT(fading > fadeFrames / 2 && fading <= fadeFrames,
+           "%u frames of fade, expected about %u", fading, fadeFrames);
+    EXPECT(allSilent(out, frames - 64, 1e-6f), "the voice still sounds");
+    EXPECT(!rig.engine.isValidVoiceHandle(h),
+           "the voice did not stop after its fade");
+}
+
 // Regression test for Bug 1 (Moonlight.mid Channel 2 release fade erasure):
 // scheduleFadeAt(..., thenStop: true) at mStreamTime (rel >= 0) followed by
 // a retroactive play/playScheduled must NOT lose the volume fade while keeping
@@ -2032,6 +2083,7 @@ void runAll()
     testRetroactivePause();
     testScheduledStopInWindow();
     testScheduledFadeInWindow();
+    testShortFadeThenStopWhenTheRemixIsRefused();
     testWriteHeadScheduledFadeSurvivesRetroactivePlay();
     testPitchShiftedResamplerBlockBoundaryContinuity();
     testSubSampleMicrosecondRoundingNoSpuriousRollback();
