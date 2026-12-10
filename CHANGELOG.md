@@ -2,7 +2,12 @@
 
 ### Added
 - **Stop without a click**: `stop(handle, fadeOut: ...)` fades the sound to silence before stopping it, so a sound stopped while it plays no longer clicks. 10 to 20 ms are enough. Off by default; the future completes when the fade has ended #643
+- **Seek without a click**: `seek(handle, time, fade: ...)` fades the sound to silence, moves it and fades it back in. Seeking again during the fade, as a slider does while it is dragged, moves the sound once, to the last position #643
+- **Pause without a click**: `setPause(handle, pause, fade: ...)` and `pauseSwitch(handle, fade: ...)` fade the sound out before pausing it, and fade it in when it resumes #643
 - **`fadeVolume`**: `fadeVolume(handle, to, time, thenStop: true)` stops the sound when the fade ends, as `fadeScheduled` does: a fade-out no longer needs a separate `scheduleStop`.
+
+### Behaviour changes
+- **`seek`** now returns a `Future<void>` instead of nothing. Without `fade` nothing else changes: the sound is moved before `seek` returns and the future needs no `await`. Projects that enable the `unawaited_futures` or `discarded_futures` lint get a warning on their `seek` calls: add `await`, or wrap the call in `unawaited(...)`.
 
 ### Fixes
 - **iOS**: the app no longer freezes, sometimes for more than 2 seconds, when the audio route changes (headphones or a Bluetooth device connected or disconnected). Thanks to @AndrzejKaczynski #645
