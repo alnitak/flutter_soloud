@@ -1193,6 +1193,14 @@ interface class SoLoud {
               soundHandleFound.handlesInternal.isEmpty) {
             disposeSource(soundHandleFound);
           }
+        } else {
+          // A voice that no sound owns, such as the one of a mixing bus
+          // (`Bus.playOnEngine`): there is nothing to clear, but a [stop]
+          // may be waiting for it.
+          final voiceEndedCompleter = voiceEndedCompleters[SoundHandle(handle)];
+          if (voiceEndedCompleter != null && !voiceEndedCompleter.isCompleted) {
+            voiceEndedCompleter.complete();
+          }
         }
       });
     }
@@ -3450,6 +3458,10 @@ interface class SoLoud {
   /// Stopping a sound that has already ended is not an error: this method
   /// completes normally in that case.
   ///
+  /// [handle] can also be a voice group (see [createVoiceGroup]): every
+  /// voice of the group is stopped, and the returned future completes when
+  /// they have all been cleared from their sounds.
+  ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
   ///
   /// Throws a [SoLoudCppException] if the C++ side could not stop the sound.
@@ -3457,6 +3469,18 @@ interface class SoLoud {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
     }
+    if (_controller.soLoudFFI.isVoiceGroup(handle)) {
+      return _stopVoiceGroup(handle);
+    }
+
+    // A stop of this handle that still waits for its voice to end: wait with
+    // it. A new completer in its place would leave that call without the
+    // voice-ended event, to complete only by its timeout.
+    final pending = voiceEndedCompleters[handle];
+    if (pending != null && !pending.isCompleted) {
+      return _waitForVoiceEnded(handle, pending);
+    }
+
     final completer = Completer<void>();
     voiceEndedCompleters[handle] = completer;
 
@@ -3487,6 +3511,45 @@ interface class SoLoud {
       }
     }
 
+    return _waitForVoiceEnded(handle, completer);
+  }
+
+  /// Stops every voice of the voice group [group], for [stop].
+  ///
+  /// A group has no voice-ended event of its own: this waits for the event
+  /// of each voice the stop ended. Those are, of the voices that play before
+  /// the stop, the ones the engine no longer knows right after it.
+  Future<void> _stopVoiceGroup(SoundHandle group) async {
+    final playing = [
+      for (final sound in _activeSounds.values)
+        for (final voice in sound.handlesInternal)
+          if (_controller.soLoudFFI.getIsValidVoiceHandle(voice)) voice,
+    ];
+    final error = _controller.soLoudFFI.stop(group);
+    if (error != PlayerErrors.noError &&
+        error != PlayerErrors.soundHandleNotFound) {
+      _logPlayerError(error, from: 'stop()');
+      throw SoLoudCppException.fromPlayerError(error);
+    }
+    await Future.wait([
+      for (final voice in playing)
+        if (!_controller.soLoudFFI.getIsValidVoiceHandle(voice))
+          _waitForVoiceEnded(
+            voice,
+            voiceEndedCompleters.putIfAbsent(voice, Completer<void>.new),
+          ),
+    ]);
+  }
+
+  /// Waits for [completer], the entry of [handle] in [voiceEndedCompleters],
+  /// which the voice-ended event of [handle] completes.
+  ///
+  /// Gives up after 300 ms, with a severe log: the event should come at
+  /// once.
+  Future<void> _waitForVoiceEnded(
+    SoundHandle handle,
+    Completer<void> completer,
+  ) {
     return completer.future
         .timeout(const Duration(milliseconds: 300))
         .onError((e, s) {
@@ -3498,7 +3561,11 @@ interface class SoLoud {
           if (!completer.isCompleted) completer.complete();
         })
         .whenComplete(() {
-          voiceEndedCompleters.removeWhere((key, __) => key == handle);
+          // Several calls can wait for the same completer, and a later stop
+          // of the handle may have put its own in the map meanwhile.
+          if (identical(voiceEndedCompleters[handle], completer)) {
+            voiceEndedCompleters.remove(handle);
+          }
         });
   }
 
