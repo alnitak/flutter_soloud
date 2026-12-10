@@ -182,7 +182,10 @@ unsigned int PullBufferStreamInstance::getAudio(float *aBuffer,
     std::unique_lock<std::mutex> lock(mParent->mDecodeMutex, std::try_to_lock);
     if (lock.owns_lock()) {
       mBaseSamplerate = static_cast<float>(mParent->mPCMformat.sampleRate);
-      mSamplerate = static_cast<float>(mParent->mPCMformat.sampleRate);
+      // The mixing rate includes the voice's relative play speed (doppler
+      // too), as updateVoiceRelativePlaySpeed_internal() sets it: the format
+      // read on every block must keep it.
+      mSamplerate = mBaseSamplerate * mOverallRelativePlaySpeed;
       mChannels = mParent->mPCMformat.channels;
     }
   }
