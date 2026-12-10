@@ -2777,6 +2777,63 @@ namespace SoLoud
 			aVoice->mCurrentChannelVolume[k] = pand[k];
 	}
 
+	// ###### flutter_soloud local patch (declick) ######
+	// Scale aSamples output samples of a voice, in aScratch (one channel
+	// every aBufferSize floats), by its declick gain, and move the gain on:
+	// first the wait before a ramp, then the ramp, then the value it ends
+	// at. The ramp is linear and reaches its target with its last sample.
+	static void applyDeclick(AudioSourceInstance *aVoice, float *aScratch, unsigned int aSamples, unsigned int aBufferSize)
+	{
+		unsigned int pos = 0;
+		while (pos < aSamples)
+		{
+			unsigned int count = aSamples - pos;
+			float gain = aVoice->mDeclickGain;
+			float step = 0;
+			if (aVoice->mDeclickSamplesLeft > 0)
+			{
+				if (aVoice->mDeclickDelaySamples > 0)
+				{
+					if (count > aVoice->mDeclickDelaySamples)
+						count = aVoice->mDeclickDelaySamples;
+					aVoice->mDeclickDelaySamples -= count;
+				}
+				else
+				{
+					if (count > aVoice->mDeclickSamplesLeft)
+						count = aVoice->mDeclickSamplesLeft;
+					step = (aVoice->mDeclickTarget - gain) / (float)aVoice->mDeclickSamplesLeft;
+					aVoice->mDeclickSamplesLeft -= count;
+					aVoice->mDeclickGain = aVoice->mDeclickSamplesLeft == 0
+						? aVoice->mDeclickTarget
+						: gain + step * (float)count;
+				}
+			}
+			unsigned int c, k;
+			for (c = 0; c < aVoice->mChannels; c++)
+			{
+				float *d = aScratch + c * aBufferSize + pos;
+				if (step != 0)
+				{
+					// Not "g += step": the rounding of each sum would add up
+					// over the buffer and leave a small step at its end.
+					for (k = 0; k < count; k++)
+						d[k] *= gain + step * (float)(k + 1);
+				}
+				else if (gain == 0)
+				{
+					memset(d, 0, sizeof(float) * count);
+				}
+				else if (gain != 1)
+				{
+					for (k = 0; k < count; k++)
+						d[k] *= gain;
+				}
+			}
+			pos += count;
+		}
+	}
+
 	void Soloud::mixBus_internal(float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize, float *aScratch, unsigned int aBus, float aSamplerate, unsigned int aChannels, unsigned int aResampler)
 	{
 		unsigned int i, j;
@@ -3097,6 +3154,11 @@ namespace SoLoud
 							sizeof(float) * (samplesToProduce - outofs));
 					}
 				}
+
+				// ###### flutter_soloud local patch (declick) ######
+				// After the voice's filters, before its pan and volume.
+				if (voice->mDeclickGain != 1.0f || voice->mDeclickSamplesLeft != 0)
+					applyDeclick(voice, aScratch, samplesToProduce, aBufferSize);
 
 				// Handle panning and channel expansion (and/or shrinking)
 				panAndExpand(voice, aBuffer, samplesToProduce, aBufferSize, aScratch, aChannels);
@@ -3668,6 +3730,34 @@ namespace SoLoud
 						stopVoice_internal(i);
 					}
 				}
+			}
+			// ###### flutter_soloud local patch (declick) ######
+			// A voice that fades out to be stopped (DECLICK_STOP) ends here,
+			// at the first mix after its ramp reached silence. The ramp
+			// advances only while the voice is mixed, so one that is not
+			// (paused, inaudible, beyond the active voice count, or with a
+			// bus up its chain that is not mixed) would never finish it: it
+			// cannot be heard, so it ends now.
+			for (i = 0; i < (signed)mHighestVoice; i++)
+			{
+				AudioSourceInstance *voice = mVoice[i];
+				if (voice == NULL || voice->mDeclickAction != AudioSourceInstance::DECLICK_STOP)
+					continue;
+				bool end = voice->mDeclickSamplesLeft == 0 ||
+					!mixed[i] || (voice->mFlags & AudioSourceInstance::INAUDIBLE);
+				unsigned int bus = voice->mBusHandle;
+				unsigned int depth;
+				for (depth = 0; !end && bus != 0 && depth < VOICE_COUNT; depth++)
+				{
+					const int ch = getVoiceFromHandle_internal(bus);
+					if (ch < 0 || mVoice[ch] == NULL || !mixed[ch] ||
+						(mVoice[ch]->mFlags & (AudioSourceInstance::PAUSED | AudioSourceInstance::INAUDIBLE)))
+						end = true;
+					else
+						bus = mVoice[ch]->mBusHandle;
+				}
+				if (end)
+					stopVoice_internal(i);
 			}
 		}
 

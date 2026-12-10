@@ -9,6 +9,9 @@
 //   silence over the fade time and the future completes at its end;
 // - a voice that is not heard (paused, not started yet, at volume 0) and
 //   every voice while the device is stopped are stopped at once;
+// - the fade of stop() is not the volume of the voice: getVolume() does not
+//   see it, and a setVolume() during it does not bring the sound back to be
+//   cut at the end;
 // - a second stop never makes the sound last longer;
 // - a fade that cannot end, because the device stopped during it, does not
 //   leave the future of stop() waiting;
@@ -150,6 +153,29 @@ void main() {
       expect(_maxStep(out), lessThan(level * 2 / fadeFrames));
       final ramp = out.where((s) => s.abs() > level * 0.01 && s.abs() < level);
       expect(ramp.length, inInclusiveRange(fadeFrames * 0.9, fadeFrames));
+    });
+
+    test('setVolume() during the fade of stop() does not cut it', () async {
+      final handle = await playHeard();
+      const fadeOut = Duration(milliseconds: 200);
+      final out = await outputAround(() async {
+        final stopped = soloud.stop(handle, fadeOut: fadeOut);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(
+          soloud.getVolume(handle),
+          1,
+          reason: 'the fade moved the volume of the voice',
+        );
+        soloud.setVolume(handle, 0.5);
+        await stopped;
+      });
+      final level = out.first.abs();
+      expect(level, greaterThan(0.01), reason: 'the sound is not heard');
+      expect(out.last, 0, reason: 'the sound still plays');
+      // The new volume is reached over one mix buffer, under a fade that
+      // goes on to silence: a sound brought back to half its level and cut
+      // there would step by half the level.
+      expect(_maxStep(out), lessThan(level * 0.05));
     });
 
     test('fadeVolume() with thenStop ramps to silence and stops', () async {
@@ -354,8 +380,8 @@ void main() {
             soloud.getPosition(handles.last) >
             const Duration(milliseconds: 100),
       );
-      // The voice that fades is the quietest: the first to be left out of
-      // the mix.
+      // Two voices are mixed and fade; the two beyond the limit are not
+      // heard and end at once.
       const fadeOut = Duration(milliseconds: 200);
       final watch = Stopwatch()..start();
       await Future.wait([

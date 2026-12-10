@@ -3483,17 +3483,16 @@ interface class SoLoud {
   ///   stream), one under a paused bus, one that has not started yet (see
   ///   [playScheduled]) and one at volume 0. So is every voice while the
   ///   audio device is not running.
-  /// - the fade moves the volume of the voice: do not change the volume
-  ///   during it ([setVolume] or [fadeVolume] would undo the fade, not the
-  ///   stop).
+  /// - the fade is not the volume of the voice: [getVolume] still returns
+  ///   the volume that was set, and a [setVolume] or a [fadeVolume] during
+  ///   the fade changes the level of the sound, not the fade.
   /// - calling [stop] again during the fade never makes the sound last
   ///   longer: without [fadeOut] it stops at once, with a shorter one it
   ///   ends sooner. The same holds for a stop already scheduled with
   ///   [scheduleStop], [stopScheduled] or [fadeScheduled].
-  /// - with the render-ahead ring (`renderAheadFrames` of [init]) a fade of
-  ///   8 milliseconds or more starts after the audio that is already
-  ///   mixed, so the sound ends later than [fadeOut] by the depth of the
-  ///   ring.
+  /// - with the render-ahead ring (`renderAheadFrames` of [init]) the fade
+  ///   starts after the audio that is already mixed, so the sound is heard
+  ///   to end later than [fadeOut] by the depth of the ring.
   ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
   ///

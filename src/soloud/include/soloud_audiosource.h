@@ -234,6 +234,37 @@ namespace SoLoud
 		// plays it once more. Not part of a checkpoint, as the stop it
 		// describes is not.
 		time mStopEngineTime;
+		// ###### flutter_soloud local patch (declick) ######
+		// A gain of its own, apart from the volume, to fade a voice out
+		// before the mixer ends it: the volume the user set, its faders and
+		// its oscillators are not touched, so a volume change during the
+		// fade neither cancels it nor is lost. The gain is not part of
+		// mOverallVolume either, which ranks the voices when more play than
+		// the active voice limit: a voice that fades out keeps its place in
+		// the mix until its fade is over.
+		//
+		// The mixer applies it to the voice's samples before panning, and
+		// moves it by the output samples the voice is mixed for, so a ramp
+		// lasts exactly its length whatever the size of the mix buffer.
+		enum DECLICK_ACTION
+		{
+			// Nothing follows the ramp.
+			DECLICK_NONE = 0,
+			// The voice is stopped once the ramp is over, or as soon as it
+			// is no longer mixed (it cannot be heard then).
+			DECLICK_STOP = 1
+		};
+		// The gain now. 1 does nothing.
+		float mDeclickGain;
+		// Where the ramp ends.
+		float mDeclickTarget;
+		// Output samples the ramp still lasts. 0: no ramp is running.
+		unsigned int mDeclickSamplesLeft;
+		// Output samples before the ramp starts (a ramp put back by a
+		// rollback of the render-ahead ring starts at its original time).
+		unsigned int mDeclickDelaySamples;
+		// What follows the ramp (DECLICK_ACTION).
+		int mDeclickAction;
 		// When looping, start playing from this time
 		time mLoopPoint;
 		// When looping, wrap before this time. Zero uses the natural source end.

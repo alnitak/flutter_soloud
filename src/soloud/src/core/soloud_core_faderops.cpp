@@ -202,17 +202,25 @@ namespace SoLoud
 
 	// ###### flutter_soloud local patch (stop with fade out) ######
 	// stop() cuts the voice where it is, and a waveform cut away from zero
-	// is a click. Here the volume fades to 0 over aFadeTime and the voice
-	// stops at the end of the fade (scheduleFadeAt with aThenStop).
+	// is a click. Here the voice fades to silence over aFadeTime and the
+	// mixer ends it when the fade is over. The fade is a ramp of the
+	// voice's declick gain (see AudioSourceInstance::mDeclickGain), not of
+	// its volume: a volume change during the fade does not undo it, and the
+	// voice keeps its rank among the active voices while it fades.
 	//
 	// The choice is made for each voice, since a voice group holds voices in
 	// different states. A voice that is not being heard is stopped at once,
 	// as stop() does: a fade would only keep it alive (a paused voice, or
-	// one under a paused bus, keeps a scheduled stop until it resumes) or
-	// let it be heard (one whose scheduled start is still to come, or one
-	// that was just played and never mixed, would play for the length of
-	// the fade). A voice that already has a stop scheduled keeps the
-	// nearest end, so a second call never makes a voice last longer.
+	// one under a paused bus, is not mixed, and the ramp advances with the
+	// mix) or let it be heard (one whose scheduled start is still to come,
+	// or one that was just played and never mixed, would play for the
+	// length of the fade). A voice that already has a stop scheduled, or a
+	// shorter fade out running, keeps the nearest end, so a second call
+	// never makes a voice last longer.
+	//
+	// With the render-ahead ring the fade starts at the write head, after
+	// the audio that is already mixed, like the fades of scheduleFadeAt
+	// that end with a stop: nothing is re-mixed.
 	void Soloud::stopWithFade(handle aVoiceHandle, time aFadeTime)
 	{
 		if (!(aFadeTime > 0))
@@ -220,12 +228,6 @@ namespace SoLoud
 			stop(aVoiceHandle);
 			return;
 		}
-		// scheduleFadeAt takes the audio mutex, which is not recursive: the
-		// voices to fade are collected here and faded once it is released.
-		// A group does not list a voice twice, so VOICE_COUNT is enough.
-		handle fadeHandle[VOICE_COUNT];
-		time fadeTime[VOICE_COUNT];
-		unsigned int fadeCount = 0;
 		FOR_ALL_VOICES_PRE
 			AudioSourceInstance *voice = mVoice[ch];
 			bool heard = !(voice->mFlags & (AudioSourceInstance::PAUSED | AudioSourceInstance::INAUDIBLE)) &&
@@ -245,40 +247,36 @@ namespace SoLoud
 					}
 				}
 			}
-			if (!heard || fadeCount >= VOICE_COUNT)
+			// The length of the ramp in output samples, cut to the time
+			// left before a stop that is already scheduled.
+			time samples = heard ? floor(aFadeTime * (time)mSamplerate + 0.5) : 0;
+			if (voice->mStopSamplesLeft >= 0 && (time)voice->mStopSamplesLeft < samples)
+				samples = (time)voice->mStopSamplesLeft;
+			if (voice->mStopScheduler.mActive > 0)
+			{
+				const time left = floor((voice->mStopScheduler.mEndTime - voice->mStreamTime) * (time)mSamplerate + 0.5);
+				if (left < samples)
+					samples = left;
+			}
+			if (samples > 4294967295.0)
+				samples = 4294967295.0;
+			if (!(samples >= 1))
 			{
 				// As stop().
 				if (!retroactiveStopVoiceAt_internal(ch, playheadTimeLocked_internal()))
 					stopVoice_internal(ch);
 			}
-			else
+			else if (voice->mDeclickAction != AudioSourceInstance::DECLICK_STOP ||
+				(time)voice->mDeclickDelaySamples + (time)voice->mDeclickSamplesLeft > samples)
 			{
-				time t = aFadeTime;
-				if (voice->mStopSamplesLeft >= 0 && mSamplerate > 0)
-				{
-					const time left = (time)voice->mStopSamplesLeft / (time)mSamplerate;
-					if (left < t)
-						t = left;
-				}
-				if (voice->mStopScheduler.mActive > 0)
-				{
-					const time left = voice->mStopScheduler.mEndTime - voice->mStreamTime;
-					if (left < t)
-						t = left;
-				}
-				fadeHandle[fadeCount] = *h_;
-				fadeTime[fadeCount] = t;
-				fadeCount++;
+				voice->mDeclickTarget = 0;
+				voice->mDeclickSamplesLeft = (unsigned int)samples;
+				voice->mDeclickDelaySamples = 0;
+				voice->mDeclickAction = AudioSourceInstance::DECLICK_STOP;
+				journalParam_internal(ch, voice->mPlayIndex, RetroJournalEntry::PARAM_DECLICK, 0.0f, mStreamTime,
+					samples / (time)mSamplerate, AudioSourceInstance::DECLICK_STOP);
 			}
 		FOR_ALL_VOICES_POST
-		unsigned int i;
-		for (i = 0; i < fadeCount; i++)
-		{
-			if (fadeTime[i] > 0)
-				scheduleFadeAt(fadeHandle[i], 0, 0.0f, fadeTime[i], true);
-			else
-				stop(fadeHandle[i]);
-		}
 	}
 
 	void Soloud::fadeVolume(handle aVoiceHandle, float aTo, time aTime)

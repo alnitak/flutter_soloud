@@ -876,7 +876,7 @@ namespace SoLoud
 		// retroactive parameter change.
 		void journalBirth_internal(unsigned int aSlot, time aBirthTime);
 		void journalDeath_internal(unsigned int aSlot, unsigned int aPlayIndex);
-		void journalParam_internal(unsigned int aSlot, unsigned int aPlayIndex, int aParam, float aValue, time aTime, time aDuration);
+		void journalParam_internal(unsigned int aSlot, unsigned int aPlayIndex, int aParam, float aValue, time aTime, time aDuration, int aDeclickAction = 0);
 		// A voice's state changed outside the event journal (loop region,
 		// flags, channel volumes, sample rate, delay, seek, unpause, its
 		// filters or their parameters). A rollback restores checkpointed

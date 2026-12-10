@@ -559,6 +559,12 @@ namespace SoLoud
 		cv.mSourceDrained = v->mSourceDrained;
 		cv.mDelaySamples = v->mDelaySamples;
 		cv.mStopSamplesLeft = v->mStopSamplesLeft;
+		// ###### flutter_soloud local patch (declick) ######
+		cv.mDeclickGain = v->mDeclickGain;
+		cv.mDeclickTarget = v->mDeclickTarget;
+		cv.mDeclickSamplesLeft = v->mDeclickSamplesLeft;
+		cv.mDeclickDelaySamples = v->mDeclickDelaySamples;
+		cv.mDeclickAction = v->mDeclickAction;
 		cv.mLoopPoint = v->mLoopPoint;
 		cv.mLoopEndPoint = v->mLoopEndPoint;
 		cv.mLoopStartFrame = v->mLoopStartFrame;
@@ -708,6 +714,12 @@ namespace SoLoud
 		v->mDelaySamples = cv.mDelaySamples;
 		if (cv.mStopSamplesLeft >= 0 || v->mStopSamplesLeft < 0)
 			v->mStopSamplesLeft = cv.mStopSamplesLeft;
+		// ###### flutter_soloud local patch (declick) ######
+		v->mDeclickGain = cv.mDeclickGain;
+		v->mDeclickTarget = cv.mDeclickTarget;
+		v->mDeclickSamplesLeft = cv.mDeclickSamplesLeft;
+		v->mDeclickDelaySamples = cv.mDeclickDelaySamples;
+		v->mDeclickAction = cv.mDeclickAction;
 		v->mLoopPoint = cv.mLoopPoint;
 		v->mLoopEndPoint = cv.mLoopEndPoint;
 		v->mLoopStartFrame = cv.mLoopStartFrame;
@@ -1229,7 +1241,7 @@ namespace SoLoud
 	}
 
 	// ###### flutter_soloud local patch (retroactive re-mix) ######
-	void Soloud::journalParam_internal(unsigned int aSlot, unsigned int aPlayIndex, int aParam, float aValue, time aTime, time aDuration)
+	void Soloud::journalParam_internal(unsigned int aSlot, unsigned int aPlayIndex, int aParam, float aValue, time aTime, time aDuration, int aDeclickAction)
 	{
 		SOLOUD_ASSERT(mInsideAudioThreadMutex);
 		if (!mRenderRing.isInited())
@@ -1293,6 +1305,8 @@ namespace SoLoud
 		e.mFrom = fromVal;
 		e.mValue = aValue;
 		e.mDuration = aDuration;
+		// ###### flutter_soloud local patch (declick) ######
+		e.mDeclickAction = aDeclickAction;
 		e.mBirth = CheckpointVoice();
 		e.mBirth.mSourceState = NULL;
 		insertJournalEntry(*this, e);
@@ -1538,6 +1552,20 @@ namespace SoLoud
 					break;
 				case RetroJournalEntry::PARAM_STOP:
 					v->mStopScheduler.setScheduled(1, 0, dur, voiceTime);
+					break;
+				// ###### flutter_soloud local patch (declick) ######
+				// The ramp starts where it did, counted in the output
+				// samples the re-mix produces from the restore point. Until
+				// then the gain holds the value the checkpoint had.
+				case RetroJournalEntry::PARAM_DECLICK:
+					v->mDeclickTarget = e.mValue;
+					v->mDeclickAction = e.mDeclickAction;
+					v->mDeclickSamplesLeft = (unsigned int)floor(
+						e.mDuration * (time)mSamplerate + 0.5);
+					v->mDeclickDelaySamples = (unsigned int)floor(
+						(e.mTime - aFromTime) * (time)mSamplerate + 0.5);
+					if (v->mDeclickSamplesLeft == 0)
+						v->mDeclickGain = v->mDeclickTarget;
 					break;
 				}
 			}

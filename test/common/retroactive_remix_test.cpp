@@ -806,10 +806,52 @@ void testShortFadeThenStopWhenTheRemixIsRefused()
            "the voice did not stop after its fade");
 }
 
-// stopWithFade with the ring. A fade of 8 ms or more goes forward from the
-// write head, as every fade that ends with a stop: the window already mixed
-// plays at full level, then the fade, and the voice stops at its end. A
-// shorter one is re-mixed and starts at the playhead. Neither has a step.
+// What a fade out looks like in one channel of the output, from a frame on.
+struct FadeShape {
+    float level = 0.0f;         // of that frame
+    float maxStep = 0.0f;       // largest change between two frames
+    unsigned int fading = 0;    // frames between 1% and 99% of the level
+    long long firstFading = -1; // the first of them
+};
+
+FadeShape fadeShape(const std::vector<float>& out, unsigned int channel,
+                    unsigned int from = 0) {
+    FadeShape shape;
+    const unsigned int frames = (unsigned int)(out.size() / 2);
+    if (frames <= from)
+        return shape;
+    shape.level = std::fabs(out[from * 2 + channel]);
+    for (unsigned int i = from + 1; i < frames; ++i) {
+        shape.maxStep = std::max(
+            shape.maxStep,
+            std::fabs(out[i * 2 + channel] - out[(i - 1) * 2 + channel]));
+        const float a = std::fabs(out[i * 2 + channel]);
+        if (a > shape.level * 0.01f && a < shape.level * 0.99f) {
+            ++shape.fading;
+            if (shape.firstFading < 0)
+                shape.firstFading = i;
+        }
+    }
+    return shape;
+}
+
+// Whether [shape] is a linear fade to silence of `fadeFrames` frames that
+// starts at frame `start`: 98% of it is between 1% and 99% of the level,
+// from 1% of its length on.
+bool isLinearFade(const FadeShape& shape, unsigned int start,
+                  unsigned int fadeFrames) {
+    const long long fading = (long long)(fadeFrames * 0.98);
+    const long long first = (long long)start + (long long)(fadeFrames * 0.01);
+    return shape.maxStep < shape.level * 2.0f / fadeFrames &&
+           (long long)shape.fading >= fading - 3 &&
+           (long long)shape.fading <= fading + 3 &&
+           shape.firstFading >= first - 3 && shape.firstFading <= first + 3;
+}
+
+// stopWithFade with the ring. The fade is a ramp of the voice's declick gain
+// that goes forward from the write head, whatever its length: the window
+// already mixed plays at full level, then the fade, exactly as long as
+// asked, and the voice ends. Nothing is re-mixed and nothing steps.
 void testStopWithFade()
 {
     for (const unsigned int fadeFrames : {882u, 176u}) {  // 20 ms, 4 ms
@@ -822,6 +864,11 @@ void testStopWithFade()
 
         rig.engine.stopWithFade(
             h, static_cast<double>(fadeFrames) / kSampleRate);
+        EXPECT(rig.engine.isValidVoiceHandle(h),
+               "fade of %u: the voice ended before its fade", fadeFrames);
+        EXPECT(rig.engine.getVolume(h) == 1.0f,
+               "fade of %u: the fade moved the volume of the voice to %f",
+               fadeFrames, rig.engine.getVolume(h));
 
         std::vector<float> out = rig.readAll();
         for (int i = 0; i < 3; ++i) {
@@ -830,42 +877,122 @@ void testStopWithFade()
             out.insert(out.end(), more.begin(), more.end());
         }
         const unsigned int frames = (unsigned int)(out.size() / 2);
-        const float level = std::fabs(out[0]);
-        EXPECT(level > 0.05f, "fade of %u: the voice is not heard (%f)",
-               fadeFrames, level);
-
-        float maxStep = 0.0f;
-        unsigned int fading = 0;
-        long long firstFading = -1;
-        for (unsigned int i = 1; i < frames; ++i) {
-            maxStep = std::max(maxStep,
-                               std::fabs(out[i * 2] - out[(i - 1) * 2]));
-            const float a = std::fabs(out[i * 2]);
-            if (a > level * 0.01f && a < level * 0.99f) {
-                ++fading;
-                if (firstFading < 0)
-                    firstFading = i;
-            }
-        }
-        EXPECT(maxStep < level * 2.0f / fadeFrames,
-               "fade of %u: largest step %f at level %f", fadeFrames,
-               maxStep, level);
-        EXPECT(fading > fadeFrames * 9 / 10 && fading <= fadeFrames,
-               "fade of %u: %u frames of fade", fadeFrames, fading);
-        if (fadeFrames >= 353) {  // 8 ms
-            EXPECT(firstFading >= (long long)window,
-                   "fade of %u: it starts at frame %lld, before the write "
-                   "head (%u)", fadeFrames, firstFading, window);
-        } else {
-            EXPECT(firstFading >= 0 && firstFading < 16,
-                   "fade of %u: it starts at frame %lld, not at the playhead",
-                   fadeFrames, firstFading);
-        }
+        const FadeShape shape = fadeShape(out, 0);
+        EXPECT(shape.level > 0.05f, "fade of %u: the voice is not heard (%f)",
+               fadeFrames, shape.level);
+        EXPECT(isLinearFade(shape, window, fadeFrames),
+               "fade of %u from the write head (%u): %u frames of fade from "
+               "frame %lld, largest step %f at level %f", fadeFrames, window,
+               shape.fading, shape.firstFading, shape.maxStep, shape.level);
         EXPECT(allSilent(out, frames - 64, 1e-6f),
                "fade of %u: the voice still sounds", fadeFrames);
         EXPECT(!rig.engine.isValidVoiceHandle(h),
                "fade of %u: the voice did not stop after its fade",
                fadeFrames);
+    }
+}
+
+// A fade out and a rollback of the window. The ramp is not in the voice's
+// volume, which the journal and the checkpoints already carry: a sound
+// played at the playhead while a voice fades out (or right after it ended)
+// restores a checkpoint and mixes the window again, and the fade must come
+// out the same, once, at the same place.
+//
+// The voice that fades is on the left channel, the sound that rolls the
+// window back on the right one.
+//
+//   before   nothing of the fade is mixed yet: the checkpoint predates the
+//            command, and the journal puts the ramp back at its time;
+//   during   the playhead is inside the fade: the checkpoint holds the ramp;
+//   after    the voice has ended inside the window. An instance the engine
+//            kept plays its fade and its end again; for one it did not
+//            keep, the new sound waits for the write head instead.
+void testStopWithFadeAndARollback()
+{
+    struct Case {
+        const char* name;
+        unsigned int fadeFrames;
+        bool mixOn;             // mix on after the command
+        unsigned int readOn;    // then let the device read this much
+    };
+    const Case cases[] = {
+        {"before", 882, false, 0},
+        {"during", 6000, true, 3072},
+        {"after", 500, true, 0},
+    };
+    for (const Case& c : cases) {
+        Rig rig;
+        PulseSource dc(1u << 24, 0.5f);
+        PulseSource click(64, 0.5f);
+        const SoLoud::handle h = rig.engine.play(dc, 1.0f, -1.0f);
+        rig.topUp();
+
+        // Everything the device reads, from the start of the voice.
+        std::vector<float> out(2048 * 2);
+        rig.engine.mRenderRing.read(out.data(), 2048);
+        const unsigned int fadeStart = 2048 + rig.available();
+
+        rig.engine.stopWithFade(
+            h, static_cast<double>(c.fadeFrames) / kSampleRate);
+        if (c.mixOn) {
+            rig.topUp();
+            if (c.readOn > 0) {
+                std::vector<float> more(c.readOn * 2);
+                rig.engine.mRenderRing.read(more.data(), c.readOn);
+                out.insert(out.end(), more.begin(), more.end());
+                rig.topUp();
+            }
+        }
+        const bool endedInTheWindow = !rig.engine.isValidVoiceHandle(h);
+        EXPECT(endedInTheWindow == (std::string(c.name) == "after"),
+               "%s: the voice %s before the rollback", c.name,
+               endedInTheWindow ? "ended" : "did not end");
+
+        const unsigned int playhead = (unsigned int)(out.size() / 2);
+        rig.engine.play(click, 1.0f, 1.0f);
+
+        for (int i = 0; i < 5; ++i) {
+            const std::vector<float> more = rig.readAll();
+            out.insert(out.end(), more.begin(), more.end());
+            rig.topUp();
+        }
+        const unsigned int frames = (unsigned int)(out.size() / 2);
+
+        // The click is heard at the playhead: the window was mixed again.
+        // A rewrite that starts inside a quantum crossfades first, and the
+        // new voice starts after that.
+        long long clickAt = -1;
+        for (unsigned int i = 0; i < frames && clickAt < 0; ++i) {
+            if (std::fabs(out[i * 2 + 1]) > 0.02f)
+                clickAt = i;
+        }
+        if (!endedInTheWindow || gRetirablePulses) {
+            EXPECT(clickAt >= (long long)playhead &&
+                       clickAt <= (long long)playhead +
+                                      RETRO_REWRITE_CROSSFADE_FRAMES + 4,
+                   "%s: the click is at frame %lld, the playhead at %u: the "
+                   "window was not mixed again", c.name, clickAt, playhead);
+        } else {
+            EXPECT(clickAt >= 0, "%s: the click is not heard", c.name);
+        }
+
+        // The first frames of a voice are its start, not its level.
+        const FadeShape shape = fadeShape(out, 0, 1024);
+        EXPECT(shape.level > 0.05f, "%s: the voice is not heard (%f)", c.name,
+               shape.level);
+        EXPECT(isLinearFade(shape, fadeStart, c.fadeFrames),
+               "%s: a fade of %u from frame %u came out as %u frames of fade "
+               "from frame %lld, largest step %f at level %f", c.name,
+               c.fadeFrames, fadeStart, shape.fading, shape.firstFading,
+               shape.maxStep, shape.level);
+        bool silentAfter = true;
+        for (unsigned int i = fadeStart + c.fadeFrames + 1; i < frames; ++i) {
+            if (std::fabs(out[i * 2]) > 1e-6f)
+                silentAfter = false;
+        }
+        EXPECT(silentAfter, "%s: the voice sounds after its fade", c.name);
+        EXPECT(!rig.engine.isValidVoiceHandle(h),
+               "%s: the voice did not stop after its fade", c.name);
     }
 }
 
@@ -2148,6 +2275,7 @@ void runAll()
     testScheduledFadeInWindow();
     testShortFadeThenStopWhenTheRemixIsRefused();
     testStopWithFade();
+    testStopWithFadeAndARollback();
     testWriteHeadScheduledFadeSurvivesRetroactivePlay();
     testPitchShiftedResamplerBlockBoundaryContinuity();
     testSubSampleMicrosecondRoundingNoSpuriousRollback();
