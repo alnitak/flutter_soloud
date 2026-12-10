@@ -236,24 +236,39 @@ namespace SoLoud
 		time mStopEngineTime;
 		// ###### flutter_soloud local patch (declick) ######
 		// A gain of its own, apart from the volume, to fade a voice out
-		// before the mixer ends it: the volume the user set, its faders and
-		// its oscillators are not touched, so a volume change during the
-		// fade neither cancels it nor is lost. The gain is not part of
+		// before the mixer stops or pauses it, or around a seek, and to
+		// fade it back in: the volume the user set, its faders and its
+		// oscillators are not touched, so a volume change during the fade
+		// neither cancels it nor is lost. The gain is not part of
 		// mOverallVolume either, which ranks the voices when more play than
 		// the active voice limit: a voice that fades out keeps its place in
 		// the mix until its fade is over.
 		//
 		// The mixer applies it to the voice's samples before panning, and
 		// moves it by the output samples the voice is mixed for, so a ramp
-		// lasts exactly its length whatever the size of the mix buffer.
+		// lasts exactly its length whatever the size of the mix buffer, and
+		// it waits while the voice is not mixed (paused, also to buffer).
 		enum DECLICK_ACTION
 		{
 			// Nothing follows the ramp.
 			DECLICK_NONE = 0,
 			// The voice is stopped once the ramp is over, or as soon as it
 			// is no longer mixed (it cannot be heard then).
-			DECLICK_STOP = 1
+			DECLICK_STOP = 1,
+			// The voice is paused once the ramp is over, or as soon as it
+			// is no longer mixed. Its gain stays at the end of the ramp.
+			DECLICK_PAUSE = 2,
+			// The voice plays on in silence once the ramp is over, for the
+			// caller to move it (a seek) and fade it back in. A caller that
+			// never comes back must not leave it silent for good: after
+			// DECLICK_HOLD_TIME the gain goes back to 1 by itself, over
+			// DECLICK_RELEASE_TIME.
+			DECLICK_HOLD = 3
 		};
+		// Seconds a voice waits in silence after a DECLICK_HOLD ramp, and
+		// seconds its gain then takes to go back to 1.
+		static constexpr double DECLICK_HOLD_TIME = 1.0;
+		static constexpr double DECLICK_RELEASE_TIME = 0.02;
 		// The gain now. 1 does nothing.
 		float mDeclickGain;
 		// Where the ramp ends.
@@ -261,7 +276,8 @@ namespace SoLoud
 		// Output samples the ramp still lasts. 0: no ramp is running.
 		unsigned int mDeclickSamplesLeft;
 		// Output samples before the ramp starts (a ramp put back by a
-		// rollback of the render-ahead ring starts at its original time).
+		// rollback of the render-ahead ring starts at its original time,
+		// and the way back from a hold waits DECLICK_HOLD_TIME).
 		unsigned int mDeclickDelaySamples;
 		// What follows the ramp (DECLICK_ACTION).
 		int mDeclickAction;

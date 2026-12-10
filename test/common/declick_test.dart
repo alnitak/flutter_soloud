@@ -27,51 +27,8 @@ import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:logging/logging.dart';
 
+import '../support/mixer_capture.dart';
 import '../support/sounds.dart';
-
-/// The left channel of the mixer output, read while a test acts.
-class _Capture {
-  _Capture() {
-    _subscription = SoLoud.instance
-        .startMixerOutputStream(chunkPCMFrames: 2048)
-        .listen(_bytes.add);
-  }
-
-  static const _channels = 2;
-
-  final _bytes = BytesBuilder(copy: false);
-  late final StreamSubscription<Uint8List> _subscription;
-
-  /// Frames read so far.
-  int get frames => _bytes.length ~/ (_channels * 4);
-
-  /// Waits until [count] more frames were read.
-  Future<void> more(int count) async {
-    final wanted = frames + count;
-    final arrived = await waitUntil(() => frames >= wanted);
-    expect(arrived, isTrue, reason: 'the mixer output stopped coming');
-  }
-
-  /// Stops reading and returns the left channel.
-  Future<Float32List> finish() async {
-    SoLoud.instance.stopMixerOutputStream();
-    await _subscription.cancel();
-    final all = Uint8List.fromList(_bytes.takeBytes()).buffer.asFloat32List();
-    return Float32List.fromList([
-      for (var i = 0; i < all.length; i += _channels) all[i],
-    ]);
-  }
-}
-
-/// The largest change between two samples in a row.
-double _maxStep(Float32List samples) {
-  var step = 0.0;
-  for (var i = 1; i < samples.length; i++) {
-    final d = (samples[i] - samples[i - 1]).abs();
-    if (d > step) step = d;
-  }
-  return step;
-}
 
 void main() {
   setUpEngineTests();
@@ -124,7 +81,7 @@ void main() {
   Future<Float32List> outputAround(Future<void> Function() stop) async {
     final silence = await loadSilence();
     soloud.play(silence, looping: true);
-    final capture = _Capture();
+    final capture = OutputRecorder();
     await capture.more(4096);
     await stop().timeout(timeout);
     await capture.more(8192);
@@ -138,7 +95,7 @@ void main() {
       final level = out.first.abs();
       expect(level, greaterThan(0.01), reason: 'the sound is not heard');
       expect(out.last, 0, reason: 'the sound still plays');
-      expect(_maxStep(out), greaterThan(level * 0.9));
+      expect(largestStep(out), greaterThan(level * 0.9));
     });
 
     test('stop() with fadeOut ramps to silence over the fade time', () async {
@@ -150,7 +107,7 @@ void main() {
 
       final fadeFrames = fade.inMicroseconds * soloud.sampleRate ~/ 1000000;
       // A linear ramp changes by level / fadeFrames at each sample.
-      expect(_maxStep(out), lessThan(level * 2 / fadeFrames));
+      expect(largestStep(out), lessThan(level * 2 / fadeFrames));
       final ramp = out.where((s) => s.abs() > level * 0.01 && s.abs() < level);
       expect(ramp.length, inInclusiveRange(fadeFrames * 0.9, fadeFrames));
     });
@@ -175,7 +132,7 @@ void main() {
       // The new volume is reached over one mix buffer, under a fade that
       // goes on to silence: a sound brought back to half its level and cut
       // there would step by half the level.
-      expect(_maxStep(out), lessThan(level * 0.05));
+      expect(largestStep(out), lessThan(level * 0.05));
     });
 
     test('fadeVolume() with thenStop ramps to silence and stops', () async {
@@ -191,7 +148,7 @@ void main() {
       expect(level, greaterThan(0.01), reason: 'the sound is not heard');
       expect(out.last, 0, reason: 'the sound still plays');
       final fadeFrames = fade.inMicroseconds * soloud.sampleRate ~/ 1000000;
-      expect(_maxStep(out), lessThan(level * 2 / fadeFrames));
+      expect(largestStep(out), lessThan(level * 2 / fadeFrames));
     });
   });
 
@@ -263,6 +220,16 @@ void main() {
 
     test('a voice at volume 0 stops at once', () async {
       final handle = await playHeard(volume: 0);
+      final watch = Stopwatch()..start();
+      await soloud.stop(handle, fadeOut: long).timeout(timeout);
+      expect(watch.elapsedMilliseconds, lessThan(withoutEvent));
+      expect(soloud.getIsValidVoiceHandle(handle), isFalse);
+    });
+
+    test('a voice set to volume 0 while it plays stops at once', () async {
+      final handle = await playHeard();
+      soloud.setVolume(handle, 0);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
       final watch = Stopwatch()..start();
       await soloud.stop(handle, fadeOut: long).timeout(timeout);
       expect(watch.elapsedMilliseconds, lessThan(withoutEvent));

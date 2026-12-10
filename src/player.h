@@ -403,12 +403,17 @@ public:
   /// @param isUserAction true if this pause/unpause comes from the user
   /// (Dart setPause/pauseSwitch). Automatic buffering pauses pass false so
   /// they do not flip the user-paused flag.
+  /// @param fadeTime if greater than 0, a voice that is being heard fades to
+  /// silence over that many seconds before it is paused, and a paused one
+  /// fades in from silence when it resumes (see
+  /// SoLoud::Soloud::setPauseWithFade). Without a running audio device a
+  /// fade out could not advance: the pause is immediate.
   /// @return [noError] if success, [backendNotInited] if the engine is not
   /// initialized, [soundHandleNotFound] if [handle] is not valid. Unpausing
   /// posts an asynchronous device start, so this never reports
   /// [audioDeviceFailedToStart].
   PlayerErrors setPause(unsigned int handle, bool pause,
-                        bool isUserAction = true);
+                        bool isUserAction = true, double fadeTime = 0);
 
   /// @brief Schedule a deferred pause of the audio device. If no voices
   /// remain active after a short delay, the engine is paused. Requests are
@@ -834,6 +839,35 @@ public:
   /// the seek operation is not performed due to the problem explained
   /// in souloud_wavstream.cpp in `WavStreamInstance::seek` function.
   PlayerErrors seek(SoLoud::handle handle, float time);
+
+  /// @brief Whether [handle] can be seeked, without seeking it: the checks
+  /// seek() makes before it moves the voice.
+  /// @return [noError] if it can, else the error seek() would return.
+  PlayerErrors canSeek(SoLoud::handle handle);
+
+  /// @brief The first half of a seek with a fade: fade the voices of
+  /// [handle] that are being heard to silence and keep them there (see
+  /// SoLoud::Soloud::fadeOutAndHold). The caller waits for
+  /// getFadeOutTimeLeft() to be 0, seeks and calls seekFadeIn().
+  /// @param handle the sound handle.
+  /// @param fadeTime the fade in seconds. With 0, or while the audio device
+  /// is not running, nothing fades.
+  /// @return the error seek() would return for [handle], [noError] if it
+  /// can be seeked.
+  PlayerErrors seekFadeOut(SoLoud::handle handle, double fadeTime);
+
+  /// @brief Seconds of mixed audio until the voices of [handle] that are
+  /// fading to a hold (seekFadeOut) or to a pause are silent. 0 when none
+  /// is.
+  double getFadeOutTimeLeft(SoLoud::handle handle);
+
+  /// @brief The second half of a seek with a fade: bring the voices of
+  /// [handle] back to full gain (see SoLoud::Soloud::fadeIn).
+  /// @param handle the sound handle.
+  /// @param fadeTime the fade in seconds.
+  /// @return [noError] if success, [backendNotInited] if the engine is not
+  /// initialized.
+  PlayerErrors seekFadeIn(SoLoud::handle handle, double fadeTime);
 
   /// @brief Get current sound position in seconds.
   /// @return time in seconds.
@@ -1390,7 +1424,8 @@ private:
   /// Apply a pause/unpause to [handle] and post the matching device
   /// lifecycle request. [isUserAction] is false for automatic buffering
   /// pauses, which must not flip the user-paused flag.
-  void applyPauseState(unsigned int handle, bool pause, bool isUserAction);
+  void applyPauseState(unsigned int handle, bool pause, bool isUserAction,
+                       double fadeTime = 0);
   PlayerErrors performAudioDeviceStart();
   PlayerErrors performAudioDeviceStop(bool explicitRequest);
 

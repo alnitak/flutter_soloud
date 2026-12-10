@@ -27,6 +27,11 @@ enum TestSignal {
   /// A constant level (the amplitude): the output follows the gain of the
   /// voice sample by sample, and a cut shows as a step of the whole level.
   dc,
+
+  /// A level that rises in a straight line from zero to the amplitude over
+  /// the sound: the output tells where the voice is, and a seek shows as a
+  /// step between the levels of the two positions.
+  ramp,
 }
 
 /// The samples of a generated sound, interleaved, in -1..1.
@@ -49,6 +54,7 @@ Float32List testSamples({
       TestSignal.noise => amplitude * (random.nextDouble() * 2 - 1),
       TestSignal.silence => 0.0,
       TestSignal.dc => amplitude,
+      TestSignal.ramp => amplitude * f / frames,
     };
     for (var c = 0; c < channels; c++) {
       out[f * channels + c] = value;

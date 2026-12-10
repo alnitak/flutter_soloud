@@ -225,7 +225,7 @@ void main() {
     final requestsBefore = feeder.requests.length;
 
     Future<void> seekTo(Duration target) async {
-      soloud.seek(handle, target);
+      await soloud.seek(handle, target);
       await Future<void>.delayed(const Duration(milliseconds: 200));
       final position = soloud.getPosition(handle);
       expect(
@@ -262,7 +262,7 @@ void main() {
     final requestsBefore = feeder.requests.length;
 
     const target = Duration(seconds: 6);
-    soloud.seek(handle, target);
+    await soloud.seek(handle, target);
     await Future<void>.delayed(const Duration(milliseconds: 300));
     final position = soloud.getPosition(handle);
     expect(
@@ -293,7 +293,7 @@ void main() {
     final handle = soloud.play(feeder.source);
     await Future<void>.delayed(const Duration(milliseconds: 300));
     for (var i = 0; i < 3; i++) {
-      soloud.seek(handle, Duration(milliseconds: 3500 - i * 100));
+      await soloud.seek(handle, Duration(milliseconds: 3500 - i * 100));
       await Future<void>.delayed(const Duration(milliseconds: 100));
       final range = soloud.getPullBufferTimeRange(feeder.source);
       expect(

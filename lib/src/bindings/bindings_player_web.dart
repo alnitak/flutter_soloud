@@ -1227,8 +1227,19 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
   }
 
   @override
-  PlayerErrors setPause(SoundHandle handle, int pause) {
-    return PlayerErrors.values[wasmSetPause(handle.id, pause)];
+  PlayerErrors setPause(
+    SoundHandle handle,
+    int pause, {
+    Duration fade = Duration.zero,
+  }) {
+    if (fade == Duration.zero) {
+      return PlayerErrors.values[wasmSetPause(handle.id, pause)];
+    }
+    return PlayerErrors.values[wasmSetPauseWithFade(
+      handle.id,
+      pause,
+      fade.toDouble(),
+    )];
   }
 
   @override
@@ -1675,6 +1686,21 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
   @override
   int seek(SoundHandle handle, Duration time) {
     return wasmSeek(handle.id, time.toDouble());
+  }
+
+  @override
+  PlayerErrors seekFadeOut(SoundHandle handle, Duration fade) {
+    return PlayerErrors.values[wasmSeekFadeOut(handle.id, fade.toDouble())];
+  }
+
+  @override
+  Duration getFadeOutTimeLeft(SoundHandle handle) {
+    return wasmGetFadeOutTimeLeft(handle.id).toDuration();
+  }
+
+  @override
+  PlayerErrors seekFadeIn(SoundHandle handle, Duration fade) {
+    return PlayerErrors.values[wasmSeekFadeIn(handle.id, fade.toDouble())];
   }
 
   @override

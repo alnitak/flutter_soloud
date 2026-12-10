@@ -321,6 +321,11 @@ namespace SoLoud
 			return 0;
 		}
 		int v = !!(mVoice[ch]->mFlags & AudioSourceInstance::PAUSED);
+		// ###### flutter_soloud local patch (declick) ######
+		// A voice that is fading to its pause (setPauseWithFade) is paused
+		// for the caller already: the state is the one that was asked for.
+		if (mVoice[ch]->mDeclickAction == AudioSourceInstance::DECLICK_PAUSE)
+			v = 1;
 		unlockAudioMutex_internal();
 		return v != 0;
 	}

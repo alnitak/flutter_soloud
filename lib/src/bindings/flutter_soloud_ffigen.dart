@@ -663,6 +663,13 @@ PlayerErrors getCustomFilterParams(
 @ffi.Native<ffi.Double Function()>()
 external double getEngineTime();
 
+/// The seconds of audio still to be mixed before the voices of [handle]
+/// that are fading to silence for a seek ([seekFadeOut]) or for a pause
+/// ([setPauseWithFade]) are silent. 0 when none is, also for a handle that
+/// is not valid.
+@ffi.Native<ffi.Double Function(ffi.UnsignedInt)>()
+external double getFadeOutTimeLeft(int handle);
+
 /// Get parameters names of the given filter.
 ///
 /// [filterType] filter to get param names.
@@ -2617,6 +2624,46 @@ PlayerErrors seek(int handle, double time) {
   return PlayerErrors.fromValue(_seek(handle, time));
 }
 
+/// The second half of a seek with a fade: the voices of [handle] that
+/// [seekFadeOut] silenced go back to full gain over [fadeTime] seconds. A
+/// paused voice (also one waiting for the data of its stream) starts from
+/// silence when it resumes.
+/// Returns [PlayerErrors.noError] if success, [PlayerErrors.backendNotInited]
+/// if the engine is not initialized, [PlayerErrors.invalidParameter] if
+/// [fadeTime] is negative or not finite.
+@ffi.Native<ffi.UnsignedInt Function(ffi.UnsignedInt, ffi.Double)>(
+  symbol: 'seekFadeIn',
+)
+external int _seekFadeIn(int handle, double fadeTime);
+
+PlayerErrors seekFadeIn(int handle, double fadeTime) {
+  return PlayerErrors.fromValue(_seekFadeIn(handle, fadeTime));
+}
+
+/// The first half of a seek with a fade: the voices of [handle] that are
+/// being heard fade to silence over [fadeTime] seconds and play on there,
+/// so that the [seek] that follows cuts nothing that is heard. The caller
+/// waits until [getFadeOutTimeLeft] is 0, calls [seek] and then
+/// [seekFadeIn].
+///
+/// A voice left silent comes back by itself about a second later if
+/// [seekFadeIn] is never called.
+/// With [fadeTime] 0, or while the audio device is not running, nothing
+/// fades: the checks are made all the same.
+/// Returns what [seek] would return for [handle] before seeking it:
+/// [PlayerErrors.noError] if it can be seeked,
+/// [PlayerErrors.backendNotInited], [PlayerErrors.invalidParameter] (also
+/// for a [fadeTime] that is negative or not finite),
+/// [PlayerErrors.bufferStreamWithReleasedBufferTypeCannotBeSeeked].
+@ffi.Native<ffi.UnsignedInt Function(ffi.UnsignedInt, ffi.Double)>(
+  symbol: 'seekFadeOut',
+)
+external int _seekFadeOut(int handle, double fadeTime);
+
+PlayerErrors seekFadeOut(int handle, double fadeTime) {
+  return PlayerErrors.fromValue(_seekFadeOut(handle, fadeTime));
+}
+
 /// Enable or disable the automatic 3D update. By default every 3D setter
 /// (listener, source, sound speed) recomputes the 3D state of all the 3D
 /// voices before it returns. With many moving sources that is one full
@@ -3256,6 +3303,32 @@ external int _setPause(int handle, bool pause);
 
 PlayerErrors setPause(int handle, bool pause) {
   return PlayerErrors.fromValue(_setPause(handle, pause));
+}
+
+/// Pause or unpause the sound identified by [handle] with a fade, so that
+/// neither the pause nor the resume cuts the waveform (a click).
+///
+/// [handle] a voice or a voice group.
+/// [pause] not 0 to pause, 0 to resume.
+/// [fadeTime] the duration of the fade, in seconds. 0 is [setPause].
+///
+/// Pausing: a voice that is being heard fades to silence and is paused at
+/// the end of the fade; [getPause] is true from the call on. A voice that
+/// is not heard, and every voice while the audio device is not running,
+/// is paused at once.
+/// Resuming: a paused voice fades in from silence, and one that is still
+/// fading to its pause turns back from where it is.
+/// Returns [PlayerErrors.noError] if success, [PlayerErrors.backendNotInited]
+/// if the engine is not initialized, [PlayerErrors.invalidParameter] if
+/// [fadeTime] is negative or not finite,
+/// [PlayerErrors.soundHandleNotFound] if [handle] is not valid.
+@ffi.Native<ffi.UnsignedInt Function(ffi.UnsignedInt, ffi.Int, ffi.Double)>(
+  symbol: 'setPauseWithFade',
+)
+external int _setPauseWithFade(int handle, int pause, double fadeTime);
+
+PlayerErrors setPauseWithFade(int handle, int pause, double fadeTime) {
+  return PlayerErrors.fromValue(_setPauseWithFade(handle, pause, fadeTime));
 }
 
 /// Set a sound's protection state.

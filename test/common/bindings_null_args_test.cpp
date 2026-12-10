@@ -590,6 +590,10 @@ CASE("pauseAndSpeed") {
   FOR_HANDLES {
     ERR(pauseSwitch(h));
     ERR(setPause(h, true));
+    for (double fade : {0.0, 0.02, -1.0, (double)kNaN, (double)kInf}) {
+      ERR(setPauseWithFade(h, 1, fade));
+      ERR(setPauseWithFade(h, 0, fade));
+    }
     CALL(getPause(h));
     CALL((setRelativePlaySpeed(h, kNaN), 0));
     CALL((setRelativePlaySpeed(h, -1.0f), 0));
@@ -601,6 +605,14 @@ CASE("pauseAndSpeed") {
     CALL((setRelativePlaySpeed(v, kNaN), 0));
     CALL((setRelativePlaySpeed(v, 0.0f), 0));
     CALL((setRelativePlaySpeed(v, -kInf), 0));
+    for (double fade : {-1.0, (double)kNaN, (double)kInf, -(double)kInf}) {
+      ERR(setPauseWithFade(v, 1, fade));
+      ERR(setPauseWithFade(v, 0, fade));
+    }
+    CALL(setPauseWithFade(v, 2, 1e300));
+    CALL(setPauseWithFade(v, -1, 1e300));
+    CALL(setPauseWithFade(v, 1, 5e-324));
+    CALL(setPauseWithFade(v, 0, 5e-324));
   }
 }
 CASE("getApproximateVolume") {
@@ -770,6 +782,17 @@ CASE("seekAndPosition") {
   FOR_HANDLES {
     ERR(seek(h, 1.0f));
     ERR(seek(h, kNaN));
+    // A handle that is not valid is an error for the fade out, which says
+    // whether the seek can be done; the fade in has nothing to do for it.
+    for (double fade : {0.0, 0.02}) {
+      ERR(seekFadeOut(h, fade));
+      CALL(seekFadeIn(h, fade));
+    }
+    for (double fade : {-1.0, (double)kNaN, (double)kInf}) {
+      ERR(seekFadeOut(h, fade));
+      ERR(seekFadeIn(h, fade));
+    }
+    ZERO(getFadeOutTimeLeft(h));
     CALL(getPosition(h));
   }
   const unsigned int v = validHandle();
@@ -779,6 +802,16 @@ CASE("seekAndPosition") {
     CALL(seek(v, -1.0f));
     CALL(seek(v, kInf));
     CALL(seek(v, 1e30f));
+    for (double fade : {-1.0, (double)kNaN, (double)kInf, -(double)kInf}) {
+      ERR(seekFadeOut(v, fade));
+      ERR(seekFadeIn(v, fade));
+    }
+    CALL(seekFadeOut(v, 1e300));
+    CALL(getFadeOutTimeLeft(v));
+    CALL(seekFadeIn(v, 1e300));
+    CALL(seekFadeOut(v, 5e-324));
+    CALL(getFadeOutTimeLeft(v));
+    CALL(seekFadeIn(v, 0.0));
   }
 }
 CASE("volumeAndPan") {

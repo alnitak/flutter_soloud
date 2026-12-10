@@ -1079,6 +1079,8 @@ interface class SoLoud {
     // invoke a callback while its owning NativeCallable is being closed.
     _controller.soLoudFFI.disposeNativeCallables();
     _activeSounds.clear();
+    // Their sounds are gone: each one completes when its wait ends.
+    _pendingSeeks.clear();
     // The native buses died with the engine.
     Buses().invalidateAll();
 
@@ -3351,11 +3353,22 @@ interface class SoLoud {
   /// Unpausing requests output-device startup off the UI thread, so this does
   /// not report output-device failures. Use [startAudioDevice] when you need to
   /// observe them.
-  void pauseSwitch(SoundHandle handle) {
+  ///
+  /// [fade] fades the sound out before it is paused and in when it resumes,
+  /// as in [setPause].
+  ///
+  /// Throws [ArgumentError] if [fade] is negative.
+  void pauseSwitch(SoundHandle handle, {Duration fade = Duration.zero}) {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
     }
-    final error = _controller.soLoudFFI.pauseSwitch(handle);
+    if (fade.isNegative) {
+      throw ArgumentError.value(fade, 'fade', 'must not be negative');
+    }
+    final ffi = _controller.soLoudFFI;
+    final error = fade == Duration.zero
+        ? ffi.pauseSwitch(handle)
+        : ffi.setPause(handle, ffi.getPause(handle) ? 0 : 1, fade: fade);
     if (error != PlayerErrors.noError) {
       _logPlayerError(error, from: 'pauseSwitch()');
       throw SoLoudCppException.fromPlayerError(error);
@@ -3375,11 +3388,54 @@ interface class SoLoud {
   /// Unpausing requests output-device startup off the UI thread, so this does
   /// not report output-device failures. Use [startAudioDevice] when you need to
   /// observe them.
-  void setPause(SoundHandle handle, bool pause) {
+  ///
+  /// A sound paused while it is playing is cut where it is, and it starts
+  /// again from there at full level: both are often heard as a click. With
+  /// [fade] greater than zero the sound fades to silence over that time
+  /// before it is paused, and fades in from silence when it is resumed:
+  /// 10 to 20 milliseconds are enough to remove the click.
+  ///
+  /// ```dart
+  /// const fade = Duration(milliseconds: 20);
+  /// SoLoud.instance.setPause(handle, true, fade: fade);
+  /// // ...
+  /// SoLoud.instance.setPause(handle, false, fade: fade);
+  /// ```
+  ///
+  /// With [fade]:
+  /// - [getPause] is true as soon as the pause is asked for, while the
+  ///   sound is still fading out. [getPosition] moves on until the sound is
+  ///   paused, at the end of the fade.
+  /// - a sound that is not being heard is paused at once, as without
+  ///   [fade]: one that has not started yet (see [playScheduled]), one at
+  ///   volume 0, and every sound while the audio device is not running.
+  /// - resuming during the fade out turns it back from where it is, and
+  ///   pausing during the fade in does the same. Without [fade] the pause or
+  ///   the resume is immediate, also during a fade.
+  /// - a sound paused without [fade] can be resumed with it, and the other
+  ///   way round.
+  /// - the fade is not the volume of the sound: [getVolume] and [setVolume]
+  ///   are not affected.
+  /// - with the render-ahead ring (`renderAheadFrames` of [init]) the fade
+  ///   starts after the audio that is already mixed.
+  ///
+  /// Throws [ArgumentError] if [fade] is negative.
+  void setPause(
+    SoundHandle handle,
+    bool pause, {
+    Duration fade = Duration.zero,
+  }) {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
     }
-    final error = _controller.soLoudFFI.setPause(handle, pause ? 1 : 0);
+    if (fade.isNegative) {
+      throw ArgumentError.value(fade, 'fade', 'must not be negative');
+    }
+    final error = _controller.soLoudFFI.setPause(
+      handle,
+      pause ? 1 : 0,
+      fade: fade,
+    );
     if (error != PlayerErrors.noError) {
       _logPlayerError(error, from: 'setPause()');
       throw SoLoudCppException.fromPlayerError(error);
@@ -3387,6 +3443,10 @@ interface class SoLoud {
   }
 
   /// Gets the pause state of a currently playing sound identified by [handle].
+  ///
+  /// This is the state that was asked for: a sound that is still fading out
+  /// to its pause ([setPause] or [pauseSwitch] with a `fade`) is paused
+  /// already.
   ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
   bool getPause(SoundHandle handle) {
@@ -3985,7 +4045,47 @@ interface class SoLoud {
   ///
   /// If [time] is negative, it will be set to [Duration.zero].
   ///
+  /// A seek moves the sound at once, cutting what is playing, and that cut
+  /// is often heard as a click. With [fade] greater than zero the sound
+  /// fades to silence over that time, is moved, and fades back in over the
+  /// same time: 10 to 20 milliseconds are enough to remove the click.
+  ///
+  /// ```dart
+  /// await SoLoud.instance.seek(
+  ///   handle,
+  ///   const Duration(seconds: 30),
+  ///   fade: const Duration(milliseconds: 20),
+  /// );
+  /// ```
+  ///
+  /// The returned future completes when the sound has been moved. Without
+  /// [fade] that is before this method returns, as it was when it returned
+  /// nothing: there is no need to await it.
+  ///
+  /// With [fade]:
+  /// - the sound is moved after its fade out: until the future completes,
+  ///   [getPosition] returns the position before the seek, still moving on.
+  /// - seeking again before the sound has been moved, as a slider does while
+  ///   it is dragged, only replaces the position: the sound is moved once,
+  ///   to the last one, and every future returned meanwhile completes then.
+  /// - a sound that is not being heard has nothing to fade out and is moved
+  ///   at once: a paused one (it fades in when it is resumed), one that has
+  ///   not started yet (see [playScheduled]), one at volume 0, and every
+  ///   sound while the audio device is not running.
+  /// - if the sound ends or is stopped during the fade out it is not moved,
+  ///   and the future completes normally.
+  /// - the fade is not the volume of the sound: [getVolume] and [setVolume]
+  ///   are not affected.
+  /// - with the render-ahead ring (`renderAheadFrames` of [init]) the fades
+  ///   start after the audio that is already mixed.
+  ///
+  /// A sound that is fading out to a pause ([setPause] with a `fade`) is
+  /// moved when it has been paused, with or without [fade] here, so the end
+  /// of its fade is not played from the new position.
+  ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
+  ///
+  /// Throws [ArgumentError] if [fade] is negative.
   ///
   /// Throws [SoLoudNotImplementedException] when the audio source cannot seek
   /// backwards because it cannot rewind. No built-in source does this, but
@@ -3999,22 +4099,117 @@ interface class SoLoud {
   /// [SoLoudBufferStreamWithReleasedBufferTypeCannotBeSeekedCppException]
   /// when the sound is a buffer stream using [BufferingType.released].
   ///
+  /// When the sound is moved after a fade out, an error of the seek itself
+  /// (the first of the exceptions above) completes the returned future
+  /// instead of being thrown here, and the sound fades back in where it is.
+  ///
   /// An MP3 file loaded with [LoadMode.disk] gets a seek table, built from
   /// its frame headers when it is loaded, so that a seek does not decode the
   /// file from its start.
-  void seek(SoundHandle handle, Duration time) {
+  Future<void> seek(
+    SoundHandle handle,
+    Duration time, {
+    Duration fade = Duration.zero,
+  }) {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
     }
-    var newTime = time;
-    if (time.isNegative) {
-      newTime = Duration.zero;
+    if (fade.isNegative) {
+      throw ArgumentError.value(fade, 'fade', 'must not be negative');
     }
-    final ret = _controller.soLoudFFI.seek(handle, newTime);
-    final error = PlayerErrors.values[ret];
+    final newTime = time.isNegative ? Duration.zero : time;
+    final ffi = _controller.soLoudFFI;
+
+    // The sound is still fading out for an earlier seek: it goes to this
+    // position instead.
+    final pending = _pendingSeeks[handle];
+    if (pending != null) {
+      pending.time = newTime;
+      if (fade > Duration.zero) pending.fade = fade;
+      return pending.completer.future;
+    }
+
+    // Nothing fades, now or because of a pause: the sound is moved here.
+    if (fade == Duration.zero &&
+        ffi.getFadeOutTimeLeft(handle) == Duration.zero) {
+      final error = PlayerErrors.values[ffi.seek(handle, newTime)];
+      if (error != PlayerErrors.noError) {
+        _log.severe(() => 'seek(): $error');
+        throw SoLoudCppException.fromPlayerError(error);
+      }
+      return Future<void>.value();
+    }
+
+    final error = ffi.seekFadeOut(handle, fade);
     if (error != PlayerErrors.noError) {
       _log.severe(() => 'seek(): $error');
       throw SoLoudCppException.fromPlayerError(error);
+    }
+    final seek = _PendingSeek(newTime, fade);
+    _pendingSeeks[handle] = seek;
+    // A caller that does not wait for the seek must not get an unhandled
+    // error from it: one that awaits the future still receives it.
+    seek.completer.future.ignore();
+    unawaited(_seekAfterFadeOut(handle, seek));
+    return seek.completer.future;
+  }
+
+  /// The seeks with a fade whose sound has not been moved yet, by handle.
+  final Map<SoundHandle, _PendingSeek> _pendingSeeks = {};
+
+  /// How often a fade that should be over is asked for again.
+  static const _fadePoll = Duration(milliseconds: 2);
+
+  /// The second part of a [seek] with a fade: waits for the fade out of
+  /// [handle], moves it to the position [seek] holds by then and fades it
+  /// back in.
+  Future<void> _seekAfterFadeOut(SoundHandle handle, _PendingSeek seek) async {
+    final ffi = _controller.soLoudFFI;
+    final generation = _lifecycleGeneration;
+    // False once the engine has been deinitialized: the handle may then be
+    // the one of another sound.
+    bool current() =>
+        isInitialized &&
+        generation == _lifecycleGeneration &&
+        identical(_pendingSeeks[handle], seek);
+
+    Object? failure;
+    try {
+      // The fade advances with the mixer, so the time it reports is of
+      // audio still to be mixed: wait for it and ask again. A mixer that
+      // has stopped (the audio device was stopped or interrupted) must not
+      // keep the seek waiting: past the limit the sound is moved anyway.
+      final watch = Stopwatch()..start();
+      Duration? limit;
+      while (current()) {
+        final left = ffi.getFadeOutTimeLeft(handle);
+        if (left == Duration.zero) break;
+        limit ??= left + _voiceEndedTimeout;
+        final remaining = limit - watch.elapsed;
+        if (remaining <= Duration.zero) break;
+        var wait = left < _fadePoll ? _fadePoll : left;
+        if (wait > remaining) wait = remaining;
+        await Future<void>.delayed(wait);
+      }
+      // A sound that ended or was stopped meanwhile is not moved.
+      if (current() && ffi.getIsValidVoiceHandle(handle)) {
+        final error = PlayerErrors.values[ffi.seek(handle, seek.time)];
+        if (error != PlayerErrors.noError) {
+          _log.severe(() => 'seek(): $error');
+          failure = SoLoudCppException.fromPlayerError(error);
+        }
+      }
+    } finally {
+      if (current()) {
+        _pendingSeeks.remove(handle);
+        // Also when the seek failed: the sound must not stay silent.
+        ffi.seekFadeIn(handle, seek.fade);
+      }
+      if (failure == null) {
+        seek.completer.complete();
+      } else {
+        seek.completer.completeError(failure);
+      }
     }
   }
 
@@ -6350,4 +6545,17 @@ interface class SoLoud {
     strBuf.write(playerError.toString());
     _log.log(logLevel, strBuf.toString());
   }
+}
+
+/// A [SoLoud.seek] with a fade whose sound is still fading out.
+class _PendingSeek {
+  _PendingSeek(this.time, this.fade);
+
+  /// Where the sound goes. A seek that arrives meanwhile replaces it.
+  Duration time;
+
+  /// The fade back in.
+  Duration fade;
+
+  final completer = Completer<void>();
 }

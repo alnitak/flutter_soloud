@@ -330,7 +330,11 @@ unsigned int BufferStreamInstance::getAudio(float *aBuffer,
         // the list's user-paused flag, which a user pause can leave set on a
         // voice unpaused through its group, is cleared by the next buffering
         // check (BufferStream::takeBufferingPause()).
-        mPausedForBuffering.store(true);
+        // A pause the user asked for with a fade may still be fading
+        // (DECLICK_PAUSE): the pause is the user's then, and data that
+        // arrives must not resume the voice.
+        if (mDeclickAction != SoLoud::AudioSourceInstance::DECLICK_PAUSE)
+          mPausedForBuffering.store(true);
         mParent->callOnBufferingCallback(true, findOwnHandleLocked(),
                                          mStreamPosition);
       }

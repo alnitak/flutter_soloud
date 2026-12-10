@@ -2782,7 +2782,7 @@ namespace SoLoud
 	// every aBufferSize floats), by its declick gain, and move the gain on:
 	// first the wait before a ramp, then the ramp, then the value it ends
 	// at. The ramp is linear and reaches its target with its last sample.
-	static void applyDeclick(AudioSourceInstance *aVoice, float *aScratch, unsigned int aSamples, unsigned int aBufferSize)
+	static void applyDeclick(AudioSourceInstance *aVoice, float *aScratch, unsigned int aSamples, unsigned int aBufferSize, unsigned int aSamplerate)
 	{
 		unsigned int pos = 0;
 		while (pos < aSamples)
@@ -2804,9 +2804,27 @@ namespace SoLoud
 						count = aVoice->mDeclickSamplesLeft;
 					step = (aVoice->mDeclickTarget - gain) / (float)aVoice->mDeclickSamplesLeft;
 					aVoice->mDeclickSamplesLeft -= count;
-					aVoice->mDeclickGain = aVoice->mDeclickSamplesLeft == 0
-						? aVoice->mDeclickTarget
-						: gain + step * (float)count;
+					if (aVoice->mDeclickSamplesLeft != 0)
+					{
+						aVoice->mDeclickGain = gain + step * (float)count;
+					}
+					else
+					{
+						aVoice->mDeclickGain = aVoice->mDeclickTarget;
+						if (aVoice->mDeclickAction == AudioSourceInstance::DECLICK_HOLD)
+						{
+							// Silent from here on, for the caller to seek and
+							// fade back in. If the caller never does, the
+							// voice comes back by itself (as
+							// Soloud::declickHold_internal).
+							aVoice->mDeclickAction = AudioSourceInstance::DECLICK_NONE;
+							aVoice->mDeclickTarget = 1.0f;
+							aVoice->mDeclickDelaySamples = (unsigned int)(AudioSourceInstance::DECLICK_HOLD_TIME * (double)aSamplerate);
+							aVoice->mDeclickSamplesLeft = (unsigned int)(AudioSourceInstance::DECLICK_RELEASE_TIME * (double)aSamplerate);
+							if (aVoice->mDeclickSamplesLeft == 0)
+								aVoice->mDeclickSamplesLeft = 1;
+						}
+					}
 				}
 			}
 			unsigned int c, k;
@@ -3158,7 +3176,7 @@ namespace SoLoud
 				// ###### flutter_soloud local patch (declick) ######
 				// After the voice's filters, before its pan and volume.
 				if (voice->mDeclickGain != 1.0f || voice->mDeclickSamplesLeft != 0)
-					applyDeclick(voice, aScratch, samplesToProduce, aBufferSize);
+					applyDeclick(voice, aScratch, samplesToProduce, aBufferSize, mSamplerate);
 
 				// Handle panning and channel expansion (and/or shrinking)
 				panAndExpand(voice, aBuffer, samplesToProduce, aBufferSize, aScratch, aChannels);
@@ -3732,16 +3750,18 @@ namespace SoLoud
 				}
 			}
 			// ###### flutter_soloud local patch (declick) ######
-			// A voice that fades out to be stopped (DECLICK_STOP) ends here,
-			// at the first mix after its ramp reached silence. The ramp
-			// advances only while the voice is mixed, so one that is not
-			// (paused, inaudible, beyond the active voice count, or with a
-			// bus up its chain that is not mixed) would never finish it: it
-			// cannot be heard, so it ends now.
+			// What follows a ramp of the declick gain is done here, at the
+			// first mix after the ramp reached its end: the voice is stopped
+			// (DECLICK_STOP) or paused (DECLICK_PAUSE). The ramp advances
+			// only while the voice is mixed, so one that is not (paused,
+			// inaudible, beyond the active voice count, or with a bus up its
+			// chain that is not mixed) would never finish it: it cannot be
+			// heard, so it is done now. A voice that was fading to a hold
+			// (DECLICK_HOLD) is then silent already.
 			for (i = 0; i < (signed)mHighestVoice; i++)
 			{
 				AudioSourceInstance *voice = mVoice[i];
-				if (voice == NULL || voice->mDeclickAction != AudioSourceInstance::DECLICK_STOP)
+				if (voice == NULL || voice->mDeclickAction == AudioSourceInstance::DECLICK_NONE)
 					continue;
 				bool end = voice->mDeclickSamplesLeft == 0 ||
 					!mixed[i] || (voice->mFlags & AudioSourceInstance::INAUDIBLE);
@@ -3756,8 +3776,25 @@ namespace SoLoud
 					else
 						bus = mVoice[ch]->mBusHandle;
 				}
-				if (end)
+				if (!end)
+					continue;
+				switch (voice->mDeclickAction)
+				{
+				case AudioSourceInstance::DECLICK_STOP:
 					stopVoice_internal(i);
+					break;
+				case AudioSourceInstance::DECLICK_PAUSE:
+					// The gain stays at silence: resuming sets it.
+					voice->mDeclickGain = voice->mDeclickTarget;
+					voice->mDeclickSamplesLeft = 0;
+					voice->mDeclickDelaySamples = 0;
+					voice->mDeclickAction = AudioSourceInstance::DECLICK_NONE;
+					setVoicePause_internal(i, 1);
+					break;
+				case AudioSourceInstance::DECLICK_HOLD:
+					declickHold_internal(i);
+					break;
+				}
 			}
 		}
 

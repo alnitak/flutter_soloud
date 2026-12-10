@@ -93,7 +93,7 @@ Future<OutputBuffer> testInBufferSeek() async {
   // Helper to seek to a position and verify it stays in-buffer.
   Future<void> doSeek(Duration target, String label) async {
     strBuf.writeln('$label: seeking to $target');
-    SoLoud.instance.seek(handle, target);
+    await SoLoud.instance.seek(handle, target);
     seekStage++;
     await delay(200);
     final afterSeek = SoLoud.instance.getPosition(handle);

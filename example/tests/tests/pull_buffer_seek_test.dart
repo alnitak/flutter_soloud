@@ -105,7 +105,7 @@ Future<OutputBuffer> testPullBufferSeek() async {
         .clamp(1, refDuration.inSeconds - 2)
         .toInt(),
   );
-  SoLoud.instance.seek(handle, seekTarget);
+  await SoLoud.instance.seek(handle, seekTarget);
   strBuf.writeln('seeked to $seekTarget');
   await delay(200);
   final afterSeek = SoLoud.instance.getPosition(handle);
@@ -137,7 +137,7 @@ Future<OutputBuffer> testPullBufferSeek() async {
         refDuration.inMilliseconds - 100,
       ),
     );
-    SoLoud.instance.seek(handle, nearEnd);
+    await SoLoud.instance.seek(handle, nearEnd);
     strBuf.writeln('seeked near end to $nearEnd');
     await delay(100);
     final nearEndPosition = SoLoud.instance.getPosition(handle);

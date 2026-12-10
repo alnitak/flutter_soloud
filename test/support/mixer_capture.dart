@@ -7,6 +7,9 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_soloud/flutter_soloud.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'sounds.dart';
 
 /// Interleaved float samples captured from the mixer output.
 class CapturedOutput {
@@ -108,4 +111,55 @@ Future<CapturedOutput> captureOutput({
   final usable = math.max(0, math.min(bytes.length, wanted) - skipBytes);
   final copy = Uint8List.fromList(bytes.sublist(skipBytes, skipBytes + usable));
   return CapturedOutput(copy.buffer.asFloat32List(), channels);
+}
+
+/// The left channel of the mixer output, read for as long as a test acts
+/// ([captureOutput] reads a number of frames known in advance).
+///
+/// The engine must be initialized with the default stereo output, and
+/// something must be playing for the whole time: the device stops producing
+/// when idle.
+class OutputRecorder {
+  /// Starts reading.
+  OutputRecorder() {
+    _subscription = SoLoud.instance
+        .startMixerOutputStream(chunkPCMFrames: 2048)
+        .listen(_bytes.add);
+  }
+
+  static const _channels = 2;
+
+  final _bytes = BytesBuilder(copy: false);
+  late final StreamSubscription<Uint8List> _subscription;
+
+  /// Frames read so far.
+  int get frames => _bytes.length ~/ (_channels * 4);
+
+  /// Waits until [count] more frames were read.
+  Future<void> more(int count) async {
+    final wanted = frames + count;
+    final arrived = await waitUntil(() => frames >= wanted);
+    expect(arrived, isTrue, reason: 'the mixer output stopped coming');
+  }
+
+  /// Stops reading and returns the left channel.
+  Future<Float32List> finish() async {
+    SoLoud.instance.stopMixerOutputStream();
+    await _subscription.cancel();
+    final all = Uint8List.fromList(_bytes.takeBytes()).buffer.asFloat32List();
+    return Float32List.fromList([
+      for (var i = 0; i < all.length; i += _channels) all[i],
+    ]);
+  }
+}
+
+/// The largest change between two samples in a row: a cut shows as a step
+/// of the level, a fade as steps of the level divided by its length.
+double largestStep(Float32List samples) {
+  var step = 0.0;
+  for (var i = 1; i < samples.length; i++) {
+    final d = (samples[i] - samples[i - 1]).abs();
+    if (d > step) step = d;
+  }
+  return step;
 }

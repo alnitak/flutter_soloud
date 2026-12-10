@@ -582,6 +582,19 @@ namespace SoLoud
 		// ###### flutter_soloud local patch (stop with fade out) ######
 		// Stop a voice at the end of a volume fade to 0 of aFadeTime seconds. A voice that is not being heard (paused, held by a paused bus, not started yet, inaudible or silent) and any voice when aFadeTime is 0 or less are stopped at once, as stop() does.
 		void stopWithFade(handle aVoiceHandle, time aFadeTime);
+		// ###### flutter_soloud local patch (declick) ######
+		// Pause at the end of a fade to silence, or resume with a fade in
+		// from silence. With aFadeTime <= 0 this is setPause().
+		void setPauseWithFade(handle aVoiceHandle, bool aPause, time aFadeTime);
+		// Fade the voices that are being heard to silence and keep them
+		// there, playing on, for a seek and a fadeIn() to follow.
+		void fadeOutAndHold(handle aVoiceHandle, time aFadeTime);
+		// Seconds until the voices fading to a hold or to a pause are
+		// silent. 0 when none is.
+		time getFadeOutTimeLeft(handle aVoiceHandle);
+		// Bring the voices fadeOutAndHold() silenced back to full gain. A
+		// paused voice starts from silence when it resumes.
+		void fadeIn(handle aVoiceHandle, time aFadeTime);
 
 		// Set up volume oscillator
 		void oscillateVolume(handle aVoiceHandle, float aFrom, float aTo, time aTime);
@@ -921,6 +934,18 @@ namespace SoLoud
 		// ###### flutter_soloud local patch (paused bus position) ######
 		// Whether a bus aVoice plays through, at any depth, is paused or gone: nothing mixes the voice then, although the voice itself is not paused.
 		bool isHeldByBus_internal(unsigned int aVoice);
+		// ###### flutter_soloud local patch (declick) ######
+		// True if the voice is being mixed at an audible level: a fade
+		// would be heard, and would advance.
+		bool isVoiceHeard_internal(unsigned int aVoice);
+		// Output samples of a ramp of the declick gain of the voice to
+		// aTarget, at the slope of a full ramp of aFadeTime.
+		time declickSamples_internal(unsigned int aVoice, float aTarget, time aFadeTime);
+		// Start a ramp of the declick gain of the voice, followed by
+		// aAction (AudioSourceInstance::DECLICK_ACTION).
+		void declickRamp_internal(unsigned int aVoice, float aTarget, time aSamples, int aAction);
+		// The voice is silent and waits there: arm its way back.
+		void declickHold_internal(unsigned int aVoice);
 		// Map resample buffers to active voices
 		void mapResampleBuffers_internal();
 		// Perform mixing for a specific bus

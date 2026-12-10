@@ -371,6 +371,9 @@ external int wasmPauseSwitch(int handle);
 @JS('Module_soloud._setPause')
 external int wasmSetPause(int handle, int pause);
 
+@JS('Module_soloud._setPauseWithFade')
+external int wasmSetPauseWithFade(int handle, int pause, double fadeTime);
+
 @JS('Module_soloud._getPause')
 external int wasmGetPause(int handle);
 
@@ -545,6 +548,15 @@ external double wasmGetLength(int soundHash);
 
 @JS('Module_soloud._seek')
 external int wasmSeek(int handle, double time);
+
+@JS('Module_soloud._seekFadeOut')
+external int wasmSeekFadeOut(int handle, double fadeTime);
+
+@JS('Module_soloud._getFadeOutTimeLeft')
+external double wasmGetFadeOutTimeLeft(int handle);
+
+@JS('Module_soloud._seekFadeIn')
+external int wasmSeekFadeIn(int handle, double fadeTime);
 
 @JS('Module_soloud._getPosition')
 external double wasmGetPosition(int handle);

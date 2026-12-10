@@ -1818,9 +1818,18 @@ void Player::setWaveformSuperwave(unsigned int soundHash, bool superwave)
     static_cast<Basicwave *>(s->sound.get())->setSuperWave(superwave);
 }
 
-void Player::applyPauseState(unsigned int handle, bool pause, bool isUserAction)
+void Player::applyPauseState(unsigned int handle, bool pause, bool isUserAction,
+                             double fadeTime)
 {
-    soloud.setPause(handle, pause);
+    // A fade out is the work of the mixer: while the audio device is not
+    // running it would not advance, and the pause at its end would wait for
+    // the device. Nothing is heard then, so the voice can be paused at once.
+    // A fade in waits for the mixer by itself.
+    if (fadeTime > 0 &&
+        (!pause || getAudioDeviceState() == audioDeviceStarted))
+        soloud.setPauseWithFade(handle, pause, fadeTime);
+    else
+        soloud.setPause(handle, pause);
 
     // Track whether this handle was paused by the user, so the BufferStream
     // buffering logic does not automatically unpause it when data becomes
@@ -1862,10 +1871,13 @@ void Player::applyPauseState(unsigned int handle, bool pause, bool isUserAction)
 
     // When pausing, let the idle policy decide whether the device should be
     // stopped. The scheduler performs the authoritative active-voice check.
+    // A voice that is fading to its pause is still active: the mixer asks
+    // for the check again when it pauses the voice.
     evaluateAudioDeviceIdle();
 }
 
-PlayerErrors Player::setPause(unsigned int handle, bool pause, bool isUserAction)
+PlayerErrors Player::setPause(unsigned int handle, bool pause, bool isUserAction,
+                              double fadeTime)
 {
     if (!mInited.load(std::memory_order_acquire) ||
         !mLifecycleRequestsAccepted.load(std::memory_order_acquire))
@@ -1876,7 +1888,7 @@ PlayerErrors Player::setPause(unsigned int handle, bool pause, bool isUserAction
     if (!isValidHandle(handle))
         return PlayerErrors::soundHandleNotFound;
 
-    applyPauseState(handle, pause, isUserAction);
+    applyPauseState(handle, pause, isUserAction, fadeTime);
     return PlayerErrors::noError;
 }
 
@@ -3598,7 +3610,7 @@ double Player::getLength(unsigned int soundHash)
 }
 
 // time in seconds
-PlayerErrors Player::seek(SoLoud::handle handle, float time)
+PlayerErrors Player::canSeek(SoLoud::handle handle)
 {
     if (!mInited.load(std::memory_order_acquire))
         return backendNotInited;
@@ -3615,9 +3627,45 @@ PlayerErrors Player::seek(SoLoud::handle handle, float time)
     {
         return bufferStreamWithReleasedBufferTypeCannotBeSeeked;
     }
+    return noError;
+}
+
+PlayerErrors Player::seek(SoLoud::handle handle, float time)
+{
+    const PlayerErrors error = canSeek(handle);
+    if (error != noError)
+        return error;
 
     SoLoud::result result = soloud.seek(handle, time);
     return fromSoLoudError(result);
+}
+
+PlayerErrors Player::seekFadeOut(SoLoud::handle handle, double fadeTime)
+{
+    const PlayerErrors error = canSeek(handle);
+    if (error != noError)
+        return error;
+
+    // The fade is the work of the mixer: while the audio device is not
+    // running it would not advance, and nothing is heard anyway.
+    if (fadeTime > 0 && getAudioDeviceState() == audioDeviceStarted)
+        soloud.fadeOutAndHold(handle, fadeTime);
+    return noError;
+}
+
+double Player::getFadeOutTimeLeft(SoLoud::handle handle)
+{
+    if (!mInited.load(std::memory_order_acquire))
+        return 0;
+    return soloud.getFadeOutTimeLeft(handle);
+}
+
+PlayerErrors Player::seekFadeIn(SoLoud::handle handle, double fadeTime)
+{
+    if (!mInited.load(std::memory_order_acquire))
+        return backendNotInited;
+    soloud.fadeIn(handle, fadeTime);
+    return noError;
 }
 
 // returns time in seconds

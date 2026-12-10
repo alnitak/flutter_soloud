@@ -156,7 +156,7 @@ Future<OutputBuffer> testPullBuffer() async {
   );
 
   const seekTarget = Duration(seconds: 1);
-  SoLoud.instance.seek(handle, seekTarget);
+  await SoLoud.instance.seek(handle, seekTarget);
   // After seeking, the plugin may request data at offsets that were already
   // fed before the seek. Clear the set so the seek target can be served again.
   fetchedOffsets.clear();

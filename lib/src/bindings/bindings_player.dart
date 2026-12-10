@@ -612,13 +612,22 @@ abstract class FlutterSoLoud {
   ///
   /// [handle] the sound handle.
   /// [pause] the new state.
+  /// [fade] if greater than zero, a voice that is being heard fades to
+  /// silence over this time before it is paused, and a paused one fades in
+  /// from silence when it resumes. A voice that is not heard, and every
+  /// voice while the audio device is not running, is paused at once.
   /// Returns [PlayerErrors.noError] if success,
   /// [PlayerErrors.backendNotInited] if the engine is not initialized,
+  /// [PlayerErrors.invalidParameter] if [fade] is negative,
   /// [PlayerErrors.soundHandleNotFound] if [handle] is not valid.
   /// Unpausing posts an asynchronous device start, so this never reports
   /// [PlayerErrors.audioDeviceFailedToStart].
   @mustBeOverridden
-  PlayerErrors setPause(SoundHandle handle, int pause);
+  PlayerErrors setPause(
+    SoundHandle handle,
+    int pause, {
+    Duration fade = Duration.zero,
+  });
 
   /// Gets the pause state.
   ///
@@ -1013,6 +1022,31 @@ abstract class FlutterSoLoud {
   /// Returns [PlayerErrors.noError] if success.
   @mustBeOverridden
   int seek(SoundHandle handle, Duration time);
+
+  /// The first half of a seek with a fade: the voices of [handle] that are
+  /// being heard fade to silence over [fade] and play on there, so that the
+  /// [seek] that follows cuts nothing that is heard. The caller waits until
+  /// [getFadeOutTimeLeft] is zero, calls [seek] and then [seekFadeIn].
+  ///
+  /// With [fade] zero, or while the audio device is not running, nothing
+  /// fades; the checks are made all the same.
+  /// Returns what [seek] would return for [handle] before seeking it.
+  @mustBeOverridden
+  PlayerErrors seekFadeOut(SoundHandle handle, Duration fade);
+
+  /// The audio still to be mixed before the voices of [handle] that are
+  /// fading to silence, for a seek ([seekFadeOut]) or for a pause with a
+  /// fade ([setPause]), are silent. Zero when none is.
+  @mustBeOverridden
+  Duration getFadeOutTimeLeft(SoundHandle handle);
+
+  /// The second half of a seek with a fade: the voices of [handle] that
+  /// [seekFadeOut] silenced go back to full gain over [fade]. A paused voice
+  /// starts from silence when it resumes.
+  /// Returns [PlayerErrors.noError] if success,
+  /// [PlayerErrors.backendNotInited] if the engine is not initialized.
+  @mustBeOverridden
+  PlayerErrors seekFadeIn(SoundHandle handle, Duration fade);
 
   /// Get current sound position..
   ///

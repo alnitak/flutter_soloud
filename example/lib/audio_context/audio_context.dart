@@ -357,7 +357,7 @@ class SoLoudAudioHandler extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> seek(Duration position) async {
     if (!_isInitialized || soundHandle == null) return;
-    soloud.seek(soundHandle!, position);
+    await soloud.seek(soundHandle!, position);
     // Update playback state with new position so UI reflects the seek.
     _updatePlaybackState(
       controls: const [MediaControl.pause, MediaControl.stop],

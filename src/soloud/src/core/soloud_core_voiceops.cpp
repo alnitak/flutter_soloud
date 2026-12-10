@@ -70,6 +70,24 @@ namespace SoLoud
 			else
 			{
 				mVoice[aVoice]->mFlags &= ~AudioSourceInstance::PAUSED;
+				// ###### flutter_soloud local patch (declick) ######
+				// A pause with a fade left the declick gain at silence, or
+				// is still fading to it: this resume has no fade, so the
+				// voice is back at full gain at once. A fade in that waits
+				// for the resume (set after a seek, or by
+				// setPauseWithFade()) is kept, and so is the fade of a
+				// voice that is being stopped.
+				AudioSourceInstance *v = mVoice[aVoice];
+				const bool fadeInWaits = v->mDeclickSamplesLeft > 0 && v->mDeclickTarget == 1.0f;
+				if (v->mDeclickAction == AudioSourceInstance::DECLICK_PAUSE ||
+					(wasPaused && v->mDeclickAction != AudioSourceInstance::DECLICK_STOP && !fadeInWaits))
+				{
+					v->mDeclickGain = 1.0f;
+					v->mDeclickTarget = 1.0f;
+					v->mDeclickSamplesLeft = 0;
+					v->mDeclickDelaySamples = 0;
+					v->mDeclickAction = AudioSourceInstance::DECLICK_NONE;
+				}
 				// ###### flutter_soloud local patch (retroactive re-mix) ######
 				// Unpausing is not journaled, so a rollback to state recorded
 				// while the voice was paused would pause it again for good.

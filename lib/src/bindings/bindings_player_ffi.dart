@@ -1136,8 +1136,17 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
   }
 
   @override
-  PlayerErrors setPause(SoundHandle handle, int pause) {
-    return PlayerErrors.values[native.setPause(handle.id, pause != 0).value];
+  PlayerErrors setPause(
+    SoundHandle handle,
+    int pause, {
+    Duration fade = Duration.zero,
+  }) {
+    if (fade == Duration.zero) {
+      return PlayerErrors.values[native.setPause(handle.id, pause != 0).value];
+    }
+    return PlayerErrors.values[native
+        .setPauseWithFade(handle.id, pause, fade.toDouble())
+        .value];
   }
 
   @override
@@ -1488,6 +1497,25 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
   @override
   int seek(SoundHandle handle, Duration time) {
     return native.seek(handle.id, time.toDouble()).value;
+  }
+
+  @override
+  PlayerErrors seekFadeOut(SoundHandle handle, Duration fade) {
+    return PlayerErrors.values[native
+        .seekFadeOut(handle.id, fade.toDouble())
+        .value];
+  }
+
+  @override
+  Duration getFadeOutTimeLeft(SoundHandle handle) {
+    return native.getFadeOutTimeLeft(handle.id).toDuration();
+  }
+
+  @override
+  PlayerErrors seekFadeIn(SoundHandle handle, Duration fade) {
+    return PlayerErrors.values[native
+        .seekFadeIn(handle.id, fade.toDouble())
+        .value];
   }
 
   @override

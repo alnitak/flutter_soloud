@@ -63,7 +63,7 @@ void main() {
       final h = soloud.play(sound);
       await Future<void>.delayed(const Duration(milliseconds: 200));
       final before = soloud.getStreamTime(h);
-      soloud.seek(h, const Duration(seconds: 3));
+      await soloud.seek(h, const Duration(seconds: 3));
       expect(soloud.getPosition(h), greaterThanOrEqualTo(_ms * 3000));
       final after = soloud.getStreamTime(h);
       expect(after, greaterThanOrEqualTo(before));

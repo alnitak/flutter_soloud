@@ -230,26 +230,10 @@ namespace SoLoud
 		}
 		FOR_ALL_VOICES_PRE
 			AudioSourceInstance *voice = mVoice[ch];
-			bool heard = !(voice->mFlags & (AudioSourceInstance::PAUSED | AudioSourceInstance::INAUDIBLE)) &&
-				voice->mDelaySamples == 0 &&
-				voice->mStreamTime > 0 &&
-				!isHeldByBus_internal(ch);
-			if (heard)
-			{
-				heard = false;
-				unsigned int c;
-				for (c = 0; c < MAX_CHANNELS; c++)
-				{
-					if (voice->mCurrentChannelVolume[c] > 1e-5f || voice->mCurrentChannelVolume[c] < -1e-5f)
-					{
-						heard = true;
-						break;
-					}
-				}
-			}
 			// The length of the ramp in output samples, cut to the time
-			// left before a stop that is already scheduled.
-			time samples = heard ? floor(aFadeTime * (time)mSamplerate + 0.5) : 0;
+			// left before a stop that is already scheduled. A voice that a
+			// seek or a pause is already fading has less of it left to do.
+			time samples = isVoiceHeard_internal(ch) ? declickSamples_internal(ch, 0.0f, aFadeTime) : 0;
 			if (voice->mStopSamplesLeft >= 0 && (time)voice->mStopSamplesLeft < samples)
 				samples = (time)voice->mStopSamplesLeft;
 			if (voice->mStopScheduler.mActive > 0)
@@ -258,8 +242,6 @@ namespace SoLoud
 				if (left < samples)
 					samples = left;
 			}
-			if (samples > 4294967295.0)
-				samples = 4294967295.0;
 			if (!(samples >= 1))
 			{
 				// As stop().
@@ -269,12 +251,253 @@ namespace SoLoud
 			else if (voice->mDeclickAction != AudioSourceInstance::DECLICK_STOP ||
 				(time)voice->mDeclickDelaySamples + (time)voice->mDeclickSamplesLeft > samples)
 			{
-				voice->mDeclickTarget = 0;
-				voice->mDeclickSamplesLeft = (unsigned int)samples;
-				voice->mDeclickDelaySamples = 0;
-				voice->mDeclickAction = AudioSourceInstance::DECLICK_STOP;
-				journalParam_internal(ch, voice->mPlayIndex, RetroJournalEntry::PARAM_DECLICK, 0.0f, mStreamTime,
-					samples / (time)mSamplerate, AudioSourceInstance::DECLICK_STOP);
+				declickRamp_internal(ch, 0.0f, samples, AudioSourceInstance::DECLICK_STOP);
+			}
+		FOR_ALL_VOICES_POST
+	}
+
+	// ###### flutter_soloud local patch (declick) ######
+	bool Soloud::isVoiceHeard_internal(unsigned int aVoice)
+	{
+		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+		AudioSourceInstance *voice = mVoice[aVoice];
+		if (voice == NULL)
+			return false;
+		// Not paused (also to buffer) nor under a paused bus, started (a
+		// scheduled start is still to come, or it was just played and never
+		// mixed) and not silent.
+		if ((voice->mFlags & (AudioSourceInstance::PAUSED | AudioSourceInstance::INAUDIBLE)) ||
+			voice->mDelaySamples != 0 ||
+			!(voice->mStreamTime > 0) ||
+			isHeldByBus_internal(aVoice))
+			return false;
+		// Only the channels the voice is mixed into: the mixer moves these
+		// to the volume that was set, and leaves the others as they were
+		// when the voice started.
+		unsigned int channels = mChannels;
+		if (voice->mBusHandle != 0)
+		{
+			const int bus = getVoiceFromHandle_internal(voice->mBusHandle);
+			if (bus >= 0 && mVoice[bus] != NULL)
+				channels = mVoice[bus]->mChannels;
+		}
+		if (channels > MAX_CHANNELS)
+			channels = MAX_CHANNELS;
+		unsigned int c;
+		for (c = 0; c < channels; c++)
+		{
+			if (voice->mCurrentChannelVolume[c] > 1e-5f || voice->mCurrentChannelVolume[c] < -1e-5f)
+				return true;
+		}
+		return false;
+	}
+
+	// ###### flutter_soloud local patch (declick) ######
+	// The slope is that of a whole ramp (from 1 to 0, or back) of aFadeTime,
+	// so a ramp that starts half way, as when a fade is turned back, takes
+	// half the time.
+	time Soloud::declickSamples_internal(unsigned int aVoice, float aTarget, time aFadeTime)
+	{
+		float distance = aTarget - mVoice[aVoice]->mDeclickGain;
+		if (distance < 0)
+			distance = -distance;
+		if (distance > 1)
+			distance = 1;
+		const time samples = floor(aFadeTime * (time)mSamplerate * (time)distance + 0.5);
+		if (!(samples > 0))
+			return 0;
+		return samples > 4294967295.0 ? 4294967295.0 : samples;
+	}
+
+	// ###### flutter_soloud local patch (declick) ######
+	// With the render-ahead ring a ramp starts at the write head, after the
+	// audio that is already mixed: nothing is re-mixed for it. A rollback
+	// made for something else must still mix the same ramp again:
+	// - a ramp on a voice whose gain is at rest is journaled, and replay
+	//   puts it back at its time;
+	// - the journal keeps one ramp for each voice, so a ramp that replaces
+	//   another (a fade turned back, a fade in after a hold) pins the voice
+	//   instead: no rollback goes back past this point, as after a seek.
+	void Soloud::declickRamp_internal(unsigned int aVoice, float aTarget, time aSamples, int aAction)
+	{
+		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+		AudioSourceInstance *voice = mVoice[aVoice];
+		const bool atRest = voice->mDeclickGain == 1.0f &&
+			voice->mDeclickSamplesLeft == 0 &&
+			voice->mDeclickAction == AudioSourceInstance::DECLICK_NONE;
+		if (!(aSamples >= 1))
+			aSamples = 0;
+		if (aSamples > 4294967295.0)
+			aSamples = 4294967295.0;
+		voice->mDeclickTarget = aTarget;
+		voice->mDeclickSamplesLeft = (unsigned int)aSamples;
+		voice->mDeclickDelaySamples = 0;
+		voice->mDeclickAction = aAction;
+		if (voice->mDeclickSamplesLeft == 0)
+			voice->mDeclickGain = aTarget;
+		if (atRest)
+			journalParam_internal(aVoice, voice->mPlayIndex, RetroJournalEntry::PARAM_DECLICK, aTarget, mStreamTime,
+				aSamples / (time)mSamplerate, aAction);
+		else
+			voiceStateChanged_internal(aVoice);
+	}
+
+	// ###### flutter_soloud local patch (declick) ######
+	void Soloud::declickHold_internal(unsigned int aVoice)
+	{
+		AudioSourceInstance *voice = mVoice[aVoice];
+		voice->mDeclickGain = 0.0f;
+		voice->mDeclickAction = AudioSourceInstance::DECLICK_NONE;
+		voice->mDeclickTarget = 1.0f;
+		voice->mDeclickDelaySamples = (unsigned int)(AudioSourceInstance::DECLICK_HOLD_TIME * (double)mSamplerate);
+		voice->mDeclickSamplesLeft = (unsigned int)(AudioSourceInstance::DECLICK_RELEASE_TIME * (double)mSamplerate);
+		if (voice->mDeclickSamplesLeft == 0)
+			voice->mDeclickSamplesLeft = 1;
+	}
+
+	// ###### flutter_soloud local patch (declick) ######
+	// Pause: a voice that is being heard fades to silence and the mixer
+	// pauses it when the fade is over (DECLICK_PAUSE); getPause() is true
+	// from now on. A voice that is not heard is paused at once, as
+	// setPause() does. A pause that is already fading keeps the nearest end.
+	//
+	// Resume: a paused voice starts from silence and fades in when it is
+	// mixed again, and a voice still fading to its pause turns back from
+	// where it is. Any other voice is left alone: it is not paused.
+	//
+	// A voice that is fading out to be stopped is left to end.
+	void Soloud::setPauseWithFade(handle aVoiceHandle, bool aPause, time aFadeTime)
+	{
+		if (!(aFadeTime > 0))
+		{
+			setPause(aVoiceHandle, aPause);
+			return;
+		}
+		FOR_ALL_VOICES_PRE
+			AudioSourceInstance *voice = mVoice[ch];
+			const bool paused = (voice->mFlags & AudioSourceInstance::PAUSED) != 0;
+			if (voice->mDeclickAction == AudioSourceInstance::DECLICK_STOP)
+			{
+				// Ending.
+			}
+			else if (aPause && !paused)
+			{
+				const time samples = isVoiceHeard_internal(ch) ? declickSamples_internal(ch, 0.0f, aFadeTime) : 0;
+				if (!(samples >= 1))
+				{
+					// As setPause().
+					if (!retroactiveParam_internal(ch, RetroJournalEntry::PARAM_PAUSE, 1.0f, 0, playheadTimeLocked_internal()))
+					{
+						setVoicePause_internal(ch, 1);
+						journalParam_internal(ch, mVoice[ch]->mPlayIndex, RetroJournalEntry::PARAM_PAUSE, 1.0f, mStreamTime, 0);
+					}
+				}
+				else if (voice->mDeclickAction != AudioSourceInstance::DECLICK_PAUSE ||
+					(time)voice->mDeclickDelaySamples + (time)voice->mDeclickSamplesLeft > samples)
+				{
+					declickRamp_internal(ch, 0.0f, samples, AudioSourceInstance::DECLICK_PAUSE);
+				}
+			}
+			else if (!aPause && paused)
+			{
+				setVoicePause_internal(ch, 0);
+				voice->mDeclickGain = 0.0f;
+				declickRamp_internal(ch, 1.0f, declickSamples_internal(ch, 1.0f, aFadeTime), AudioSourceInstance::DECLICK_NONE);
+			}
+			else if (!aPause && voice->mDeclickAction == AudioSourceInstance::DECLICK_PAUSE)
+			{
+				declickRamp_internal(ch, 1.0f, declickSamples_internal(ch, 1.0f, aFadeTime), AudioSourceInstance::DECLICK_NONE);
+			}
+		FOR_ALL_VOICES_POST
+	}
+
+	// ###### flutter_soloud local patch (declick) ######
+	// The first half of a seek with a fade: the voices that are being heard
+	// fade to silence and play on there (DECLICK_HOLD), so the seek that
+	// follows cuts nothing that is heard. fadeIn() is the second half.
+	//
+	// A voice that is not heard is left alone, and so is one that is fading
+	// out to be stopped. One fading to a pause keeps the nearest end: the
+	// seek waits for its pause (see getFadeOutTimeLeft()).
+	void Soloud::fadeOutAndHold(handle aVoiceHandle, time aFadeTime)
+	{
+		if (!(aFadeTime > 0))
+			return;
+		FOR_ALL_VOICES_PRE
+			AudioSourceInstance *voice = mVoice[ch];
+			if (voice->mDeclickAction != AudioSourceInstance::DECLICK_STOP && isVoiceHeard_internal(ch))
+			{
+				const time samples = declickSamples_internal(ch, 0.0f, aFadeTime);
+				const time left = (time)voice->mDeclickDelaySamples + (time)voice->mDeclickSamplesLeft;
+				if (voice->mDeclickAction == AudioSourceInstance::DECLICK_PAUSE)
+				{
+					if (samples >= 1 && left > samples)
+						declickRamp_internal(ch, 0.0f, samples, AudioSourceInstance::DECLICK_PAUSE);
+				}
+				else if (!(samples >= 1))
+				{
+					// Silent already, held by an earlier seek: it waits
+					// again from now.
+					if (voice->mDeclickGain == 0.0f)
+						declickHold_internal(ch);
+				}
+				else if (voice->mDeclickAction != AudioSourceInstance::DECLICK_HOLD || left > samples)
+				{
+					declickRamp_internal(ch, 0.0f, samples, AudioSourceInstance::DECLICK_HOLD);
+				}
+			}
+		FOR_ALL_VOICES_POST
+	}
+
+	// ###### flutter_soloud local patch (declick) ######
+	// The ramps advance in the mixer, so this is time of mixed audio: the
+	// caller waits for it and asks again.
+	time Soloud::getFadeOutTimeLeft(handle aVoiceHandle)
+	{
+		time left = 0;
+		FOR_ALL_VOICES_PRE
+			const AudioSourceInstance *voice = mVoice[ch];
+			if (voice->mDeclickAction == AudioSourceInstance::DECLICK_HOLD ||
+				voice->mDeclickAction == AudioSourceInstance::DECLICK_PAUSE)
+			{
+				// At least one sample: the mixer has not seen the end yet.
+				time samples = (time)voice->mDeclickDelaySamples + (time)voice->mDeclickSamplesLeft;
+				if (samples < 1)
+					samples = 1;
+				if (mSamplerate > 0 && samples / (time)mSamplerate > left)
+					left = samples / (time)mSamplerate;
+			}
+		FOR_ALL_VOICES_POST
+		return left;
+	}
+
+	// ###### flutter_soloud local patch (declick) ######
+	// The second half of a seek with a fade. A voice that plays goes back
+	// to full gain from where its gain is. A paused one (by the user, or to
+	// buffer after the seek) is set to start from silence: the ramp waits
+	// for the voice to be mixed again, so the resume does not click either.
+	// A voice fading out to be stopped or paused is left to it.
+	void Soloud::fadeIn(handle aVoiceHandle, time aFadeTime)
+	{
+		FOR_ALL_VOICES_PRE
+			AudioSourceInstance *voice = mVoice[ch];
+			if (voice->mDeclickAction == AudioSourceInstance::DECLICK_STOP ||
+				voice->mDeclickAction == AudioSourceInstance::DECLICK_PAUSE)
+			{
+				// Ending, or pausing: resuming takes care of the gain.
+			}
+			else if (voice->mFlags & AudioSourceInstance::PAUSED)
+			{
+				if (aFadeTime > 0)
+				{
+					voice->mDeclickGain = 0.0f;
+					declickRamp_internal(ch, 1.0f, declickSamples_internal(ch, 1.0f, aFadeTime), AudioSourceInstance::DECLICK_NONE);
+				}
+			}
+			else if (voice->mDeclickGain != 1.0f || voice->mDeclickSamplesLeft != 0 ||
+				voice->mDeclickAction != AudioSourceInstance::DECLICK_NONE)
+			{
+				declickRamp_internal(ch, 1.0f, declickSamples_internal(ch, 1.0f, aFadeTime), AudioSourceInstance::DECLICK_NONE);
 			}
 		FOR_ALL_VOICES_POST
 	}

@@ -156,7 +156,7 @@ class _Soak {
       case 6:
         if (valid) {
           try {
-            soloud.seek(h, Duration(milliseconds: rng.nextInt(1000)));
+            await soloud.seek(h, Duration(milliseconds: rng.nextInt(1000)));
           } on SoLoudInvalidParameterException {
             // A waveform (not seekable), or a voice that ended since the
             // validity check: documented.
