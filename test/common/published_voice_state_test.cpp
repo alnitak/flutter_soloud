@@ -21,8 +21,15 @@
 //                    end and slots that are reused (and retired voices, with
 //                    the ring). After every step, every read of every handle
 //                    (live, stale, a group, made up) returns what the same
-//                    read made under the audio mutex returns. Direct mix and
-//                    render-ahead ring.
+//                    read made under the audio mutex returns. Every read
+//                    of a step is made before the first locked one, whose
+//                    release publishes again. Direct mix and render-ahead
+//                    ring.
+//   no-wait-top-up   With the render worker running, the device's read
+//                    finds the ring short and mixes a quantum itself
+//                    (renderRingTopUpNoWait_internal()), which releases the
+//                    mutex on its own. Every read made right after it
+//                    returns what the locked read returns.
 //   read-after-set   With a mixer running, a read right after a set returns
 //                    the value set.
 //   stale-handle     A handle whose slot holds another voice now reads as no
@@ -611,16 +618,27 @@ void testLockedAnswers(bool aRing, unsigned int aSeed, int aSteps)
             const SoLoud::handle h = voices.back();
             handles.push_back((h & 0xfff) | (((h >> 12) + 1) << 12));
         }
+        // Every read before the first locked one: the release of the mutex
+        // after a locked read publishes again, and would hide a step that
+        // left something unpublished from the reads after it.
+        std::vector<Reads> now(handles.size());
+        for (size_t i = 0; i < handles.size(); i++)
+            now[i] = apiReads(soloud, handles[i]);
+        const double engineTime = soloud.getEngineTime();
+        const double lockedTime = lockedEngineTime(soloud);
+        if (engineTime != lockedTime && ++mismatches <= 10)
+            EXPECT(false, "step %d (%s): getEngineTime read %.9f, locked read %.9f", step, what,
+                   engineTime, lockedTime);
         live = 0;
-        for (const SoLoud::handle h : handles)
+        for (size_t i = 0; i < handles.size(); i++)
         {
-            const Reads now = apiReads(soloud, h);
+            const SoLoud::handle h = handles[i];
             const Reads locked = lockedReads(soloud, h);
-            if (!(now == locked))
+            if (!(now[i] == locked))
             {
                 if (++mismatches <= 10)
                     EXPECT(false, "step %d (%s), handle 0x%08x: read %s, locked read %s", step, what, h,
-                           describe(now).c_str(), describe(locked).c_str());
+                           describe(now[i]).c_str(), describe(locked).c_str());
             }
             if (locked.valid)
             {
@@ -630,11 +648,6 @@ void testLockedAnswers(bool aRing, unsigned int aSeed, int aSteps)
             pausedReads += locked.paused;
             fadingReads += locked.fadeOutTimeLeft > 0;
         }
-        const double engineTime = soloud.getEngineTime();
-        const double lockedTime = lockedEngineTime(soloud);
-        if (engineTime != lockedTime && ++mismatches <= 10)
-            EXPECT(false, "step %d (%s): getEngineTime read %.9f, locked read %.9f", step, what,
-                   engineTime, lockedTime);
 
         // Forget the oldest stale handles now and then.
         if (voices.size() > 80)
@@ -646,6 +659,86 @@ void testLockedAnswers(bool aRing, unsigned int aSeed, int aSteps)
            "the run read too few live (%d), paused (%d) or fading (%d) voices",
            validReads, pausedReads, fadingReads);
     std::printf("  %d reads of live voices, %d paused, %d fading out\n", validReads, pausedReads, fadingReads);
+    soloud.deinit();
+}
+
+// ---- no-wait-top-up -------------------------------------------------------------
+
+// With the render worker running, a device read that finds the ring short
+// mixes what it needs itself if the audio mutex is free
+// (renderRingTopUpNoWait_internal()), and releases the mutex without
+// unlockAudioMutex_internal(), so it publishes the voices itself. The
+// render-ahead depth here is shorter than a quantum: the worker mixes one
+// quantum and then stays out of the mutex while the ring holds more than
+// that depth. Each device read asks for 100 frames more than the ring
+// holds, and the device path mixes the next quantum; 412 frames are left.
+void testNoWaitTopUp()
+{
+    std::printf("no-wait-top-up: reads after the device mixed a quantum itself\n");
+    SoLoud::Soloud soloud;
+    soloud.setRenderAheadConfig(kDevicePeriod, kDevicePeriod);
+    // What a device backend sets: init() starts the render worker.
+    soloud.mRenderWorkerWanted = true;
+    const SoLoud::result result = soloud.init(0, SoLoud::Soloud::NULLDRIVER, kSampleRate, kQuantum, 2);
+    EXPECT(result == SoLoud::SO_NO_ERROR, "init failed: %u", result);
+    if (result != SoLoud::SO_NO_ERROR)
+        return;
+    EXPECT(soloud.isRenderWorkerRunning_internal(), "the render worker did not start");
+    EXPECT(waitFor([&] { return soloud.mRenderRing.availableToRead() >= kQuantum; }, 5000),
+           "the render worker did not mix its quantum");
+    Tone tone(0.25f);
+    const SoLoud::handle handles[] = {soloud.play(tone, 0.5f, -0.25f), soloud.play(tone, 0.25f, 0.5f),
+                                      soloud.play(tone, 0.75f)};
+    const char *names[] = {"playing voice", "voice fading its volume", "voice fading to a pause"};
+    std::vector<float> device(kRenderAhead * 2);
+    auto deviceRead = [&] {
+        const unsigned int frames = soloud.mRenderRing.availableToRead() + 100;
+        return soloud.readRenderRingForDevice_internal(device.data(), frames) == frames;
+    };
+    EXPECT(deviceRead(), "the first device read came back short");
+    // Heard now, so the pause fades instead of pausing at once. Neither fade
+    // ends in the reads below: a voice paused or ended in the device's
+    // quantum would wake the worker to deliver its callbacks, which takes
+    // the mutex and publishes, and the reads would not depend on the
+    // device's own publication.
+    soloud.fadeVolume(handles[1], 1.0f, 5.0);
+    soloud.setPauseWithFade(handles[2], true, 5.0);
+
+    int mismatches = 0;
+    double lastPosition = soloud.getStreamPosition(handles[0]);
+    double lastTime = soloud.getEngineTime();
+    for (int i = 0; i < 20; i++)
+    {
+        const unsigned long long written = soloud.mRenderRing.getWritePosition();
+        EXPECT(deviceRead(), "device read %d came back short", i);
+        // Every read before the first locked one, whose release publishes.
+        Reads now[3];
+        for (int k = 0; k < 3; k++)
+            now[k] = apiReads(soloud, handles[k]);
+        const double engineTime = soloud.getEngineTime();
+        const unsigned long long mixed = soloud.mRenderRing.getWritePosition() - written;
+        EXPECT(mixed == kQuantum, "device read %d: %llu frames were mixed, not the device's one quantum", i,
+               mixed);
+        EXPECT(now[0].position > lastPosition && engineTime > lastTime,
+               "device read %d: the position (%.6f, then %.6f) or the engine time (%.6f, then %.6f) did not move on",
+               i, lastPosition, now[0].position, lastTime, engineTime);
+        lastPosition = now[0].position;
+        lastTime = engineTime;
+        const double lockedTime = lockedEngineTime(soloud);
+        if (engineTime != lockedTime && ++mismatches <= 6)
+            EXPECT(false, "device read %d: getEngineTime read %.9f, locked read %.9f", i, engineTime, lockedTime);
+        for (int k = 0; k < 3; k++)
+        {
+            const Reads locked = lockedReads(soloud, handles[k]);
+            if (!(now[k] == locked) && ++mismatches <= 6)
+                EXPECT(false, "device read %d, %s: read %s, locked read %s", i, names[k],
+                       describe(now[k]).c_str(), describe(locked).c_str());
+        }
+    }
+    EXPECT(mismatches == 0, "%d reads after the device's own quantum differed from the locked reads", mismatches);
+    const Reads pausing = lockedReads(soloud, handles[2]);
+    EXPECT(pausing.paused && pausing.fadeOutTimeLeft > 4.0,
+           "setup: the third voice must still be fading to its pause (%s)", describe(pausing).c_str());
     soloud.deinit();
 }
 
@@ -1067,6 +1160,8 @@ int main(int argc, char **argv)
         testLockedAnswers(false, 12345, 3000);
         testLockedAnswers(true, 54321, 1500);
     }
+    if (run("no-wait-top-up"))
+        testNoWaitTopUp();
     if (run("read-after-set"))
         testReadAfterSet();
     if (run("stale-handle"))
