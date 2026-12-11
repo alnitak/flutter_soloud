@@ -106,6 +106,9 @@ static void onAudioDurationMainThread(double duration, int soundHash)
 
 PullBufferStreamInstance::PullBufferStreamInstance(PullBufferStream *aParent)
     : mParent(aParent) {
+  // The data of a stream can run out before its end: the mixer fades the
+  // sound out and back in around the gap instead of cutting it.
+  mFadesGaps = true;
   if (mParent != nullptr) {
     // Seed the format so the first callbacks use valid values even when the
     // decode mutex is contended (see getAudio). A delivery's first decode
@@ -161,6 +164,8 @@ unsigned int PullBufferStreamInstance::getAudio(float *aBuffer,
         std::memset(aBuffer + ch * aBufferSize, 0,
                     sizeof(float) * aSamplesToRead);
       }
+      // Not audio: what follows this silence fades in.
+      mGapSilence = true;
       return aSamplesToRead;
     }
     const PullStreamMove move = mParent->mDeferredMove.load();
@@ -1509,6 +1514,10 @@ void PullBufferStream::checkBuffering() {
       (static_cast<double>(baseSamplerate) * static_cast<double>(channels));
   const double kBufferingResumeTime = std::min(0.5, bufferCapacityTime * 0.8);
   const double kBufferingPauseTime = std::min(0.05, bufferCapacityTime * 0.1);
+  // The pause cuts a sound that is playing and the resume starts it at full
+  // level, both heard as a click: the voice fades out before the first, over
+  // no more than the audio it still has, and in after the second.
+  const double kBufferingFadeTime = 0.01;
 
 
   SoLoud::handle handle = mParent->handle[0].handle;
@@ -1520,13 +1529,14 @@ void PullBufferStream::checkBuffering() {
       // be backlogged for a short time. Do not pause while we still have a
       // backlog that is being drained, otherwise playback never starts.
       backlogSamples == 0) {
-    mThePlayer->setPause(handle, true, false);
+    mThePlayer->setPause(handle, true, false,
+                         std::min(kBufferingFadeTime, availableTime));
     mIsBuffering.store(true);
     callOnBufferingCallback(true, handle, availableTime);
     requestMoreDataIfNeeded();
   } else if (availableTime >= kBufferingResumeTime && isPaused &&
              !mParent->handle[0].isUserPaused) {
-    mThePlayer->setPause(handle, false, false);
+    mThePlayer->setPause(handle, false, false, kBufferingFadeTime);
     mIsBuffering.store(false);
     callOnBufferingCallback(false, handle, availableTime);
   }

@@ -192,6 +192,12 @@ namespace SoLoud
 		unsigned int mDeclickSamplesLeft;
 		unsigned int mDeclickDelaySamples;
 		int mDeclickAction;
+		// ###### flutter_soloud local patch (virtual voice fade in) ######
+		bool mLeftMix;
+		// ###### flutter_soloud local patch (gap fade) ######
+		bool mGapHadAudio;
+		unsigned int mGapFadeInFrames;
+		unsigned int mGapFadeInLeft;
 		time mLoopPoint;
 		time mLoopEndPoint;
 		long long mLoopStartFrame;

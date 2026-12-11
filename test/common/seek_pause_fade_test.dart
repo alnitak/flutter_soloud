@@ -17,7 +17,9 @@
 // - setPause() with fade ramps to silence before the pause and back from it
 //   at the resume; getPause() is the state asked for; a resume during the
 //   fade turns it back; pauseSwitch() does the same;
-// - a seek of a sound that is fading to its pause waits for the pause.
+// - a seek of a sound that is fading to its pause waits for the pause;
+// - a sound at another rate than the engine's, which a seek or a pause
+//   finds in the middle of a block of its source, fades the same.
 @Tags(['device'])
 library;
 
@@ -84,9 +86,13 @@ void main() {
   // ended.
   const giveUp = 300;
 
-  /// Plays [sound] from [from] and waits until the mixer is reading it.
-  Future<SoundHandle> playHeard({Duration from = early}) async {
-    final handle = soloud.play(sound, paused: true);
+  /// Plays [of] ([sound] when omitted) from [from] and waits until the mixer
+  /// is reading it.
+  Future<SoundHandle> playHeard({
+    Duration from = early,
+    AudioSource? of,
+  }) async {
+    final handle = soloud.play(of ?? sound, paused: true);
     await soloud.seek(handle, from);
     soloud.setPause(handle, false);
     final heard = await waitUntil(
@@ -166,6 +172,48 @@ void main() {
         soloud.setPause(handle, true, fade: fade);
         await Future<void>.delayed(const Duration(milliseconds: 150));
         soloud.setPause(handle, false, fade: fade);
+      });
+      expect(largestStep(out), lessThan(rampStep));
+      expect(out.where((s) => s == 0).length, greaterThan(1000));
+      expect(out.last, closeTo(levelAt(late_), levelAt(late_) * 0.2));
+    });
+  });
+
+  // The mixer reads a source 512 frames at a time. A sound at the rate of
+  // the engine is at the end of a block whenever a mix call ends, with the
+  // buffer sizes of these tests; one at another rate is in the middle of a
+  // block nearly always. What is left of that block is audio from before a
+  // seek, and what a paused voice has still to play. The native declick
+  // test places the seek and the pause frame by frame.
+  group('a sound at another rate than the engine', () {
+    const shortFade = Duration(milliseconds: 5);
+    late AudioSource other;
+
+    setUp(() async {
+      other = await loadTestSound(
+        signal: TestSignal.ramp,
+        duration: length,
+        sampleRate: 48000,
+      );
+    });
+
+    test('seek() with fade: only the new position fades in', () async {
+      final handle = await playHeard(of: other);
+      final out = await outputAround(
+        () => soloud.seek(handle, late_, fade: shortFade),
+      );
+      expect(largestStep(out), lessThan(rampStep));
+      expect(out.last, closeTo(levelAt(late_), levelAt(late_) * 0.2));
+    });
+
+    test('setPause() with fade: the resume fades in from silence', () async {
+      final handle = await playHeard(from: late_, of: other);
+      final out = await outputAround(() async {
+        soloud.setPause(handle, true, fade: shortFade);
+        // Long enough for the mixer to take the paused voice out of the
+        // mix.
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        soloud.setPause(handle, false, fade: shortFade);
       });
       expect(largestStep(out), lessThan(rampStep));
       expect(out.where((s) => s == 0).length, greaterThan(1000));

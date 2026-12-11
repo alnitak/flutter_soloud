@@ -586,6 +586,10 @@ namespace SoLoud
 				!(samplePosition > 0) ? 0
 				: samplePosition >= 18446744073709549568.0 ? UINT64_MAX
 				: (uint64_t)samplePosition;
+			// ###### flutter_soloud local patch (seek drops the block) ######
+			// The rest of the block the mixer has read is audio from
+			// before the seek.
+			dropResampleBlock_internal(mVoice[ch]);
 		}
 		// ###### flutter_soloud local patch (retroactive re-mix) ######
 		// A rollback restores the source position from before the seek.

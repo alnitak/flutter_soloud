@@ -3359,6 +3359,44 @@ namespace SoLoud
 		}
 	}
 
+	// ###### flutter_soloud local patch (seek drops the block) ######
+	// The mixer reads its sources a block ahead. After a seek, what is left
+	// of the block in play is audio from before it, up to SAMPLE_GRANULARITY
+	// frames: played on, it is heard after the seek, and with a fade in
+	// running the cut to the new position comes when the sound is loud
+	// again. The voice reads a new block with the next sample mixed instead.
+	//
+	// The resampler starts a block from the last frames of the one before.
+	// Those of this block were not played: they are set to the frame the
+	// voice is at, so that the new block follows the sound as it was heard,
+	// or to silence for a paused voice, which starts from it.
+	void Soloud::dropResampleBlock_internal(AudioSourceInstance *aVoice)
+	{
+		const bool inBlock = aVoice->mLeftoverSamples != 0;
+		aVoice->mLeftoverSamples = 0;
+		if (aVoice->mResampleData[0] == NULL || aVoice->mResampleData[1] == NULL)
+			return; // Out of the mix without a channel: it will get an empty one.
+		const bool paused = (aVoice->mFlags & AudioSourceInstance::PAUSED) != 0;
+		if (!inBlock && !paused)
+			return; // Its block ends with the frame it is at.
+		const unsigned int at = aVoice->mSrcOffset >> FIXPOINT_FRAC_BITS;
+		unsigned int c, k;
+		for (c = 0; c < aVoice->mChannels && c < MAX_CHANNELS; c++)
+		{
+			float *block = aVoice->mResampleData[0] + SAMPLE_GRANULARITY * c;
+			float frame = 0;
+			if (!paused)
+			{
+				frame = at == 0
+					? aVoice->mResampleData[1][SAMPLE_GRANULARITY * c + SAMPLE_GRANULARITY - 1]
+					: block[(at < SAMPLE_GRANULARITY ? at : SAMPLE_GRANULARITY) - 1];
+			}
+			// Catmull-Rom reads three frames back, linear one.
+			for (k = SAMPLE_GRANULARITY - 3; k < SAMPLE_GRANULARITY; k++)
+				block[k] = frame;
+		}
+	}
+
 	void Soloud::mapResampleBuffers_internal()
 	{
 		SOLOUD_ASSERT(mMaxActiveVoices < VOICE_COUNT);
@@ -3381,37 +3419,113 @@ namespace SoLoud
 			}
 		}
 
+		// ###### flutter_soloud local patch (block kept out of the mix) ######
+		// A voice that is not mixed any more (paused, inaudible, beyond the
+		// active voice limit) keeps its channel, and with it the rest of the
+		// block it was playing: when it is mixed again it goes on from the
+		// very frame it stopped at. Upstream freed the channel here and gave
+		// the voice an empty one when it came back, while the voice went on
+		// from the same place of its block: the rest of the block, up to
+		// SAMPLE_GRANULARITY frames, was lost and played as silence. That
+		// is a hole with a click at its end, and a fade in that runs
+		// meanwhile is over, or half way, when the sound starts.
+		// The channel is taken only when a mixed voice needs it (below).
 		for (i = 0; i < mMaxActiveVoices; i++)
 		{
-			if (!(live[i] & 1) && mResampleDataOwner[i]) // For all dead channels with owners..
+			AudioSourceInstance *owner = mResampleDataOwner[i];
+			if ((live[i] & 1) || owner == NULL) // For all dead channels with owners..
+				continue;
+			if (owner->mResampleData[0] == NULL || owner->mResampleData[1] == NULL)
 			{
-				mResampleDataOwner[i]->mResampleData[0] = 0;
-				mResampleDataOwner[i]->mResampleData[1] = 0;
+				// It has no blocks any more (a voice taken out of the table).
+				owner->mResampleData[0] = 0;
+				owner->mResampleData[1] = 0;
 				mResampleDataOwner[i] = 0;
+				continue;
 			}
+			// ###### flutter_soloud local patch (virtual voice fade in) ######
+			// Neither paused nor inaudible: the active voice limit took
+			// its place while it played.
+			if (!(owner->mFlags &
+				(AudioSourceInstance::PAUSED | AudioSourceInstance::INAUDIBLE)))
+				owner->mLeftMix = true;
 		}
 
-		int latestfree = 0;
 		for (i = 0; i < mActiveVoiceCount; i++)
 		{
-			if (!(live[i] & 2) && mVoice[mActiveVoice[i]]) // For all live voices with no channel..
+			AudioSourceInstance *voice = mVoice[mActiveVoice[i]];
+			if (voice == NULL)
+				continue;
+			if (!(live[i] & 2)) // For all live voices with no channel..
 			{
 				int found = -1;
-				for (j = latestfree; found == -1 && j < mMaxActiveVoices; j++)
+				for (j = 0; found == -1 && j < mMaxActiveVoices; j++)
 				{
 					if (mResampleDataOwner[j] == 0)
 					{
 						found = j;
 					}
 				}
+				// ###### flutter_soloud local patch (block kept out of the mix) ######
+				// No free channel: take the one of a voice that is not
+				// mixed. First of one that loses nothing with it: it is at
+				// the end of its block, or it is not paused, and its
+				// position ran on while its audio did not. Then of a paused
+				// one, which skips the rest of its block when it resumes.
+				for (j = 0; found == -1 && j < mMaxActiveVoices; j++)
+				{
+					if (!(live[j] & 1) &&
+						(mResampleDataOwner[j]->mLeftoverSamples == 0 ||
+						 !(mResampleDataOwner[j]->mFlags & AudioSourceInstance::PAUSED)))
+					{
+						found = j;
+					}
+				}
+				for (j = 0; found == -1 && j < mMaxActiveVoices; j++)
+				{
+					if (!(live[j] & 1))
+					{
+						found = j;
+					}
+				}
 				SOLOUD_ASSERT(found != -1);
-				mResampleDataOwner[found] = mVoice[mActiveVoice[i]];
-				mResampleDataOwner[found]->mResampleData[0] = mResampleData[found * 2 + 0];
-				mResampleDataOwner[found]->mResampleData[1] = mResampleData[found * 2 + 1];
-				const unsigned int ownerCh = mResampleDataOwner[found]->mChannels;
-				memset(mResampleDataOwner[found]->mResampleData[0], 0, sizeof(float) * SAMPLE_GRANULARITY * ownerCh);
-				memset(mResampleDataOwner[found]->mResampleData[1], 0, sizeof(float) * SAMPLE_GRANULARITY * ownerCh);
-				latestfree = found + 1;
+				if (mResampleDataOwner[found] != 0)
+				{
+					mResampleDataOwner[found]->mResampleData[0] = 0;
+					mResampleDataOwner[found]->mResampleData[1] = 0;
+				}
+				mResampleDataOwner[found] = voice;
+				live[found] |= 1;
+				voice->mResampleData[0] = mResampleData[found * 2 + 0];
+				voice->mResampleData[1] = mResampleData[found * 2 + 1];
+				const unsigned int ownerCh = voice->mChannels;
+				memset(voice->mResampleData[0], 0, sizeof(float) * SAMPLE_GRANULARITY * ownerCh);
+				memset(voice->mResampleData[1], 0, sizeof(float) * SAMPLE_GRANULARITY * ownerCh);
+				// ###### flutter_soloud local patch (block kept out of the mix) ######
+				// A voice that had a channel before and lost it was in the
+				// middle of a block that is gone: it reads the next one now,
+				// in place of playing the rest of an empty one as silence.
+				voice->mLeftoverSamples = 0;
+			}
+			// ###### flutter_soloud local patch (virtual voice fade in) ######
+			// Back in the mix after the active voice limit had cut it:
+			// it fades in. A declick gain that is not at rest belongs
+			// to a fade somebody asked for, and is left to it.
+			if (voice->mLeftMix)
+			{
+				voice->mLeftMix = false;
+				if (voice->mDeclickGain == 1.0f && voice->mDeclickSamplesLeft == 0 &&
+					voice->mDeclickAction == AudioSourceInstance::DECLICK_NONE)
+				{
+					unsigned int samples = (unsigned int)(
+						AudioSourceInstance::VIRTUAL_FADE_TIME * mSamplerate);
+					if (samples < 1)
+						samples = 1;
+					voice->mDeclickGain = 0.0f;
+					voice->mDeclickTarget = 1.0f;
+					voice->mDeclickDelaySamples = 0;
+					voice->mDeclickSamplesLeft = samples;
+				}
 			}
 		}
 	}

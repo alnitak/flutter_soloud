@@ -948,6 +948,10 @@ namespace SoLoud
 		void declickHold_internal(unsigned int aVoice);
 		// Map resample buffers to active voices
 		void mapResampleBuffers_internal();
+		// ###### flutter_soloud local patch (seek drops the block) ######
+		// Makes the voice read a new block with the next sample mixed,
+		// leaving what it has not played of the block it is in.
+		void dropResampleBlock_internal(AudioSourceInstance *aVoice);
 		// Perform mixing for a specific bus
 		void mixBus_internal(float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize, float *aScratch, unsigned int aBus, float aSamplerate, unsigned int aChannels, unsigned int aResampler);
 		// Fill a source block while enforcing its optional loop end point.

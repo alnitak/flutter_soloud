@@ -281,6 +281,39 @@ namespace SoLoud
 		unsigned int mDeclickDelaySamples;
 		// What follows the ramp (DECLICK_ACTION).
 		int mDeclickAction;
+		// ###### flutter_soloud local patch (virtual voice fade in) ######
+		// Set when the voice loses its place in the mix to the active voice
+		// limit while it plays: it is cut there, and stays where it is.
+		// When it gets a place again it fades in over VIRTUAL_FADE_TIME,
+		// with the declick gain, instead of starting at full level. A voice
+		// that never had a place does not fade in (it is the start of the
+		// sound), nor does one that was paused meanwhile.
+		bool mLeftMix;
+		static constexpr double VIRTUAL_FADE_TIME = 0.01;
+		// ###### flutter_soloud local patch (gap fade) ######
+		// A source whose data can run out before its end (a stream) sets
+		// mFadesGaps when its instance is made. A read that then comes up
+		// short while the source has not ended leaves silence in the
+		// output, which cuts the sound: a click. The last frames of such a
+		// read fade to silence (GAP_FADE_TIME of them, or the ones the read
+		// has), and the first frames that follow the gap fade in. See
+		// Soloud::readSourceSamples_internal(), which applies it, at the
+		// rate of the source. The frames of a read that comes whole are
+		// never changed: nothing tells that they are the last ones.
+		bool mFadesGaps;
+		static constexpr double GAP_FADE_TIME = 0.005;
+		// The voice has given audio: what follows a gap fades in, the first
+		// data of a voice that started with none does not (it is the start
+		// of the sound).
+		bool mGapHadAudio;
+		// The fade in after a gap: its frames, and those still to do (0:
+		// none is running).
+		unsigned int mGapFadeInFrames;
+		unsigned int mGapFadeInLeft;
+		// Set by getAudio() when the frames it reports are silence it gave
+		// in place of audio that is not there yet (a source that must not
+		// come up short then): the read counts as a gap. Cleared when read.
+		bool mGapSilence;
 		// When looping, start playing from this time
 		time mLoopPoint;
 		// When looping, wrap before this time. Zero uses the natural source end.

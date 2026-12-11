@@ -34,7 +34,21 @@
 //               silence, and the fade in brings it back; a hold that nobody
 //               ends gives the voice back by itself; fades turned back do
 //               not step; paused voices, voices fading to a pause or a
-//               stop.
+//               stop;
+//   gap         a source that fades its gaps (a stream, mFadesGaps): when
+//               its data runs out before its end the last frames it gave
+//               fade to silence, and the first ones after the gap fade in.
+//               Not at its start, not at its real end, and not for a source
+//               that does not ask for it;
+//   virtual     a voice that the active voice limit took out of the mix
+//               while it played fades in when it comes back; one that was
+//               never mixed, or that was paused, does not;
+//   block       the mixer reads a source a block of 512 frames at a time,
+//               and a pause, a seek or the voice limit can act in the
+//               middle of one: a resumed voice goes on from the frame it
+//               stopped at, with no hole; a seek is heard from the next
+//               sample; and the fade in of each starts with the sound, not
+//               over what is left of the block.
 //
 // No audio device and no assets are used.
 //
@@ -74,6 +88,103 @@ class DcSource : public SoLoud::AudioSource {
   ~DcSource() override { stop(); }
   SoLoud::AudioSourceInstance *createInstance() override {
     return new DcInstance();
+  }
+};
+
+/// A constant source whose data arrives from outside, as a stream's does:
+/// it gives the frames it has and comes up short when they run out. It has
+/// ended only when its data was said to be complete.
+struct GapFeed {
+  unsigned long long available = 0;
+  bool complete = false;
+  // Reads answered with silence that is counted as read, as a stream does
+  // while a seek waits (it must not come up short then).
+  unsigned int silentReads = 0;
+};
+
+class GapInstance : public SoLoud::AudioSourceInstance {
+ public:
+  GapInstance(GapFeed *feed, bool fadesGaps) : mFeed(feed) {
+    mFadesGaps = fadesGaps;
+  }
+  unsigned int getAudio(float *buf, unsigned int n,
+                        unsigned int bufSize) override {
+    if (mFeed->silentReads > 0) {
+      mFeed->silentReads--;
+      for (unsigned int c = 0; c < mChannels; c++)
+        for (unsigned int i = 0; i < n; i++) buf[c * bufSize + i] = 0;
+      mGapSilence = true;
+      return n;
+    }
+    const unsigned long long left =
+        mFeed->available > mPos ? mFeed->available - mPos : 0;
+    const unsigned int given = (unsigned int)std::min<unsigned long long>(n, left);
+    for (unsigned int c = 0; c < mChannels; c++) {
+      for (unsigned int i = 0; i < given; i++) buf[c * bufSize + i] = kDc;
+      for (unsigned int i = given; i < n; i++) buf[c * bufSize + i] = 0;
+    }
+    mPos += given;
+    return given;
+  }
+  bool hasEnded() override {
+    return mFeed->complete && mPos >= mFeed->available;
+  }
+
+ private:
+  GapFeed *mFeed;
+  unsigned long long mPos = 0;
+};
+
+class GapSource : public SoLoud::AudioSource {
+ public:
+  GapFeed feed;
+  bool fadesGaps;
+  explicit GapSource(bool fades = true, unsigned int channels = 1,
+                     float rate = (float)kRate)
+      : fadesGaps(fades) {
+    mChannels = channels;
+    mBaseSamplerate = rate;
+  }
+  ~GapSource() override { stop(); }
+  SoLoud::AudioSourceInstance *createInstance() override {
+    return new GapInstance(&feed, fadesGaps);
+  }
+};
+
+/// A source that counts its frames: frame n (from 1) has the value
+/// n * kCountStep, so the output tells which frame is heard.
+constexpr float kCountStep = 1e-5f;
+
+class CountInstance : public SoLoud::AudioSourceInstance {
+ public:
+  unsigned int getAudio(float *buf, unsigned int n,
+                        unsigned int bufSize) override {
+    for (unsigned int c = 0; c < mChannels; c++)
+      for (unsigned int i = 0; i < n; i++)
+        buf[c * bufSize + i] = (float)(mPos + i + 1) * kCountStep;
+    mPos += n;
+    return n;
+  }
+  bool hasEnded() override { return false; }
+  SoLoud::result seek(double aSeconds, float *, unsigned int) override {
+    mPos = (unsigned long long)std::llround(aSeconds * kRate);
+    mStreamPosition = aSeconds;
+    return SoLoud::SO_NO_ERROR;
+  }
+
+ private:
+  unsigned long long mPos = 0;
+};
+
+class CountSource : public SoLoud::AudioSource {
+ public:
+  CountSource() {
+    mChannels = 1;
+    mBaseSamplerate = (float)kRate;
+  }
+  ~CountSource() override { stop(); }
+  SoLoud::AudioSourceInstance *createInstance() override {
+    return new CountInstance();
   }
 };
 
@@ -969,7 +1080,617 @@ void hold() {
   }
 }
 
+/// The first index from [from] on where [out] leaves [level], or its size.
+size_t leaves(const std::vector<float> &out, float level, size_t from = 0) {
+  size_t n = from;
+  while (n < out.size() && std::fabs(out[n] - level) <= 1e-6) n++;
+  return n;
+}
+
+void gap() {
+  // The frames of a gap fade at the rate of these tests.
+  const unsigned int N = (unsigned int)(
+      SoLoud::AudioSourceInstance::GAP_FADE_TIME * kRate + 0.5);
+
+  // The data runs out in the middle of a block: the last frames fade out.
+  // More data arrives: it fades in.
+  for (unsigned int channels : {1u, 2u}) {
+    Engine e(512, channels);
+    GapSource src(true, channels);
+    src.feed.available = 4 * 512 + 300;
+    e.s.play(src);
+    std::vector<float> out = e.mix(8, channels - 1);
+    // The level of the voice: a stereo source keeps it, a mono one in a
+    // mono engine too.
+    const float L = out[1024];
+    CHECK(L > 0.1f, "%u channels: the voice is not heard (%g)", channels, L);
+    const size_t down = leaves(out, L, 1024);
+    CHECK(down < out.size(), "%u channels: the data never ran out", channels);
+    double err = 0;
+    for (size_t n = down; n < out.size(); n++) {
+      const size_t i = n - down;
+      const double want = i < N ? L * (double)(N - i) / (N + 1) : 0.0;
+      err = std::max(err, std::fabs(out[n] - want));
+    }
+    CHECK(err <= 1e-5,
+          "%u channels: the fade before the gap is off its line by %g",
+          channels, err);
+    CHECK(std::fabs(out.back()) <= 1e-7, "%u channels: the gap is not silent",
+          channels);
+
+    src.feed.available += 8 * 512;
+    out = e.mix(4, channels - 1);
+    const size_t up = leaves(out, 0.0f);
+    CHECK(up < 512, "%u channels: the data came back %zu samples late",
+          channels, up);
+    err = 0;
+    for (size_t n = up; n < out.size(); n++) {
+      const size_t i = n - up;
+      const double want = i < N ? L * (double)(i + 1) / (N + 1) : L;
+      err = std::max(err, std::fabs(out[n] - want));
+    }
+    CHECK(err <= 1e-5,
+          "%u channels: the fade after the gap is off its line by %g",
+          channels, err);
+  }
+
+  // Three frames are left when the data runs out: they are what fades.
+  {
+    Engine e;
+    GapSource src;
+    src.feed.available = 4 * 512 + 3;
+    e.s.play(src);
+    const std::vector<float> out = e.mix(6);
+    const float L = out[1024];
+    const size_t down = leaves(out, L, 1024);
+    CHECK(down + 4 < out.size(), "the data never ran out");
+    if (down + 4 < out.size()) {
+      CHECK(std::fabs(out[down] - L * 3 / 4) <= 1e-6 &&
+                std::fabs(out[down + 1] - L * 2 / 4) <= 1e-6 &&
+                std::fabs(out[down + 2] - L * 1 / 4) <= 1e-6 &&
+                std::fabs(out[down + 3]) <= 1e-7,
+            "the last three frames are %g %g %g %g of the level",
+            out[down] / L, out[down + 1] / L, out[down + 2] / L,
+            out[down + 3] / L);
+    }
+  }
+
+  // The data runs out at the end of a block: nothing told the source that
+  // those were its last frames, so they are not touched (no fade out can be
+  // made). What comes after the gap still fades in.
+  {
+    Engine e;
+    GapSource src;
+    src.feed.available = 4 * 512;
+    e.s.play(src);
+    std::vector<float> out = e.mix(6);
+    const float L = out[1024];
+    const size_t down = leaves(out, L, 1024);
+    CHECK(down < out.size() && std::fabs(out[down]) <= 1e-7,
+          "a block that was whole was changed: %g after the level",
+          down < out.size() ? out[down] : -1.0f);
+    src.feed.available += 8 * 512;
+    out = e.mix(4);
+    const size_t up = leaves(out, 0.0f);
+    double err = 0;
+    for (size_t n = up; n < out.size(); n++) {
+      const size_t i = n - up;
+      const double want = i < N ? L * (double)(i + 1) / (N + 1) : L;
+      err = std::max(err, std::fabs(out[n] - want));
+    }
+    CHECK(up < 512 && err <= 1e-5,
+          "the fade after a gap at the end of a block is off its line by %g",
+          err);
+  }
+
+  // The first data of a voice that started with none is not faded in: it is
+  // the start of the sound.
+  {
+    Engine e;
+    GapSource src;
+    e.s.play(src);
+    std::vector<float> out = e.mix(3);
+    CHECK(maxStep(out, 0.0f) <= 1e-7, "a voice with no data is heard");
+    src.feed.available = 8 * 512;
+    out = e.mix(3);
+    const size_t up = leaves(out, 0.0f);
+    CHECK(up + 1 < out.size() && out[up + 1] == out.back() && out.back() > 0.1f,
+          "the start of the sound is faded in: %g then %g of %g",
+          up < out.size() ? out[up] : -1.0f,
+          up + 1 < out.size() ? out[up + 1] : -1.0f, out.back());
+  }
+
+  // The real end of the data is not a gap: the last frames keep their
+  // level.
+  {
+    Engine e;
+    GapSource src;
+    src.feed.available = 4 * 512 + 300;
+    src.feed.complete = true;
+    SoLoud::handle h = e.s.play(src);
+    const std::vector<float> out = e.mix(8);
+    const float L = out[1024];
+    const size_t down = leaves(out, L, 1024);
+    CHECK(down < out.size() && std::fabs(out[down]) <= 1e-7,
+          "the end of the sound is faded: %g after the level",
+          down < out.size() ? out[down] : -1.0f);
+    CHECK(!e.s.isValidVoiceHandle(h), "the voice did not end");
+  }
+
+  // A source that does not ask for it is left as it is.
+  {
+    Engine e;
+    GapSource src(false);
+    src.feed.available = 4 * 512 + 300;
+    e.s.play(src);
+    std::vector<float> out = e.mix(8);
+    const float L = out[1024];
+    const size_t down = leaves(out, L, 1024);
+    CHECK(down < out.size() && std::fabs(out[down]) <= 1e-7,
+          "a source that does not fade its gaps was faded out");
+    src.feed.available += 8 * 512;
+    out = e.mix(4);
+    const size_t up = leaves(out, 0.0f);
+    CHECK(up + 1 < out.size() && out[up + 1] == out.back(),
+          "a source that does not fade its gaps was faded in");
+  }
+
+  // Data that arrives a little at a time, less than the voice plays: every
+  // block ends in a gap. The fades follow one another and nothing steps by
+  // more than a fade of 100 frames does.
+  {
+    Engine e;
+    GapSource src;
+    src.feed.available = 4 * 512 + 300;
+    e.s.play(src);
+    std::vector<float> out = e.mix(8);
+    const float L = out[1024];
+    double step = 0;
+    float last = 0;
+    float highest = 0;
+    for (int i = 0; i < 12; i++) {
+      src.feed.available += 100;
+      out = e.mix(1);
+      step = std::max(step, maxStep(out, last));
+      last = out.back();
+      for (float x : out) highest = std::max(highest, x);
+    }
+    CHECK(step <= L / 101 + 1e-6,
+          "data that trickles in steps by %g of the level", step / L);
+    CHECK(highest > 0 && highest <= L + 1e-6,
+          "data that trickles in reaches %g of the level", highest / L);
+  }
+
+  // Half the rate: the fade lasts as long, so twice the output samples.
+  {
+    Engine e;
+    GapSource src(true, 1, kRate / 2.0f);
+    src.feed.available = 4 * 512 + 300;
+    e.s.play(src);
+    std::vector<float> out = e.mix(16);
+    const float L = out[1024];
+    const size_t down = leaves(out, L, 1024);
+    size_t silent = down;
+    while (silent < out.size() && std::fabs(out[silent]) > 1e-7) silent++;
+    CHECK(silent < out.size() && silent - down >= 2 * (N / 2) - 4 &&
+              silent - down <= 2 * (N / 2) + 4,
+          "at half the rate the fade lasts %zu samples, not about %u",
+          silent - down, 2 * (N / 2));
+    CHECK(maxStep(std::vector<float>(out.begin() + down, out.end()), L) <=
+              L / (N / 2) + 1e-6,
+          "at half the rate the fade steps");
+  }
+
+  // Silence that the source gives in place of its audio and counts as read
+  // (mGapSilence) is a gap too: nothing can fade what came before it, but
+  // what follows fades in, from its first frame.
+  {
+    Engine e;
+    GapSource src;
+    src.feed.available = 100 * 512;
+    e.s.play(src);
+    std::vector<float> out = e.mix(4);
+    const float L = out.back();
+    src.feed.silentReads = 3;
+    out = e.mix(8);
+    const size_t down = leaves(out, L);
+    const size_t up = leaves(out, 0.0f, down);
+    CHECK(down < out.size() && up < out.size() && up - down == 3 * 512,
+          "the silence lasts %zu samples, not %u", up - down, 3 * 512);
+    double err = 0;
+    for (size_t n = up; n < out.size(); n++) {
+      const size_t i = n - up;
+      const double want = i < N ? L * (double)(i + 1) / (N + 1) : L;
+      err = std::max(err, std::fabs(out[n] - want));
+    }
+    CHECK(err <= 1e-5,
+          "the fade after silence counted as read is off its line by %g", err);
+  }
+
+  // Four times the rate: the fade in is longer than one read of the source
+  // and goes on over the next ones, without starting again.
+  {
+    Engine e;
+    GapSource src(true, 1, kRate * 4.0f);
+    src.feed.available = 40 * 512 + 300;
+    e.s.play(src);
+    std::vector<float> out = e.mix(16);
+    const float L = out[1024];
+    CHECK(std::fabs(out.back()) <= 1e-7, "the data never ran out");
+    src.feed.available += 200 * 512;
+    out = e.mix(4);
+    const size_t up = leaves(out, 0.0f);
+    size_t full = up;
+    while (full < out.size() && out[full] < L - 1e-6) full++;
+    bool rises = true;
+    for (size_t n = up + 1; n < out.size(); n++)
+      if (out[n] < out[n - 1] - 1e-6) rises = false;
+    CHECK(rises, "at four times the rate the fade in goes back down");
+    CHECK(full < out.size() && full - up >= N - 4 && full - up <= N + 4,
+          "at four times the rate the fade in lasts %zu samples, not about %u",
+          full - up, N);
+  }
+}
+
+void virtualVoices() {
+  const unsigned int N = (unsigned int)(
+      SoLoud::AudioSourceInstance::VIRTUAL_FADE_TIME * kRate);
+
+  // Two places in the mix. A louder voice takes the place of the quieter of
+  // two, which is cut; when the louder one ends, the quieter comes back and
+  // fades in.
+  {
+    Engine e;
+    DcSource src;
+    e.s.setMaxActiveVoiceCount(2);
+    e.s.play(src, 0.4f);
+    SoLoud::handle b = e.s.play(src, 0.3f);
+    const float unit = e.mix(4).back() / 0.7f;  // the output of volume 1
+    SoLoud::handle c = e.s.play(src, 0.5f);
+    std::vector<float> out = e.mix(4);
+    CHECK(std::fabs(out.back() - unit * 0.9f) <= 1e-5,
+          "the quieter voice was not taken out of the mix: %g of %g",
+          out.back(), unit * 0.9f);
+    e.s.stop(c);
+    out = e.mix(4);
+    std::vector<float> back(out.size());
+    for (size_t n = 0; n < out.size(); n++) back[n] = out[n] - unit * 0.4f;
+    CHECK(fadeInError(back, unit * 0.3f, N, 1) <= 1e-5,
+          "the voice that comes back is off the line of its fade in by %g "
+          "(its second sample is %g of its level)",
+          fadeInError(back, unit * 0.3f, N, 1), back[1] / (unit * 0.3f));
+    CHECK(e.s.isValidVoiceHandle(b), "the voice that came back ended");
+
+    // And again: every time it comes back.
+    c = e.s.play(src, 0.5f);
+    e.mix(4);
+    e.s.stop(c);
+    out = e.mix(4);
+    for (size_t n = 0; n < out.size(); n++) back[n] = out[n] - unit * 0.4f;
+    CHECK(fadeInError(back, unit * 0.3f, N, 1) <= 1e-5,
+          "the second time it is off the line of its fade in by %g",
+          fadeInError(back, unit * 0.3f, N, 1));
+  }
+
+  // A voice that never had a place starts at its level when it gets one:
+  // that is the start of the sound.
+  {
+    Engine e;
+    DcSource src;
+    e.s.setMaxActiveVoiceCount(1);
+    SoLoud::handle a = e.s.play(src, 0.5f);
+    const float unit = e.mix(4).back() / 0.5f;
+    e.s.play(src, 0.3f);
+    e.mix(4);
+    e.s.stop(a);
+    const std::vector<float> out = e.mix(2);
+    CHECK(std::fabs(out[1] - unit * 0.3f) <= 1e-5,
+          "a voice that starts when it gets a place fades in: %g of its level",
+          out[1] / (unit * 0.3f));
+  }
+
+  // A voice that was taken out of the mix and then paused: its resume has
+  // no fade, as that of any paused voice.
+  {
+    Engine e;
+    DcSource src;
+    e.s.setMaxActiveVoiceCount(1);
+    SoLoud::handle b = e.s.play(src, 0.3f);
+    const float unit = e.mix(4).back() / 0.3f;
+    SoLoud::handle c = e.s.play(src, 0.5f);
+    e.mix(4);
+    e.s.setPause(b, true);
+    e.s.stop(c);
+    e.mix(2);
+    e.s.setPause(b, false);
+    const std::vector<float> out = e.mix(2);
+    CHECK(std::fabs(out[1] - unit * 0.3f) <= 1e-5,
+          "the resume of a voice that had left the mix fades in: %g of its "
+          "level", out[1] / (unit * 0.3f));
+  }
+
+  // A voice held in silence for a seek stays silent when it comes back: the
+  // fade in is the caller's.
+  {
+    Engine e;
+    DcSource src;
+    e.s.setMaxActiveVoiceCount(1);
+    SoLoud::handle b = e.s.play(src, 0.3f);
+    const float unit = e.mix(4).back() / 0.3f;
+    SoLoud::handle c = e.s.play(src, 0.5f);
+    e.mix(4);
+    e.s.fadeOutAndHold(b, 0.02);
+    e.mix(1);
+    e.s.stop(c);
+    std::vector<float> out = e.mix(4);
+    CHECK(maxStep(out, 0.0f) <= 1e-7,
+          "a held voice that comes back into the mix is heard (%g)",
+          maxStep(out, 0.0f));
+    e.s.fadeIn(b, 0.0);
+    out = e.mix(2);
+    CHECK(std::fabs(out.back() - unit * 0.3f) <= 1e-5,
+          "the held voice did not come back: %g of its level",
+          out.back() / (unit * 0.3f));
+  }
+}
+
 }  // namespace
+
+/// Plays [src], mixes two blocks and [in] samples more (a whole block when
+/// [in] is 0): the voice is then [in] frames into a block it has read.
+/// Returns the output.
+std::vector<float> playInto(Engine &e, SoLoud::AudioSource &src,
+                            SoLoud::handle &h, unsigned int in,
+                            float volume = 1.0f) {
+  h = e.s.play(src, volume);
+  std::vector<float> out = e.mix(2);
+  const std::vector<float> part = e.mix(1, 0, in);
+  out.insert(out.end(), part.begin(), part.end());
+  return out;
+}
+
+/// The largest distance, in frames, of [out] from a count that is at frame
+/// [first] with sample [from] and fades in over [fadeSamples] samples from
+/// the first sample of [out] (0: no fade). [unit] is the output of a frame.
+double countError(const std::vector<float> &out, double unit, double first,
+                  unsigned int fadeSamples = 0, size_t from = 0) {
+  double err = 0;
+  for (size_t n = from; n < out.size(); n++) {
+    const double gain =
+        fadeSamples == 0 || n + 1 >= fadeSamples ? 1.0
+                                                  : (n + 1.0) / fadeSamples;
+    const double want = (first + (double)(n - from)) * gain;
+    err = std::max(err, std::fabs(out[n] / unit - want));
+  }
+  return err;
+}
+
+void block() {
+  const unsigned int N = (unsigned int)(0.01 * kRate);
+  // A quarter of a frame: a hole, or the audio of another place, is off by
+  // hundreds.
+  const double tol = 0.25;
+
+  for (unsigned int in : {0u, 1u, 300u, 511u}) {
+    // A paused voice goes on from the frame it stopped at.
+    {
+      Engine e;
+      CountSource src;
+      SoLoud::handle h;
+      const std::vector<float> out = playInto(e, src, h, in);
+      const double unit = (out[900] - out[600]) / 300.0;
+      const double heard = out.back() / unit;
+      e.s.setPause(h, true);
+      e.mix(3);
+      e.s.setPause(h, false);
+      const std::vector<float> back = e.mix(2);
+      CHECK(countError(back, unit, heard + 1) <= tol,
+            "%u frames into a block: a resumed voice is %g frames off the "
+            "frame after the one it stopped at (%g): it plays %g %g %g",
+            in, countError(back, unit, heard + 1), heard, back[0] / unit,
+            back[1] / unit, back[2] / unit);
+    }
+
+    // And with a fade: the fade in starts with the sound. The voice played
+    // on, silent, to the end of the mix call its fade out ended in.
+    {
+      Engine e;
+      CountSource src;
+      SoLoud::handle h;
+      const std::vector<float> out = playInto(e, src, h, in);
+      const double unit = (out[900] - out[600]) / 300.0;
+      const double heard = out.back() / unit;
+      e.s.setPauseWithFade(h, true, 0.01);
+      e.mix(3);
+      e.s.setPauseWithFade(h, false, 0.01);
+      const std::vector<float> back = e.mix(3);
+      CHECK(countError(back, unit, heard + e.block + 1, N) <= tol,
+            "%u frames into a block: a voice resumed with a fade is %g "
+            "frames off its fade in (sample 100 is frame %g at %g of its "
+            "level)",
+            in, countError(back, unit, heard + e.block + 1, N),
+            back[100] / unit / (101.0 / N),
+            back[100] / unit / (heard + e.block + 101));
+    }
+
+    // A paused voice whose channel another voice needed lost the rest of
+    // its block: it starts the next one when it resumes, with no hole. Its
+    // first sample is the empty history of its new channel.
+    {
+      Engine e;
+      CountSource src;
+      DcSource other;
+      e.s.setMaxActiveVoiceCount(1);
+      SoLoud::handle h;
+      const std::vector<float> out = playInto(e, src, h, in);
+      const double unit = (out[900] - out[600]) / 300.0;
+      e.s.setPause(h, true);
+      const SoLoud::handle o = e.s.play(other, 0.5f);
+      e.mix(2);
+      e.s.stop(o);
+      e.mix(1);
+      e.s.setPause(h, false);
+      const std::vector<float> back = e.mix(2);
+      const double next = 3.0 * e.block + 1;  // three blocks were read
+      CHECK(countError(back, unit, next, 0, 1) <= tol,
+            "%u frames into a block: a voice that lost its channel while "
+            "paused is %g frames off the start of its next block: it plays "
+            "%g %g %g",
+            in, countError(back, unit, next, 0, 1), back[1] / unit,
+            back[2] / unit, back[3] / unit);
+    }
+
+    // A seek is heard from the second sample on. The first is the frame
+    // the voice was at (the resampler is one frame behind its source), not
+    // one from the end of the block, which it would never have played yet.
+    {
+      Engine e;
+      CountSource src;
+      SoLoud::handle h;
+      const std::vector<float> out = playInto(e, src, h, in);
+      const double unit = (out[900] - out[600]) / 300.0;
+      const double heard = out.back() / unit;
+      const double to = 20000;
+      e.s.seek(h, to / kRate);
+      const std::vector<float> back = e.mix(2);
+      CHECK(std::fabs(back[0] / unit - (heard + 1)) <= tol,
+            "%u frames into a block: the first sample after a seek is frame "
+            "%g, the voice was at frame %g",
+            in, back[0] / unit, heard + 1);
+      CHECK(countError(back, unit, to + 1, 0, 1) <= tol,
+            "%u frames into a block: after a seek the voice is %g frames "
+            "off its new place: it plays %g %g %g",
+            in, countError(back, unit, to + 1, 0, 1), back[1] / unit,
+            back[2] / unit, back[3] / unit);
+    }
+
+    // A paused voice that is moved starts from silence at its new place
+    // when it resumes: nothing of the block it had is heard.
+    {
+      Engine e;
+      CountSource src;
+      SoLoud::handle h;
+      const std::vector<float> out = playInto(e, src, h, in);
+      const double unit = (out[900] - out[600]) / 300.0;
+      const double to = 20000;
+      e.s.setPause(h, true);
+      e.mix(2);
+      e.s.seek(h, to / kRate);
+      e.s.setPause(h, false);
+      const std::vector<float> back = e.mix(2);
+      CHECK(std::fabs(back[0]) <= 1e-9 &&
+                countError(back, unit, to + 1, 0, 1) <= tol,
+            "%u frames into a block: a paused voice that was moved resumes "
+            "%g frames off its new place: it plays %g %g %g",
+            in, countError(back, unit, to + 1, 0, 1), back[0] / unit,
+            back[1] / unit, back[2] / unit);
+    }
+
+    // A seek with a fade: only the new place fades in.
+    {
+      Engine e;
+      CountSource src;
+      SoLoud::handle h;
+      const std::vector<float> out = playInto(e, src, h, in);
+      const double unit = (out[900] - out[600]) / 300.0;
+      const double to = 20000;
+      e.s.fadeOutAndHold(h, 0.01);
+      e.mix(1);
+      e.s.seek(h, to / kRate);
+      e.s.fadeIn(h, 0.01);
+      const std::vector<float> back = e.mix(3);
+      double err = 0;
+      for (size_t n = 1; n < back.size(); n++) {
+        const double gain = n + 1 >= N ? 1.0 : (n + 1.0) / N;
+        err = std::max(err, std::fabs(back[n] / unit - (to + n) * gain));
+      }
+      CHECK(err <= tol,
+            "%u frames into a block: after a seek with a fade the voice is "
+            "%g frames off the fade in of its new place (sample 100 is "
+            "frame %g)",
+            in, err, back[100] / unit / (101.0 / N));
+    }
+
+    // A voice that the voice limit took out of the mix fades in from its
+    // first sample when it comes back.
+    {
+      Engine e;
+      DcSource src;
+      e.s.setMaxActiveVoiceCount(1);
+      SoLoud::handle b;
+      const float level = playInto(e, src, b, in, 0.3f).back();
+      const SoLoud::handle c = e.s.play(src, 0.5f);
+      e.mix(2);
+      e.s.stop(c);
+      const std::vector<float> back = e.mix(2);
+      const unsigned int V = (unsigned int)(
+          SoLoud::AudioSourceInstance::VIRTUAL_FADE_TIME * kRate);
+      CHECK(fadeInError(back, level, V, 1) <= 1e-5,
+            "%u frames into a block: the voice that comes back into the "
+            "mix is off the line of its fade in by %g (sample 100 is at "
+            "%g of its level)",
+            in, fadeInError(back, level, V, 1), back[100] / level);
+    }
+  }
+
+  // The channel a new voice takes is that of a voice that loses nothing
+  // with it (one paused at the end of its block), before that of one paused
+  // in the middle of a block, which goes on from its frame.
+  {
+    Engine e;
+    CountSource src;
+    DcSource other;
+    e.s.setMaxActiveVoiceCount(2);
+    SoLoud::handle h;
+    const std::vector<float> out = playInto(e, src, h, 300);
+    const double unit = (out[900] - out[600]) / 300.0;
+    const double heard = out.back() / unit;
+    e.s.setPause(h, true);
+    const SoLoud::handle atBlockEnd = e.s.play(other, 0.5f);
+    e.mix(2);
+    e.s.setPause(atBlockEnd, true);
+    e.mix(1);
+    const SoLoud::handle third = e.s.play(other, 0.5f);
+    e.mix(2);
+    e.s.stop(third);
+    e.mix(1);
+    e.s.setPause(h, false);
+    const std::vector<float> back = e.mix(2);
+    CHECK(countError(back, unit, heard + 1) <= tol,
+          "a new voice took the channel of the voice paused in the middle "
+          "of a block: resumed, it is %g frames off the frame after the "
+          "one it stopped at (%g): it plays %g %g %g",
+          countError(back, unit, heard + 1), heard, back[0] / unit,
+          back[1] / unit, back[2] / unit);
+  }
+
+  // Two voices that start together while two paused ones hold both
+  // channels each take one of them.
+  {
+    Engine e;
+    DcSource src;
+    e.s.setMaxActiveVoiceCount(2);
+    SoLoud::handle a, b;
+    const float unit = playInto(e, src, a, 300, 0.2f).back() / 0.2f;
+    b = e.s.play(src, 0.2f);
+    e.mix(1, 0, 300);
+    e.s.setPause(a, true);
+    e.s.setPause(b, true);
+    e.mix(1);
+    e.s.play(src, 0.3f);
+    e.s.play(src, 0.4f);
+    const std::vector<float> both = e.mix(4);
+    CHECK(std::fabs(both.back() - unit * 0.7f) <= 1e-5,
+          "two voices that take the channels of two paused ones are not "
+          "both heard: %g of %g",
+          both.back(), unit * 0.7f);
+    e.s.setPause(a, false);
+    e.s.setPause(b, false);
+    e.mix(1);
+    CHECK(e.s.getActiveVoiceCount() == 2,
+          "%u voices are mixed with two channels", e.s.getActiveVoiceCount());
+  }
+}
 
 int main(int argc, char **argv) {
   ctest::parseArgs(argc, argv);
@@ -981,5 +1702,8 @@ int main(int argc, char **argv) {
   if (ctest::selected("bus")) bus();
   if (ctest::selected("pause")) pauseWithFade();
   if (ctest::selected("hold")) hold();
+  if (ctest::selected("gap")) gap();
+  if (ctest::selected("virtual")) virtualVoices();
+  if (ctest::selected("block")) block();
   return ctest::summary("declick_test");
 }

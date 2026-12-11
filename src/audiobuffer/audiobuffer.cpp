@@ -97,6 +97,9 @@ BufferStreamInstance::BufferStreamInstance(BufferStream *aParent) {
   mParent = aParent;
   mOffset = 0;
   samplerateAlreadySet = false;
+  // The data of a stream can run out before its end: the mixer fades the
+  // sound out and back in around the gap instead of cutting it.
+  mFadesGaps = true;
   if (mParent == nullptr) return;
   // The first decode and a reset change these under the buffer mutex.
   std::lock_guard<std::recursive_mutex> lock(mParent->mBuffer.bufferMutex);

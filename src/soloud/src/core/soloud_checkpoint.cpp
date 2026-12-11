@@ -565,6 +565,12 @@ namespace SoLoud
 		cv.mDeclickSamplesLeft = v->mDeclickSamplesLeft;
 		cv.mDeclickDelaySamples = v->mDeclickDelaySamples;
 		cv.mDeclickAction = v->mDeclickAction;
+		// ###### flutter_soloud local patch (virtual voice fade in) ######
+		cv.mLeftMix = v->mLeftMix;
+		// ###### flutter_soloud local patch (gap fade) ######
+		cv.mGapHadAudio = v->mGapHadAudio;
+		cv.mGapFadeInFrames = v->mGapFadeInFrames;
+		cv.mGapFadeInLeft = v->mGapFadeInLeft;
 		cv.mLoopPoint = v->mLoopPoint;
 		cv.mLoopEndPoint = v->mLoopEndPoint;
 		cv.mLoopStartFrame = v->mLoopStartFrame;
@@ -720,6 +726,12 @@ namespace SoLoud
 		v->mDeclickSamplesLeft = cv.mDeclickSamplesLeft;
 		v->mDeclickDelaySamples = cv.mDeclickDelaySamples;
 		v->mDeclickAction = cv.mDeclickAction;
+		// ###### flutter_soloud local patch (virtual voice fade in) ######
+		v->mLeftMix = cv.mLeftMix;
+		// ###### flutter_soloud local patch (gap fade) ######
+		v->mGapHadAudio = cv.mGapHadAudio;
+		v->mGapFadeInFrames = cv.mGapFadeInFrames;
+		v->mGapFadeInLeft = cv.mGapFadeInLeft;
 		v->mLoopPoint = cv.mLoopPoint;
 		v->mLoopEndPoint = cv.mLoopEndPoint;
 		v->mLoopStartFrame = cv.mLoopStartFrame;

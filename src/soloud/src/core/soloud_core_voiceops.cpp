@@ -64,6 +64,10 @@ namespace SoLoud
 			if (aPause)
 			{
 				mVoice[aVoice]->mFlags |= AudioSourceInstance::PAUSED;
+				// ###### flutter_soloud local patch (virtual voice fade in) ######
+				// What comes next is a resume, with the fade its caller
+				// asks for or none.
+				mVoice[aVoice]->mLeftMix = false;
 				if (!wasPaused)
 					mVoiceInactiveCallbackPending = true;
 			}
