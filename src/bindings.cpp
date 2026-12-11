@@ -2594,6 +2594,35 @@ extern "C"
       return -1;
     return (pin.get()->isInited() && pin.get()->isValidHandle(handle)) ? 1 : 0;
   }
+
+  /// The filters of voice [handle] in the current Player, slot by slot: in
+  /// [paramCounts] (FILTERS_PER_STREAM entries) the parameter count of the
+  /// live instance in each slot, 0 for an empty slot. Returns how many slots
+  /// hold one, or -1 when [handle] is no voice or teardown refused the pin.
+  FFI_PLUGIN_EXPORT int soloudTestVoiceFilters(unsigned int handle,
+                                               int *paramCounts)
+  {
+    const PlayerPin pin(PlayerPinKind::operation);
+    if (pin.get() == nullptr || paramCounts == nullptr)
+      return -1;
+    SoLoud::Soloud &soloud = pin.get()->soloud;
+    int count = -1;
+    soloud.lockAudioMutex_internal();
+    const int voice = soloud.getVoiceFromHandle_internal(handle);
+    if (voice >= 0 && soloud.mVoice[voice] != nullptr)
+    {
+      count = 0;
+      for (int i = 0; i < FILTERS_PER_STREAM; i++)
+      {
+        const SoLoud::FilterInstance *filter = soloud.mVoice[voice]->mFilter[i];
+        paramCounts[i] = filter != nullptr ? static_cast<int>(filter->mNumParams) : 0;
+        if (filter != nullptr)
+          ++count;
+      }
+    }
+    soloud.unlockAudioMutex_internal();
+    return count;
+  }
 #endif
 
 #if defined(__ANDROID__)

@@ -111,6 +111,7 @@ c++ -std=c++17 -Wall -Wextra -pthread "${SANITIZER[@]}" \
     src/soloud/src/audiosource/wav/mb_ogg.cpp \
     src/audiobuffer/mp3_stream_decoder.cpp \
     src/soloud/src/backend/null/soloud_null.cpp \
+    src/device_lifecycle_test_hooks.cpp \
     "${XIPH_LIBS[@]}"
 
 EXTRA=()

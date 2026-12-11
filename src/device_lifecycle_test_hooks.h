@@ -122,6 +122,11 @@ namespace soloud_test
     /// play or a filter call parked here goes on to use the sound. A
     /// disposal started meanwhile must wait for it.
     soundUseLookedUp,
+    /// In Soloud::insertVoice_internal(), with the audio mutex held: a play
+    /// starting its voice has read one of the sound's filter pointers and
+    /// is about to create the voice's instance of that filter. The sound's
+    /// filters must not change meanwhile.
+    voiceFilterInstancing,
     barrierCount
   };
 

@@ -24,6 +24,8 @@ freely, subject to the following restrictions:
 
 #include <string.h>
 #include "soloud_internal.h"
+// ###### flutter_soloud local patch (source filters) ######
+#include "../../../device_lifecycle_test_hooks.h"
 
 // Core "basic" operations - play, stop, etc
 
@@ -58,13 +60,19 @@ namespace SoLoud
 		{
 			for (int i = 0; i < FILTERS_PER_STREAM; i++)
 			{
-				if (aSound.mFilter[i])
+				// ###### flutter_soloud local patch (source filters) ######
+				// The source's filters change under this mutex too, with
+				// the voices that play it (addSourceFilter() and the
+				// others).
+				Filter *filter = aSound.mFilter[i];
+				if (filter)
 				{
-					filters[i] = aSound.mFilter[i]->createInstance();
+					SOLOUD_TEST_BARRIER(voiceFilterInstancing);
+					filters[i] = filter->createInstance();
 					// ###### flutter_soloud local patch (filter fade) ######
 					// The filter is fading out to be removed: this voice
 					// starts without it.
-					if (filters[i] && aSound.mFilter[i]->mFadedOut)
+					if (filters[i] && filter->mFadedOut)
 					{
 						filters[i]->mFadeGain = 0.0f;
 						filters[i]->mFadeTarget = 0.0f;

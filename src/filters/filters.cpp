@@ -331,14 +331,15 @@ PlayerErrors Filters::addFilter(FilterType filterType, int customFilterId,
     if (mSound == nullptr && mBusData == nullptr) {
       mSoloud->setGlobalFilter(filtersSize, newFilter, fadeTime);
     } else if (mSound != nullptr) {
-      mSound->sound.get()->setFilter(filtersSize, newFilter);
       // Voices snapshot the source filters only when they start playing.
       // Attach a live instance of the new filter to the voices already
       // playing this sound so the filter takes effect immediately (e.g.
-      // when re-adding a filter that was just removed).
-      for (const auto &h : mSound->handle) {
-        mSoloud->addVoiceFilter(h.handle, filtersSize, newFilter, fadeTime);
-      }
+      // when re-adding a filter that was just removed). In the same hold of
+      // the audio mutex as the source's pointer: a play reads the pointers
+      // under it when its voice starts, before the voice is in the sound's
+      // handle list.
+      mSoloud->addSourceFilter(*mSound->sound, filtersSize, newFilter,
+                               fadeTime);
     } else {
       mBusData->bus.setFilter(filtersSize, newFilter, fadeTime);
     }
@@ -348,15 +349,9 @@ PlayerErrors Filters::addFilter(FilterType filterType, int customFilterId,
     if (mSound == nullptr && mBusData == nullptr) {
       mSoloud->insertGlobalFilter(position, newFilter, fadeTime);
     } else if (mSound != nullptr) {
-      // The source holds only the pointers, which the mixer does not read:
-      // a voice takes them when it starts.
-      SoLoud::AudioSource *source = mSound->sound.get();
-      for (int i = filtersSize; i > position; i--)
-        source->setFilter(i, filters[i - 1]->filter.get());
-      source->setFilter(position, newFilter);
-      for (const auto &h : mSound->handle) {
-        mSoloud->insertVoiceFilter(h.handle, position, newFilter, fadeTime);
-      }
+      // The source's pointers and its voices' instances, as above.
+      mSoloud->insertSourceFilter(*mSound->sound, position, newFilter,
+                                  fadeTime);
     } else {
       mBusData->bus.insertFilter(position, newFilter, fadeTime);
     }
@@ -384,25 +379,20 @@ PlayerErrors Filters::moveFilter(FilterType filterType, int customFilterId,
   if (mSound == nullptr && mBusData == nullptr) {
     mSoloud->reorderGlobalFilter(from, position);
   } else if (mSound != nullptr) {
-    for (const auto &h : mSound->handle) {
-      mSoloud->reorderVoiceFilter(h.handle, from, position);
-    }
+    // The source's pointers and its voices' instances, in one hold of the
+    // audio mutex (see addFilter()).
+    mSoloud->reorderSourceFilter(*mSound->sound, from, position);
   } else {
     mBusData->bus.reorderFilter(from, position);
   }
 
-  // The list in the new order, then a sound's filter pointers from it.
+  // The list in the new order.
   if (from < position) {
     std::rotate(filters.begin() + from, filters.begin() + from + 1,
                 filters.begin() + position + 1);
   } else {
     std::rotate(filters.begin() + position, filters.begin() + from,
                 filters.begin() + from + 1);
-  }
-  if (mSound != nullptr) {
-    SoLoud::AudioSource *source = mSound->sound.get();
-    for (int i = 0; i < filtersSize; i++)
-      source->setFilter(i, filters[i]->filter.get());
   }
 
   return noError;
@@ -424,12 +414,11 @@ bool Filters::removeFilter(FilterType filterType, int customFilterId) {
     // the freed filter (e.g. ParametricEqInstance reads the FFT window
     // sizes from it and can end up writing out of bounds, corrupting the
     // heap). Detach (delete + shift down) the live instances from every
-    // active voice of this sound first. This also keeps the voice filter
-    // slots in sync with the filter list shift done below.
-    for (const auto &h : mSound->handle) {
-      mSoloud->removeVoiceFilter(h.handle, index);
-    }
-    mSound->sound.get()->setFilter(index, 0);
+    // voice of this sound first, and shift the source's pointers with
+    // them, in one hold of the audio mutex: a play reads the pointers
+    // under it when its voice starts, before the voice is in the sound's
+    // handle list (see addFilter()).
+    mSoloud->removeSourceFilter(*mSound->sound, index);
   } else {
     mBusData->bus.setFilter(index, 0);
   }
@@ -461,10 +450,8 @@ bool Filters::removeFilter(FilterType filterType, int customFilterId) {
       // and recreating it, so its current parameter values are preserved.
       mSoloud->moveGlobalFilter(i + 1, i);
     } else if (mSound != nullptr) {
-      // AudioSource only holds filter pointers; the live instances belong
-      // to the voices and were already shifted by removeVoiceFilter above.
-      mSound->sound.get()->setFilter(i + 1, 0);
-      mSound->sound.get()->setFilter(i, filters[i + 1].get()->filter.get());
+      // Shifted, with the live instances of its voices, by
+      // removeSourceFilter() above.
     } else {
       // Move the live instance along with the filter (see above).
       mBusData->bus.moveFilter(i + 1, i);

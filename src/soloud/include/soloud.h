@@ -566,6 +566,19 @@ namespace SoLoud
 		// the ones between by one slot toward aFromSlot, in one hold of the
 		// audio mutex. The instances keep their parameters and fades.
 		void reorderVoiceFilter(handle aVoiceHandle, unsigned int aFromSlot, unsigned int aToSlot);
+		// ###### flutter_soloud local patch (source filters) ######
+		// Change the filter pointers of aSound and, the same way, the live
+		// instances of every voice playing it, in one hold of the audio
+		// mutex: addVoiceFilter, insertVoiceFilter, removeVoiceFilter and
+		// reorderVoiceFilter for each of those voices. A play reads the
+		// source's filters under that mutex when it starts a voice, and the
+		// caller may not know that voice's handle yet. After
+		// removeSourceFilter, no voice holds an instance of the filter that
+		// was in aFilterId: it can be deleted.
+		void addSourceFilter(AudioSource &aSound, unsigned int aFilterId, Filter *aFilter, time aFadeTime = 0);
+		void insertSourceFilter(AudioSource &aSound, unsigned int aSlot, Filter *aFilter, time aFadeTime = 0);
+		void removeSourceFilter(AudioSource &aSound, unsigned int aFilterId);
+		void reorderSourceFilter(AudioSource &aSound, unsigned int aFromSlot, unsigned int aToSlot);
 
 		// Get current play time, in seconds.
 		time getStreamTime(handle aVoiceHandle);
