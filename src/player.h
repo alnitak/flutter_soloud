@@ -510,6 +510,13 @@ public:
   /// @return true if paused.
   bool getPause(unsigned int handle);
 
+  /// @brief Gets the pause state under SoLoud's audio mutex, once the mix
+  /// block under way has ended (Soloud::getPauseLocked()). getPause() returns
+  /// the state from before that block without waiting, and misses a pause
+  /// the mixer makes in it: for the buffering checks, which must see the
+  /// pause of a stream that ran out of data. Never from the audio thread.
+  bool getPauseLocked(unsigned int handle);
+
   /// @brief Set a sound's relative play speed.
   /// Setting the value to 0 will cause undefined behavior, likely a crash.
   /// Change the relative play speed of a sample. This changes the effective

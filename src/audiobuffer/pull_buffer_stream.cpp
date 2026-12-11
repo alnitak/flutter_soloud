@@ -215,6 +215,7 @@ unsigned int PullBufferStreamInstance::getAudio(float *aBuffer,
     for (unsigned int ch = 0; ch < mChannels; ++ch) {
       std::memset(aBuffer + ch * aBufferSize, 0, sizeof(float) * aSamplesToRead);
     }
+    SOLOUD_TEST_BARRIER(pullBufferFoundEmpty);
     // The data ran out before the end of the stream: the voice waits for
     // more, paused. Left playing, it would play silence while its position
     // ran on past its audio, and only a delivery that found the buffer low
@@ -489,8 +490,9 @@ void PullBufferStreamInstance::pauseForBuffering() {
     mParent->mThePlayer->soloud.mActiveVoiceDirty = true;
     mParent->mThePlayer->soloud.mVoiceInactiveCallbackPending = true;
     // getPause() reads the voice as it was when the audio mutex was last
-    // released, before this block: publish the pause now, before the flag
-    // and the report below tell a buffering check or Dart about it.
+    // released, before this block: publish the pause now, before the report
+    // below tells Dart about it. (A buffering check reads the pause under
+    // the mutex, once this block has ended: see checkBuffering().)
     mParent->mThePlayer->soloud.publishVoiceStateOf_internal(this);
   }
   // A pause the user asked for with a fade may still be fading
@@ -1610,7 +1612,14 @@ void PullBufferStream::checkBuffering() {
                          mDataIsEnded.load();
 
   SoLoud::handle handle = mParent->handle[0].handle;
-  const bool isPaused = mThePlayer->getPause(handle);
+  // Under the audio mutex, not the state getPause() returns, which is from
+  // before the mix block under way: in that block the mixer may have found
+  // the buffer empty and be about to pause the voice to wait for data
+  // (pauseForBuffering()). Read as playing, the voice would be neither
+  // paused nor resumed here; paused by the mixer after this check, with the
+  // buffer this delivery filled, it would ask for no more data and wait for
+  // ever. Read once the block has ended, the pause is seen and resumed.
+  const bool isPaused = mThePlayer->getPauseLocked(handle);
 
   if (!mDataIsEnded.load() && availableTime < kBufferingPauseTime &&
       !isPaused &&

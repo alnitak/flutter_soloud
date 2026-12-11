@@ -904,7 +904,13 @@ void BufferStream::checkBufferingHoldingSoundsLock(
     SoLoud::time pos = mBuffer.bufferingType == BufferingType::RELEASED
                            ? getStreamTimeConsumed()
                            : mThePlayer->getPosition(handle);
-    bool isPaused = mThePlayer->getPause(handle);
+    // Under the audio mutex, as in PullBufferStream::checkBuffering():
+    // getPause() returns the state from before the mix block under way, in
+    // which the mixer may pause the voice to wait for data. (The mixer does
+    // that under the buffer mutex, which a delivery takes too, and
+    // takeBufferingPause() above waits for the block; this read does not
+    // depend on either.)
+    bool isPaused = mThePlayer->getPauseLocked(handle);
     SoLoud::time availableAhead =
         totalDataTime >= pos ? (totalDataTime - pos) : 0.0;
 

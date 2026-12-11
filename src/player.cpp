@@ -2698,6 +2698,11 @@ bool Player::getPause(unsigned int handle)
     return soloud.getPause(handle);
 }
 
+bool Player::getPauseLocked(unsigned int handle)
+{
+    return soloud.getPauseLocked(handle);
+}
+
 void Player::setRelativePlaySpeed(unsigned int handle, float speed)
 {
     if (speed < 0.05f)

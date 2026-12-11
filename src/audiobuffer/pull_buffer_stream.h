@@ -163,9 +163,9 @@ private:
   ///
   /// Runs only on a thread delivering data (addAudioData()), after it has
   /// released mDecodeMutex, and never on the audio thread: it calls
-  /// Player::getPause()/setPause(), which take SoLoud's audio mutex. The mixer
-  /// holds that mutex while it mixes, and a seek holds it while it takes
-  /// mDecodeMutex.
+  /// Player::getPauseLocked()/setPause(), which take SoLoud's audio mutex. The
+  /// mixer holds that mutex while it mixes, and a seek holds it while it
+  /// takes mDecodeMutex.
   void checkBuffering();
   /// Asks Dart for the next chunk if the buffer is running low. Decides under
   /// mDecodeMutex and calls back after releasing it. [aFromMixer]: only

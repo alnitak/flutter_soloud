@@ -578,6 +578,13 @@ namespace SoLoud
 		time getStreamPosition(handle aVoiceHandle);
 		// Get current pause state.
 		bool getPause(handle aVoiceHandle);
+		// ###### flutter_soloud local patch (exact pause read) ######
+		// getPause() under the audio mutex, as it was before the published
+		// voice state: it waits for the mix block under way, and sees what
+		// that block changed, such as a voice that paused itself to wait for
+		// data. For the buffering checks of the streams. Never from the audio
+		// thread.
+		bool getPauseLocked(handle aVoiceHandle);
 		// Get current volume.
 		float getVolume(handle aVoiceHandle);
 		// Get current overall volume (set volume * 3d volume)

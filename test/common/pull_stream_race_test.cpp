@@ -50,6 +50,13 @@
 //                 must wait for the mixer, and leave an empty range, [0, 0].
 //   range         The mixer parks at the same point. The buffered range read
 //                 meanwhile must still end where the delivered data ends.
+//   starve-deliver
+//                 The voice plays all its data, and the mixer parks between
+//                 finding the buffer empty and pausing the voice to wait for
+//                 more, while a delivery fills the buffer: so far that the
+//                 stream asks for no more. The delivery's buffering check
+//                 must see the pause the mixer then makes, and resume the
+//                 voice; no later delivery would.
 //   dispose       A delivery parks right after it has looked the playing
 //                 stream up, and disposeSound() runs meanwhile. The disposal
 //                 must wait for the delivery, which then completes; a later
@@ -585,6 +592,61 @@ void rangeDuringMixerRead() {
     endStream(s);
 }
 
+/// The voice plays its first chunk to the end, and the mixer parks between
+/// finding the buffer empty and pausing the voice to wait for data, with the
+/// audio mutex held. A delivery of three chunks, past the half of the buffer
+/// where the stream stops asking for data, is made meanwhile. Its buffering
+/// check must see the pause the mixer makes once released, and resume the
+/// voice: read as playing, the voice would wait for data no one sends.
+void starvedWhileDelivering() {
+    std::printf("starve-deliver: a delivery while the mixer finds the buffer "
+                "empty\n");
+    const Stream s = startStream();
+    soloud_test::armBarrier(DeviceBarrier::pullBufferFoundEmpty);
+    if (!barrierReached(DeviceBarrier::pullBufferFoundEmpty, 3000)) {
+        EXPECT(false, "the voice did not run out of data");
+        soloud_test::releaseBarrier(DeviceBarrier::pullBufferFoundEmpty);
+        endStream(s);
+        return;
+    }
+    const double chunkSeconds = static_cast<double>(kChunkFrames) / kSampleRate;
+    auto data = std::make_shared<std::vector<unsigned char>>();
+    for (int i = 0; i < 3; ++i)
+        data->insert(data->end(), gChunk.begin(), gChunk.end());
+    auto delivered = std::make_shared<std::atomic<bool>>(false);
+    const unsigned int hash = s.hash;
+    std::thread([hash, data, delivered] {
+        addPullBufferDataStream(hash, data->data(),
+                                static_cast<unsigned int>(data->size()),
+                                gChunk.size());
+        delivered->store(true);
+    }).detach();
+    // Time for the delivery to decode and check. A check that reads the
+    // pause under the audio mutex waits for the mixer until it is released.
+    for (int i = 0; i < 60 && !delivered->load(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+
+    soloud_test::releaseBarrier(DeviceBarrier::pullBufferFoundEmpty);
+    for (int i = 0; i < 600 && !delivered->load(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    if (!delivered->load())
+        deadlocked("the delivery did not finish after the mixer was released");
+    double start = 0, end = 0;
+    getPullBufferTimeRange(s.hash, &start, &end);
+    EXPECT(end > 3.9 * chunkSeconds,
+           "the stream should hold the delivered data, buffered [%.2f, %.2f]",
+           start, end);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    EXPECT(getPause(s.voice) == 0,
+           "the voice should play the delivered data, it waits paused");
+    const double position = getPosition(s.voice);
+    EXPECT(position > chunkSeconds + 0.1,
+           "the voice should play on from %.2f s, it is at %.2f s",
+           chunkSeconds, position);
+    endStream(s);
+}
+
 /// A delivery parks right after it has looked the playing stream up, and the
 /// stream is disposed meanwhile (all sounds when [disposeAll]). The disposal
 /// must wait for the delivery: released after it, the delivery would decode
@@ -925,6 +987,7 @@ int main(int argc, char **argv) {
     if (want("reset-during-decode")) resetDuringDecode();
     if (want("read-reset")) resetDuringMixerRead();
     if (want("range")) rangeDuringMixerRead();
+    if (want("starve-deliver")) starvedWhileDelivering();
     if (want("dispose")) deliveryDuringDisposal("dispose", false);
     if (want("dispose-all")) deliveryDuringDisposal("dispose-all", true);
     if (want("lock-during-decode")) lockDuringDecode();

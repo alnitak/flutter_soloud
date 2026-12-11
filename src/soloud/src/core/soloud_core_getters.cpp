@@ -343,6 +343,14 @@ namespace SoLoud
 		PublishedVoiceValues v;
 		return readPublishedVoice_internal(aVoiceHandle, v) && v.mPaused;
 #else
+		return getPauseLocked(aVoiceHandle);
+#endif
+	}
+
+	// ###### flutter_soloud local patch (exact pause read) ######
+	// The body getPause() had before the published voice state.
+	bool Soloud::getPauseLocked(handle aVoiceHandle)
+	{
 		lockAudioMutex_internal();
 		int ch = getVoiceFromHandle_internal(aVoiceHandle);
 		if (ch == -1) 
@@ -358,7 +366,6 @@ namespace SoLoud
 			v = 1;
 		unlockAudioMutex_internal();
 		return v != 0;
-#endif
 	}
 
 	bool Soloud::getProtectVoice(handle aVoiceHandle)
