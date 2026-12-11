@@ -426,9 +426,11 @@ void resetDuringMixerDecode() {
     const Stream s = startStream();
     soloud_test::armBarrier(DeviceBarrier::pullDataQueued);
     soloud_test::armBarrier(DeviceBarrier::pullDecoding);
+    // The second chunk: startStream() delivered the first.
     std::thread feeder([&s] {
         addPullBufferDataStream(s.hash, gChunk.data(),
-                                static_cast<unsigned int>(gChunk.size()), 0);
+                                static_cast<unsigned int>(gChunk.size()),
+                                gChunk.size());
     });
     EXPECT(barrierReached(DeviceBarrier::pullDataQueued, 3000),
            "the delivery did not queue its data");

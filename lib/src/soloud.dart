@@ -2271,7 +2271,9 @@ interface class SoLoud {
   /// [offset] the byte offset of this chunk in the original encoded stream:
   /// pass the one [setPullBufferStream]'s `onMoreDataIsNeeded` gave. A chunk
   /// for an offset the stream no longer waits for, such as one asked for
-  /// before a seek that arrives after it, is dropped. With 0 the chunk is
+  /// before a seek that arrives after it, is dropped. 0 is an offset like any
+  /// other: the stream asks for it at the start, after a seek to the start
+  /// and when a looping sound starts again. Without [offset] the chunk is
   /// always taken as the next one, wherever it comes from. The chunks the
   /// engine asks for out of order, to find the duration of an Ogg stream, are
   /// taken too.
@@ -2284,6 +2286,8 @@ interface class SoLoud {
   ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
   ///
+  /// Throws [ArgumentError] if [offset] is negative.
+  ///
   /// Throws [SoLoudSoundHashNotFoundDartException] if the [source] is not
   /// found.
   ///
@@ -2292,10 +2296,13 @@ interface class SoLoud {
   PlayerErrors addPullBufferDataStream(
     AudioSource source,
     Uint8List audioChunk, {
-    int offset = 0,
+    int? offset,
   }) {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
+    }
+    if (offset != null && offset < 0) {
+      throw ArgumentError.value(offset, 'offset', 'must not be negative');
     }
 
     if (audioChunk.isEmpty) {

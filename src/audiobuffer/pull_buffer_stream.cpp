@@ -858,7 +858,11 @@ PlayerErrors PullBufferStream::addAudioData(const void *aData,
     // decoding them, so the mixer can decode them meanwhile.
     std::unique_lock<std::mutex> lock(mDecodeMutex);
 
-    isSequential = (aOffset == 0 || aOffset == mSequentialReadOffset);
+    // A chunk at kAppendOffset continues the feed wherever it stands. Any
+    // other offset, 0 included, is where the chunk lies in the stream: a seek
+    // to the start, or a looping voice at its end, asks for offset 0 too.
+    isSequential =
+        (aOffset == kAppendOffset || aOffset == mSequentialReadOffset);
 
     // A chunk that neither continues the feed nor is one the duration probe
     // asked for (below) is not data the stream waits for: the answer to a
@@ -886,7 +890,7 @@ PlayerErrors PullBufferStream::addAudioData(const void *aData,
     }
 
     uint64_t effectiveOffset = aOffset;
-    if (aOffset == 0) {
+    if (aOffset == kAppendOffset) {
       effectiveOffset = mSequentialReadOffset;
     }
 
@@ -1829,6 +1833,16 @@ uint64_t PullBufferStream::timeToEncodedByteOffsetLocked(double seconds) {
       const uint64_t decoderOffset = mStreamDecoder->timeToByteOffset(seconds);
       if (decoderOffset != 0 && mStreamDecoder->canSeekToTime(seconds)) {
         return decoderOffset;
+      }
+      // A decoder reading the stream from its start that has not seen the
+      // header yet, as after a rewind (the voice seeked to the start, or
+      // looped) whose data is still on its way: it could not decode data
+      // from an estimated offset, without the header, and a WAV's estimate
+      // would not even fall on a frame. The seek waits for the header, which
+      // the data from offset 0 brings, and resolves then (applyPendingSeek()).
+      if (mSequentialReadOffset == 0 &&
+          mStreamDecoder->getWrapperType() == DetectedType::BUFFER_UNKNOWN) {
+        return 0;
       }
       // The decoder's seek table doesn't cover the target yet. If the total
       // duration is known, estimate the encoded byte offset proportionally.

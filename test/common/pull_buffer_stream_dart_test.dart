@@ -368,6 +368,57 @@ void main() {
     expect(feeder.reachedEnd, isTrue);
   });
 
+  group('the offset of addPullBufferDataStream', () {
+    const chunk = 64 * 1024;
+    // 44.1 kHz stereo 16-bit, after the 44 bytes of the WAV header.
+    double bufferedUpTo(int bytes) => (bytes - 44) / (44100 * 2 * 2);
+
+    test('a chunk without offset continues the feed', () async {
+      final bytes = _wav(2);
+      final feeder = _PullFeeder(bytes)..feeding = false;
+      soloud
+        ..addPullBufferDataStream(feeder.source, bytes.sublist(0, chunk))
+        ..addPullBufferDataStream(
+          feeder.source,
+          bytes.sublist(chunk, 2 * chunk),
+        );
+      final range = soloud.getPullBufferTimeRange(feeder.source);
+      expect(_seconds(range.endTime), closeTo(bufferedUpTo(2 * chunk), 0.01));
+    });
+
+    test('0 is the start of the stream, not the next chunk', () async {
+      final bytes = _wav(2);
+      final feeder = _PullFeeder(bytes)..feeding = false;
+      soloud
+        ..addPullBufferDataStream(
+          feeder.source,
+          bytes.sublist(0, chunk),
+          offset: 0,
+        )
+        // A late answer to a request for offset 0, while the stream waits
+        // for the next chunk: it must be dropped, not played as that chunk.
+        ..addPullBufferDataStream(
+          feeder.source,
+          bytes.sublist(0, chunk),
+          offset: 0,
+        );
+      final range = soloud.getPullBufferTimeRange(feeder.source);
+      expect(_seconds(range.endTime), closeTo(bufferedUpTo(chunk), 0.01));
+    });
+
+    test('a negative offset is rejected', () async {
+      final feeder = _PullFeeder(_wav(1))..feeding = false;
+      expect(
+        () => soloud.addPullBufferDataStream(
+          feeder.source,
+          Uint8List(16),
+          offset: -1,
+        ),
+        throwsArgumentError,
+      );
+    });
+  });
+
   test('audioSizeBytes 0 is rejected', () {
     expect(
       soloud.setPullBufferStream,

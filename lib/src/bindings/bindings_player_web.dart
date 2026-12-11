@@ -1023,7 +1023,7 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
   PlayerErrors _addPullBufferDataStreamNow(
     int hash,
     Uint8List audioChunk,
-    int offset,
+    int? offset,
   ) {
     final audioChunkPtr = wasmMalloc(audioChunk.length);
     try {
@@ -1032,7 +1032,8 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
         hash,
         audioChunkPtr,
         audioChunk.length,
-        wasmBigInt(offset.toString()),
+        // The bits of -1 are UINT64_MAX, the offset that appends.
+        wasmBigInt((offset ?? -1).toString()),
       );
       return PlayerErrors.values[result];
     } finally {
@@ -1044,7 +1045,7 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
   PlayerErrors addPullBufferDataStream(
     int hash,
     Uint8List audioChunk, {
-    int offset = 0,
+    int? offset,
   }) {
     if (_inNativePullCallback == 0) {
       return _addPullBufferDataStreamNow(hash, audioChunk, offset);

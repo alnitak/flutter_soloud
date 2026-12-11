@@ -28,6 +28,13 @@
 //   stale-chunk   A chunk asked for before an out-of-buffer seek arrives
 //                 after it, with its own offset: it is not the data at the
 //                 seek's target, so it must be dropped, not played there.
+//   stale-zero    The same for the data a seek to the start asks for: its
+//                 offset is 0, which must not be taken for the next chunk.
+//                 Raw PCM, whose rewind keeps the decoder.
+//   rewind-seek   A WAV seeked to the start, then out of the buffer before
+//                 the data from 0 is back: the decoder, started over, must
+//                 read the header from that data before the seek asks for
+//                 its target, at the exact offset, and plays from there.
 //
 // The position is checked to the frame: it must stop where the audio did.
 //
@@ -59,6 +66,7 @@ extern "C" std::unique_ptr<Player> &player;
 namespace {
 // setPullBufferStream() takes the format as a plain int.
 constexpr int kAuto = 4;
+constexpr int kF32 = 0;
 constexpr size_t kChunk = 16 * 1024;
 constexpr unsigned int kRate = 44100;
 constexpr unsigned int kBlock = 512;
@@ -146,15 +154,18 @@ struct Stream {
     /// this mono audio, so the stream asks for data whenever less than about
     /// 0.37 s is buffered (trigger 0.75).
     /// [seconds]: the length of the audio.
+    /// [raw]: the samples without the WAV header, as raw mono f32 PCM.
     explicit Stream(unsigned int bufferBytes = 256 * 1024,
-                    unsigned int seconds = 10)
+                    unsigned int seconds = 10, bool raw = false)
         : wav(toneWav(kRate * seconds)) {
         {
             std::lock_guard<std::mutex> lock(gMutex);
             gRequests.clear();
             gBuffering.clear();
         }
-        EXPECT(setPullBufferStream(&hash, bufferBytes, 0.75, 44100, 2, kAuto,
+        if (raw) wav.erase(wav.begin(), wav.begin() + 44);
+        EXPECT(setPullBufferStream(&hash, bufferBytes, 0.75, 44100,
+                                   raw ? 1 : 2, raw ? kF32 : kAuto,
                                    wav.size(), onBuffering, nullptr,
                                    onMoreData, nullptr) ==
                    PlayerErrors::noError,
@@ -530,6 +541,92 @@ void staleChunk() {
            "the stream should go on from the seek's chunk, asked for %llu",
            static_cast<unsigned long long>(next));
 }
+/// Plays [stream] past its first buffer, then seeks it to the start: the
+/// stream asks for offset 0, and that data is left on its way.
+void seekToTheStart(Stream &stream) {
+    stream.play();
+    // Past the first buffer: the start of the stream is no longer held.
+    mixBlocks(stream, static_cast<int>(3.0 / kBlockTime), true);
+    EXPECT(seek(stream.voice, 0.0f) == PlayerErrors::noError,
+           "seek to the start");
+    uint64_t zero = 1;
+    EXPECT(stream.takeRequest(zero) && zero == 0,
+           "the seek to the start should ask for offset 0, asked for %llu",
+           static_cast<unsigned long long>(zero));
+}
+
+/// Checks that [stream] holds the chunk at [target] seconds, and that its
+/// voice plays from there.
+void playsFrom(Stream &stream, double target) {
+    const double chunkTime = static_cast<double>(kChunk) / (kRate * 4);
+    EXPECT(std::fabs(stream.bufferedEnd() - (target + chunkTime)) < 1e-3,
+           "after the seek's chunk the stream should hold audio up to "
+           "%.3f s, holds it up to %.3f s",
+           target + chunkTime, stream.bufferedEnd());
+    mixBlocks(stream, 60, true);
+    const double position = getPosition(stream.voice);
+    EXPECT(getPause(stream.voice) == 0 && position > target + 0.2,
+           "the voice should play from the target, at %.3f s", position);
+}
+
+void staleZero() {
+    std::printf("stale-zero: the data of a seek to the start arrives after a "
+                "later seek\n");
+    Stream stream(256 * 1024, 10, /*raw*/ true);
+    seekToTheStart(stream);
+
+    // Before that data comes, an out-of-buffer seek.
+    const double target = 6.0;
+    EXPECT(seek(stream.voice, static_cast<float>(target)) ==
+               PlayerErrors::noError,
+           "seek");
+    uint64_t wanted = 0;
+    const uint64_t expected = static_cast<uint64_t>(target * kRate) * 4;
+    EXPECT(stream.takeRequest(wanted) && wanted == expected,
+           "the seek should ask for offset %llu, asked for %llu",
+           static_cast<unsigned long long>(expected),
+           static_cast<unsigned long long>(wanted));
+
+    // The answer to the seek to the start comes in now.
+    stream.deliver(0);
+    EXPECT(stream.bufferedEnd() <= target + 1e-6,
+           "the chunk at offset 0 is not the seek's data and should be "
+           "dropped, but the stream now holds audio up to %.3f s",
+           stream.bufferedEnd());
+
+    stream.deliver(wanted);
+    playsFrom(stream, target);
+}
+
+void rewindSeek() {
+    std::printf("rewind-seek: a WAV seeked out of the buffer before the data "
+                "of a seek to the start is back\n");
+    Stream stream;
+    seekToTheStart(stream);
+
+    const double target = 6.0;
+    EXPECT(seek(stream.voice, static_cast<float>(target)) ==
+               PlayerErrors::noError,
+           "seek");
+    uint64_t early = 0;
+    EXPECT(!stream.takeRequest(early),
+           "the seek should wait for the header the data from 0 brings, but "
+           "asked for offset %llu",
+           static_cast<unsigned long long>(early));
+
+    // The data from 0 brings the header back: now the seek knows where its
+    // target lies.
+    stream.deliver(0);
+    uint64_t wanted = 0;
+    const uint64_t expected = 44 + static_cast<uint64_t>(target * kRate) * 4;
+    EXPECT(stream.takeRequest(wanted) && wanted == expected,
+           "with the header the seek should ask for offset %llu, asked for "
+           "%llu",
+           static_cast<unsigned long long>(expected),
+           static_cast<unsigned long long>(wanted));
+    stream.deliver(wanted);
+    playsFrom(stream, target);
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -545,6 +642,8 @@ int main(int argc, char **argv) {
     if (want("fade-stop")) withEngine(fadeStop);
     if (want("seek-starve")) withEngine(seekStarve);
     if (want("stale-chunk")) withEngine(staleChunk);
+    if (want("stale-zero")) withEngine(staleZero);
+    if (want("rewind-seek")) withEngine(rewindSeek);
 
     std::printf("\n%d assertions, %d failures\n", gAssertions, gFailures);
     return gFailures ? 1 : 0;

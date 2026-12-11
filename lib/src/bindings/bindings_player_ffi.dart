@@ -937,7 +937,7 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
   PlayerErrors addPullBufferDataStream(
     int hash,
     Uint8List audioChunk, {
-    int offset = 0,
+    int? offset,
   }) {
     final ffi.Pointer<ffi.Uint8> audioChunkPtr = calloc(audioChunk.length);
     audioChunkPtr.asTypedList(audioChunk.length).setAll(0, audioChunk);
@@ -945,7 +945,8 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
       hash,
       audioChunkPtr.cast<ffi.UnsignedChar>(),
       audioChunk.length,
-      offset,
+      // The bits of -1 are UINT64_MAX, the offset that appends.
+      offset ?? -1,
     );
     calloc.free(audioChunkPtr);
     return PlayerErrors.values[e.value];

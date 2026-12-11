@@ -88,8 +88,13 @@ public:
 
   void resetPullBufferStream();
 
+  /// The offset of a chunk that continues the feed wherever it stands,
+  /// whatever the stream asked for (see addAudioData()). No chunk of a real
+  /// stream starts there.
+  static constexpr uint64_t kAppendOffset = UINT64_MAX;
+
   PlayerErrors addAudioData(const void *aData, unsigned int aDataLen,
-                            uint64_t aOffset = 0);
+                            uint64_t aOffset = kAppendOffset);
 
   /// Get the current decoded buffer time range in seconds.
   void getBufferTimeRange(double &startTime, double &endTime) const;
