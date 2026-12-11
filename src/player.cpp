@@ -3527,12 +3527,15 @@ void Player::destroyAllSounds()
         for (auto &sound : sounds)
         {
             // A play that looked the sound up before the voices were stopped
-            // may have registered a voice since: stop it too. One that has not
-            // registered its voice yet stops it itself (registerVoice()).
+            // may have started a voice since: stop every voice of the
+            // source, registered or not (a play that registers one later
+            // stops it itself, registerVoice()). By the source rather than
+            // by the handle list: walking a copy of the list (stop() can end
+            // a voice and erase it from the list) allocates, and teardown,
+            // which runs this, must not throw.
             sound->disposed = true;
-            const std::vector<ActiveHandle> handles = sound->handle;
-            for (const auto &handleInfo : handles)
-                soloud.stop(handleInfo.handle);
+            if (sound->sound)
+                soloud.stopAudioSource(*sound->sound);
             if (sound->soundType == SoundType::TYPE_BUFFER_STREAM)
             {
                 auto *bufferStream = static_cast<SoLoud::BufferStream *>(sound->sound.get());

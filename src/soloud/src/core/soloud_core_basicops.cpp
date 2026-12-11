@@ -655,10 +655,13 @@ namespace SoLoud
 
 	void Soloud::stopAudioSource(AudioSource &aSound)
 	{
+		// ###### flutter_soloud local patch (source id under the mutex) ######
+		// The first play of the source sets its id, with the audio mutex
+		// held, and may be running on another thread: read it under the
+		// mutex too.
+		lockAudioMutex_internal();
 		if (aSound.mAudioSourceID)
 		{
-			lockAudioMutex_internal();
-			
 			int i;
 			for (i = 0; i < (signed)mHighestVoice; i++)
 			{
@@ -677,8 +680,8 @@ namespace SoLoud
 			// The instances kept after their voice ended read the source
 			// too, and the source may be destroyed next.
 			releaseRetiredVoicesOfSource_internal(aSound.mAudioSourceID);
-			unlockAudioMutex_internal();
 		}
+		unlockAudioMutex_internal();
 	}
 
 	void Soloud::stopAll()
