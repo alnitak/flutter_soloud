@@ -709,6 +709,14 @@ int Player::getSoundsCount()
     return (int)sounds.size();
 }
 
+#if defined(SOLOUD_LIFECYCLE_TEST_HOOKS)
+int Player::getSoundByHandleCount()
+{
+    std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
+    return (int)mSoundByHandle.size();
+}
+#endif
+
 const std::string Player::getErrorString(PlayerErrors errorCode) const
 {
     switch (errorCode)

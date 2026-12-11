@@ -19,7 +19,8 @@
 //     defaults, getLength(), countAudioSource() and seek().
 //
 // The disposal must not finish while the call is parked. Once the call is
-// released, both return, and no voice, handle or sound is left. Without the
+// released, both return, and no voice, handle (in a sound's list or in the
+// Player's handle index) or sound is left. Without the
 // pins the disposal frees the sound at once and the call, released, uses it:
 // a heap-use-after-free under AddressSanitizer, and with a play a voice on a
 // destroyed sound.
@@ -46,6 +47,7 @@ extern "C"
 {
     // Test-only exports, compiled in with SOLOUD_LIFECYCLE_TEST_HOOKS.
     int soloudTestSoundCount();
+    int soloudTestSoundHandleCount();
     int soloudTestVoiceIsValid(unsigned int handle);
 }
 
@@ -454,6 +456,13 @@ void expectNothingLeft(const char *what)
            getVoiceCount());
     EXPECT(getActiveVoiceCount() == 0, "%s: %u handle(s) still registered",
            what, getActiveVoiceCount());
+    // getActiveVoiceCount() counts the handles of the sounds still loaded. A
+    // voice registered on a sound already taken out of the Player is in the
+    // handle index only, and its end does not remove it from there once no
+    // sound is left (removeHandle()).
+    EXPECT(soloudTestSoundHandleCount() == 0,
+           "%s: %d handle(s) still mapped to a sound", what,
+           soloudTestSoundHandleCount());
     EXPECT(soloudTestSoundCount() == 0, "%s: %d sound(s) still loaded", what,
            soloudTestSoundCount());
 }

@@ -2528,6 +2528,15 @@ extern "C"
     return player.get() == nullptr ? 0 : player.get()->getSoundsCount();
   }
 
+  /// How many voices the current Player's handle index maps to a sound.
+  FFI_PLUGIN_EXPORT int soloudTestSoundHandleCount()
+  {
+    std::lock_guard<std::mutex> guard_init(init_deinit_mutex);
+    std::lock_guard<std::mutex> guard_load(loadMutex);
+    return player.get() == nullptr ? 0
+                                   : player.get()->getSoundByHandleCount();
+  }
+
   /// Drive the exact function MixerOutput holds on its notification thread.
   FFI_PLUGIN_EXPORT void soloudTestInvokeMixerOutput()
   {

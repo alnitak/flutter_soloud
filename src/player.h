@@ -107,6 +107,12 @@ public:
   /// @brief Return the active sounds.
   int getSoundsCount();
 
+#if defined(SOLOUD_LIFECYCLE_TEST_HOOKS)
+  /// Test-only: how many voices the handle index (mSoundByHandle) maps to a
+  /// sound.
+  int getSoundByHandleCount();
+#endif
+
   /// @brief Returns human readable string of an error.
   /// @param errorCode the error code.
   /// @return a string represented by the PlayerErrors code.
