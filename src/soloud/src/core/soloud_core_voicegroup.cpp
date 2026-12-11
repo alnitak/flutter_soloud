@@ -24,6 +24,9 @@ freely, subject to the following restrictions:
 
 #include "soloud.h"
 
+// ###### flutter_soloud local patch (voice group allocation) ######
+#include <new>
+
 // Voice group operations
 
 namespace SoLoud
@@ -37,13 +40,17 @@ namespace SoLoud
 		// may run the voice-ended callbacks.
 		lockVoiceGroups_internal();
 
+		// ###### flutter_soloud local patch (voice group allocation) ######
+		// Every allocation below is nothrow, so the NULL checks after them
+		// work: a std::bad_alloc would leave both mutexes locked, and leave
+		// the export that called this through FFI, which aborts the app.
 		unsigned int i;
 		// Check if there's any deleted voice groups and re-use if found
 		for (i = 0; i < mVoiceGroupCount; i++)
 		{
 			if (mVoiceGroup[i] == NULL)
 			{
-				mVoiceGroup[i] = new unsigned int[17];
+				mVoiceGroup[i] = new (std::nothrow) unsigned int[17];
 				if (mVoiceGroup[i] == NULL)
 				{
 					unlockVoiceGroups_internal();
@@ -69,7 +76,7 @@ namespace SoLoud
 			mVoiceGroupCount = 4;
 		}
 		mVoiceGroupCount *= 2;
-		unsigned int **vg = new unsigned int * [mVoiceGroupCount];
+		unsigned int **vg = new (std::nothrow) unsigned int * [mVoiceGroupCount];
 		if (vg == NULL)
 		{
 			mVoiceGroupCount = oldcount;
@@ -90,7 +97,7 @@ namespace SoLoud
 		delete[] mVoiceGroup;
 		mVoiceGroup = vg;
 		i = oldcount;
-		mVoiceGroup[i] = new unsigned int[17];
+		mVoiceGroup[i] = new (std::nothrow) unsigned int[17];
 		if (mVoiceGroup[i] == NULL)
 		{
 			unlockVoiceGroups_internal();
@@ -165,7 +172,9 @@ namespace SoLoud
 		}
 		
 		// Full group, allocate more memory
-		unsigned int * n = new unsigned int[mVoiceGroup[c][0] * 2 + 1];
+		// ###### flutter_soloud local patch (voice group allocation) ######
+		// Nothrow, see createVoiceGroup().
+		unsigned int * n = new (std::nothrow) unsigned int[mVoiceGroup[c][0] * 2 + 1];
 		if (n == NULL)
 		{
 			unlockVoiceGroups_internal();

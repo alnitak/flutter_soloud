@@ -1,8 +1,8 @@
 // Out-of-memory tests: one allocation fails (test/support/
 // out_of_memory_allocator.h replaces operator new) while a sound is loaded,
-// a voice is created or a stream decoder is fed. For N = 0, 1, 2, ... the
-// N-th allocation of the operation fails, until the operation completes
-// without reaching it. At every N:
+// a voice or a voice group is created or a stream decoder is fed. For N = 0,
+// 1, 2, ... the N-th allocation of the operation fails, until the operation
+// completes without reaching it. At every N:
 //
 //   - no crash and no deadlock: every scenario runs in its own child
 //     process, and the engine is probed from another thread with a timeout
@@ -382,6 +382,104 @@ void scenarioVoicesWithFilter() {
 }
 
 // ---------------------------------------------------------------------------
+// Soloud::createVoiceGroup / addVoiceToGroup. They allocate the group table
+// and the groups with the audio mutex and the voice groups' mutex held: a
+// failed allocation must return 0 or OUT_OF_MEMORY with both released, not
+// throw (std::bad_alloc would leave both locked, and leave the FFI exports
+// that call them). Each N runs on a fresh engine, so that the table is made
+// and grown again: 9 groups make the table (8 slots), fill it and grow it,
+// and 16 voices added to the first group grow it.
+void scenarioVoiceGroups() {
+  std::printf("Soloud voice groups\n");
+  constexpr int kGroups = 9;
+  constexpr int kVoices = 16;
+  const Bytes data = makeWav(4000);
+  std::vector<float> out(512 * 2);
+  int threw = 0, wrong = 0, leaks = 0;
+  long n = 0;
+  for (; n < kMaxN; n = nextN(n)) {
+    oom::clearTracked();
+    bool injected;
+    {
+      SoLoud::Soloud engine;
+      engine.init(SoLoud::Soloud::CLIP_ROUNDOFF, SoLoud::Soloud::NULLDRIVER,
+                  44100, 512, 2);
+      SoLoud::Wav wav;
+      wav.loadMem(data.data(), static_cast<unsigned>(data.size()), true, false);
+      SoLoud::handle voices[kVoices];
+      for (SoLoud::handle &v : voices) v = engine.play(wav, 1.0f, 0.0f, true);
+      SoLoud::handle groups[kGroups] = {};
+      int made = 0, added = 0;
+      SoLoud::result addResult = SoLoud::SO_NO_ERROR;
+      bool t = false;
+      oom::arm(n);
+      try {
+        while (made < kGroups && (groups[made] = engine.createVoiceGroup()) != 0)
+          ++made;
+        while (made == kGroups && added < kVoices &&
+               (addResult = engine.addVoiceToGroup(groups[0], voices[added])) ==
+                   SoLoud::SO_NO_ERROR)
+          ++added;
+      } catch (const std::bad_alloc &) {
+        t = true;
+      }
+      injected = oom::disarm();
+      if (t) ++threw;
+      // Both mutexes are free: another thread reads a group and mixes.
+      if (!finishesWithin(
+              [&] {
+                engine.isVoiceGroup(groups[0]);
+                engine.mix(out.data(), 512);
+              },
+              5000))
+        wedged("voice groups", n);
+      if (!t) {
+        // A failure is reported, and what was made before it stays.
+        bool ok = made == kGroups || groups[made] == 0;
+        ok = ok && (made < kGroups || added == kVoices ||
+                    addResult == SoLoud::OUT_OF_MEMORY);
+        for (int g = 0; g < made; ++g) ok = ok && engine.isVoiceGroup(groups[g]);
+        // The rest succeeds once memory is back, and the group then holds
+        // every voice.
+        for (; made < kGroups; ++made)
+          ok = ok && (groups[made] = engine.createVoiceGroup()) != 0;
+        for (; added < kVoices; ++added)
+          ok = ok && engine.addVoiceToGroup(groups[0], voices[added]) ==
+                         SoLoud::SO_NO_ERROR;
+        engine.setVolume(groups[0], 0.5f);
+        for (SoLoud::handle v : voices) ok = ok && engine.getVolume(v) == 0.5f;
+        if (!ok) {
+          ++wrong;
+          if (wrong <= 3)
+            std::printf("    voice groups: N=%ld left the groups wrong (%d "
+                        "made, %d voices added, result %d)\n",
+                        n, made, added, static_cast<int>(addResult));
+        }
+      }
+      engine.stopAll();
+    }
+    // The engine and its groups are gone.
+    if (oom::liveTracked() != 0) {
+      ++leaks;
+      if (leaks <= 3)
+        std::printf("    voice groups: N=%ld left %ld allocations behind\n", n,
+                    oom::liveTracked());
+    }
+    if (!injected) break;
+  }
+  std::printf("  voice groups: %ld allocation points, %d threw\n", n, threw);
+  CHECK(n < kMaxN, "voice groups: never completed");
+  CHECK(n >= 12, "voice groups: only %ld allocation points, the table or the "
+                 "group was not grown", n);
+  CHECK(threw == 0,
+        "voice groups: std::bad_alloc escaped %d times, with the audio mutex "
+        "and the voice groups' mutex locked",
+        threw);
+  CHECK(wrong == 0, "voice groups: %d failures left the groups wrong", wrong);
+  CHECK(leaks == 0, "voice groups: %d failures leaked", leaks);
+}
+
+// ---------------------------------------------------------------------------
 // Stream decoders fed directly.
 void scenarioStreamDecoders() {
   std::printf("stream decoders (StreamDecoder::decode)\n");
@@ -669,6 +767,7 @@ const Scenario kScenarios[] = {
     {"wavstream", scenarioWavStream},
     {"voices", scenarioVoices},
     {"voices_filter", scenarioVoicesWithFilter},
+    {"voice_groups", scenarioVoiceGroups},
     {"stream_decoders", scenarioStreamDecoders},
     {"bindings", scenarioBindings},
 };
