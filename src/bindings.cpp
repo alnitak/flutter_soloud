@@ -4723,9 +4723,12 @@ extern "C"
   /// the voice handle to give them. Both 0 address the global filters. A bus
   /// that has not been played has no live filter instance to reach (see
   /// BusData::handle). [p] is the caller's pinned, initialized Player.
+  /// [sound] pins the sound the filters belong to, if any, for as long as
+  /// the caller uses them.
   static PlayerErrors filterParamTarget(Player *p, unsigned int handle,
                                         unsigned int busId, Filters *&filters,
-                                        unsigned int &target)
+                                        unsigned int &target,
+                                        Player::SoundUse &sound)
   {
     filters = nullptr;
     target = 0;
@@ -4745,10 +4748,10 @@ extern "C"
       target = handle > 0 ? handle : busFilters->handle;
       return noError;
     }
-    auto *const s = p->findByHandle(handle);
-    if (s == nullptr)
+    sound = p->useSoundByHandle(handle);
+    if (sound == nullptr)
       return soundHandleNotFound;
-    filters = s->filters.get();
+    filters = sound->filters.get();
     target = handle;
     return noError;
   }
@@ -4780,7 +4783,7 @@ extern "C"
     {
       if (soundHash != 0)
       {
-        auto const s = pin.get()->findByHash(soundHash);
+        auto const s = pin.get()->useSoundByHash(soundHash);
         if (s == nullptr)
           return soundHashNotFound;
         *index = s->filters->isFilterActive(filterType);
@@ -4871,7 +4874,7 @@ extern "C"
 
     if (soundHash != 0)
     {
-      auto const s = pin.get()->findByHash(soundHash);
+      auto const s = pin.get()->useSoundByHash(soundHash);
       if (s == nullptr)
         return soundHashNotFound;
       return noThrow([&]
@@ -4915,7 +4918,7 @@ extern "C"
 
     if (soundHash != 0)
     {
-      auto const s = pin.get()->findByHash(soundHash);
+      auto const s = pin.get()->useSoundByHash(soundHash);
       if (s == nullptr)
         return soundHashNotFound;
       return noThrow([&]
@@ -4954,7 +4957,7 @@ extern "C"
     {
       if (soundHash != 0)
       {
-        auto const s = pin.get()->findByHash(soundHash);
+        auto const s = pin.get()->useSoundByHash(soundHash);
         if (s == nullptr)
           return soundHashNotFound;
         if (auto lk = pin.get()->lockSounds(); !s->filters->removeFilter(filterType))
@@ -5008,7 +5011,7 @@ extern "C"
 
     if (soundHash != 0)
     {
-      auto const s = pin.get()->findByHash(soundHash);
+      auto const s = pin.get()->useSoundByHash(soundHash);
       if (s == nullptr)
         return soundHashNotFound;
       return noThrow([&]
@@ -5044,7 +5047,7 @@ extern "C"
 
     if (soundHash != 0)
     {
-      auto const s = pin.get()->findByHash(soundHash);
+      auto const s = pin.get()->useSoundByHash(soundHash);
       if (s == nullptr)
         return soundHashNotFound;
       return noThrow([&]
@@ -5077,7 +5080,7 @@ extern "C"
 
     if (soundHash != 0)
     {
-      auto const s = pin.get()->findByHash(soundHash);
+      auto const s = pin.get()->useSoundByHash(soundHash);
       if (s == nullptr)
         return soundHashNotFound;
       return noThrow([&]
@@ -5114,7 +5117,9 @@ extern "C"
       return invalidParameter;
     Filters *filters = nullptr;
     unsigned int target = 0;
-    const PlayerErrors e = filterParamTarget(pin.get(), handle, busId, filters, target);
+    Player::SoundUse sound;
+    const PlayerErrors e =
+        filterParamTarget(pin.get(), handle, busId, filters, target, sound);
     if (e != noError)
       return e;
     if (!allFinite(value))
@@ -5149,7 +5154,9 @@ extern "C"
       return invalidParameter;
     Filters *filters = nullptr;
     unsigned int target = 0;
-    PlayerErrors e = filterParamTarget(pin.get(), handle, busId, filters, target);
+    Player::SoundUse sound;
+    PlayerErrors e =
+        filterParamTarget(pin.get(), handle, busId, filters, target, sound);
     if (e != noError)
       return e;
     e = filters->getFilterParams(target, filterType, attributeId, filterValue);
@@ -5184,7 +5191,9 @@ extern "C"
       return invalidParameter;
     Filters *filters = nullptr;
     unsigned int target = 0;
-    const PlayerErrors e = filterParamTarget(pin.get(), handle, busId, filters, target);
+    Player::SoundUse sound;
+    const PlayerErrors e =
+        filterParamTarget(pin.get(), handle, busId, filters, target, sound);
     if (e != noError)
       return e;
     if (!allFinite(to, time))
@@ -5216,7 +5225,9 @@ extern "C"
       return invalidParameter;
     Filters *filters = nullptr;
     unsigned int target = 0;
-    const PlayerErrors e = filterParamTarget(pin.get(), handle, busId, filters, target);
+    Player::SoundUse sound;
+    const PlayerErrors e =
+        filterParamTarget(pin.get(), handle, busId, filters, target, sound);
     if (e != noError)
       return e;
     if (!allFinite(from, to, time))
@@ -5357,7 +5368,7 @@ extern "C"
 
     if (soundHash != 0)
     {
-      auto const s = pin.get()->findByHash(soundHash);
+      auto const s = pin.get()->useSoundByHash(soundHash);
       if (s == nullptr)
         return soundHashNotFound;
       return noThrow([&]
@@ -5391,7 +5402,7 @@ extern "C"
     }
     else if (soundHash != 0)
     {
-      auto const s = pin.get()->findByHash(soundHash);
+      auto const s = pin.get()->useSoundByHash(soundHash);
       if (s == nullptr)
         return soundHashNotFound;
       if (auto lk = pin.get()->lockSounds(); !s->filters->removeFilter(FilterType::CustomFilter, customFilterId))
@@ -5430,7 +5441,7 @@ extern "C"
     }
     else if (soundHash != 0)
     {
-      auto const s = pin.get()->findByHash(soundHash);
+      auto const s = pin.get()->useSoundByHash(soundHash);
       if (s == nullptr)
         return soundHashNotFound;
       *index =
@@ -5459,16 +5470,18 @@ extern "C"
       return invalidParameter;
 
     Filters *targetFilters = nullptr;
+    // Pins the sound while its filters are used (see Player::SoundUse).
+    Player::SoundUse sound;
     if (soundHash == 0 && busId == 0)
     {
       targetFilters = &pin.get()->mFilters;
     }
     else if (soundHash != 0)
     {
-      auto const s = pin.get()->findByHash(soundHash);
-      if (s == nullptr)
+      sound = pin.get()->useSoundByHash(soundHash);
+      if (sound == nullptr)
         return soundHashNotFound;
-      targetFilters = s->filters.get();
+      targetFilters = sound->filters.get();
     }
     else
     {
@@ -5514,16 +5527,18 @@ extern "C"
       return invalidParameter;
 
     Filters *targetFilters = nullptr;
+    // Pins the sound while its filters are used (see Player::SoundUse).
+    Player::SoundUse sound;
     if (soundHash == 0 && busId == 0)
     {
       targetFilters = &pin.get()->mFilters;
     }
     else if (soundHash != 0)
     {
-      auto const s = pin.get()->findByHash(soundHash);
-      if (s == nullptr)
+      sound = pin.get()->useSoundByHash(soundHash);
+      if (sound == nullptr)
         return soundHashNotFound;
-      targetFilters = s->filters.get();
+      targetFilters = sound->filters.get();
     }
     else
     {
@@ -5561,7 +5576,9 @@ extern "C"
       return invalidParameter;
     Filters *filters = nullptr;
     unsigned int target = 0;
-    const PlayerErrors e = filterParamTarget(pin.get(), handle, busId, filters, target);
+    Player::SoundUse sound;
+    const PlayerErrors e =
+        filterParamTarget(pin.get(), handle, busId, filters, target, sound);
     if (e != noError)
       return e;
     if (!allFinite(value))
@@ -5586,7 +5603,9 @@ extern "C"
       return invalidParameter;
     Filters *filters = nullptr;
     unsigned int target = 0;
-    PlayerErrors e = filterParamTarget(pin.get(), handle, busId, filters, target);
+    Player::SoundUse sound;
+    PlayerErrors e =
+        filterParamTarget(pin.get(), handle, busId, filters, target, sound);
     if (e != noError)
       return e;
     e = filters->getFilterParams(target, FilterType::CustomFilter, attributeId,
@@ -5610,7 +5629,9 @@ extern "C"
       return invalidParameter;
     Filters *filters = nullptr;
     unsigned int target = 0;
-    const PlayerErrors e = filterParamTarget(pin.get(), handle, busId, filters, target);
+    Player::SoundUse sound;
+    const PlayerErrors e =
+        filterParamTarget(pin.get(), handle, busId, filters, target, sound);
     if (e != noError)
       return e;
     if (!allFinite(to, time))
@@ -5632,7 +5653,9 @@ extern "C"
       return invalidParameter;
     Filters *filters = nullptr;
     unsigned int target = 0;
-    const PlayerErrors e = filterParamTarget(pin.get(), handle, busId, filters, target);
+    Player::SoundUse sound;
+    const PlayerErrors e =
+        filterParamTarget(pin.get(), handle, busId, filters, target, sound);
     if (e != noError)
       return e;
     if (!allFinite(from, to, time))

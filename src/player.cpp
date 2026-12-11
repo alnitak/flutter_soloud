@@ -1765,7 +1765,7 @@ PlayerErrors Player::loadWaveform(
 
 void Player::setWaveformScale(unsigned int soundHash, float newScale)
 {
-    auto const s = findByHash(soundHash);
+    auto const s = useSoundByHash(soundHash);
 
     if (s == nullptr || s->soundType != TYPE_SYNTH)
         return;
@@ -1775,7 +1775,7 @@ void Player::setWaveformScale(unsigned int soundHash, float newScale)
 
 void Player::setWaveformDetune(unsigned int soundHash, float newDetune)
 {
-    auto const s = findByHash(soundHash);
+    auto const s = useSoundByHash(soundHash);
 
     if (s == nullptr || s->soundType != TYPE_SYNTH)
         return;
@@ -1785,7 +1785,7 @@ void Player::setWaveformDetune(unsigned int soundHash, float newDetune)
 
 void Player::setWaveform(unsigned int soundHash, int newWaveform)
 {
-    auto const s = findByHash(soundHash);
+    auto const s = useSoundByHash(soundHash);
 
     if (s == nullptr || s->soundType != TYPE_SYNTH)
         return;
@@ -1800,7 +1800,7 @@ void Player::setWaveformFreq(unsigned int soundHash, float newFreq)
     if (!std::isfinite(newFreq))
         return;
 
-    auto const s = findByHash(soundHash);
+    auto const s = useSoundByHash(soundHash);
 
     if (s == nullptr || s->soundType != TYPE_SYNTH)
         return;
@@ -1810,7 +1810,7 @@ void Player::setWaveformFreq(unsigned int soundHash, float newFreq)
 
 void Player::setWaveformSuperwave(unsigned int soundHash, bool superwave)
 {
-    auto const s = findByHash(soundHash);
+    auto const s = useSoundByHash(soundHash);
 
     if (s == nullptr || s->soundType != TYPE_SYNTH)
         return;
@@ -2779,12 +2779,21 @@ bool Player::makeRoomForVoice(ActiveSound &sound)
     return false;
 }
 
-void Player::registerVoice(ActiveSound &sound, SoLoud::handle handle,
+bool Player::registerVoice(ActiveSound &sound, SoLoud::handle handle,
                            bool userPaused)
 {
     try
     {
-        std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
+        std::unique_lock<std::recursive_mutex> lock(sounds_mutex);
+        if (sound.disposed)
+        {
+            // Disposed since the caller looked it up: the disposal stopped
+            // the voices it could see and is waiting for the caller's pin
+            // to destroy the sound. This voice must not outlive it.
+            lock.unlock();
+            soloud.stop(handle);
+            return false;
+        }
         sound.handle.push_back({handle, MAX_DOUBLE, userPaused});
         mSoundByHandle[handle] = &sound;
     }
@@ -2805,6 +2814,7 @@ void Player::registerVoice(ActiveSound &sound, SoLoud::handle handle,
         soloud.stop(handle);
         throw;
     }
+    return true;
 }
 
 PlayerErrors Player::play(
@@ -2837,7 +2847,9 @@ PlayerErrors Player::play(
                              loopingStartOffsetAt, loopingEndOffsetAt, 0.0,
                              fadeIn);
 
-    ActiveSound *sound = findByHash(soundHash);
+    // Pinned: a disposal on another thread waits for this play to be done
+    // with the sound (see registerVoice()).
+    const SoundUse sound = useSoundByHash(soundHash);
 
     if (sound == nullptr)
         return soundHashNotFound;
@@ -2894,7 +2906,8 @@ PlayerErrors Player::play(
     // A voice the caller asked to start paused is user-paused: the
     // BufferStream buffering logic must not silently unpause it once
     // enough data has arrived.
-    registerVoice(*sound, newHandle, paused);
+    if (!registerVoice(*sound, newHandle, paused))
+        return soundHashNotFound;
 
     if (scale != 1.0f && scale > 0.0f)
     {
@@ -2985,7 +2998,9 @@ PlayerErrors Player::playClocked(
 {
     handle = 0;
 
-    ActiveSound *sound = findByHash(soundHash);
+    // Pinned: a disposal on another thread waits for this play to be done
+    // with the sound (see registerVoice()).
+    const SoundUse sound = useSoundByHash(soundHash);
 
     if (sound == nullptr)
         return soundHashNotFound;
@@ -3040,7 +3055,8 @@ PlayerErrors Player::playClocked(
     if (newHandle == 0)
         return failedToStartPlayback;
 
-    registerVoice(*sound, newHandle, false);
+    if (!registerVoice(*sound, newHandle, false))
+        return soundHashNotFound;
     // Check if this buffer has enough data to be played
     if (sound->soundType == SoundType::TYPE_BUFFER_STREAM)
     {
@@ -3119,7 +3135,9 @@ PlayerErrors Player::playScheduled(
 {
     handle = 0;
 
-    ActiveSound *sound = findByHash(soundHash);
+    // Pinned: a disposal on another thread waits for this play to be done
+    // with the sound (see registerVoice()).
+    const SoundUse sound = useSoundByHash(soundHash);
 
     if (sound == nullptr)
         return soundHashNotFound;
@@ -3178,7 +3196,8 @@ PlayerErrors Player::playScheduled(
 
     if (soloud.isValidVoiceHandle(newHandle))
     {
-        registerVoice(*sound, newHandle, false);
+        if (!registerVoice(*sound, newHandle, false))
+            return soundHashNotFound;
         if (duration > 0.0)
         {
             soloud.scheduleStopAt(newHandle, atTime + duration);
@@ -3369,14 +3388,17 @@ void Player::removeHandle(unsigned int handle)
 
 void Player::waitForPinnedCalls(ActiveSound *sound)
 {
-    if (sound == nullptr || sound->soundType != SoundType::TYPE_PULL_BUFFER_STREAM)
+    if (sound == nullptr)
         return;
 #ifndef __EMSCRIPTEN__
     // Without sounds_mutex: a pinned delivery takes it for its buffering
-    // check. On the web every call that pins runs on the browser's main
-    // thread, as this does, so nothing pinned can be running elsewhere.
-    static_cast<SoLoud::PullBufferStream *>(sound->sound.get())
-        ->waitUntilUnpinned();
+    // check, and a pinned play to register its voice. On the web every call
+    // that pins runs on the browser's main thread, as this does, so nothing
+    // pinned can be running elsewhere.
+    sound->waitUntilUnpinned();
+    if (sound->soundType == SoundType::TYPE_PULL_BUFFER_STREAM)
+        static_cast<SoLoud::PullBufferStream *>(sound->sound.get())
+            ->waitUntilUnpinned();
 #endif
 }
 
@@ -3399,6 +3421,9 @@ void Player::disposeSound(unsigned int soundHash)
 
         if (it != sounds.end())
         {
+            // A play that looked the sound up before this registers its
+            // voice after it, and stops the voice itself (registerVoice()).
+            it->get()->disposed = true;
             // Stop all handles for this sound before destroying to prevent
             // the audio thread from accessing filters during destruction.
             // Walk a copy: stop() can dispatch the voice-ended callback
@@ -3432,13 +3457,17 @@ void Player::disposeSound(unsigned int soundHash)
 
             // Clear all filters from this sound BEFORE moving it out.
             // This prevents the audio thread from accessing filter instances
-            // when the sound is destroyed.
+            // when the sound is destroyed. Under the audio mutex: a play
+            // that pinned the sound reads them under it when its voice
+            // starts.
             if (it->get()->sound)
             {
+                soloud.lockAudioMutex_internal();
                 for (int i = 0; i < FILTERS_PER_STREAM; i++)
                 {
                     it->get()->sound->setFilter(i, nullptr);
                 }
+                soloud.unlockAudioMutex_internal();
             }
 
             // Move the sound out of the vector before erasing
@@ -3482,6 +3511,13 @@ void Player::destroyAllSounds()
         // the sounds are destroyed.
         for (auto &sound : sounds)
         {
+            // A play that looked the sound up before the voices were stopped
+            // may have registered a voice since: stop it too. One that has not
+            // registered its voice yet stops it itself (registerVoice()).
+            sound->disposed = true;
+            const std::vector<ActiveHandle> handles = sound->handle;
+            for (const auto &handleInfo : handles)
+                soloud.stop(handleInfo.handle);
             if (sound->soundType == SoundType::TYPE_BUFFER_STREAM)
             {
                 auto *bufferStream = static_cast<SoLoud::BufferStream *>(sound->sound.get());
@@ -3498,13 +3534,16 @@ void Player::destroyAllSounds()
                     pullStream->markForDestruction();
                 }
             }
-            // Clear all filters from this sound
+            // Clear all filters from this sound, under the audio mutex (see
+            // disposeSound()).
             if (sound->sound)
             {
+                soloud.lockAudioMutex_internal();
                 for (int i = 0; i < FILTERS_PER_STREAM; i++)
                 {
                     sound->sound->setFilter(i, nullptr);
                 }
+                soloud.unlockAudioMutex_internal();
             }
         }
 
@@ -3699,7 +3738,7 @@ float *Player::getWave(bool *isTheSameAsBefore)
 // The length in seconds
 double Player::getLength(unsigned int soundHash)
 {
-    auto const &s = findByHash(soundHash);
+    auto const s = useSoundByHash(soundHash);
 
     if (s == nullptr || s->soundType == TYPE_SYNTH || s->soundType == TYPE_TEXT_TO_SPEECH)
         return 0.0;
@@ -3722,7 +3761,7 @@ PlayerErrors Player::canSeek(SoLoud::handle handle)
     if (!mInited.load(std::memory_order_acquire))
         return backendNotInited;
 
-    ActiveSound *sound = findByHandle(handle);
+    const SoundUse sound = useSoundByHandle(handle);
     bool isGroupHandle = soloud.isVoiceGroup(handle);
 
     if ((sound == nullptr || sound->soundType == TYPE_SYNTH) && !isGroupHandle)
@@ -3826,7 +3865,7 @@ bool Player::isValidHandle(SoLoud::handle handle)
 
 int Player::countAudioSource(unsigned int soundHash)
 {
-    auto const &s = findByHash(soundHash);
+    auto const s = useSoundByHash(soundHash);
 
     if (s == nullptr || s->sound == nullptr)
         return 0;
@@ -3923,6 +3962,30 @@ ActiveSound *Player::findByHash(unsigned int soundHash)
 {
     std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
     return findByHashUnlocked(soundHash);
+}
+
+Player::SoundUse Player::useSoundByHash(unsigned int soundHash)
+{
+    SoundUse use;
+    {
+        std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
+        use = SoundUse(findByHashUnlocked(soundHash));
+    }
+    if (use != nullptr)
+        SOLOUD_TEST_BARRIER(soundUseLookedUp);
+    return use;
+}
+
+Player::SoundUse Player::useSoundByHandle(SoLoud::handle handle)
+{
+    SoundUse use;
+    {
+        std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
+        use = SoundUse(findByHandle(handle));
+    }
+    if (use != nullptr)
+        SOLOUD_TEST_BARRIER(soundUseLookedUp);
+    return use;
 }
 
 SoLoud::RealtimeStream *Player::findRealtimeStreamUnlocked(unsigned int hash)
@@ -4078,7 +4141,9 @@ PlayerErrors Player::play3d(
                                loopingStartOffsetAt, loopingEndOffsetAt, 0.0,
                                fadeIn);
 
-    ActiveSound *sound = findByHash(soundHash);
+    // Pinned: a disposal on another thread waits for this play to be done
+    // with the sound (see registerVoice()).
+    const SoundUse sound = useSoundByHash(soundHash);
     if (sound == 0)
         return soundHashNotFound;
 
@@ -4142,7 +4207,8 @@ PlayerErrors Player::play3d(
     // A voice the caller asked to start paused is user-paused: the
     // BufferStream buffering logic must not silently unpause it once
     // enough data has arrived.
-    registerVoice(*sound, newHandle, paused);
+    if (!registerVoice(*sound, newHandle, paused))
+        return soundHashNotFound;
 
     if (scale != 1.0f && scale > 0.0f)
     {
@@ -4222,7 +4288,9 @@ PlayerErrors Player::play3dClocked(
 {
     handle = 0;
 
-    ActiveSound *sound = findByHash(soundHash);
+    // Pinned: a disposal on another thread waits for this play to be done
+    // with the sound (see registerVoice()).
+    const SoundUse sound = useSoundByHash(soundHash);
     if (sound == 0)
         return soundHashNotFound;
 
@@ -4295,7 +4363,8 @@ PlayerErrors Player::play3dClocked(
     if (newHandle == 0)
         return failedToStartPlayback;
 
-    registerVoice(*sound, newHandle, false);
+    if (!registerVoice(*sound, newHandle, false))
+        return soundHashNotFound;
     // Check if this buffer has enough data to be played
     if (sound->soundType == SoundType::TYPE_BUFFER_STREAM)
     {
@@ -4339,7 +4408,9 @@ PlayerErrors Player::play3dScheduled(
 {
     handle = 0;
 
-    ActiveSound *sound = findByHash(soundHash);
+    // Pinned: a disposal on another thread waits for this play to be done
+    // with the sound (see registerVoice()).
+    const SoundUse sound = useSoundByHash(soundHash);
     if (sound == 0)
         return soundHashNotFound;
 
@@ -4415,7 +4486,8 @@ PlayerErrors Player::play3dScheduled(
     if (soloud.isValidVoiceHandle(newHandle))
     {
         std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
-        registerVoice(*sound, newHandle, false);
+        if (!registerVoice(*sound, newHandle, false))
+            return soundHashNotFound;
         if (duration > 0.0)
         {
             soloud.scheduleStopAt(newHandle, atTime + duration);
@@ -4551,7 +4623,7 @@ void Player::set3dDefaultMinMaxDistance(
     float aMinDistance,
     float aMaxDistance)
 {
-    auto const s = findByHash(soundHash);
+    auto const s = useSoundByHash(soundHash);
     if (s == nullptr || s->sound == nullptr)
         return;
     s->sound->set3dMinMaxDistance(aMinDistance, aMaxDistance);
@@ -4562,7 +4634,7 @@ void Player::set3dDefaultAttenuation(
     unsigned int aAttenuationModel,
     float aAttenuationRolloffFactor)
 {
-    auto const s = findByHash(soundHash);
+    auto const s = useSoundByHash(soundHash);
     if (s == nullptr || s->sound == nullptr)
         return;
     s->sound->set3dAttenuation(aAttenuationModel, aAttenuationRolloffFactor);
@@ -4572,7 +4644,7 @@ void Player::set3dDefaultDopplerFactor(
     unsigned int soundHash,
     float aDopplerFactor)
 {
-    auto const s = findByHash(soundHash);
+    auto const s = useSoundByHash(soundHash);
     if (s == nullptr || s->sound == nullptr)
         return;
     s->sound->set3dDopplerFactor(aDopplerFactor);

@@ -112,6 +112,11 @@ namespace soloud_test
     /// the Player (PlayerPin) and before it uses the Player. A teardown
     /// started while a call is parked here must wait for it.
     playerOperationPinned,
+    /// In Player::useSoundByHash() and useSoundByHandle(), right after a
+    /// sound has been looked up and pinned and sounds_mutex released: a
+    /// play or a filter call parked here goes on to use the sound. A
+    /// disposal started meanwhile must wait for it.
+    soundUseLookedUp,
     barrierCount
   };
 

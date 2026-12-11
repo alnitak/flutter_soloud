@@ -3057,12 +3057,17 @@ void testPinsSurviveConcurrentTeardownAndInit()
                          {
                              while (!stop.load())
                              {
-                                 // The voice calls get a handle no voice
-                                 // has: play() would race the dispose
-                                 // calls above for the sound itself.
+                                 // play() and countAudioSource() race the
+                                 // dispose calls above for the sound
+                                 // itself. The voice calls get a handle no
+                                 // voice has.
                                  unsigned int hash = 0;
+                                 unsigned int played = 0;
                                  const unsigned int voice = 1;
                                  loadWaveform(0, false, 1.0f, 1.0f, &hash);
+                                 play(hash, 0, 0.0f, 0.0f, false, false, 0, 0,
+                                      -1, -1, 1.0f, &played);
+                                 countAudioSource(hash);
                                  setVolume(voice, 0.5f);
                                  getVolume(voice);
                                  setPause(voice, true);
@@ -3071,7 +3076,7 @@ void testPinsSurviveConcurrentTeardownAndInit()
                                  getPosition(voice);
                                  set3dListenerPosition(1.0f, 0.0f, 0.0f);
                                  ::stop(voice); // `stop` is the flag here.
-                                 controlCalls += 9;
+                                 controlCalls += 11;
                              } });
 
     for (int round = 0; round < 4; ++round)

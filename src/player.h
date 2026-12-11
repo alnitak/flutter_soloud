@@ -554,7 +554,10 @@ public:
 
   /// @brief Record the new voice [handle] of [sound]. If an allocation fails
   /// the voice is stopped and the exception rethrown.
-  void registerVoice(ActiveSound &sound, SoLoud::handle handle,
+  /// @return false, with the voice stopped, if [sound] was disposed after
+  /// the caller looked it up (the caller pins it, see SoundUse): the
+  /// disposal did not see the voice to stop it.
+  bool registerVoice(ActiveSound &sound, SoLoud::handle handle,
                      bool userPaused);
 
   /// @brief Play already loaded sound identified by [soundHash].
@@ -995,6 +998,59 @@ public:
   /// serious changes in any case.
   void setMaxActiveVoiceCount(unsigned int maxVoiceCount);
 
+  /// A sound looked up and pinned (ActiveSound::pin()) under sounds_mutex,
+  /// for a call that goes on using it once that mutex is released: a
+  /// disposal on another thread waits for the pin to go before it destroys
+  /// the sound. It converts to the sound, nullptr when none was found.
+  ///
+  /// A pin holder must not wait for a disposal, and must not hold the pin
+  /// across a call that may dispose sounds.
+  class SoundUse
+  {
+  public:
+    SoundUse() = default;
+    explicit SoundUse(ActiveSound *sound) : mSound(sound)
+    {
+      if (mSound != nullptr)
+        mSound->pin();
+    }
+    SoundUse(SoundUse &&other) noexcept : mSound(other.mSound)
+    {
+      other.mSound = nullptr;
+    }
+    SoundUse &operator=(SoundUse &&other) noexcept
+    {
+      if (this != &other)
+      {
+        release();
+        mSound = other.mSound;
+        other.mSound = nullptr;
+      }
+      return *this;
+    }
+    SoundUse(const SoundUse &) = delete;
+    SoundUse &operator=(const SoundUse &) = delete;
+    ~SoundUse() { release(); }
+
+    operator ActiveSound *() const { return mSound; }
+    ActiveSound *operator->() const { return mSound; }
+
+  private:
+    void release()
+    {
+      if (mSound != nullptr)
+        mSound->unpin();
+      mSound = nullptr;
+    }
+
+    ActiveSound *mSound = nullptr;
+  };
+
+  /// @brief findByHash() and findByHandle(), with the sound pinned for as
+  /// long as the result lives (see SoundUse).
+  SoundUse useSoundByHash(unsigned int hash);
+  SoundUse useSoundByHandle(SoLoud::handle handle);
+
   /// @brief Find a sound by its handle.
   /// @param handle the handle to search.
   /// @return If not found, return nullptr.
@@ -1376,8 +1432,9 @@ private:
   /// PullBufferStream::pin()) into [stream]; the caller unpins it.
   PlayerErrors pinPullBufferStream(unsigned int hash,
                                    SoLoud::PullBufferStream *&stream);
-  /// Waits, without sounds_mutex, until no call pins [sound]'s pull stream:
-  /// a disposal, which has removed the sound, calls it before destroying it.
+  /// Waits, without sounds_mutex, until no call pins [sound] (SoundUse) or
+  /// its pull stream: a disposal, which has removed the sound, calls it
+  /// before destroying it.
   void waitForPinnedCalls(ActiveSound *sound);
 
   std::mutex remove_handle_mutex;
