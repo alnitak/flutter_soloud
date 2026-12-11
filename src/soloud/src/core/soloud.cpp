@@ -1027,10 +1027,7 @@ namespace SoLoud
 			const bool notifyVoiceInactive = renderRingMixQuantumLocked_internal();
 			unlockAudioMutex_internal();
 
-			auto voiceInactiveCallback =
-				_voiceInactiveCallback.load(std::memory_order_acquire);
-			if (notifyVoiceInactive && voiceInactiveCallback != nullptr)
-				voiceInactiveCallback();
+			reportVoiceInactive_internal(notifyVoiceInactive);
 		}
 	}
 
@@ -1095,10 +1092,23 @@ namespace SoLoud
 		// Dispatches the ended voices.
 		unlockAudioMutex_internal();
 
+		reportVoiceInactive_internal(notifyVoiceInactive);
+	}
+
+	// ###### flutter_soloud local patch (non-blocking idle request) ######
+	void Soloud::reportVoiceInactive_internal(bool aDue)
+	{
+		// A notification the callback could not act on after an earlier mix
+		// is made again now.
+		const bool retry =
+			mVoiceInactiveCallbackRetry.load(std::memory_order_relaxed) &&
+			mVoiceInactiveCallbackRetry.exchange(false, std::memory_order_acq_rel);
+		if (!aDue && !retry)
+			return;
 		auto voiceInactiveCallback =
 			_voiceInactiveCallback.load(std::memory_order_acquire);
-		if (notifyVoiceInactive && voiceInactiveCallback != nullptr)
-			voiceInactiveCallback();
+		if (voiceInactiveCallback != nullptr && !voiceInactiveCallback())
+			mVoiceInactiveCallbackRetry.store(true, std::memory_order_release);
 	}
 
 	// ###### flutter_soloud local patch (render-ahead worker) ######
@@ -4070,10 +4080,7 @@ namespace SoLoud
 		mVoiceInactiveCallbackPending = false;
 		unlockAudioMutex_internal();
 
-		auto voiceInactiveCallback =
-			_voiceInactiveCallback.load(std::memory_order_acquire);
-		if (notifyVoiceInactive && voiceInactiveCallback != nullptr)
-			voiceInactiveCallback();
+		reportVoiceInactive_internal(notifyVoiceInactive);
 		
 		// Note: clipping channels*aStride, not channels*aSamples, so we're possibly clipping some unused data.
 		// The buffers should be large enough for it, we just may do a few bytes of unneccessary work.

@@ -353,7 +353,7 @@ void Player::setVoiceEndedCallback(void (*voiceEndedCallback)(unsigned int *))
     soloud.setVoiceEndedCallback(voiceEndedCallback);
 }
 
-void Player::setVoiceInactiveCallback(void (*voiceInactiveCallback)())
+void Player::setVoiceInactiveCallback(bool (*voiceInactiveCallback)())
 {
     soloud.setVoiceInactiveCallback(voiceInactiveCallback);
 }
@@ -1919,6 +1919,25 @@ PlayerErrors Player::pauseSwitch(unsigned int handle)
 void Player::evaluateAudioDeviceIdle()
 {
     std::lock_guard<std::mutex> interruptionLock(mInterruptionMutex);
+    evaluateAudioDeviceIdleLocked();
+}
+
+bool Player::requestAudioDeviceIdleFromMixer()
+{
+    // The mixer must not wait here. An OS interruption's handler holds this
+    // lock while it handles the interruption, and every lifecycle request
+    // from a control thread holds it too. While the mixer waited, nothing
+    // would be mixed.
+    std::unique_lock<std::mutex> interruptionLock(mInterruptionMutex,
+                                                  std::try_to_lock);
+    if (!interruptionLock.owns_lock())
+        return false;
+    evaluateAudioDeviceIdleLocked();
+    return true;
+}
+
+void Player::evaluateAudioDeviceIdleLocked()
+{
     if (!mInited.load(std::memory_order_acquire) ||
         !mLifecycleRequestsAccepted.load(std::memory_order_acquire) ||
         mInterruptionActive.load(std::memory_order_acquire))
@@ -1950,6 +1969,7 @@ void Player::audioInterruptionCallback(void *context, bool began)
 void Player::handleAudioInterruption(bool began)
 {
     std::lock_guard<std::mutex> interruptionLock(mInterruptionMutex);
+    SOLOUD_TEST_BARRIER(audioInterruptionLocked);
     if (!mInited.load(std::memory_order_acquire) ||
         !mLifecycleRequestsAccepted.load(std::memory_order_acquire))
         return;

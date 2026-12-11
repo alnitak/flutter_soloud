@@ -93,6 +93,10 @@ namespace soloud_test
     /// decoded chunk to the buffer and before its buffering check, which reads
     /// and updates the sound's handle list.
     bufferStreamBackgroundDecoded,
+    /// In Player::handleAudioInterruption(), right after mInterruptionMutex
+    /// has been taken. An OS interruption's notification, or
+    /// debugTriggerAudioInterruption(), parked here holds that lock.
+    audioInterruptionLocked,
     barrierCount
   };
 

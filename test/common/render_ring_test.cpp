@@ -689,10 +689,12 @@ void recordVoiceEnded(unsigned int* handle)
     gEndedCalls.fetch_add(1);
 }
 
-void recordVoiceInactive()
+/// Returns true: it always acts, so the mixer has no reason to call again.
+bool recordVoiceInactive()
 {
     gInactiveThread.store(std::this_thread::get_id());
     gInactiveCalls.fetch_add(1);
+    return true;
 }
 
 template <typename Predicate>

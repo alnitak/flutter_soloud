@@ -274,12 +274,22 @@ namespace SoLoud
 
 		// Called after a mix cycle in which a voice stopped or became paused.
 		// The callback runs after the audio mutex has been released.
-		std::atomic<void (*)()> _voiceInactiveCallback{nullptr};
+		// ###### flutter_soloud local patch (non-blocking idle request) ######
+		// It runs on the mixing thread, so it must not wait for a lock. It
+		// returns false when it could not act without waiting; the mixer then
+		// calls it again after its next mix (mVoiceInactiveCallbackRetry),
+		// until it returns true or no callback is set.
+		std::atomic<bool (*)()> _voiceInactiveCallback{nullptr};
 		bool mVoiceInactiveCallbackPending = false;
-		void setVoiceInactiveCallback(void (*voiceInactiveCallback)()) {
+		std::atomic<bool> mVoiceInactiveCallbackRetry{false};
+		void setVoiceInactiveCallback(bool (*voiceInactiveCallback)()) {
 			_voiceInactiveCallback.store(voiceInactiveCallback,
 				std::memory_order_release);
 		}
+		// Call the voice-inactive callback if [aDue], or if an earlier call
+		// could not act; remember to call it again if this one cannot. Audio
+		// mutex not held.
+		void reportVoiceInactive_internal(bool aDue);
 
 		// Handles of voices that ended while the audio mutex was held, pending
 		// dispatch. All three members are only touched with the audio mutex held.
