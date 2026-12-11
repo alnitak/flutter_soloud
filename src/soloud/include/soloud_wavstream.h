@@ -80,6 +80,8 @@ namespace SoLoud
 	// storage would make it. 0 (the default) waits for nothing. Only in the
 	// test builds.
 	extern std::atomic<unsigned int> gWavStreamReadAheadTestDelayUs;
+	// Readers in that wait now, holding their file. For tests.
+	extern std::atomic<int> gWavStreamReadAheadTestDelaying;
 #endif
 
 	struct ReadAheadState;

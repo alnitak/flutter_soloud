@@ -157,6 +157,7 @@ namespace SoLoud
 	std::atomic<int> gWavStreamReadAheadReaders(0);
 #if defined(SOLOUD_LIFECYCLE_TEST_HOOKS)
 	std::atomic<unsigned int> gWavStreamReadAheadTestDelayUs(0);
+	std::atomic<int> gWavStreamReadAheadTestDelaying(0);
 #endif
 
 	namespace
@@ -480,7 +481,11 @@ namespace SoLoud
 #if defined(SOLOUD_LIFECYCLE_TEST_HOOKS)
 				const unsigned int delayUs = gWavStreamReadAheadTestDelayUs.load(std::memory_order_relaxed);
 				if (delayUs > 0)
+				{
+					gWavStreamReadAheadTestDelaying.fetch_add(1, std::memory_order_acq_rel);
 					std::this_thread::sleep_for(std::chrono::microseconds(delayUs));
+					gWavStreamReadAheadTestDelaying.fetch_sub(1, std::memory_order_acq_rel);
+				}
 #endif
 				file->seek((int)end);
 				unsigned int got = file->read(s.ring.get() + slot, first);

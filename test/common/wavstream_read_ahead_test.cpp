@@ -1274,15 +1274,21 @@ void testVoiceEnds(const std::string &path) {
         MixRig rig(path, true);
         auto stream = std::make_unique<SoLoud::WavStream>();
         CHECK(stream->load(path.c_str()) == SoLoud::SO_NO_ERROR, "stop: loads");
-        rig.voice = rig.engine.play(*stream);
-        rig.engine.play(*stream);
-        rig.engine.play(*stream);
+        const SoLoud::handle voices[] = {rig.engine.play(*stream), rig.engine.play(*stream), rig.engine.play(*stream)};
+        rig.voice = voices[0];
         std::vector<float> out;
         rig.mix(out, 20);
         SoLoud::gWavStreamReadAheadTestDelayUs.store(slowUs);
-        // Each reader is in its 300 ms wait or about to be.
-        rig.engine.seek(rig.voice, rig.stream.getLength() * 0.7);
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        // Each voice seeks past its ring, so its reader starts again there
+        // with a slow read: the stop and the destruction are timed with
+        // every reader inside one, holding its file.
+        for (int i = 0; i < 3; ++i)
+            rig.engine.seek(voices[i], rig.stream.getLength() * (0.7 + 0.1 * i));
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (SoLoud::gWavStreamReadAheadTestDelaying.load() < 3 && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        CHECK(SoLoud::gWavStreamReadAheadTestDelaying.load() == 3, "stop: %d of 3 readers in a slow read",
+              SoLoud::gWavStreamReadAheadTestDelaying.load());
         auto start = std::chrono::steady_clock::now();
         rig.engine.stop(rig.voice);
         const double stopped = millisecondsSince(start);
@@ -1292,7 +1298,8 @@ void testVoiceEnds(const std::string &path) {
         SoLoud::gWavStreamReadAheadTestDelayUs.store(0);
         CHECK(stopped < 100, "stop: took %.1f ms", stopped);
         CHECK(disposed < 100, "dispose: took %.1f ms", disposed);
-        std::printf("  stop took %.2f ms, destroying the source with two voices %.2f ms\n", stopped, disposed);
+        std::printf("  stop took %.2f ms, destroying the source with two voices reading %.2f ms\n", stopped,
+                    disposed);
     }
     waitForReaders("stop and dispose");
     {
@@ -1311,6 +1318,11 @@ void testVoiceEnds(const std::string &path) {
             engine.mix(buffer.data(), kMixBlock);
             const int reading = SoLoud::gWavStreamReadAheadReaders.load();
             CHECK(reading == 4, "deinit: %d readers", reading);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            while (SoLoud::gWavStreamReadAheadTestDelaying.load() < 4 && std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::microseconds(200));
+            CHECK(SoLoud::gWavStreamReadAheadTestDelaying.load() == 4, "deinit: %d of 4 readers in a slow read",
+                  SoLoud::gWavStreamReadAheadTestDelaying.load());
             const auto start = std::chrono::steady_clock::now();
             engine.deinit();
             deinit = millisecondsSince(start);
