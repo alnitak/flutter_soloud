@@ -737,14 +737,20 @@ public:
   /// @brief Stop all playing voices without disposing the loaded sounds.
   /// Each stopped voice triggers the voice-ended callback, which removes
   /// the handle from the internal sounds list and notifies Dart.
-  void stopAll();
+  /// @param fadeTime if greater than 0, the voices that are being heard fade
+  /// to silence over that many seconds and stop at the end of the fade (see
+  /// [stop]). Without a running audio device the stop is immediate.
+  void stopAll(double fadeTime = 0);
 
   /// @brief Stop all voices playing the sound identified by [soundHash]
   /// without disposing the sound. Each stopped voice triggers the
   /// voice-ended callback, which removes the handle from the internal
   /// sounds list and notifies Dart.
   /// @param soundHash hash of the sound.
-  void stopAudioSource(unsigned int soundHash);
+  /// @param fadeTime if greater than 0, the voices that are being heard fade
+  /// to silence over that many seconds and stop at the end of the fade (see
+  /// [stop]). Without a running audio device the stop is immediate.
+  void stopAudioSource(unsigned int soundHash, double fadeTime = 0);
 
   /// @brief Remove the unique [handle] form the list of internal sounds.
   /// @param handle handle of the sound.

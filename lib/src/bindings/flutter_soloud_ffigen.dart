@@ -4131,6 +4131,20 @@ PlayerErrors stop(int handle) {
 @ffi.Native<ffi.Void Function()>()
 external void stopAll();
 
+/// [stopAll] with a fade: the voices that are being heard fade to silence
+/// over [fadeTime] seconds and stop at the end of the fade, as with
+/// [stopWithFade]. 0 stops at once, as [stopAll].
+///
+/// Returns [PlayerErrors.noError] if success, [PlayerErrors.backendNotInited]
+/// if the engine is not initialized, [PlayerErrors.invalidParameter] if
+/// [fadeTime] is negative or not finite.
+@ffi.Native<ffi.UnsignedInt Function(ffi.Double)>(symbol: 'stopAllWithFade')
+external int _stopAllWithFade(double fadeTime);
+
+PlayerErrors stopAllWithFade(double fadeTime) {
+  return PlayerErrors.fromValue(_stopAllWithFade(fadeTime));
+}
+
 /// Stop the audio output device without deinitializing the engine. By
 /// default this is a successful no-op while voices are active. [force]
 /// stops the device even during active playback without mutating any voice.
@@ -4150,6 +4164,23 @@ PlayerErrors stopAudioDevice(int force) {
 /// SoLoud itself), so Dart is notified for every handle like with [stop].
 @ffi.Native<ffi.Void Function(ffi.UnsignedInt)>()
 external void stopAudioSource(int soundHash);
+
+/// [stopAudioSource] with a fade: the voices of the sound that are being
+/// heard fade to silence over [fadeTime] seconds and stop at the end of
+/// the fade, as with [stopWithFade]. 0 stops at once, as [stopAudioSource].
+/// A [soundHash] that is not loaded is ignored.
+///
+/// Returns [PlayerErrors.noError] if success, [PlayerErrors.backendNotInited]
+/// if the engine is not initialized, [PlayerErrors.invalidParameter] if
+/// [fadeTime] is negative or not finite.
+@ffi.Native<ffi.UnsignedInt Function(ffi.UnsignedInt, ffi.Double)>(
+  symbol: 'stopAudioSourceWithFade',
+)
+external int _stopAudioSourceWithFade(int soundHash, double fadeTime);
+
+PlayerErrors stopAudioSourceWithFade(int soundHash, double fadeTime) {
+  return PlayerErrors.fromValue(_stopAudioSourceWithFade(soundHash, fadeTime));
+}
 
 /// Stop capturing the master mixer output.
 @ffi.Native<ffi.Void Function()>()

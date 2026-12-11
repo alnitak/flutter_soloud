@@ -470,6 +470,21 @@ interface class SoLoud {
   @internal
   final Map<SoundHandle, Completer<void>> voiceEndedCompleters = {};
 
+  /// The sounds that fade out before [disposeSource] disposes them: they
+  /// cannot be played meanwhile.
+  final Set<SoundHash> _fadingToDispose = {};
+
+  /// How many [disposeAllSources] are fading the sounds out: no sound can be
+  /// played meanwhile.
+  int _fadingToDisposeAll = 0;
+
+  /// Counts the times all the sounds have been disposed, by
+  /// [disposeAllSources] or with the engine. What waits for a fade out
+  /// compares it with the value it started with, to know that its sounds and
+  /// its voices are gone: their hashes and their handles may by then belong
+  /// to other sounds and voices.
+  int _soundsEpoch = 0;
+
   /// The sample rate the engine was initialized with.
   int _sampleRate = 44100;
 
@@ -1079,6 +1094,15 @@ interface class SoLoud {
     // invoke a callback while its owning NativeCallable is being closed.
     _controller.soLoudFFI.disposeNativeCallables();
     _activeSounds.clear();
+    _soundsEpoch++;
+    _fadingToDispose.clear();
+    // The voices ended with the engine, and their voice-ended events will
+    // not come: the stops that wait for them are done.
+    final pendingStops = voiceEndedCompleters.values.toList();
+    voiceEndedCompleters.clear();
+    for (final completer in pendingStops) {
+      if (!completer.isCompleted) completer.complete();
+    }
     // Their sounds are gone: each one completes when its wait ends.
     _pendingSeeks.clear();
     // The native buses died with the engine.
@@ -2664,6 +2688,7 @@ interface class SoLoud {
       startOffset: loopingStartOffsetAt,
       endOffset: loopingEndOffsetAt,
     );
+    _checkNotFadingToDispose(sound, from: 'play()');
     final ret = _controller.soLoudFFI.play(
       sound.soundHash,
       busId: busId,
@@ -2838,6 +2863,7 @@ interface class SoLoud {
       endOffset: loopingEndOffsetAt,
     );
     checkRepeatEvery(repeatEvery, looping: looping);
+    _checkNotFadingToDispose(sound, from: 'playClocked()');
     final ret = _controller.soLoudFFI.playClocked(
       sound.soundHash,
       soundTime,
@@ -3165,6 +3191,7 @@ interface class SoLoud {
       endOffset: loopingEndOffsetAt,
     );
     checkRepeatEvery(repeatEvery, looping: looping);
+    _checkNotFadingToDispose(sound, from: 'playScheduled()');
     final ret = _controller.soLoudFFI.playScheduled(
       sound.soundHash,
       atTime,
@@ -3659,8 +3686,9 @@ interface class SoLoud {
           _controller.soLoudFFI.stop(group);
           break;
         }
+        // An engine that is deinitialized sends no event.
         await _controller.soLoudFFI.voiceEndedEvents.first.timeout(
-          left,
+          left < _fadeOutPoll ? left : _fadeOutPoll,
           onTimeout: () => 0,
         );
       }
@@ -3742,12 +3770,34 @@ interface class SoLoud {
   /// Every stopped voice emits a [SoundEventType.handleIsNoMoreValid] event
   /// on its source, like calling [stop] on each playing handle.
   ///
+  /// With [fadeOut] greater than zero the voices fade to silence over that
+  /// time and stop at the end of the fade, so that they do not click (see
+  /// [stop], whose notes about the fade hold here too). This method does
+  /// not wait for them: it returns at once, and each voice emits its event
+  /// when it ends. A sound played during the fade is not stopped.
+  ///
+  /// ```dart
+  /// SoLoud.instance.stopAll(fadeOut: const Duration(milliseconds: 20));
+  /// ```
+  ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
-  void stopAll() {
+  ///
+  /// Throws [ArgumentError] if [fadeOut] is negative.
+  void stopAll({Duration fadeOut = Duration.zero}) {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
     }
-    _controller.soLoudFFI.stopAll();
+    if (fadeOut.isNegative) {
+      throw ArgumentError.value(fadeOut, 'fadeOut', 'must not be negative');
+    }
+    if (fadeOut > Duration.zero) {
+      _cutAfterFadeOut([
+        for (final sound in _activeSounds.values) ...sound.handlesInternal,
+        for (final bus in Buses().buses)
+          if (bus.isActive) bus.soundHandle!,
+      ], fadeOut);
+    }
+    _controller.soLoudFFI.stopAll(fadeOut: fadeOut);
   }
 
   /// Stops all currently playing voices of [source].
@@ -3758,12 +3808,91 @@ interface class SoLoud {
   /// Every stopped voice emits a [SoundEventType.handleIsNoMoreValid] event
   /// on [source], like calling [stop] on each of its playing handles.
   ///
+  /// With [fadeOut] greater than zero the voices fade to silence over that
+  /// time and stop at the end of the fade, so that they do not click (see
+  /// [stop], whose notes about the fade hold here too). This method does
+  /// not wait for them: it returns at once, and each voice emits its event
+  /// when it ends. A voice of [source] played during the fade is not
+  /// stopped.
+  ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
-  void stopAudioSource(AudioSource source) {
+  ///
+  /// Throws [ArgumentError] if [fadeOut] is negative.
+  void stopAudioSource(AudioSource source, {Duration fadeOut = Duration.zero}) {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
     }
-    _controller.soLoudFFI.stopAudioSource(source.soundHash);
+    if (fadeOut.isNegative) {
+      throw ArgumentError.value(fadeOut, 'fadeOut', 'must not be negative');
+    }
+    if (fadeOut > Duration.zero) {
+      _cutAfterFadeOut(source.handlesInternal.toList(), fadeOut);
+    }
+    _controller.soLoudFFI.stopAudioSource(source.soundHash, fadeOut: fadeOut);
+  }
+
+  /// Stops at once the voices of [handles] that are still alive when their
+  /// fade out of [fadeOut] should be over, as [_waitForVoiceEnded] does for
+  /// [stop]: a fade does not advance while the audio device is interrupted
+  /// or, on the web, while the `AudioContext` is suspended, and these voices
+  /// must not go on fading when the device comes back.
+  void _cutAfterFadeOut(List<SoundHandle> handles, Duration fadeOut) {
+    if (handles.isEmpty) return;
+    final epoch = _soundsEpoch;
+    Timer(fadeOut + _voiceEndedTimeout, () {
+      if (!isInitialized || epoch != _soundsEpoch) return;
+      for (final handle in handles) {
+        if (_controller.soLoudFFI.getIsValidVoiceHandle(handle)) {
+          _log.fine(
+            () =>
+                'the fade out of $handle did not end in time, stopping it '
+                'now.',
+          );
+          _controller.soLoudFFI.stop(handle);
+        }
+      }
+    });
+  }
+
+  /// Waits until [ended] is true: the voices that fade out before a dispose
+  /// make it true when they end.
+  ///
+  /// Gives up [_voiceEndedTimeout] after [fadeOut] (see [_waitForVoiceEnded]
+  /// for why a fade may not end): the dispose that follows cuts what is
+  /// left. Returns also when all the sounds are disposed meanwhile, which
+  /// no voice-ended event tells: [ended] is checked again every 20 ms.
+  Future<void> _waitForFadeOut(
+    bool Function() ended,
+    Duration fadeOut, {
+    required String from,
+  }) async {
+    final limit = fadeOut + _voiceEndedTimeout;
+    final elapsed = Stopwatch()..start();
+    final epoch = _soundsEpoch;
+    while (isInitialized && epoch == _soundsEpoch && !ended()) {
+      final left = limit - elapsed.elapsed;
+      if (left <= Duration.zero) {
+        _log.fine(() => '$from: the fade out did not end in time.');
+        return;
+      }
+      await _controller.soLoudFFI.voiceEndedEvents.first.timeout(
+        left < _fadeOutPoll ? left : _fadeOutPoll,
+        onTimeout: () => 0,
+      );
+    }
+  }
+
+  static const _fadeOutPoll = Duration(milliseconds: 20);
+
+  /// Throws, as for a sound that is no longer loaded, when [sound] is fading
+  /// out to be disposed (see [disposeSource] and [disposeAllSources]).
+  void _checkNotFadingToDispose(AudioSource sound, {required String from}) {
+    if (_fadingToDisposeAll == 0 &&
+        !_fadingToDispose.contains(sound.soundHash)) {
+      return;
+    }
+    _log.severe(() => '$from: the sound is being disposed');
+    throw SoLoudCppException.fromPlayerError(PlayerErrors.soundHashNotFound);
   }
 
   /// Stops all handles of the already loaded [source], and reclaims memory.
@@ -3771,10 +3900,59 @@ interface class SoLoud {
   /// After an audio source has been disposed in this way,
   /// do not attempt to play it.
   ///
+  /// The voices of [source] that are playing are cut where they are, which
+  /// is often heard as a click. With [fadeOut] greater than zero they fade
+  /// to silence over that time first (see [stop], whose notes about the
+  /// fade hold here too), and [source] is disposed when they have ended:
+  /// the returned future completes after that.
+  ///
+  /// ```dart
+  /// await SoLoud.instance.disposeSource(
+  ///   sound,
+  ///   fadeOut: const Duration(milliseconds: 20),
+  /// );
+  /// ```
+  ///
+  /// During the fade [source] is still loaded but it can no longer be
+  /// played: `play()` and the other play methods throw as they do for a
+  /// disposed sound.
+  ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
-  Future<void> disposeSource(AudioSource source) async {
+  ///
+  /// Throws [ArgumentError] if [fadeOut] is negative.
+  Future<void> disposeSource(
+    AudioSource source, {
+    Duration fadeOut = Duration.zero,
+  }) async {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
+    }
+    if (fadeOut.isNegative) {
+      throw ArgumentError.value(fadeOut, 'fadeOut', 'must not be negative');
+    }
+    // Only a sound that is loaded has voices to fade out.
+    if (fadeOut > Duration.zero && isValidAudioSource(source)) {
+      final hash = source.soundHash;
+      _fadingToDispose.add(hash);
+      try {
+        _controller.soLoudFFI.stopAudioSource(hash, fadeOut: fadeOut);
+        // Its voices have ended, and their events have been sent: the
+        // dispose closes the events of the sound. Or another call has
+        // disposed it meanwhile.
+        await _waitForFadeOut(
+          () =>
+              !isValidAudioSource(source) ||
+              (_controller.soLoudFFI.countAudioSource(hash) == 0 &&
+                  source.handlesInternal.isEmpty),
+          fadeOut,
+          from: 'disposeSource()',
+        );
+      } finally {
+        _fadingToDispose.remove(hash);
+      }
+      // Disposed meanwhile, by another call or with the engine: its hash
+      // may already be the one of a sound loaded after it.
+      if (!isInitialized || !isValidAudioSource(source)) return;
     }
     _controller.soLoudFFI.disposeSound(source.soundHash);
 
@@ -3799,13 +3977,48 @@ interface class SoLoud {
   /// its parameter definitions but loses its callback, as after
   /// `deactivate()`, so call `setNativeCallback()` again once it is active.
   ///
+  /// The voices that are playing are cut where they are, which is often
+  /// heard as a click. With [fadeOut] greater than zero they fade to
+  /// silence over that time first (see [stop], whose notes about the fade
+  /// hold here too), and the sources are disposed when the voices have
+  /// ended: the returned future completes after that. During the fade no
+  /// sound can be played: `play()` and the other play methods throw as they
+  /// do for a disposed sound. A sound loaded during the fade is disposed
+  /// with the others.
+  ///
   /// No need to call this method when shutting down the engine.
   ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
-  Future<void> disposeAllSources() async {
+  ///
+  /// Throws [ArgumentError] if [fadeOut] is negative.
+  Future<void> disposeAllSources({Duration fadeOut = Duration.zero}) async {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
     }
+    if (fadeOut.isNegative) {
+      throw ArgumentError.value(fadeOut, 'fadeOut', 'must not be negative');
+    }
+    if (fadeOut > Duration.zero) {
+      final epoch = _soundsEpoch;
+      _fadingToDisposeAll++;
+      try {
+        _controller.soLoudFFI.stopAll(fadeOut: fadeOut);
+        // As in disposeSource().
+        await _waitForFadeOut(
+          () =>
+              _controller.soLoudFFI.getVoiceCount() == 0 &&
+              _activeSounds.values.every((s) => s.handlesInternal.isEmpty),
+          fadeOut,
+          from: 'disposeAllSources()',
+        );
+      } finally {
+        _fadingToDisposeAll--;
+      }
+      // Everything was disposed meanwhile, by another call or with the
+      // engine: the sounds loaded since then are not the ones of this call.
+      if (!isInitialized || epoch != _soundsEpoch) return;
+    }
+    _soundsEpoch++;
     _controller.soLoudFFI.disposeAllSound();
 
     for (final sound in _activeSounds.values) {
@@ -5303,6 +5516,7 @@ interface class SoLoud {
       endOffset: loopingEndOffsetAt,
     );
 
+    _checkNotFadingToDispose(sound, from: 'play3d()');
     final ret = _controller.soLoudFFI.play3d(
       sound.soundHash,
       posX,
@@ -5448,6 +5662,7 @@ interface class SoLoud {
     );
     checkRepeatEvery(repeatEvery, looping: looping);
 
+    _checkNotFadingToDispose(sound, from: 'play3dClocked()');
     final ret = _controller.soLoudFFI.play3dClocked(
       sound.soundHash,
       soundTime,
@@ -5601,6 +5816,7 @@ interface class SoLoud {
     );
     checkRepeatEvery(repeatEvery, looping: looping);
 
+    _checkNotFadingToDispose(sound, from: 'play3dScheduled()');
     final ret = _controller.soLoudFFI.play3dScheduled(
       sound.soundHash,
       atTime,

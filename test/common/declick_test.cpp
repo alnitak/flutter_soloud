@@ -4,7 +4,9 @@
 // (out, then the mixer ends the voice), Soloud::setPauseWithFade (out, then
 // the mixer pauses it; in when it resumes) and the two halves of a seek with
 // a fade, Soloud::fadeOutAndHold and Soloud::fadeIn. Mixed through the
-// engine with the null backend.
+// engine with the null backend. Soloud::stopAllWithFade and
+// Soloud::stopAudioSourceWithFade give the fade of stopWithFade to every
+// voice, or to the voices of one sound.
 //
 // A constant (DC) source makes the output equal to the gain of its voice,
 // so the fade can be read sample by sample: sample n of a fade of N samples
@@ -48,7 +50,12 @@
 //               middle of one: a resumed voice goes on from the frame it
 //               stopped at, with no hole; a seek is heard from the next
 //               sample; and the fade in of each starts with the sound, not
-//               over what is left of the block.
+//               over what is left of the block;
+//   stop_all    stopAllWithFade fades every voice as stopWithFade fades
+//               one, sample for sample, and stopAudioSourceWithFade only
+//               the voices of its sound; a voice that is not heard ends at
+//               once; a fade of 0 stops at once; a bus fades with what it
+//               plays; a stop that is already nearer is kept.
 //
 // No audio device and no assets are used.
 //
@@ -56,6 +63,7 @@
 
 #include "soloud.h"
 #include "soloud_bus.h"
+#include "soloud_queue.h"
 
 #include "../support/c_tests_checks.h"
 
@@ -1692,6 +1700,213 @@ void block() {
   }
 }
 
+void stopAll() {
+  const unsigned int fadeSamples = 1500;
+  const double fade = (double)fadeSamples / kRate;
+  const unsigned int calls = fadeSamples / 512 + 1;
+
+  // Every voice fades over the same samples, then the mixer ends them.
+  {
+    Engine e;
+    DcSource a, b;
+    const SoLoud::handle h1 = e.s.play(a, 1.0f);
+    const SoLoud::handle h2 = e.s.play(b, 0.5f);
+    const SoLoud::handle h3 = e.s.play(a, 0.25f);
+    const float L = e.mix(4).back();
+    e.s.stopAllWithFade(fade);
+    CHECK(e.s.isValidVoiceHandle(h1) && e.s.isValidVoiceHandle(h2) &&
+              e.s.isValidVoiceHandle(h3),
+          "stopAllWithFade: a voice ended at the start of the fade");
+    std::vector<float> out = e.mix(calls);
+    CHECK(fadeError(out, L, fadeSamples) <= 1e-5,
+          "stopAllWithFade: three voices are off the fade by %g",
+          fadeError(out, L, fadeSamples));
+    out = e.mix(1);
+    CHECK(e.s.getVoiceCount() == 0,
+          "stopAllWithFade: %u voices are left after the fade",
+          e.s.getVoiceCount());
+    CHECK(maxStep(out, 0) == 0, "stopAllWithFade: sound after the fade");
+  }
+  // It is stopWithFade() on each voice: the same samples.
+  {
+    Engine one, each;
+    DcSource a, b;
+    one.s.play(a, 1.0f);
+    one.s.play(b, 0.3f);
+    const SoLoud::handle h1 = each.s.play(a, 1.0f);
+    const SoLoud::handle h2 = each.s.play(b, 0.3f);
+    one.mix(4);
+    each.mix(4);
+    one.s.stopAllWithFade(fade);
+    each.s.stopWithFade(h1, fade);
+    each.s.stopWithFade(h2, fade);
+    const std::vector<float> x = one.mix(calls + 1);
+    const std::vector<float> y = each.mix(calls + 1);
+    double diff = 0;
+    for (size_t n = 0; n < x.size(); n++)
+      diff = std::max(diff, (double)std::fabs(x[n] - y[n]));
+    CHECK(diff == 0, "stopAllWithFade differs from stopWithFade by %g", diff);
+  }
+  // A voice that is not heard has nothing to fade: it ends at once.
+  {
+    Engine e;
+    DcSource a;
+    const SoLoud::handle heard = e.s.play(a, 1.0f);
+    const SoLoud::handle paused = e.s.play(a, 1.0f, 0.0f, true);
+    const SoLoud::handle silent = e.s.play(a, 0.0f);
+    const float L = e.mix(4).back();
+    e.s.stopAllWithFade(fade);
+    CHECK(!e.s.isValidVoiceHandle(paused),
+          "stopAllWithFade: a paused voice waits for a fade");
+    CHECK(!e.s.isValidVoiceHandle(silent),
+          "stopAllWithFade: a voice at volume 0 waits for a fade");
+    CHECK(e.s.isValidVoiceHandle(heard),
+          "stopAllWithFade: the voice that is heard was cut");
+    const std::vector<float> out = e.mix(calls);
+    CHECK(fadeError(out, L, fadeSamples) <= 1e-5,
+          "stopAllWithFade: the heard voice is off the fade by %g",
+          fadeError(out, L, fadeSamples));
+  }
+  // No fade: stopAll().
+  for (double t : {0.0, -1.0}) {
+    Engine e;
+    DcSource a;
+    e.s.play(a, 1.0f);
+    e.s.play(a, 1.0f);
+    e.mix(4);
+    e.s.stopAllWithFade(t);
+    CHECK(e.s.getVoiceCount() == 0,
+          "stopAllWithFade(%g) left %u voices", t, e.s.getVoiceCount());
+    CHECK(maxStep(e.mix(1), 0) == 0, "stopAllWithFade(%g): sound after it", t);
+  }
+  // A bus and the voices that play through it all fade: the output goes to
+  // silence without a step, and nothing is left.
+  {
+    Engine e;
+    SoLoud::Bus bus;
+    DcSource src;
+    const SoLoud::handle busHandle = e.s.play(bus);
+    bus.play(src, 1.0f);
+    bus.play(src, 1.0f);
+    e.s.play(src, 0.5f);
+    const float L = e.mix(6).back();
+    e.s.stopAllWithFade(fade);
+    const std::vector<float> out = e.mix(calls + 2);
+    // The steepest part: the bus and its voices fade together.
+    CHECK(maxStep(out, L) <= 2.5 * L / fadeSamples,
+          "stopAllWithFade with a bus: a step of %g (level %g)",
+          maxStep(out, L), L);
+    CHECK(out.back() == 0, "stopAllWithFade with a bus: %g at the end",
+          out.back());
+    CHECK(!e.s.isValidVoiceHandle(busHandle) && e.s.getVoiceCount() == 0,
+          "stopAllWithFade with a bus: %u voices are left",
+          e.s.getVoiceCount());
+  }
+  // A voice that is already ending sooner keeps its end.
+  {
+    Engine e;
+    DcSource a;
+    const SoLoud::handle soon = e.s.play(a, 1.0f);
+    const float L = e.mix(4).back();
+    e.s.stopWithFade(soon, 300.0 / kRate);
+    e.s.stopAllWithFade(fade);
+    const std::vector<float> out = e.mix(2);
+    CHECK(fadeError(out, L, 300) <= 1e-5,
+          "stopAllWithFade made a nearer stop later (off by %g)",
+          fadeError(out, L, 300));
+  }
+
+  // stopAudioSourceWithFade: the voices of that sound, and only them.
+  {
+    Engine e;
+    DcSource a, b;
+    const SoLoud::handle a1 = e.s.play(a, 1.0f);
+    const SoLoud::handle a2 = e.s.play(a, 0.5f);
+    const SoLoud::handle other = e.s.play(b, 0.25f);
+    const float L = e.mix(4).back();
+    const float Lb = L * 0.25f / 1.75f;
+    e.s.stopAudioSourceWithFade(a, fade);
+    CHECK(e.s.isValidVoiceHandle(a1) && e.s.isValidVoiceHandle(a2),
+          "stopAudioSourceWithFade: a voice ended at the start of the fade");
+    std::vector<float> out = e.mix(calls);
+    for (float &x : out) x -= Lb;
+    CHECK(fadeError(out, L - Lb, fadeSamples) <= 1e-5,
+          "stopAudioSourceWithFade: the sound is off the fade by %g",
+          fadeError(out, L - Lb, fadeSamples));
+    out = e.mix(1);
+    CHECK(!e.s.isValidVoiceHandle(a1) && !e.s.isValidVoiceHandle(a2),
+          "stopAudioSourceWithFade: its voices did not end after the fade");
+    CHECK(e.s.isValidVoiceHandle(other),
+          "stopAudioSourceWithFade ended a voice of another sound");
+    CHECK(std::fabs(out.back() - Lb) <= 1e-6 && maxStep(out, Lb) <= 1e-6,
+          "stopAudioSourceWithFade: the other sound moved (%g, was %g)",
+          out.back(), Lb);
+    // The sound can be played again.
+    const SoLoud::handle again = e.s.play(a, 1.0f);
+    e.mix(2);
+    CHECK(e.s.isValidVoiceHandle(again),
+          "the sound cannot be played after stopAudioSourceWithFade");
+  }
+  // A voice of the sound that is not heard ends at once.
+  {
+    Engine e;
+    DcSource a;
+    const SoLoud::handle heard = e.s.play(a, 1.0f);
+    const SoLoud::handle paused = e.s.play(a, 1.0f, 0.0f, true);
+    e.mix(4);
+    e.s.stopAudioSourceWithFade(a, fade);
+    CHECK(!e.s.isValidVoiceHandle(paused),
+          "stopAudioSourceWithFade: a paused voice waits for a fade");
+    CHECK(e.s.isValidVoiceHandle(heard),
+          "stopAudioSourceWithFade: the voice that is heard was cut");
+  }
+  // No fade: stopAudioSource().
+  for (double t : {0.0, -1.0}) {
+    Engine e;
+    DcSource a, b;
+    const SoLoud::handle ha = e.s.play(a, 1.0f);
+    const SoLoud::handle hb = e.s.play(b, 1.0f);
+    e.mix(4);
+    e.s.stopAudioSourceWithFade(a, t);
+    CHECK(!e.s.isValidVoiceHandle(ha),
+          "stopAudioSourceWithFade(%g) did not stop at once", t);
+    CHECK(e.s.isValidVoiceHandle(hb),
+          "stopAudioSourceWithFade(%g) stopped another sound", t);
+  }
+  // A sound that never played, and one with no voice left: nothing to do.
+  {
+    Engine e;
+    DcSource never, played, other;
+    const SoLoud::handle h = e.s.play(played, 1.0f);
+    const SoLoud::handle keep = e.s.play(other, 1.0f);
+    e.mix(2);
+    e.s.stop(h);
+    e.s.stopAudioSourceWithFade(never, fade);
+    e.s.stopAudioSourceWithFade(played, fade);
+    e.mix(calls + 1);
+    CHECK(e.s.isValidVoiceHandle(keep),
+          "stopAudioSourceWithFade of a sound without voices stopped "
+          "another one");
+  }
+  // An instance that waits in a queue has no gain of its own to fade: it
+  // is taken out, as stopAudioSource() does.
+  {
+    Engine e;
+    SoLoud::Queue queue;
+    DcSource a;
+    queue.setParams((float)kRate, 1);
+    e.s.play(queue);
+    queue.play(a);
+    queue.play(a);
+    e.mix(2);
+    e.s.stopAudioSourceWithFade(a, fade);
+    CHECK(queue.getQueueCount() == 0,
+          "stopAudioSourceWithFade left %u instances in a queue",
+          queue.getQueueCount());
+    e.mix(2);
+  }
+}
+
 int main(int argc, char **argv) {
   ctest::parseArgs(argc, argv);
   if (ctest::selected("duration")) duration();
@@ -1705,5 +1920,6 @@ int main(int argc, char **argv) {
   if (ctest::selected("gap")) gap();
   if (ctest::selected("virtual")) virtualVoices();
   if (ctest::selected("block")) block();
+  if (ctest::selected("stop_all")) stopAll();
   return ctest::summary("declick_test");
 }

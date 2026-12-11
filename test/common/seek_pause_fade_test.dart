@@ -574,7 +574,7 @@ void main() {
       expect(out.first, closeTo(level, level * 0.2));
       expect(out.last, closeTo(level, level * 0.2));
       expect(out.reduce(math.min), lessThan(level * 0.01));
-      bus.dispose();
+      await bus.dispose();
     });
 
     test('stop() during the fade ends the sound', () async {

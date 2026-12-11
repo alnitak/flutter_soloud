@@ -1393,13 +1393,24 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
   }
 
   @override
-  void stopAll() {
-    native.stopAll();
+  void stopAll({Duration fadeOut = Duration.zero}) {
+    if (fadeOut == Duration.zero) {
+      native.stopAll();
+    } else {
+      native.stopAllWithFade(fadeOut.toDouble());
+    }
   }
 
   @override
-  void stopAudioSource(SoundHash soundHash) {
-    native.stopAudioSource(soundHash.hash);
+  void stopAudioSource(
+    SoundHash soundHash, {
+    Duration fadeOut = Duration.zero,
+  }) {
+    if (fadeOut == Duration.zero) {
+      native.stopAudioSource(soundHash.hash);
+    } else {
+      native.stopAudioSourceWithFade(soundHash.hash, fadeOut.toDouble());
+    }
   }
 
   @override

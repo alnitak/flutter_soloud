@@ -206,7 +206,7 @@ Future<OutputBuffer> testMixingBus() async {
     'A voice annexed into a bus that is not playing should keep playing',
   );
   await SoLoud.instance.stop(idleHandle);
-  idleBus.dispose();
+  await idleBus.dispose();
 
   // ========================================================================
   // Test 5: A bus playing something added to another bus
@@ -299,15 +299,15 @@ Future<OutputBuffer> testMixingBus() async {
     ..writeln('\n=== Cleanup ===');
 
   // Dispose all buses
-  bus1.dispose();
+  await bus1.dispose();
   assert(!bus1.isActive, 'Bus1 should not be active after dispose');
   strBuf.writeln('Disposed bus1');
 
-  bus2.dispose();
+  await bus2.dispose();
   assert(!bus2.isActive, 'Bus2 should not be active after dispose');
   strBuf.writeln('Disposed bus2');
 
-  bus3.dispose();
+  await bus3.dispose();
   assert(!bus3.isActive, 'Bus3 should not be active after dispose');
   strBuf.writeln('Disposed bus3');
 

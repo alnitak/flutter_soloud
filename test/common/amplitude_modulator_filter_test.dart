@@ -166,7 +166,7 @@ void main() {
       );
       busFilter.deactivate();
       expect(busFilter.isActive, isFalse);
-      bus.dispose();
+      await bus.dispose();
       await SoLoud.instance.disposeSource(sound);
     },
   );

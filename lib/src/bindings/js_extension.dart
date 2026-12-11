@@ -496,6 +496,12 @@ external void wasmStopAll();
 @JS('Module_soloud._stopAudioSource')
 external void wasmStopAudioSource(int soundHash);
 
+@JS('Module_soloud._stopAllWithFade')
+external int wasmStopAllWithFade(double fadeTime);
+
+@JS('Module_soloud._stopAudioSourceWithFade')
+external int wasmStopAudioSourceWithFade(int soundHash, double fadeTime);
+
 @JS('Module_soloud._disposeSound')
 external void wasmDisposeSound(int soundHash);
 

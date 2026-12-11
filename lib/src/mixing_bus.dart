@@ -168,15 +168,67 @@ class Bus {
   /// All the sounds playing through this bus will be stopped, its
   /// visualization is disabled and [audioVisualizationEvents] is closed.
   ///
+  /// The sounds that play through the bus are cut where they are, which is
+  /// often heard as a click. With [fadeOut] greater than zero the output of
+  /// the bus fades to silence over that time first (see [SoLoud.stop],
+  /// whose notes about the fade hold here too), and the bus is destroyed at
+  /// the end of the fade:
+  ///
+  /// ```dart
+  /// await bus.dispose(fadeOut: const Duration(milliseconds: 20));
+  /// ```
+  ///
+  /// The bus counts as disposed from the call: during the fade its methods
+  /// throw [SoLoudBusDisposedDartException].
+  ///
+  /// The returned future completes when the bus has been destroyed. Without
+  /// [fadeOut] that happens before this method returns, so the future does
+  /// not need to be awaited.
+  ///
   /// Throws [SoLoudBusDisposedDartException] if the bus has already
   /// been disposed.
-  void dispose() {
+  ///
+  /// Throws [ArgumentError] if [fadeOut] is negative.
+  Future<void> dispose({Duration fadeOut = Duration.zero}) {
     if (!_isValid) {
       _log.warning('bus $busId is already disposed');
       throw const SoLoudBusDisposedDartException();
     }
-    Buses().buses.remove(this);
-    SoLoudController().soLoudFFI.destroyBus(busId);
+    if (fadeOut.isNegative) {
+      throw ArgumentError.value(fadeOut, 'fadeOut', 'must not be negative');
+    }
+    final handle = soundHandle;
+    // A bus that does not play has nothing to fade out.
+    if (fadeOut == Duration.zero || handle == null || !isActive) {
+      _destroy();
+      return Future<void>.value();
+    }
+    return _disposeAfterFadeOut(handle, fadeOut);
+  }
+
+  /// Fades out and stops the voice of this bus, then destroys the bus.
+  Future<void> _disposeAfterFadeOut(
+    SoundHandle handle,
+    Duration fadeOut,
+  ) async {
+    // Disposed for the caller from now on. The bus stays registered until
+    // it is destroyed, which is how [_destroy] knows that its engine is
+    // still there.
+    _isValid = false;
+    try {
+      await SoLoud.instance.stop(handle, fadeOut: fadeOut);
+    } finally {
+      _destroy();
+    }
+  }
+
+  /// Destroys the native bus, unless it died with its engine meanwhile: the
+  /// next engine numbers its buses from 1 again, and [busId] may by then be
+  /// the one of another bus.
+  void _destroy() {
+    if (Buses().buses.remove(this)) {
+      SoLoudController().soLoudFFI.destroyBus(busId);
+    }
     _invalidate();
   }
 

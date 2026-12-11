@@ -247,9 +247,9 @@ Future<OutputBuffer> testBusVisualization() async {
   strBuf.writeln('=== Disposing closes the stream ===');
   final closed = Completer<void>();
   emptyBus.audioVisualizationEvents.listen(null, onDone: closed.complete);
-  emptyBus.dispose();
+  await emptyBus.dispose();
   await closed.future.timeout(const Duration(seconds: 1));
-  bus.dispose();
+  await bus.dispose();
 
   deinit();
 

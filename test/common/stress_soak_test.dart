@@ -199,7 +199,7 @@ class _Soak {
   Future<void> cleanUp() async {
     soloud.stopAll();
     for (final b in buses) {
-      b.dispose();
+      await b.dispose();
     }
     buses.clear();
     await soloud.disposeAllSources();

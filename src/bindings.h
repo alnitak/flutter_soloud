@@ -957,6 +957,26 @@ extern "C"
   /// SoLoud itself), so Dart is notified for every handle like with [stop].
   FFI_PLUGIN_EXPORT void stopAudioSource(unsigned int soundHash);
 
+  /// [stopAll] with a fade: the voices that are being heard fade to silence
+  /// over [fadeTime] seconds and stop at the end of the fade, as with
+  /// [stopWithFade]. 0 stops at once, as [stopAll].
+  ///
+  /// Returns [PlayerErrors.noError] if success, [PlayerErrors.backendNotInited]
+  /// if the engine is not initialized, [PlayerErrors.invalidParameter] if
+  /// [fadeTime] is negative or not finite.
+  FFI_PLUGIN_EXPORT enum PlayerErrors stopAllWithFade(double fadeTime);
+
+  /// [stopAudioSource] with a fade: the voices of the sound that are being
+  /// heard fade to silence over [fadeTime] seconds and stop at the end of
+  /// the fade, as with [stopWithFade]. 0 stops at once, as [stopAudioSource].
+  /// A [soundHash] that is not loaded is ignored.
+  ///
+  /// Returns [PlayerErrors.noError] if success, [PlayerErrors.backendNotInited]
+  /// if the engine is not initialized, [PlayerErrors.invalidParameter] if
+  /// [fadeTime] is negative or not finite.
+  FFI_PLUGIN_EXPORT enum PlayerErrors stopAudioSourceWithFade(
+      unsigned int soundHash, double fadeTime);
+
   /// Stop all handles of the already loaded sound identified by [hash] and
   /// dispose it
   ///

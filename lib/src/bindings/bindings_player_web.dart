@@ -1497,13 +1497,24 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
   }
 
   @override
-  void stopAll() {
-    wasmStopAll();
+  void stopAll({Duration fadeOut = Duration.zero}) {
+    if (fadeOut == Duration.zero) {
+      wasmStopAll();
+    } else {
+      wasmStopAllWithFade(fadeOut.toDouble());
+    }
   }
 
   @override
-  void stopAudioSource(SoundHash soundHash) {
-    wasmStopAudioSource(soundHash.hash);
+  void stopAudioSource(
+    SoundHash soundHash, {
+    Duration fadeOut = Duration.zero,
+  }) {
+    if (fadeOut == Duration.zero) {
+      wasmStopAudioSource(soundHash.hash);
+    } else {
+      wasmStopAudioSourceWithFade(soundHash.hash, fadeOut.toDouble());
+    }
   }
 
   @override

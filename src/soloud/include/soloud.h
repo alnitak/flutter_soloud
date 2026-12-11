@@ -583,6 +583,12 @@ namespace SoLoud
 		// Stop a voice at the end of a volume fade to 0 of aFadeTime seconds. A voice that is not being heard (paused, held by a paused bus, not started yet, inaudible or silent) and any voice when aFadeTime is 0 or less are stopped at once, as stop() does.
 		void stopWithFade(handle aVoiceHandle, time aFadeTime);
 		// ###### flutter_soloud local patch (declick) ######
+		// stopWithFade() for every voice, as stopAll(), and for every voice
+		// of a sound, as stopAudioSource(). With aFadeTime <= 0 they are
+		// stopAll() and stopAudioSource().
+		void stopAllWithFade(time aFadeTime);
+		void stopAudioSourceWithFade(AudioSource &aSound, time aFadeTime);
+		// ###### flutter_soloud local patch (declick) ######
 		// Pause at the end of a fade to silence, or resume with a fade in
 		// from silence. With aFadeTime <= 0 this is setPause().
 		void setPauseWithFade(handle aVoiceHandle, bool aPause, time aFadeTime);
@@ -944,6 +950,8 @@ namespace SoLoud
 		// Start a ramp of the declick gain of the voice, followed by
 		// aAction (AudioSourceInstance::DECLICK_ACTION).
 		void declickRamp_internal(unsigned int aVoice, float aTarget, time aSamples, int aAction);
+		// stopWithFade() for one voice. aFadeTime is greater than 0.
+		void stopVoiceWithFade_internal(unsigned int aVoice, time aFadeTime);
 		// The voice is silent and waits there: arm its way back.
 		void declickHold_internal(unsigned int aVoice);
 		// Map resample buffers to active voices

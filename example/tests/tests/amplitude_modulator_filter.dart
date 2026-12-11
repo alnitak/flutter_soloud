@@ -195,7 +195,7 @@ Future<OutputBuffer> testAmplitudeModulatorFilterSingle() async {
 
   busFilter.deactivate();
   assert(!busFilter.isActive, 'Bus amplitude modulator should be inactive');
-  bus.dispose();
+  await bus.dispose();
   await SoLoud.instance.disposeSource(sound);
   deinit();
 

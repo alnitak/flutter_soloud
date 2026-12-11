@@ -119,7 +119,7 @@ void main() {
     expect(watch.elapsedMilliseconds, lessThan(withoutEvent));
     expect(SoLoud.instance.getIsValidVoiceHandle(busHandle), isFalse);
     await SoLoud.instance.stop(voice).timeout(timeout);
-    bus.dispose();
+    await bus.dispose();
   });
 
   test('a manual stop before a scheduled stop wins', () async {

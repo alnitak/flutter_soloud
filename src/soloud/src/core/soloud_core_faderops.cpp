@@ -229,31 +229,87 @@ namespace SoLoud
 			return;
 		}
 		FOR_ALL_VOICES_PRE
-			AudioSourceInstance *voice = mVoice[ch];
-			// The length of the ramp in output samples, cut to the time
-			// left before a stop that is already scheduled. A voice that a
-			// seek or a pause is already fading has less of it left to do.
-			time samples = isVoiceHeard_internal(ch) ? declickSamples_internal(ch, 0.0f, aFadeTime) : 0;
-			if (voice->mStopSamplesLeft >= 0 && (time)voice->mStopSamplesLeft < samples)
-				samples = (time)voice->mStopSamplesLeft;
-			if (voice->mStopScheduler.mActive > 0)
-			{
-				const time left = floor((voice->mStopScheduler.mEndTime - voice->mStreamTime) * (time)mSamplerate + 0.5);
-				if (left < samples)
-					samples = left;
-			}
-			if (!(samples >= 1))
-			{
-				// As stop().
-				if (!retroactiveStopVoiceAt_internal(ch, playheadTimeLocked_internal()))
-					stopVoice_internal(ch);
-			}
-			else if (voice->mDeclickAction != AudioSourceInstance::DECLICK_STOP ||
-				(time)voice->mDeclickDelaySamples + (time)voice->mDeclickSamplesLeft > samples)
-			{
-				declickRamp_internal(ch, 0.0f, samples, AudioSourceInstance::DECLICK_STOP);
-			}
+			stopVoiceWithFade_internal(ch, aFadeTime);
 		FOR_ALL_VOICES_POST
+	}
+
+	// ###### flutter_soloud local patch (declick) ######
+	void Soloud::stopVoiceWithFade_internal(unsigned int aVoice, time aFadeTime)
+	{
+		const unsigned int ch = aVoice;
+		AudioSourceInstance *voice = mVoice[ch];
+		// The length of the ramp in output samples, cut to the time
+		// left before a stop that is already scheduled. A voice that a
+		// seek or a pause is already fading has less of it left to do.
+		time samples = isVoiceHeard_internal(ch) ? declickSamples_internal(ch, 0.0f, aFadeTime) : 0;
+		if (voice->mStopSamplesLeft >= 0 && (time)voice->mStopSamplesLeft < samples)
+			samples = (time)voice->mStopSamplesLeft;
+		if (voice->mStopScheduler.mActive > 0)
+		{
+			const time left = floor((voice->mStopScheduler.mEndTime - voice->mStreamTime) * (time)mSamplerate + 0.5);
+			if (left < samples)
+				samples = left;
+		}
+		if (!(samples >= 1))
+		{
+			// As stop().
+			if (!retroactiveStopVoiceAt_internal(ch, playheadTimeLocked_internal()))
+				stopVoice_internal(ch);
+		}
+		else if (voice->mDeclickAction != AudioSourceInstance::DECLICK_STOP ||
+			(time)voice->mDeclickDelaySamples + (time)voice->mDeclickSamplesLeft > samples)
+		{
+			declickRamp_internal(ch, 0.0f, samples, AudioSourceInstance::DECLICK_STOP);
+		}
+	}
+
+	// ###### flutter_soloud local patch (declick) ######
+	void Soloud::stopAllWithFade(time aFadeTime)
+	{
+		if (!(aFadeTime > 0))
+		{
+			stopAll();
+			return;
+		}
+		int i;
+		lockAudioMutex_internal();
+		for (i = 0; i < (signed)mHighestVoice; i++)
+		{
+			if (mVoice[i])
+				stopVoiceWithFade_internal(i, aFadeTime);
+		}
+		unlockAudioMutex_internal();
+	}
+
+	// ###### flutter_soloud local patch (declick) ######
+	// The voices of the sound that are heard fade and end; the source
+	// itself is left as it is, with the instances the engine keeps of it
+	// (unlike stopAudioSource(), which a caller uses before destroying it).
+	void Soloud::stopAudioSourceWithFade(AudioSource &aSound, time aFadeTime)
+	{
+		if (!(aFadeTime > 0))
+		{
+			stopAudioSource(aSound);
+			return;
+		}
+		if (!aSound.mAudioSourceID)
+			return;
+		int i;
+		lockAudioMutex_internal();
+		for (i = 0; i < (signed)mHighestVoice; i++)
+		{
+			if (mVoice[i] && mVoice[i]->mAudioSourceID == aSound.mAudioSourceID)
+			{
+				stopVoiceWithFade_internal(i, aFadeTime);
+			}
+			else if (mVoice[i])
+			{
+				// An instance waiting in a Queue has no gain of its own
+				// to fade: it is taken out, as stopAudioSource() does.
+				mVoice[i]->stopChildAudioSource_internal(aSound.mAudioSourceID);
+			}
+		}
+		unlockAudioMutex_internal();
 	}
 
 	// ###### flutter_soloud local patch (declick) ######

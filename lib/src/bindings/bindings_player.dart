@@ -889,16 +889,24 @@ abstract class FlutterSoLoud {
   ///
   /// Every stopped voice emits a voice-ended event, like calling [stop]
   /// on each playing handle.
+  ///
+  /// With [fadeOut] greater than zero the voices that are being heard fade
+  /// to silence over that time and stop at the end of the fade, as with
+  /// [stop].
   @mustBeOverridden
-  void stopAll();
+  void stopAll({Duration fadeOut = Duration.zero});
 
   /// Stop all voices playing the already loaded sound identified by
   /// [soundHash] without disposing the sound.
   ///
   /// Every stopped voice emits a voice-ended event, like calling [stop]
   /// on each of the sound's handles.
+  ///
+  /// With [fadeOut] greater than zero the voices that are being heard fade
+  /// to silence over that time and stop at the end of the fade, as with
+  /// [stop].
   @mustBeOverridden
-  void stopAudioSource(SoundHash soundHash);
+  void stopAudioSource(SoundHash soundHash, {Duration fadeOut = Duration.zero});
 
   /// Stop all handles of the already loaded sound identified
   /// by [soundHash] and dispose it.

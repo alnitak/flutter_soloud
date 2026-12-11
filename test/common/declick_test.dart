@@ -13,8 +13,8 @@
 //   see it, and a setVolume() during it does not bring the sound back to be
 //   cut at the end;
 // - a second stop never makes the sound last longer;
-// - a fade that cannot end, because the device stopped during it, does not
-//   leave the future of stop() waiting;
+// - a fade that cannot end, because the device stopped during it or the
+//   engine was deinitialized, does not leave the future of stop() waiting;
 // - a voice group; a voice beyond the active voice limit;
 // - fadeVolume(thenStop: true) ends the voice at the end of the fade.
 @Tags(['device'])
@@ -334,7 +334,7 @@ void main() {
       );
       expect(soloud.getIsValidVoiceHandle(busHandle), isFalse);
       await soloud.stop(voice).timeout(timeout);
-      bus.dispose();
+      await bus.dispose();
     });
 
     test('a voice beyond the active voice limit ends on time', () async {
@@ -404,6 +404,29 @@ void main() {
       expect(voices.any(soloud.getIsValidVoiceHandle), isFalse);
       expect(sound.handles, isEmpty);
       soloud.destroyVoiceGroup(group);
+    });
+  });
+
+  group('an engine deinitialized during the fade', () {
+    // The voices end with the engine: nothing waits for the end of a fade
+    // that will not come.
+    const soon = Duration(seconds: 1);
+    const fadeOut = Duration(seconds: 3);
+
+    test('stop() with fadeOut completes', () async {
+      final handle = await playHeard();
+      final stopped = soloud.stop(handle, fadeOut: fadeOut);
+      soloud.deinit();
+      await stopped.timeout(soon);
+    });
+
+    test('stop() of a voice group with fadeOut completes', () async {
+      final voices = [await playHeard(), await playHeard()];
+      final group = soloud.createVoiceGroup();
+      soloud.addVoicesToGroup(group, voices);
+      final stopped = soloud.stop(group, fadeOut: fadeOut);
+      soloud.deinit();
+      await stopped.timeout(soon);
     });
   });
 

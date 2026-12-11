@@ -3536,6 +3536,48 @@ extern "C"
     player.get()->stopAudioSource(soundHash);
   }
 
+  /// [stopAll] with a fade: the voices that are being heard fade to silence
+  /// over [fadeTime] seconds and stop at the end of the fade, as with
+  /// [stopWithFade]. 0 stops at once, as [stopAll].
+  ///
+  /// Returns [PlayerErrors.noError] if success, [PlayerErrors.backendNotInited]
+  /// if the engine is not initialized, [PlayerErrors.invalidParameter] if
+  /// [fadeTime] is negative or not finite.
+  FFI_PLUGIN_EXPORT enum PlayerErrors stopAllWithFade(double fadeTime)
+  {
+    if (player.get() == nullptr || !player.get()->isInited())
+      return backendNotInited;
+    if (!allFinite(fadeTime) || fadeTime < 0)
+      return invalidParameter;
+    return noThrow([&]
+                   {
+                     player.get()->stopAll(fadeTime);
+                     return noError;
+                   });
+  }
+
+  /// [stopAudioSource] with a fade: the voices of the sound that are being
+  /// heard fade to silence over [fadeTime] seconds and stop at the end of
+  /// the fade, as with [stopWithFade]. 0 stops at once, as [stopAudioSource].
+  /// A [soundHash] that is not loaded is ignored.
+  ///
+  /// Returns [PlayerErrors.noError] if success, [PlayerErrors.backendNotInited]
+  /// if the engine is not initialized, [PlayerErrors.invalidParameter] if
+  /// [fadeTime] is negative or not finite.
+  FFI_PLUGIN_EXPORT enum PlayerErrors stopAudioSourceWithFade(
+      unsigned int soundHash, double fadeTime)
+  {
+    if (player.get() == nullptr || !player.get()->isInited())
+      return backendNotInited;
+    if (!allFinite(fadeTime) || fadeTime < 0)
+      return invalidParameter;
+    return noThrow([&]
+                   {
+                     player.get()->stopAudioSource(soundHash, fadeTime);
+                     return noError;
+                   });
+  }
+
   /// Stop all handles of the already loaded sound identified by [hash] and
   /// dispose it
   ///

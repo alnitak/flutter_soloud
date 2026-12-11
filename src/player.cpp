@@ -3181,10 +3181,19 @@ PlayerErrors Player::stop(unsigned int handle, double fadeTime)
     return noError;
 }
 
-void Player::stopAll()
+void Player::stopAll(double fadeTime)
 {
     if (!mInited)
         return;
+
+    // A fade is the work of the mixer (see stop()). The voices that fade
+    // are still active: the idle policy runs again when they end.
+    if (fadeTime > 0 && getAudioDeviceState() == audioDeviceStarted)
+    {
+        soloud.stopAllWithFade(fadeTime);
+        evaluateAudioDeviceIdle();
+        return;
+    }
 
     // Stop every active voice. SoLoud dispatches the voice-ended callback
     // for each stopped voice (see Soloud::stopVoice_internal), which removes
@@ -3197,10 +3206,25 @@ void Player::stopAll()
     pauseEngine();
 }
 
-void Player::stopAudioSource(unsigned int soundHash)
+void Player::stopAudioSource(unsigned int soundHash, double fadeTime)
 {
     if (!mInited)
         return;
+
+    // A fade is the work of the mixer (see stop()). The voices that fade
+    // are still active: the idle policy runs again when they end.
+    if (fadeTime > 0 && getAudioDeviceState() == audioDeviceStarted)
+    {
+        {
+            std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
+            ActiveSound *sound = findByHashUnlocked(soundHash);
+            if (sound == nullptr || sound->sound == nullptr)
+                return;
+            soloud.stopAudioSourceWithFade(*sound->sound, fadeTime);
+        }
+        evaluateAudioDeviceIdle();
+        return;
+    }
 
     {
         std::lock_guard<std::recursive_mutex> lock(sounds_mutex);

@@ -724,6 +724,21 @@ CASE("stop") {
       ERR(stopWithFade(h, fade));
   }
   CALL((stopAll(), 0));
+  // A fade that is not a time is refused, with or without an engine. A
+  // real one needs the engine, and stops nothing here: noError.
+  for (double fade : {-1.0, (double)kNaN, (double)kInf, -(double)kInf}) {
+    ERR(stopAllWithFade(fade));
+    FOR_HASHES ERR(stopAudioSourceWithFade(s, fade));
+  }
+  for (double fade : {0.0, 0.02}) {
+    if (inited()) {
+      CALL(stopAllWithFade(fade));
+      FOR_HASHES CALL(stopAudioSourceWithFade(s, fade));
+    } else {
+      ERR(stopAllWithFade(fade));
+      FOR_HASHES ERR(stopAudioSourceWithFade(s, fade));
+    }
+  }
   FOR_HASHES {
     CALL((stopAudioSource(s), 0));
     CALL((disposeSound(s), 0));
