@@ -61,6 +61,14 @@ namespace SoLoud
 				if (aSound.mFilter[i])
 				{
 					filters[i] = aSound.mFilter[i]->createInstance();
+					// ###### flutter_soloud local patch (filter fade) ######
+					// The filter is fading out to be removed: this voice
+					// starts without it.
+					if (filters[i] && aSound.mFilter[i]->mFadedOut)
+					{
+						filters[i]->mFadeGain = 0.0f;
+						filters[i]->mFadeTarget = 0.0f;
+					}
 				}
 			}
 		}
@@ -451,7 +459,7 @@ namespace SoLoud
 		return (unsigned int)delay;
 	}
 
-	handle Soloud::playScheduled(time aEngineTime, AudioSource &aSound, float aVolume, float aPan, unsigned int aBus, float aScale, bool aLooping, time aLoopPoint, time aLoopEndPoint, long long aLoopStartOffset, long long aLoopEndOffset, time aRepeatEvery)
+	handle Soloud::playScheduled(time aEngineTime, AudioSource &aSound, float aVolume, float aPan, unsigned int aBus, float aScale, bool aLooping, time aLoopPoint, time aLoopEndPoint, long long aLoopStartOffset, long long aLoopEndOffset, time aRepeatEvery, time aFadeIn)
 	{
 		// ###### flutter_soloud local patch (repeating voice) ######
 		if (!checkRepeat_internal(aSound, aRepeatEvery, aScale, aLooping))
@@ -509,6 +517,8 @@ namespace SoLoud
 					mVoice[ch]->mLoopEndFrame = aLoopEndOffset;
 				}
 			}
+			// ###### flutter_soloud local patch (fade in) ######
+			armFadeIn_internal(ch, aFadeIn);
 			if (!retroactiveVoiceStart_internal(ch, aEngineTime, aSound))
 			{
 				unsigned int delay = getScheduledDelaySamplesLocked_internal(aEngineTime);
@@ -559,6 +569,10 @@ namespace SoLoud
 			setLooping(h, 1);
 		}
 		setDelaySamples(h, getScheduledDelaySamples(aEngineTime));
+		// ###### flutter_soloud local patch (fade in) ######
+		// The voice is paused: its fade in waits for its first sample.
+		if (aFadeIn > 0)
+			fadeIn(h, aFadeIn);
 		setPause(h, 0);
 		return h;
 	}

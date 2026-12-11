@@ -63,6 +63,13 @@
 //               there is; the fade is not the volume; it waits with the
 //               stop while the voice is paused; a stop scheduled again
 //               during the fade does not step; buses and voice groups.
+//   fade_in     a voice that starts with a fade in (playScheduled and
+//               play3dScheduled with aFadeIn, or fadeIn() on a voice created
+//               paused, which is how play() gets one): it starts from
+//               silence and reaches its level over the fade time, counted
+//               from its first sample, also when it starts later or in the
+//               middle of a buffer; the fade is not the volume; a voice
+//               created paused fades in when it is resumed; buses.
 //
 // No audio device and no assets are used.
 //
@@ -2228,6 +2235,225 @@ void scheduled() {
   }
 }
 
+/// The largest distance of [out] from a voice of level [level] whose first
+/// sample is [startAt] and that fades in over [fadeSamples] samples (0: none).
+///
+/// The sample at [startAt] itself is not compared: the resampler gives a
+/// voice that enters the mix an empty history, and its first sample is a
+/// zero whatever the gain (see fadeInError).
+double fadeInStartError(const std::vector<float> &out, float level,
+                        size_t startAt, unsigned int fadeSamples) {
+  double err = 0;
+  for (size_t n = 0; n < out.size(); n++) {
+    if (n == startAt) continue;
+    double want = 0;
+    if (n > startAt) {
+      const double k = (double)(n - startAt) + 1.0;
+      want = k >= fadeSamples ? level : level * k / fadeSamples;
+    }
+    err = std::max(err, std::fabs(out[n] - want));
+  }
+  return err;
+}
+
+/// The index of the first sample of [out] that is not silent, or its size.
+size_t firstSound(const std::vector<float> &out) {
+  for (size_t n = 0; n < out.size(); n++)
+    if (out[n] != 0.0f) return n;
+  return out.size();
+}
+
+/// The first sample of a voice heard in [out]: the one before its first
+/// sound, which is the zero of the resampler (see fadeInStartError).
+size_t firstSample(const std::vector<float> &out) {
+  const size_t first = firstSound(out);
+  return first > 0 && first < out.size() ? first - 1 : first;
+}
+
+void fadeInAtStart() {
+  // The level of a voice of the source.
+  float L = 0;
+  {
+    Engine e;
+    DcSource src;
+    SoLoud::handle h;
+    L = start(e, src, h);
+  }
+  struct Case {
+    unsigned int bufferSize, mixSize, delaySamples, fadeSamples;
+  };
+  const Case cases[] = {
+      {512, 512, 0, 882},      // from the next buffer, over two
+      {512, 512, 1000, 882},   // starts in the middle of a buffer
+      {2048, 2048, 3000, 441},
+      {1024, 300, 700, 2000},  // mix calls smaller than the buffer
+      {512, 512, 100, 1},
+      {512, 512, 2048, 5000},  // several buffers
+      {2048, 2048, 100, 882},  // inside one buffer
+  };
+  // playScheduled with a fade in: the fade is counted from the first sample
+  // of the voice, not from the call.
+  for (const Case &c : cases) {
+    Engine e(c.bufferSize);
+    DcSource src;
+    const double at = e.s.getEngineTime() + (double)c.delaySamples / kRate;
+    const SoLoud::handle h =
+        e.s.playScheduled(at, src, -1.0f, 0.0f, 0, 1.0f, false, 0.0, 0.0, -1,
+                          -1, 0.0, (double)c.fadeSamples / kRate);
+    CHECK(h != 0, "%u/%u/%u/%u: no voice", c.bufferSize, c.mixSize,
+          c.delaySamples, c.fadeSamples);
+    CHECK(e.s.getVolume(h) == 1.0f, "%u/%u/%u/%u: the volume is %g",
+          c.bufferSize, c.mixSize, c.delaySamples, c.fadeSamples,
+          e.s.getVolume(h));
+    const unsigned int calls =
+        (c.delaySamples + c.fadeSamples) / c.mixSize + 3;
+    const std::vector<float> out = e.mix(calls, 0, c.mixSize);
+    const double err = fadeInStartError(out, L, c.delaySamples, c.fadeSamples);
+    CHECK(err <= 1e-5,
+          "buffer %u, mix %u: a start in %u samples with a fade in of %u is "
+          "off by %g",
+          c.bufferSize, c.mixSize, c.delaySamples, c.fadeSamples, err);
+    CHECK(e.s.getVolume(h) == 1.0f, "%u/%u/%u/%u: the volume after is %g",
+          c.bufferSize, c.mixSize, c.delaySamples, c.fadeSamples,
+          e.s.getVolume(h));
+  }
+  // Without a fade in the voice starts at its level.
+  {
+    Engine e;
+    DcSource src;
+    e.s.playScheduled(e.s.getEngineTime() + 1000.0 / kRate, src);
+    const std::vector<float> out = e.mix(4);
+    CHECK(fadeInStartError(out, L, 1000, 0) <= 1e-6,
+          "a start without a fade in is off by %g",
+          fadeInStartError(out, L, 1000, 0));
+  }
+  // The fade is not the volume: a volume set during it is kept, and the
+  // voice ends at that volume.
+  {
+    Engine e;
+    DcSource src;
+    const SoLoud::handle h = e.s.playScheduled(
+        0.0, src, -1.0f, 0.0f, 0, 1.0f, false, 0.0, 0.0, -1, -1, 0.0,
+        2000.0 / kRate);
+    std::vector<float> out = e.mix(1);
+    CHECK(e.s.getVolume(h) == 1.0f, "the volume during the fade in is %g",
+          e.s.getVolume(h));
+    e.s.setVolume(h, 0.5f);
+    const float before = out.back();
+    out = e.mix(6);
+    CHECK(e.s.getVolume(h) == 0.5f, "the volume set during the fade in is %g",
+          e.s.getVolume(h));
+    CHECK(std::fabs(out.back() - L * 0.5f) < 1e-5,
+          "the voice ends at the volume set during the fade in (%g, want %g)",
+          out.back(), L * 0.5f);
+    CHECK(maxStep(out, before) < 2.0 * L / 2000.0,
+          "a volume set during the fade in makes a step of %g",
+          maxStep(out, before));
+  }
+  // A voice created paused and given a fade in before it is resumed: what
+  // play() does. It fades in from its first sample.
+  for (unsigned int fadeSamples : {441u, 882u, 3000u}) {
+    Engine e;
+    DcSource src;
+    const SoLoud::handle h = e.s.play(src, -1.0f, 0.0f, true);
+    e.s.fadeIn(h, (double)fadeSamples / kRate);
+    e.s.setPause(h, false);
+    const std::vector<float> out = e.mix(fadeSamples / 512 + 3);
+    CHECK(fadeInStartError(out, L, 0, fadeSamples) <= 1e-5,
+          "a voice resumed right after it was created paused with a fade in "
+          "of %u is off by %g",
+          fadeSamples, fadeInStartError(out, L, 0, fadeSamples));
+  }
+  // The same voice left paused: the fade in waits for the resume, with or
+  // without a fade there.
+  {
+    Engine e;
+    DcSource src;
+    const SoLoud::handle h = e.s.play(src, -1.0f, 0.0f, true);
+    e.s.fadeIn(h, 882.0 / kRate);
+    std::vector<float> out = e.mix(3);
+    CHECK(firstSound(out) == out.size(), "a paused voice is heard");
+    e.s.setPause(h, false);
+    out = e.mix(4);
+    CHECK(fadeInStartError(out, L, 0, 882) <= 1e-5,
+          "the fade in of a voice created paused, at its resume, is off by %g",
+          fadeInStartError(out, L, 0, 882));
+  }
+  // Through a bus: the voice starts with a block of the bus, and fades in
+  // from its first sample.
+  {
+    Engine e;
+    SoLoud::Bus bus;
+    e.s.play(bus);
+    e.mix(2);
+    DcSource src;
+    const SoLoud::handle h = bus.playScheduled(
+        e.s.getEngineTime() + 1000.0 / kRate, src, 1.0f, 0.0f, 1.0f, false,
+        0.0, 0.0, -1, -1, 0.0, 882.0 / kRate);
+    CHECK(h != 0, "bus: no voice");
+    const std::vector<float> out = e.mix(8);
+    const size_t first = firstSample(out);
+    CHECK(first + 512 >= 1000 && first <= 1000 + 512,
+          "bus: the voice starts at %zu", first);
+    CHECK(fadeInStartError(out, out.back(), first, 882) <= 1e-5,
+          "bus: the fade in is off by %g",
+          fadeInStartError(out, out.back(), first, 882));
+    CHECK(out.back() > 0.1f, "bus: the voice is heard (%g)", out.back());
+  }
+  // A 3d voice through a bus.
+  {
+    Engine e;
+    SoLoud::Bus bus;
+    e.s.play(bus);
+    e.mix(2);
+    DcSource src;
+    const SoLoud::handle h = bus.play3dScheduled(
+        e.s.getEngineTime() + 1000.0 / kRate, src, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 1.0f, 1.0f, false, 0.0, 0.0, -1, -1, 0.0, 882.0 / kRate);
+    CHECK(h != 0, "3d bus: no voice");
+    const std::vector<float> out = e.mix(8);
+    const size_t first = firstSample(out);
+    CHECK(first + 512 >= 1000 && first <= 1000 + 512,
+          "3d bus: the voice starts at %zu", first);
+    CHECK(fadeInStartError(out, out.back(), first, 882) <= 1e-5,
+          "3d bus: the fade in is off by %g",
+          fadeInStartError(out, out.back(), first, 882));
+    CHECK(out.back() > 0.1f, "3d bus: the voice is heard (%g)", out.back());
+  }
+  // A 3d voice.
+  {
+    Engine e;
+    DcSource src;
+    const SoLoud::handle h = e.s.play3dScheduled(
+        e.s.getEngineTime() + 700.0 / kRate, src, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 1.0f, 0, 1.0f, false, 0.0, 0.0, -1, -1, 0.0, 882.0 / kRate);
+    CHECK(h != 0, "3d: no voice");
+    const std::vector<float> out = e.mix(6);
+    CHECK(out.back() > 0.1f, "3d: the voice is heard (%g)", out.back());
+    CHECK(fadeInStartError(out, out.back(), 700, 882) <= 1e-5,
+          "3d: the fade in is off by %g",
+          fadeInStartError(out, out.back(), 700, 882));
+  }
+  // A fade in and then a stop with a fade: the voice turns back from where
+  // it is, with no step.
+  {
+    Engine e;
+    DcSource src;
+    const SoLoud::handle h = e.s.playScheduled(
+        0.0, src, -1.0f, 0.0f, 0, 1.0f, false, 0.0, 0.0, -1, -1, 0.0,
+        2048.0 / kRate);
+    std::vector<float> out = e.mix(2);
+    const float mid = out.back();
+    CHECK(mid > 0.25f * L && mid < 0.75f * L, "half way in (%g)", mid);
+    e.s.stopWithFade(h, 2048.0 / kRate);
+    out = e.mix(6);
+    CHECK(maxStep(out, mid) < 2.0 * L / 2048.0,
+          "a stop with a fade during the fade in makes a step of %g",
+          maxStep(out, mid));
+    CHECK(!e.s.isValidVoiceHandle(h), "the voice did not end");
+  }
+}
+
 int main(int argc, char **argv) {
   ctest::parseArgs(argc, argv);
   if (ctest::selected("duration")) duration();
@@ -2243,5 +2469,6 @@ int main(int argc, char **argv) {
   if (ctest::selected("block")) block();
   if (ctest::selected("stop_all")) stopAll();
   if (ctest::selected("scheduled")) scheduled();
+  if (ctest::selected("fade_in")) fadeInAtStart();
   return ctest::summary("declick_test");
 }

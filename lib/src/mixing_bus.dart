@@ -301,6 +301,7 @@ class Bus {
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
     double scale = 1,
+    Duration fadeIn = Duration.zero,
   }) {
     if (!_isValid) {
       _log.warning('bus $busId is already disposed');
@@ -318,6 +319,7 @@ class Bus {
       loopingStartOffsetAt: loopingStartOffsetAt,
       loopingEndOffsetAt: loopingEndOffsetAt,
       scale: scale,
+      fadeIn: fadeIn,
     );
   }
 
@@ -437,6 +439,7 @@ class Bus {
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
     double scale = 1,
+    Duration fadeIn = Duration.zero,
   }) {
     if (!_isValid) {
       _log.warning('bus $busId is already disposed');
@@ -459,6 +462,7 @@ class Bus {
       loopingStartOffsetAt: loopingStartOffsetAt,
       loopingEndOffsetAt: loopingEndOffsetAt,
       scale: scale,
+      fadeIn: fadeIn,
     );
   }
 

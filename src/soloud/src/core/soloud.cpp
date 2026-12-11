@@ -732,6 +732,8 @@ namespace SoLoud
 		if (mScratchSize < 4096) mScratchSize = 4096;
 		mScratch.init(mScratchSize * MAX_CHANNELS);
 		mOutputScratch.init(mScratchSize * MAX_CHANNELS);
+		// ###### flutter_soloud local patch (filter fade) ######
+		mFilterFadeScratch.init(mScratchSize * MAX_CHANNELS);
 		delete[] mResampleData;
 		delete[] mResampleDataOwner;
 		mResampleData = new float*[mMaxActiveVoices * 2];
@@ -849,6 +851,8 @@ namespace SoLoud
 			mRenderRingTimeOrigin.store(mStreamTime, std::memory_order_release);
 			mRenderRingStaging.init(aBufferSize * aChannels);
 			mPostRingScratch.init(mScratchSize * MAX_CHANNELS);
+			// ###### flutter_soloud local patch (filter fade) ######
+			mPostRingFilterFadeScratch.init(mScratchSize * MAX_CHANNELS);
 			// ###### flutter_soloud local patch (mix checkpoints) ######
 			// Circular pool of quantum-boundary snapshots covering the whole
 			// render-ahead window plus margin. All storage is pre-sized here;
@@ -1339,7 +1343,9 @@ namespace SoLoud
 			{
 				if (mFilterInstance[i] != NULL)
 				{
-					mFilterInstance[i]->filter(planar, chunk, stride, mChannels, (float)mSamplerate, t);
+					// ###### flutter_soloud local patch (filter fade) ######
+					mFilterInstance[i]->filterFaded(planar, chunk, stride, mChannels, (float)mSamplerate, t,
+						mPostRingFilterFadeScratch.mData, (size_t)mPostRingFilterFadeScratch.mFloats);
 				}
 			}
 			// Final clip (global volume was applied when mixing into the
@@ -2935,6 +2941,9 @@ namespace SoLoud
 						memset(aScratch + k * aBufferSize, 0, sizeof(float) * outofs); 
 					}
 				}												
+				// ###### flutter_soloud local patch (fade in) ######
+				// The samples of this pass before the voice starts.
+				const unsigned int startOfs = outofs;
 
 				// Scheduled absolute-time stop (scheduleStopAt): limit how
 				// many samples this voice may still produce in this pass
@@ -3009,13 +3018,16 @@ namespace SoLoud
 					{
 						if (voice->mFilter[j])
 						{
-							voice->mFilter[j]->filter(
+							// ###### flutter_soloud local patch (filter fade) ######
+							voice->mFilter[j]->filterFaded(
 								aScratch + outofs,
 								directSamples,
 								aBufferSize,
 								voice->mChannels,
 								voice->mSamplerate,
-								mStreamTime);
+								mStreamTime,
+								mFilterFadeScratch.mData,
+								(size_t)mFilterFadeScratch.mFloats);
 						}
 					}
 					outofs = samplesToProduce;
@@ -3103,13 +3115,16 @@ namespace SoLoud
 						{
 							if (voice->mFilter[j])
 							{
-								voice->mFilter[j]->filter(
+								// ###### flutter_soloud local patch (filter fade) ######
+								voice->mFilter[j]->filterFaded(
 									voice->mResampleData[0],
 									SAMPLE_GRANULARITY,
 									SAMPLE_GRANULARITY,
 									voice->mChannels,
 									voice->mSamplerate,
-									mStreamTime);
+									mStreamTime,
+									mFilterFadeScratch.mData,
+									(size_t)mFilterFadeScratch.mFloats);
 							}
 						}
 						// ###### flutter_soloud local patch (per-bus visualization) ######
@@ -3209,8 +3224,13 @@ namespace SoLoud
 
 				// ###### flutter_soloud local patch (declick) ######
 				// After the voice's filters, before its pan and volume.
-				if (voice->mDeclickGain != 1.0f || voice->mDeclickSamplesLeft != 0)
-					applyDeclick(voice, aScratch, samplesToProduce, aBufferSize, mSamplerate);
+				// ###### flutter_soloud local patch (fade in) ######
+				// From the first sample of the voice: a fade in set before
+				// the voice starts (playScheduled) is not spent on the
+				// silence it waits in.
+				if ((voice->mDeclickGain != 1.0f || voice->mDeclickSamplesLeft != 0) &&
+					startOfs < samplesToProduce)
+					applyDeclick(voice, aScratch + startOfs, samplesToProduce - startOfs, aBufferSize, mSamplerate);
 
 				// ###### flutter_soloud local patch (stop fade) ######
 				// The fade before a scheduled stop, when this pass reaches it.
@@ -3972,7 +3992,9 @@ namespace SoLoud
 			{
 				if (mFilterInstance[i])
 				{
-					mFilterInstance[i]->filter(mOutputScratch.mData, aSamples, aStride, mChannels, (float)mSamplerate, mStreamTime);
+					// ###### flutter_soloud local patch (filter fade) ######
+					mFilterInstance[i]->filterFaded(mOutputScratch.mData, aSamples, aStride, mChannels, (float)mSamplerate, mStreamTime,
+						mFilterFadeScratch.mData, (size_t)mFilterFadeScratch.mFloats);
 				}
 			}
 		}

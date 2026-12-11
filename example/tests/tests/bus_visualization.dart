@@ -103,7 +103,7 @@ Future<OutputBuffer> testBusVisualization() async {
     'A low-pass on the bus should take the treble out of its FFT data '
     '(treble $open without it, $filtered with it)',
   );
-  lowPass.deactivate();
+  await lowPass.deactivate();
   strBuf
     ..writeln('Treble without and with a low-pass: $open, $filtered')
     // ======================================================================

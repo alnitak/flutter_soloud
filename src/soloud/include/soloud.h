@@ -421,9 +421,11 @@ namespace SoLoud
 		time getHardwareOutputLatency();
 		// Start playing a sound at an absolute engine time (see getEngineTime), with sample accuracy. Unlike playClocked there is no anchor and no re-anchor guard, so sounds can be scheduled arbitrarily far in the future. A time in the past plays as soon as possible. Negative volume means to use default.
 		// aLoopStartOffset / aLoopEndOffset: optional exact frame offsets (-1 = inactive / use aLoopPoint/aLoopEndPoint).
-		handle playScheduled(time aEngineTime, AudioSource &aSound, float aVolume = -1.0f, float aPan = 0.0f, unsigned int aBus = 0, float aScale = 1.0f, bool aLooping = false, time aLoopPoint = 0.0, time aLoopEndPoint = 0.0, long long aLoopStartOffset = -1, long long aLoopEndOffset = -1, time aRepeatEvery = 0.0);
+		// ###### flutter_soloud local patch (fade in) ######
+		// aFadeIn (here and in play3dScheduled): if greater than zero, the voice starts from silence and reaches its gain over that many seconds, counted from its first sample. The ramp is the declick gain of the voice, not its volume.
+		handle playScheduled(time aEngineTime, AudioSource &aSound, float aVolume = -1.0f, float aPan = 0.0f, unsigned int aBus = 0, float aScale = 1.0f, bool aLooping = false, time aLoopPoint = 0.0, time aLoopEndPoint = 0.0, long long aLoopStartOffset = -1, long long aLoopEndOffset = -1, time aRepeatEvery = 0.0, time aFadeIn = 0.0);
 		// Start playing a 3d audio source at an absolute engine time (see getEngineTime), with sample accuracy.
-		handle play3dScheduled(time aEngineTime, AudioSource &aSound, float aPosX, float aPosY, float aPosZ, float aVelX = 0.0f, float aVelY = 0.0f, float aVelZ = 0.0f, float aVolume = 1.0f, unsigned int aBus = 0, float aScale = 1.0f, bool aLooping = false, time aLoopPoint = 0.0, time aLoopEndPoint = 0.0, long long aLoopStartOffset = -1, long long aLoopEndOffset = -1, time aRepeatEvery = 0.0);
+		handle play3dScheduled(time aEngineTime, AudioSource &aSound, float aPosX, float aPosY, float aPosZ, float aVelX = 0.0f, float aVelY = 0.0f, float aVelZ = 0.0f, float aVolume = 1.0f, unsigned int aBus = 0, float aScale = 1.0f, bool aLooping = false, time aLoopPoint = 0.0, time aLoopEndPoint = 0.0, long long aLoopStartOffset = -1, long long aLoopEndOffset = -1, time aRepeatEvery = 0.0, time aFadeIn = 0.0);
 		// Calculate the delay in samples for a scheduled play call. Maps an absolute engine time to the output sample timeline. Used internally by playScheduled and play3dScheduled.
 		unsigned int getScheduledDelaySamples(time aEngineTime);
 		// Start playing a sound without any panning. It will be played at full volume.
@@ -449,6 +451,20 @@ namespace SoLoud
 		float getFilterParameter(handle aVoiceHandle, unsigned int aFilterId, unsigned int aAttributeId);
 		// Fade a live filter parameter. Use 0 for the global filters.
 		void fadeFilterParameter(handle aVoiceHandle, unsigned int aFilterId, unsigned int aAttributeId, float aTo, time aTime);
+		// ###### flutter_soloud local patch (filter fade) ######
+		// Fade the live filter in slot aFilterId in (aOn) or out, over aTime
+		// seconds for the whole way: the mixer crossfades what goes into the
+		// filter with what comes out of it, sample by sample (see
+		// FilterInstance::mFadeGain). Use 0 for the global filters. A filter
+		// that has faded out is no longer run, and is left in its slot. The
+		// fade of a voice's filter starts with the audio mixed next, and
+		// advances only while the voice is mixed.
+		void fadeFilter(handle aVoiceHandle, unsigned int aFilterId, bool aOn, time aTime);
+		// Whether no fade of the filter in slot aFilterId is still to be
+		// heard: every instance is where its fade ends, or belongs to a voice
+		// that is not being mixed (paused, inaudible, waiting to start). Use
+		// 0 for the global filters.
+		bool isFilterFadeDone(handle aVoiceHandle, unsigned int aFilterId);
 		// Oscillate a live filter parameter. Use 0 for the global filters.
 		void oscillateFilterParameter(handle aVoiceHandle, unsigned int aFilterId, unsigned int aAttributeId, float aFrom, float aTo, time aTime);
 		// Delete the live filter instance at aFilterId from a voice and shift the
@@ -460,12 +476,16 @@ namespace SoLoud
 		// Create a live instance of aFilter at aFilterId for a voice. Voices
 		// snapshot the source filters only at play time, so this is needed to
 		// make a filter added to a sound affect its already playing voices.
-		void addVoiceFilter(handle aVoiceHandle, unsigned int aFilterId, Filter *aFilter);
+		// ###### flutter_soloud local patch (filter fade) ######
+		// With aFadeTime greater than 0 the instance fades in from the
+		// unfiltered sound over that time (see fadeFilter); the same in
+		// insertVoiceFilter, setGlobalFilter and insertGlobalFilter.
+		void addVoiceFilter(handle aVoiceHandle, unsigned int aFilterId, Filter *aFilter, time aFadeTime = 0);
 		// ###### flutter_soloud local patch (filter order) ######
 		// Create a live instance of aFilter at aSlot for a voice and move the
 		// instances from aSlot up by one slot, in one hold of the audio mutex.
 		// Does nothing when the last slot of the voice is taken.
-		void insertVoiceFilter(handle aVoiceHandle, unsigned int aSlot, Filter *aFilter);
+		void insertVoiceFilter(handle aVoiceHandle, unsigned int aSlot, Filter *aFilter, time aFadeTime = 0);
 		// Move the live filter instance of a voice at aFromSlot to aToSlot, and
 		// the ones between by one slot toward aFromSlot, in one hold of the
 		// audio mutex. The instances keep their parameters and fades.
@@ -620,7 +640,7 @@ namespace SoLoud
 		void oscillateGlobalVolume(float aFrom, float aTo, time aTime);
 
 		// Set global filters. Set to NULL to clear the filter.
-		void setGlobalFilter(unsigned int aFilterId, Filter *aFilter);
+		void setGlobalFilter(unsigned int aFilterId, Filter *aFilter, time aFadeTime = 0);
 		// Move the global filter and its live instance from aFromSlot to aToSlot,
 		// leaving aFromSlot empty. Unlike setGlobalFilter, the live instance is
 		// moved as-is, preserving its current parameter values.
@@ -629,7 +649,7 @@ namespace SoLoud
 		// Set aFilter at aSlot and move the global filters from aSlot up by one
 		// slot, live instances included, in one hold of the audio mutex. Does
 		// nothing when the last slot is taken.
-		void insertGlobalFilter(unsigned int aSlot, Filter *aFilter);
+		void insertGlobalFilter(unsigned int aSlot, Filter *aFilter, time aFadeTime = 0);
 		// Move the global filter at aFromSlot to aToSlot, and the ones between
 		// by one slot toward aFromSlot, live instances included, in one hold of
 		// the audio mutex. The instances keep their parameters and fades.
@@ -971,6 +991,12 @@ namespace SoLoud
 		void stopVoiceWithFade_internal(unsigned int aVoice, time aFadeTime);
 		// The voice is silent and waits there: arm its way back.
 		void declickHold_internal(unsigned int aVoice);
+		// ###### flutter_soloud local patch (fade in) ######
+		// Make a voice that has just been created, is still paused and whose
+		// birth is not journaled yet start from silence and reach its gain
+		// in aFadeTime seconds, counted from its first sample. Nothing with
+		// a time that is not greater than 0.
+		void armFadeIn_internal(unsigned int aVoice, time aFadeTime);
 		// Map resample buffers to active voices
 		void mapResampleBuffers_internal();
 		// ###### flutter_soloud local patch (seek drops the block) ######
@@ -1034,6 +1060,11 @@ namespace SoLoud
 		unsigned int mScratchSize;
 		// Output scratch buffer, used in mix_().
 		AlignedFloatBuffer mOutputScratch;
+		// ###### flutter_soloud local patch (filter fade) ######
+		// Where the input of a filter that is fading is kept while the filter
+		// runs (FilterInstance::filterFaded): for the filters the mixer runs
+		// under the audio mutex.
+		AlignedFloatBuffer mFilterFadeScratch;
 		// Pointers to resampler buffers, two per active voice.
 		float **mResampleData;
 		// Actual allocated memory for resampler buffers
@@ -1072,6 +1103,10 @@ namespace SoLoud
 		// Scratch buffer for de-interleaving frames read from mRenderRing
 		// when applying global filters and clipping post-ring at the playhead.
 		AlignedFloatBuffer mPostRingScratch;
+		// ###### flutter_soloud local patch (filter fade) ######
+		// As mFilterFadeScratch, for the global filters the device callback
+		// runs after the ring, without the audio mutex.
+		AlignedFloatBuffer mPostRingFilterFadeScratch;
 		// True while renderRingTopUp_internal() is mixing into mRenderRing so
 		// mixVoicesLocked_internal() defers global filters to
 		// postProcessRenderRing_internal().

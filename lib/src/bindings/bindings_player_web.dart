@@ -1275,22 +1275,39 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
     double scale = 1,
+    Duration fadeIn = Duration.zero,
   }) {
     final handlePtr = wasmMalloc(4); // 4 bytes for an int32
-    final result = wasmPlay(
-      soundHash.hash,
-      busId,
-      volume,
-      pan,
-      paused,
-      looping,
-      loopingStartAt.toDouble(),
-      loopingEndAt?.toDouble() ?? 0,
-      loopingStartOffsetAt ?? -1,
-      loopingEndOffsetAt ?? -1,
-      scale,
-      handlePtr,
-    );
+    final result = fadeIn > Duration.zero
+        ? wasmPlayWithFadeIn(
+            soundHash.hash,
+            busId,
+            volume,
+            pan,
+            paused,
+            looping,
+            loopingStartAt.toDouble(),
+            loopingEndAt?.toDouble() ?? 0,
+            loopingStartOffsetAt ?? -1,
+            loopingEndOffsetAt ?? -1,
+            scale,
+            fadeIn.toDouble(),
+            handlePtr,
+          )
+        : wasmPlay(
+            soundHash.hash,
+            busId,
+            volume,
+            pan,
+            paused,
+            looping,
+            loopingStartAt.toDouble(),
+            loopingEndAt?.toDouble() ?? 0,
+            loopingStartOffsetAt ?? -1,
+            loopingEndOffsetAt ?? -1,
+            scale,
+            handlePtr,
+          );
 
     /// "*" means unsigned int 32
     final newHandle = wasmGetI32Value(handlePtr, 'i32').toUnsigned(32);
@@ -2060,14 +2077,65 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     SoundHash? soundHash,
     int? busId,
     int index = -1,
+    Duration fade = Duration.zero,
   }) {
-    final e = wasmAddFilter(
+    final e = fade > Duration.zero
+        ? wasmAddFilterWithFade(
+            soundHash?.hash ?? 0,
+            busId ?? 0,
+            filterType.index,
+            -1,
+            index,
+            fade.toDouble(),
+          )
+        : wasmAddFilter(
+            soundHash?.hash ?? 0,
+            busId ?? 0,
+            filterType.index,
+            index,
+          );
+    return PlayerErrors.values[e];
+  }
+
+  @override
+  PlayerErrors fadeOutFilter(
+    FilterType filterType,
+    Duration fade, {
+    SoundHash? soundHash,
+    int? busId,
+    int customFilterId = 0,
+  }) {
+    final e = wasmFadeOutFilter(
       soundHash?.hash ?? 0,
       busId ?? 0,
       filterType.index,
-      index,
+      customFilterId,
+      fade.toDouble(),
     );
     return PlayerErrors.values[e];
+  }
+
+  @override
+  ({PlayerErrors error, int state}) getFilterFadeOutState(
+    FilterType filterType, {
+    SoundHash? soundHash,
+    int? busId,
+    int customFilterId = 0,
+  }) {
+    final statePtr = wasmMalloc(4); // 4 bytes for an int32
+    final e = wasmGetFilterFadeOutState(
+      soundHash?.hash ?? 0,
+      busId ?? 0,
+      filterType.index,
+      customFilterId,
+      statePtr,
+    );
+    final ret = (
+      error: PlayerErrors.values[e],
+      state: wasmGetI32Value(statePtr, 'i32'),
+    );
+    wasmFree(statePtr);
+    return ret;
   }
 
   @override
@@ -2162,27 +2230,49 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
     double scale = 1,
+    Duration fadeIn = Duration.zero,
   }) {
     final handlePtr = wasmMalloc(4); // 4 bytes for an int32
-    final result = wasmPlay3d(
-      soundHash.hash,
-      busId,
-      posX,
-      posY,
-      posZ,
-      velX,
-      velY,
-      velZ,
-      volume,
-      paused ? 1 : 0,
-      looping ? 1 : 0,
-      loopingStartAt.toDouble(),
-      loopingEndAt?.toDouble() ?? 0,
-      loopingStartOffsetAt ?? -1,
-      loopingEndOffsetAt ?? -1,
-      scale,
-      handlePtr,
-    );
+    final result = fadeIn > Duration.zero
+        ? wasmPlay3dWithFadeIn(
+            soundHash.hash,
+            busId,
+            posX,
+            posY,
+            posZ,
+            velX,
+            velY,
+            velZ,
+            volume,
+            paused ? 1 : 0,
+            looping ? 1 : 0,
+            loopingStartAt.toDouble(),
+            loopingEndAt?.toDouble() ?? 0,
+            loopingStartOffsetAt ?? -1,
+            loopingEndOffsetAt ?? -1,
+            scale,
+            fadeIn.toDouble(),
+            handlePtr,
+          )
+        : wasmPlay3d(
+            soundHash.hash,
+            busId,
+            posX,
+            posY,
+            posZ,
+            velX,
+            velY,
+            velZ,
+            volume,
+            paused ? 1 : 0,
+            looping ? 1 : 0,
+            loopingStartAt.toDouble(),
+            loopingEndAt?.toDouble() ?? 0,
+            loopingStartOffsetAt ?? -1,
+            loopingEndOffsetAt ?? -1,
+            scale,
+            handlePtr,
+          );
 
     /// "*" means unsigned int 32
     final newHandle = wasmGetI32Value(handlePtr, 'i32').toUnsigned(32);
@@ -3030,13 +3120,23 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     SoundHash? soundHash,
     int? busId,
     int index = -1,
+    Duration fade = Duration.zero,
   }) {
-    final e = wasmAddCustomFilter(
-      soundHash?.hash ?? 0,
-      busId ?? 0,
-      customFilterId,
-      index,
-    );
+    final e = fade > Duration.zero
+        ? wasmAddFilterWithFade(
+            soundHash?.hash ?? 0,
+            busId ?? 0,
+            FilterType.customFilter.index,
+            customFilterId,
+            index,
+            fade.toDouble(),
+          )
+        : wasmAddCustomFilter(
+            soundHash?.hash ?? 0,
+            busId ?? 0,
+            customFilterId,
+            index,
+          );
     return PlayerErrors.values[e];
   }
 

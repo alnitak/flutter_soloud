@@ -76,7 +76,7 @@ Future<OutputBuffer> testSoundFilters() async {
 
   /// Remove the filter.
   try {
-    filter.deactivate();
+    await filter.deactivate();
   } on Exception catch (e) {
     strBuf
       ..write(e)
@@ -87,7 +87,7 @@ Future<OutputBuffer> testSoundFilters() async {
   strBuf.writeln('Reactivating filter');
   filter.activate();
   assert(filter.isActive, 'Filter should be active after reactivation');
-  filter.deactivate();
+  await filter.deactivate();
 
   SoLoud.instance.play(sound);
 

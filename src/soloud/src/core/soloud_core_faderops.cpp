@@ -662,6 +662,25 @@ namespace SoLoud
 		FOR_ALL_VOICES_POST
 	}
 
+	// ###### flutter_soloud local patch (fade in) ######
+	void Soloud::armFadeIn_internal(unsigned int aVoice, time aFadeTime)
+	{
+		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+		if (!(aFadeTime > 0) || aVoice >= VOICE_COUNT || mVoice[aVoice] == NULL)
+			return;
+		time samples = floor(aFadeTime * (time)mSamplerate + 0.5);
+		if (!(samples >= 1))
+			return;
+		if (samples > 4294967295.0)
+			samples = 4294967295.0;
+		AudioSourceInstance *voice = mVoice[aVoice];
+		voice->mDeclickGain = 0.0f;
+		voice->mDeclickTarget = 1.0f;
+		voice->mDeclickSamplesLeft = (unsigned int)samples;
+		voice->mDeclickDelaySamples = 0;
+		voice->mDeclickAction = AudioSourceInstance::DECLICK_NONE;
+	}
+
 	void Soloud::fadeVolume(handle aVoiceHandle, float aTo, time aTime)
 	{
 		if (aTime <= 0)

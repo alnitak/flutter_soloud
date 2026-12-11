@@ -731,6 +731,22 @@ extern "C"
       int loopingStartOffsetAt, int loopingEndOffsetAt, float scale,
       unsigned int *handle);
 
+  /// [play] with a fade in.
+  ///
+  /// This additive entry point preserves the ABI of [play].
+  /// [fadeIn] seconds over which the sound goes from silence to its volume,
+  /// counted from its first sample. The fade is not the volume of the
+  /// sound: [getVolume] reads the same during it. A sound that starts
+  /// [paused] fades in when it is resumed. 0 starts the sound at its volume,
+  /// as [play].
+  /// Returns [PlayerErrors.invalidParameter] when [fadeIn] is negative or
+  /// not finite, else what [play] returns.
+  FFI_PLUGIN_EXPORT enum PlayerErrors playWithFadeIn(
+      unsigned int soundHash, unsigned int busId, float volume, float pan,
+      bool paused, bool looping, double loopingStartAt, double loopingEndAt,
+      int loopingStartOffsetAt, int loopingEndOffsetAt, float scale,
+      double fadeIn, unsigned int *handle);
+
   /// Variant of [play] that takes an additional parameter, the time offset
   /// for the sound.
   ///
@@ -1406,6 +1422,54 @@ extern "C"
                                                    unsigned int busId,
                                                    enum FilterType filterType);
 
+  /// [addFilter], or [addCustomFilter] when [filterType] is the custom
+  /// filter, with a fade in.
+  ///
+  /// [customFilterId] the slot of the custom filter, ignored for the other
+  /// filter types.
+  /// [fadeTime] seconds over which the filter fades in on what is playing:
+  /// the unfiltered sound crossfades with the filtered one, without touching
+  /// the parameters of the filter. 0 adds it at once.
+  ///
+  /// A filter that is fading out ([fadeOutFilter]) is not added again: it
+  /// stays where it is in the stack and fades back in from where its fade
+  /// is. The same happens, at once, with [addFilter] and [addCustomFilter].
+  ///
+  /// Returns [PlayerErrors.invalidParameter] when [fadeTime] is negative or
+  /// not finite, else what [addFilter] returns.
+  FFI_PLUGIN_EXPORT enum PlayerErrors addFilterWithFade(
+      unsigned int soundHash, unsigned int busId, enum FilterType filterType,
+      int customFilterId, int position, double fadeTime);
+
+  /// Start the fade out of the active filter [filterType] of [soundHash],
+  /// [busId] or the global filters, before it is removed: what is playing
+  /// crossfades to the unfiltered sound over [fadeTime] seconds, and a sound
+  /// that starts meanwhile does not have the filter. The filter stays
+  /// active: remove it with [removeFilter] or [removeCustomFilter] when
+  /// [getFilterFadeOutState] no longer reports that it is fading out.
+  ///
+  /// With 0, or while the audio device is not running (the fade could not
+  /// advance and nothing is heard), the filter is silenced at once.
+  ///
+  /// [customFilterId] the slot of the custom filter, ignored for the other
+  /// filter types.
+  /// Returns [PlayerErrors.filterNotFound] when the filter is not active
+  /// and [PlayerErrors.invalidParameter] when [fadeTime] is negative or not
+  /// finite.
+  FFI_PLUGIN_EXPORT enum PlayerErrors fadeOutFilter(
+      unsigned int soundHash, unsigned int busId, enum FilterType filterType,
+      int customFilterId, double fadeTime);
+
+  /// Where the fade out started by [fadeOutFilter] is. [state] receives:
+  /// 0 when the filter is not fading out (it is not active, or it was added
+  /// again meanwhile), 1 while the fade is being mixed, 2 when it is over:
+  /// removing the filter then changes nothing in what is heard. The fade of
+  /// a sound that is not being mixed (paused, not started yet) is not
+  /// waited for.
+  FFI_PLUGIN_EXPORT enum PlayerErrors getFilterFadeOutState(
+      unsigned int soundHash, unsigned int busId, enum FilterType filterType,
+      int customFilterId, int *state);
+
   /// Set the effect parameter with id [attributeId]
   /// of [filterType] with [value] value.
   ///
@@ -1596,6 +1660,18 @@ extern "C"
       bool paused, bool looping, double loopingStartAt, double loopingEndAt,
       int loopingStartOffsetAt, int loopingEndOffsetAt, float scale,
       unsigned int *handle);
+
+  /// [play3dWithLoopPoints] with a fade in, see [playWithFadeIn].
+  ///
+  /// This additive entry point preserves the ABI of [play3dWithLoopPoints].
+  /// Returns [PlayerErrors.invalidParameter] when [fadeIn] is negative or
+  /// not finite, else what [play3dWithLoopPoints] returns.
+  FFI_PLUGIN_EXPORT enum PlayerErrors play3dWithFadeIn(
+      unsigned int soundHash, unsigned int busId, float posX, float posY,
+      float posZ, float velX, float velY, float velZ, float volume,
+      bool paused, bool looping, double loopingStartAt, double loopingEndAt,
+      int loopingStartOffsetAt, int loopingEndOffsetAt, float scale,
+      double fadeIn, unsigned int *handle);
 
   /// play3dClocked() is the 3d version of the playClocked() call.
   ///

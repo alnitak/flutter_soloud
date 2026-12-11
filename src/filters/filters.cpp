@@ -171,8 +171,75 @@ std::vector<std::string> Filters::getFilterParamNames(FilterType filterType) {
   return ret;
 }
 
+void Filters::fadeInstances(int index, bool on, double fadeTime) {
+  if (mSound == nullptr && mBusData == nullptr) {
+    mSoloud->fadeFilter(0, index, on, fadeTime);
+  } else if (mSound != nullptr) {
+    for (const auto &h : mSound->handle) {
+      // Handle 0 addresses the global filters.
+      if (h.handle != 0)
+        mSoloud->fadeFilter(h.handle, index, on, fadeTime);
+    }
+  } else if (mBusData->handle != 0) {
+    mSoloud->fadeFilter(mBusData->handle, index, on, fadeTime);
+  }
+}
+
+bool Filters::fadeDone(int index) {
+  if (mSound == nullptr && mBusData == nullptr)
+    return mSoloud->isFilterFadeDone(0, index);
+  if (mSound != nullptr) {
+    for (const auto &h : mSound->handle) {
+      if (h.handle != 0 && !mSoloud->isFilterFadeDone(h.handle, index))
+        return false;
+    }
+    return true;
+  }
+  return mBusData->handle == 0 ||
+         mSoloud->isFilterFadeDone(mBusData->handle, index);
+}
+
+void Filters::setFadingOut(int index, bool value) {
+  FilterObject &object = *filters[index];
+  // A voice that starts reads the flag under the audio mutex.
+  mSoloud->lockAudioMutex_internal();
+  object.filter->mFadedOut = value;
+  mSoloud->unlockAudioMutex_internal();
+  object.fadingOut = value;
+}
+
+PlayerErrors Filters::fadeOutFilter(FilterType filterType, int customFilterId,
+                                    double fadeTime) {
+  const int index = isFilterActive(filterType, customFilterId);
+  if (index < 0)
+    return filterNotFound;
+  // First the flag, so a voice that starts from here on does not have the
+  // filter, then the voices that play.
+  setFadingOut(index, true);
+  fadeInstances(index, false, fadeTime);
+  return noError;
+}
+
+Filters::FadeOutState Filters::getFilterFadeOutState(FilterType filterType,
+                                                     int customFilterId) {
+  const int index = isFilterActive(filterType, customFilterId);
+  if (index < 0 || !filters[index]->fadingOut)
+    return notFadingOut;
+  return fadeDone(index) ? fadedOut : fadingOut;
+}
+
 PlayerErrors Filters::addFilter(FilterType filterType, int customFilterId,
-                                int position) {
+                                int position, double fadeTime) {
+  // A filter that is fading out to be removed stays, and fades back in.
+  if (filterType != CustomFilter || customFilterId >= 0) {
+    const int active = isFilterActive(filterType, customFilterId);
+    if (active >= 0 && filters[active]->fadingOut) {
+      setFadingOut(active, false);
+      fadeInstances(active, true, fadeTime);
+      return noError;
+    }
+  }
+
   int filtersSize = (int)(filters.size());
 
   if (filtersSize >= FILTERS_PER_STREAM)
@@ -262,7 +329,7 @@ PlayerErrors Filters::addFilter(FilterType filterType, int customFilterId,
 
   if (position == filtersSize) {
     if (mSound == nullptr && mBusData == nullptr) {
-      mSoloud->setGlobalFilter(filtersSize, newFilter);
+      mSoloud->setGlobalFilter(filtersSize, newFilter, fadeTime);
     } else if (mSound != nullptr) {
       mSound->sound.get()->setFilter(filtersSize, newFilter);
       // Voices snapshot the source filters only when they start playing.
@@ -270,16 +337,16 @@ PlayerErrors Filters::addFilter(FilterType filterType, int customFilterId,
       // playing this sound so the filter takes effect immediately (e.g.
       // when re-adding a filter that was just removed).
       for (const auto &h : mSound->handle) {
-        mSoloud->addVoiceFilter(h.handle, filtersSize, newFilter);
+        mSoloud->addVoiceFilter(h.handle, filtersSize, newFilter, fadeTime);
       }
     } else {
-      mBusData->bus.setFilter(filtersSize, newFilter);
+      mBusData->bus.setFilter(filtersSize, newFilter, fadeTime);
     }
   } else {
     // In front of other filters: the whole shift is done under one hold of
     // the audio mutex, so no mix runs a chain with a filter missing.
     if (mSound == nullptr && mBusData == nullptr) {
-      mSoloud->insertGlobalFilter(position, newFilter);
+      mSoloud->insertGlobalFilter(position, newFilter, fadeTime);
     } else if (mSound != nullptr) {
       // The source holds only the pointers, which the mixer does not read:
       // a voice takes them when it starts.
@@ -288,10 +355,10 @@ PlayerErrors Filters::addFilter(FilterType filterType, int customFilterId,
         source->setFilter(i, filters[i - 1]->filter.get());
       source->setFilter(position, newFilter);
       for (const auto &h : mSound->handle) {
-        mSoloud->insertVoiceFilter(h.handle, position, newFilter);
+        mSoloud->insertVoiceFilter(h.handle, position, newFilter, fadeTime);
       }
     } else {
-      mBusData->bus.insertFilter(position, newFilter);
+      mBusData->bus.insertFilter(position, newFilter, fadeTime);
     }
   }
 
@@ -380,6 +447,8 @@ bool Filters::removeFilter(FilterType filterType, int customFilterId) {
     parked->setCallback(nullptr, nullptr,
                         static_cast<unsigned int>(parked->getParamCount()));
     parked->setWebJsCallbackName(nullptr);
+    // Nor the mark of a fade out that this removal ends.
+    parked->mFadedOut = false;
     mPendingCustomFilters[customFilterId].reset(parked);
   } else {
     filters[index].get()->filter.reset();

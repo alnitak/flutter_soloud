@@ -284,7 +284,7 @@ namespace SoLoud
 		return mSoloud->playClocked(aSoundTime, aSound, aVolume, aPan, bus, aScale, aLooping, aLoopPoint, aLoopEndPoint, aLoopStartOffset, aLoopEndOffset, aRepeatEvery);
 	}	
 
-	handle Bus::playScheduled(time aEngineTime, AudioSource &aSound, float aVolume, float aPan, float aScale, bool aLooping, time aLoopPoint, time aLoopEndPoint, long long aLoopStartOffset, long long aLoopEndOffset, time aRepeatEvery)
+	handle Bus::playScheduled(time aEngineTime, AudioSource &aSound, float aVolume, float aPan, float aScale, bool aLooping, time aLoopPoint, time aLoopEndPoint, long long aLoopStartOffset, long long aLoopEndOffset, time aRepeatEvery, time aFadeIn)
 	{
 		// ###### flutter_soloud local patch (per-bus visualization) ######
 		handle bus = getPlayHandle_internal();
@@ -292,7 +292,7 @@ namespace SoLoud
 		{
 			return 0;
 		}
-		return mSoloud->playScheduled(aEngineTime, aSound, aVolume, aPan, bus, aScale, aLooping, aLoopPoint, aLoopEndPoint, aLoopStartOffset, aLoopEndOffset, aRepeatEvery);
+		return mSoloud->playScheduled(aEngineTime, aSound, aVolume, aPan, bus, aScale, aLooping, aLoopPoint, aLoopEndPoint, aLoopStartOffset, aLoopEndOffset, aRepeatEvery, aFadeIn);
 	}	
 
 	handle Bus::play3d(AudioSource &aSound, float aPosX, float aPosY, float aPosZ, float aVelX, float aVelY, float aVelZ, float aVolume, bool aPaused, float aScale, bool aLooping, time aLoopPoint, time aLoopEndPoint, long long aLoopStartOffset, long long aLoopEndOffset)
@@ -317,7 +317,7 @@ namespace SoLoud
 		return mSoloud->play3dClocked(aSoundTime, aSound, aPosX, aPosY, aPosZ, aVelX, aVelY, aVelZ, aVolume, bus, aScale, aLooping, aLoopPoint, aLoopEndPoint, aLoopStartOffset, aLoopEndOffset, aRepeatEvery);
 	}
 
-	handle Bus::play3dScheduled(time aEngineTime, AudioSource &aSound, float aPosX, float aPosY, float aPosZ, float aVelX, float aVelY, float aVelZ, float aVolume, float aScale, bool aLooping, time aLoopPoint, time aLoopEndPoint, long long aLoopStartOffset, long long aLoopEndOffset, time aRepeatEvery)
+	handle Bus::play3dScheduled(time aEngineTime, AudioSource &aSound, float aPosX, float aPosY, float aPosZ, float aVelX, float aVelY, float aVelZ, float aVolume, float aScale, bool aLooping, time aLoopPoint, time aLoopEndPoint, long long aLoopStartOffset, long long aLoopEndOffset, time aRepeatEvery, time aFadeIn)
 	{
 		// ###### flutter_soloud local patch (per-bus visualization) ######
 		handle bus = getPlayHandle_internal();
@@ -325,7 +325,7 @@ namespace SoLoud
 		{
 			return 0;
 		}
-		return mSoloud->play3dScheduled(aEngineTime, aSound, aPosX, aPosY, aPosZ, aVelX, aVelY, aVelZ, aVolume, bus, aScale, aLooping, aLoopPoint, aLoopEndPoint, aLoopStartOffset, aLoopEndOffset, aRepeatEvery);
+		return mSoloud->play3dScheduled(aEngineTime, aSound, aPosX, aPosY, aPosZ, aVelX, aVelY, aVelZ, aVolume, bus, aScale, aLooping, aLoopPoint, aLoopEndPoint, aLoopStartOffset, aLoopEndOffset, aRepeatEvery, aFadeIn);
 	}
 
 	void Bus::annexSound(handle aVoiceHandle)
@@ -363,6 +363,12 @@ namespace SoLoud
 
 	void Bus::setFilter(unsigned int aFilterId, Filter *aFilter)
 	{
+		setFilter(aFilterId, aFilter, 0);
+	}
+
+	// ###### flutter_soloud local patch (filter fade) ######
+	void Bus::setFilter(unsigned int aFilterId, Filter *aFilter, time aFadeTime)
+	{
 		if (aFilterId >= FILTERS_PER_STREAM)
 			return;
 
@@ -382,6 +388,12 @@ namespace SoLoud
 				if (aFilter)
 				{
 					mInstance->mFilter[aFilterId] = mFilter[aFilterId]->createInstance();
+					// ###### flutter_soloud local patch (filter fade) ######
+					if (aFadeTime > 0 && mInstance->mFilter[aFilterId])
+					{
+						mInstance->mFilter[aFilterId]->mFadeGain = 0.0f;
+						mInstance->mFilter[aFilterId]->fade(true, aFadeTime);
+					}
 				}
 				retireBusVoiceCheckpoints(mSoloud, mInstance);
 			}
@@ -414,7 +426,7 @@ namespace SoLoud
 	}
 
 	// ###### flutter_soloud local patch (filter order) ######
-	void Bus::insertFilter(unsigned int aSlot, Filter *aFilter)
+	void Bus::insertFilter(unsigned int aSlot, Filter *aFilter, time aFadeTime)
 	{
 		const unsigned int last = FILTERS_PER_STREAM - 1;
 		if (aSlot > last || aFilter == NULL || mFilter[last] != NULL)
@@ -436,6 +448,12 @@ namespace SoLoud
 		{
 			delete mInstance->mFilter[last];
 			mInstance->mFilter[last] = aFilter->createInstance();
+			// ###### flutter_soloud local patch (filter fade) ######
+			if (aFadeTime > 0 && mInstance->mFilter[last])
+			{
+				mInstance->mFilter[last]->mFadeGain = 0.0f;
+				mInstance->mFilter[last]->fade(true, aFadeTime);
+			}
 			rotateSlots_internal(mInstance->mFilter, last, aSlot);
 			retireBusVoiceCheckpoints(mSoloud, mInstance);
 		}

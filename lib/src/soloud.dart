@@ -2617,6 +2617,24 @@ interface class SoLoud {
   ///
   /// [scale] relative playback speed multiplier (1.0 = normal speed).
   ///
+  /// The sound starts at its [volume] from its first sample. When it does
+  /// not start from silence (a loop region set with [loopingStartAt], a
+  /// sound moved with [seek] before it is resumed, a recording cut in the
+  /// middle of a wave) that is heard as a click. With [fadeIn] greater than
+  /// zero the sound fades in from silence over that time:
+  ///
+  /// ```dart
+  /// final handle = SoLoud.instance.play(
+  ///   sound,
+  ///   fadeIn: const Duration(milliseconds: 20),
+  /// );
+  /// ```
+  ///
+  /// The fade does not use the volume of the sound: [getVolume] gives
+  /// [volume] all along, and [fadeVolume] can run at the same time. It is
+  /// made once, when the sound starts and not when it loops. A sound started
+  /// with [paused] fades in when it is resumed.
+  ///
   /// **When to use [play] vs [playClocked | playScheduled]:** [play] starts
   /// the sound at the next output buffer boundary, so it has the lowest
   /// possible latency (0–1 buffer) and supports [paused] and [looping].
@@ -2650,7 +2668,8 @@ interface class SoLoud {
   ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
   ///
-  /// Throws [ArgumentError] if [volume], [pan] or [scale] is NaN or infinite.
+  /// Throws [ArgumentError] if [volume], [pan] or [scale] is NaN or infinite,
+  /// or if [fadeIn] is negative.
   ///
   /// Throws [SoLoudBufferStreamCanBePlayedOnlyOnceCppException] if we try to
   /// play a BufferStream using `release` buffer type more than once.
@@ -2675,6 +2694,7 @@ interface class SoLoud {
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
     double scale = 1,
+    Duration fadeIn = Duration.zero,
   }) {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
@@ -2682,6 +2702,9 @@ interface class SoLoud {
     checkFinite(volume, 'volume');
     checkFinite(pan, 'pan');
     checkFinite(scale, 'scale');
+    if (fadeIn.isNegative) {
+      throw ArgumentError.value(fadeIn, 'fadeIn', 'must not be negative');
+    }
     validateLoopRegion(
       start: loopingStartAt,
       end: loopingEndAt,
@@ -2701,6 +2724,7 @@ interface class SoLoud {
       loopingStartOffsetAt: loopingStartOffsetAt,
       loopingEndOffsetAt: loopingEndOffsetAt,
       scale: scale,
+      fadeIn: fadeIn,
     );
     if (!_checkPlaybackResult(ret, from: 'play()')) {
       // Non-blocking failure: nothing is playing, so don't register
@@ -5565,12 +5589,16 @@ interface class SoLoud {
   /// Note: frame offset looping and Duration-based looping are
   /// mutually exclusive.
   ///
+  /// With [fadeIn] greater than zero the sound fades in from silence over
+  /// that time instead of starting at its [volume] from the first sample
+  /// (see [play]).
+  ///
   /// Returns the [SoundHandle] of this new sound.
   ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
   ///
   /// Throws [ArgumentError] if [posX], [posY], [posZ], [velX], [velY], [velZ],
-  /// [volume] or [scale] is NaN or infinite.
+  /// [volume] or [scale] is NaN or infinite, or if [fadeIn] is negative.
   ///
   /// Throws [SoLoudBufferStreamCanBePlayedOnlyOnceCppException] if we try to
   /// play a BufferStream using `release` buffer type more than once.
@@ -5597,6 +5625,7 @@ interface class SoLoud {
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
     double scale = 1,
+    Duration fadeIn = Duration.zero,
   }) {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
@@ -5609,6 +5638,9 @@ interface class SoLoud {
     checkFinite(velZ, 'velZ');
     checkFinite(volume, 'volume');
     checkFinite(scale, 'scale');
+    if (fadeIn.isNegative) {
+      throw ArgumentError.value(fadeIn, 'fadeIn', 'must not be negative');
+    }
     validateLoopRegion(
       start: loopingStartAt,
       end: loopingEndAt,
@@ -5634,6 +5666,7 @@ interface class SoLoud {
       loopingStartOffsetAt: loopingStartOffsetAt,
       loopingEndOffsetAt: loopingEndOffsetAt,
       scale: scale,
+      fadeIn: fadeIn,
     );
 
     if (!_checkPlaybackResult(ret, from: 'play3d()')) {

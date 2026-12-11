@@ -92,7 +92,7 @@ void main() {
       reason: 'wet does not oscillate: $samples',
     );
 
-    filter.deactivate();
+    await filter.deactivate();
     expect(filter.isActive, isFalse);
     await SoLoud.instance.disposeSource(sound);
   });
@@ -137,7 +137,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 100));
       expect(filter.wet(soundHandle: handle).value, inInclusiveRange(0, 1));
       await SoLoud.instance.stop(handle);
-      filter.deactivate();
+      await filter.deactivate();
       expect(filter.isActive, isFalse);
 
       final bus = SoLoud.instance.createMixingBus(name: 'AM Bus');
@@ -164,7 +164,7 @@ void main() {
         isTrue,
         reason: 'bus wet fade did not complete',
       );
-      busFilter.deactivate();
+      await busFilter.deactivate();
       expect(busFilter.isActive, isFalse);
       await bus.dispose();
       await SoLoud.instance.disposeSource(sound);

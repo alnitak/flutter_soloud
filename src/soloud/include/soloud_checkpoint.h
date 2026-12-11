@@ -222,6 +222,12 @@ namespace SoLoud
 		// voice; a snapshot is only ever restored into the instance it came
 		// from.
 		unsigned long long mFilterId[FILTERS_PER_STREAM];
+		// ###### flutter_soloud local patch (filter fade) ######
+		// The fade of mFilter[i] (FilterInstance::mFadeGain and the two
+		// fields after it), which the mixer moves on with the voice.
+		float mFilterFadeGain[FILTERS_PER_STREAM];
+		float mFilterFadeTarget[FILTERS_PER_STREAM];
+		time mFilterFadeTime[FILTERS_PER_STREAM];
 		// Owned heap snapshots of the voice's filter instances; nullptr where
 		// the slot is empty or the filter cannot be re-mixed.
 		FilterStateSnapshot *mFilterState[FILTERS_PER_STREAM];

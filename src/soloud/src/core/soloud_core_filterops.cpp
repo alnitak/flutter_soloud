@@ -42,7 +42,18 @@ namespace SoLoud
 		aSoloud.mGlobalFilterMask.store(mask, std::memory_order_release);
 	}
 
-	void Soloud::setGlobalFilter(unsigned int aFilterId, Filter *aFilter)
+	// ###### flutter_soloud local patch (filter fade) ######
+	// A new instance that fades in from the unfiltered sound.
+	static void fadeInNewInstance(FilterInstance *aInstance, time aFadeTime)
+	{
+		if (aInstance != NULL && aFadeTime > 0)
+		{
+			aInstance->mFadeGain = 0.0f;
+			aInstance->fade(true, aFadeTime);
+		}
+	}
+
+	void Soloud::setGlobalFilter(unsigned int aFilterId, Filter *aFilter, time aFadeTime)
 	{
 		if (aFilterId >= FILTERS_PER_STREAM)
 			return;
@@ -58,6 +69,7 @@ namespace SoLoud
 		if (aFilter)
 		{
 			mFilterInstance[aFilterId] = mFilter[aFilterId]->createInstance();
+			fadeInNewInstance(mFilterInstance[aFilterId], aFadeTime);
 		}
 		updateGlobalFilterMask(*this);
 		unlockGlobalFilters_internal();
@@ -82,7 +94,7 @@ namespace SoLoud
 	}
 
 	// ###### flutter_soloud local patch (filter order) ######
-	void Soloud::insertGlobalFilter(unsigned int aSlot, Filter *aFilter)
+	void Soloud::insertGlobalFilter(unsigned int aSlot, Filter *aFilter, time aFadeTime)
 	{
 		const unsigned int last = FILTERS_PER_STREAM - 1;
 		if (aSlot > last || aFilter == NULL)
@@ -94,6 +106,7 @@ namespace SoLoud
 		{
 			mFilter[last] = aFilter;
 			mFilterInstance[last] = aFilter->createInstance();
+			fadeInNewInstance(mFilterInstance[last], aFadeTime);
 			rotateSlots_internal(mFilter, last, aSlot);
 			rotateSlots_internal(mFilterInstance, last, aSlot);
 			updateGlobalFilterMask(*this);
@@ -208,7 +221,7 @@ namespace SoLoud
 		FOR_ALL_VOICES_POST
 	}
 
-	void Soloud::addVoiceFilter(handle aVoiceHandle, unsigned int aFilterId, Filter *aFilter)
+	void Soloud::addVoiceFilter(handle aVoiceHandle, unsigned int aFilterId, Filter *aFilter, time aFadeTime)
 	{
 		if (aFilterId >= FILTERS_PER_STREAM || aFilter == NULL)
 			return;
@@ -217,6 +230,7 @@ namespace SoLoud
 		if (mVoice[ch] && mVoice[ch]->mFilter[aFilterId] == NULL)
 		{
 			mVoice[ch]->mFilter[aFilterId] = aFilter->createInstance();
+			fadeInNewInstance(mVoice[ch]->mFilter[aFilterId], aFadeTime);
 			// ###### flutter_soloud local patch (retroactive re-mix) ######
 			voiceStateChanged_internal(ch);
 		}
@@ -224,7 +238,7 @@ namespace SoLoud
 	}
 
 	// ###### flutter_soloud local patch (filter order) ######
-	void Soloud::insertVoiceFilter(handle aVoiceHandle, unsigned int aSlot, Filter *aFilter)
+	void Soloud::insertVoiceFilter(handle aVoiceHandle, unsigned int aSlot, Filter *aFilter, time aFadeTime)
 	{
 		const unsigned int last = FILTERS_PER_STREAM - 1;
 		if (aSlot > last || aFilter == NULL)
@@ -234,6 +248,7 @@ namespace SoLoud
 		if (mVoice[ch] && mVoice[ch]->mFilter[last] == NULL)
 		{
 			mVoice[ch]->mFilter[last] = aFilter->createInstance();
+			fadeInNewInstance(mVoice[ch]->mFilter[last], aFadeTime);
 			rotateSlots_internal(mVoice[ch]->mFilter, last, aSlot);
 			// The checkpoints of the voice hold its filters slot by slot.
 			voiceStateChanged_internal(ch);
@@ -285,6 +300,74 @@ namespace SoLoud
 			voiceStateChanged_internal(ch);
 		}
 		FOR_ALL_VOICES_POST
+	}
+
+	// ###### flutter_soloud local patch (filter fade) ######
+	void Soloud::fadeFilter(handle aVoiceHandle, unsigned int aFilterId, bool aOn, time aTime)
+	{
+		if (aFilterId >= FILTERS_PER_STREAM)
+			return;
+
+		if (aVoiceHandle == 0)
+		{
+			lockAudioMutex_internal();
+			lockGlobalFilters_internal();
+			if (mFilterInstance[aFilterId])
+			{
+				mFilterInstance[aFilterId]->fade(aOn, aTime);
+			}
+			unlockGlobalFilters_internal();
+			unlockAudioMutex_internal();
+			return;
+		}
+
+		FOR_ALL_VOICES_PRE
+		if (mVoice[ch] &&
+			mVoice[ch]->mFilter[aFilterId])
+		{
+			mVoice[ch]->mFilter[aFilterId]->fade(aOn, aTime);
+			// The checkpoints taken from here on hold the fade.
+			voiceStateChanged_internal(ch);
+		}
+		FOR_ALL_VOICES_POST
+	}
+
+	// ###### flutter_soloud local patch (filter fade) ######
+	bool Soloud::isFilterFadeDone(handle aVoiceHandle, unsigned int aFilterId)
+	{
+		if (aFilterId >= FILTERS_PER_STREAM)
+			return true;
+
+		bool done = true;
+		if (aVoiceHandle == 0)
+		{
+			lockAudioMutex_internal();
+			lockGlobalFilters_internal();
+			if (mFilterInstance[aFilterId])
+			{
+				done = mFilterInstance[aFilterId]->mFadeGain == mFilterInstance[aFilterId]->mFadeTarget;
+			}
+			unlockGlobalFilters_internal();
+			unlockAudioMutex_internal();
+			return done;
+		}
+
+		FOR_ALL_VOICES_PRE
+		if (mVoice[ch] &&
+			mVoice[ch]->mFilter[aFilterId])
+		{
+			const AudioSourceInstance *voice = mVoice[ch];
+			const FilterInstance *filter = voice->mFilter[aFilterId];
+			// The fade of a voice that is not mixed does not advance, and
+			// nothing of it is heard.
+			const bool mixed =
+				!(voice->mFlags & (AudioSourceInstance::PAUSED | AudioSourceInstance::INAUDIBLE)) &&
+				voice->mDelaySamples == 0;
+			if (mixed && filter->mFadeGain != filter->mFadeTarget)
+				done = false;
+		}
+		FOR_ALL_VOICES_POST
+		return done;
 	}
 
 	void Soloud::oscillateFilterParameter(handle aVoiceHandle, unsigned int aFilterId, unsigned int aAttributeId, float aFrom, float aTo, double aTime)

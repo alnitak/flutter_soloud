@@ -3180,6 +3180,33 @@ extern "C"
                          loopingStartOffsetAt, loopingEndOffsetAt, scale); });
   }
 
+  /// [play] with a fade in: the sound goes from silence to its volume over
+  /// [fadeIn] seconds, counted from its first sample.
+  ///
+  /// This additive entry point preserves the ABI of [play].
+  FFI_PLUGIN_EXPORT enum PlayerErrors playWithFadeIn(
+      unsigned int soundHash, unsigned int busId, float volume, float pan,
+      bool paused, bool looping, double loopingStartAt, double loopingEndAt,
+      int loopingStartOffsetAt, int loopingEndOffsetAt,
+      float scale, double fadeIn, unsigned int *handle)
+  {
+    if (handle != nullptr)
+      *handle = 0;
+    if (player.get() == nullptr || !player.get()->isInited())
+      return backendNotInited;
+    if (handle == nullptr)
+      return nullPointer;
+    if (!allFinite(volume, pan, loopingStartAt, loopingEndAt, scale, fadeIn) ||
+        fadeIn < 0)
+      return invalidParameter;
+    return noThrow([&]
+                   { return player.get()->play(
+                         soundHash, *handle, busId, volume, pan,
+                         paused, looping, loopingStartAt, loopingEndAt,
+                         loopingStartOffsetAt, loopingEndOffsetAt, scale,
+                         fadeIn); });
+  }
+
   /// Variant of [play] that takes an additional parameter, the time offset
   /// for the sound.
   ///
@@ -4598,6 +4625,120 @@ extern "C"
     return PlayerErrors::noError;
   }
 
+  /// The checks the filter fade exports share. [customFilterId] is read only
+  /// for the custom filter.
+  static PlayerErrors checkFilterFadeArgs(enum FilterType filterType,
+                                          int customFilterId)
+  {
+    if (player.get() == nullptr || !player.get()->isInited())
+      return backendNotInited;
+    if (!isValidFilterType(filterType))
+      return invalidParameter;
+    if (filterType == FilterType::CustomFilter &&
+        (customFilterId < 0 || customFilterId >= FILTERS_PER_STREAM))
+      return invalidParameter;
+    return noError;
+  }
+
+  /// [addFilter], or [addCustomFilter] when [filterType] is the custom
+  /// filter, with a fade in of [fadeTime] seconds. A filter that is fading
+  /// out ([fadeOutFilter]) fades back in instead.
+  FFI_PLUGIN_EXPORT enum PlayerErrors addFilterWithFade(
+      unsigned int soundHash, unsigned int busId, enum FilterType filterType,
+      int customFilterId, int position, double fadeTime)
+  {
+    const PlayerErrors check = checkFilterFadeArgs(filterType, customFilterId);
+    if (check != noError)
+      return check;
+    if (!std::isfinite(fadeTime) || fadeTime < 0)
+      return invalidParameter;
+    const int id = filterType == FilterType::CustomFilter ? customFilterId : -1;
+    if (soundHash == 0 && busId == 0)
+      return noThrow([&]
+                   { return player.get()->mFilters.addFilter(filterType, id, position, fadeTime); });
+
+    if (soundHash != 0)
+    {
+      auto const s = player.get()->findByHash(soundHash);
+      if (s == nullptr)
+        return soundHashNotFound;
+      return noThrow([&]
+                   { auto lk = player.get()->lockSounds(); return s->filters->addFilter(filterType, id, position, fadeTime); });
+    }
+    auto *busFilters = player.get()->findBusData(busId);
+    if (busFilters == nullptr)
+      return busIdNotFound;
+    return noThrow([&]
+                 { return busFilters->filters.addFilter(filterType, id, position, fadeTime); });
+  }
+
+  /// Start the fade out of an active filter over [fadeTime] seconds, before
+  /// it is removed (see [getFilterFadeOutState]).
+  FFI_PLUGIN_EXPORT enum PlayerErrors fadeOutFilter(
+      unsigned int soundHash, unsigned int busId, enum FilterType filterType,
+      int customFilterId, double fadeTime)
+  {
+    const PlayerErrors check = checkFilterFadeArgs(filterType, customFilterId);
+    if (check != noError)
+      return check;
+    if (!std::isfinite(fadeTime) || fadeTime < 0)
+      return invalidParameter;
+    // A fade is the work of the mixer: while the audio device is not running
+    // it would not advance. Nothing is heard then, so the filter is silenced
+    // at once.
+    if (player.get()->getAudioDeviceState() != audioDeviceStarted)
+      fadeTime = 0;
+    if (soundHash == 0 && busId == 0)
+      return noThrow([&]
+                   { return player.get()->mFilters.fadeOutFilter(filterType, customFilterId, fadeTime); });
+
+    if (soundHash != 0)
+    {
+      auto const s = player.get()->findByHash(soundHash);
+      if (s == nullptr)
+        return soundHashNotFound;
+      return noThrow([&]
+                   { auto lk = player.get()->lockSounds(); return s->filters->fadeOutFilter(filterType, customFilterId, fadeTime); });
+    }
+    auto *busFilters = player.get()->findBusData(busId);
+    if (busFilters == nullptr)
+      return busIdNotFound;
+    return noThrow([&]
+                 { return busFilters->filters.fadeOutFilter(filterType, customFilterId, fadeTime); });
+  }
+
+  /// Where the fade out of a filter is: [state] receives 0 (not fading out),
+  /// 1 (fading out) or 2 (faded out).
+  FFI_PLUGIN_EXPORT enum PlayerErrors getFilterFadeOutState(
+      unsigned int soundHash, unsigned int busId, enum FilterType filterType,
+      int customFilterId, int *state)
+  {
+    if (state != nullptr)
+      *state = 0;
+    const PlayerErrors check = checkFilterFadeArgs(filterType, customFilterId);
+    if (check != noError)
+      return check;
+    if (state == nullptr)
+      return nullPointer;
+    if (soundHash == 0 && busId == 0)
+      return noThrow([&]
+                   { *state = player.get()->mFilters.getFilterFadeOutState(filterType, customFilterId); return noError; });
+
+    if (soundHash != 0)
+    {
+      auto const s = player.get()->findByHash(soundHash);
+      if (s == nullptr)
+        return soundHashNotFound;
+      return noThrow([&]
+                   { auto lk = player.get()->lockSounds(); *state = s->filters->getFilterFadeOutState(filterType, customFilterId); return noError; });
+    }
+    auto *busFilters = player.get()->findBusData(busId);
+    if (busFilters == nullptr)
+      return busIdNotFound;
+    return noThrow([&]
+                 { *state = busFilters->filters.getFilterFadeOutState(filterType, customFilterId); return noError; });
+  }
+
   /// Set the effect parameter with id [attributeId]
   /// of [filterType] with [value] value.
   ///
@@ -5204,6 +5345,37 @@ extern "C"
                          velY, velZ, volume, paused, looping, loopingStartAt,
                          loopingEndAt, loopingStartOffsetAt,
                          loopingEndOffsetAt, scale); });
+  }
+
+  /// [play3dWithLoopPoints] with a fade in, see [playWithFadeIn].
+  ///
+  /// This additive entry point preserves the ABI of [play3dWithLoopPoints].
+  FFI_PLUGIN_EXPORT PlayerErrors play3dWithFadeIn(
+      unsigned int soundHash, unsigned int busId,
+      float posX, float posY, float posZ,
+      float velX, float velY, float velZ,
+      float volume, bool paused, bool looping, double loopingStartAt,
+      double loopingEndAt, int loopingStartOffsetAt, int loopingEndOffsetAt,
+      float scale, double fadeIn, unsigned int *handle)
+  {
+    if (handle != nullptr)
+      *handle = 0;
+    if (player.get() == nullptr || !player.get()->isInited() ||
+        player.get()->getSoundsCount() == 0)
+      return backendNotInited;
+    if (handle == nullptr)
+      return nullPointer;
+    if (!allFinite(posX, posY, posZ, velX, velY, velZ, volume,
+                   loopingStartAt, loopingEndAt, scale, fadeIn) ||
+        fadeIn < 0)
+      return invalidParameter;
+
+    return noThrow([&]
+                   { return player.get()->play3d(
+                         soundHash, *handle, busId, posX, posY, posZ, velX,
+                         velY, velZ, volume, paused, looping, loopingStartAt,
+                         loopingEndAt, loopingStartOffsetAt,
+                         loopingEndOffsetAt, scale, fadeIn); });
   }
 
   /// play3dClocked() is the 3d version of the playClocked() call.

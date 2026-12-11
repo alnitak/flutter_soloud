@@ -677,6 +677,8 @@ abstract class FlutterSoLoud {
   /// the start of the stream. The loop start point can be set with this
   /// parameter. [loopingEndAt] optionally sets the exclusive end of the loop;
   /// when it is `null`, the stream's natural end is used.
+  /// [fadeIn] if greater than zero, the sound goes from silence to its
+  /// volume over that time, counted from its first sample.
   /// Return the error if any and a new `newHandle` of this sound.
   @mustBeOverridden
   ({PlayerErrors error, SoundHandle newHandle}) play(
@@ -689,6 +691,7 @@ abstract class FlutterSoLoud {
     Duration loopingStartAt = Duration.zero,
     Duration? loopingEndAt,
     double scale = 1,
+    Duration fadeIn = Duration.zero,
   });
 
   /// Variant of [play] that takes an additional parameter, the time offset
@@ -1372,12 +1375,45 @@ abstract class FlutterSoLoud {
   /// [PlayerErrors.maxNumberOfFiltersReached] when the maximum number of
   /// filters has been reached (default is 8).
   /// [PlayerErrors.invalidParameter] when [index] is past the stack.
+  ///
+  /// With [fade] greater than zero the filter fades in over that time on
+  /// what is playing. A filter that is fading out (see [fadeOutFilter]) is
+  /// not added again: it fades back in, or is back at once without [fade].
   @mustBeOverridden
   PlayerErrors addFilter(
     FilterType filterType, {
     SoundHash? soundHash,
     int? busId,
     int index = -1,
+    Duration fade = Duration.zero,
+  });
+
+  /// Start the fade out of the active filter [filterType] (the custom
+  /// filter slot [customFilterId] for [FilterType.customFilter]) over
+  /// [fade], before it is removed: what is playing fades to the unfiltered
+  /// sound. The filter stays active: remove it when [getFilterFadeOutState]
+  /// no longer reports that it is fading out.
+  /// Returns:
+  /// [PlayerErrors.noError] if no errors.
+  /// [PlayerErrors.filterNotFound] if the filter is not active.
+  @mustBeOverridden
+  PlayerErrors fadeOutFilter(
+    FilterType filterType,
+    Duration fade, {
+    SoundHash? soundHash,
+    int? busId,
+    int customFilterId = 0,
+  });
+
+  /// Where the fade out started by [fadeOutFilter] is. `state` is 0 when
+  /// the filter is not fading out (it is not active, or it was added again
+  /// meanwhile), 1 while the fade is being mixed and 2 when it is over.
+  @mustBeOverridden
+  ({PlayerErrors error, int state}) getFilterFadeOutState(
+    FilterType filterType, {
+    SoundHash? soundHash,
+    int? busId,
+    int customFilterId = 0,
   });
 
   /// Move the active filter [filterType] (the custom filter slot
@@ -1452,6 +1488,8 @@ abstract class FlutterSoLoud {
   /// the start of the stream. The loop start point can be set with this
   /// parameter. [loopingEndAt] optionally sets the exclusive end of the loop;
   /// when it is `null`, the stream's natural end is used.
+  /// [fadeIn] if greater than zero, the sound goes from silence to its
+  /// volume over that time, counted from its first sample.
   /// Returns the handle of the sound, 0 if error.
   @mustBeOverridden
   ({PlayerErrors error, SoundHandle newHandle}) play3d(
@@ -1471,6 +1509,7 @@ abstract class FlutterSoLoud {
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
     double scale = 1,
+    Duration fadeIn = Duration.zero,
   });
 
   /// play3dClocked() is the 3d version of the [playClocked] call.
@@ -1987,13 +2026,14 @@ abstract class FlutterSoLoud {
   });
 
   /// Add a custom filter slot (`0..7`) to global, bus, or single-sound scope,
-  /// at [index] in the stack (see [addFilter]).
+  /// at [index] in the stack, with a fade in of [fade] (see [addFilter]).
   @mustBeOverridden
   PlayerErrors addCustomFilter(
     int customFilterId, {
     SoundHash? soundHash,
     int? busId,
     int index = -1,
+    Duration fade = Duration.zero,
   });
 
   /// Remove a custom filter slot (`0..7`).

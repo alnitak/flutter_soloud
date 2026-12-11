@@ -2757,7 +2757,8 @@ PlayerErrors Player::play(
     double loopingEndAt,
     long long loopingStartOffsetAt,
     long long loopingEndOffsetAt,
-    float scale)
+    float scale,
+    double fadeIn)
 {
     handle = 0;
 
@@ -2771,7 +2772,8 @@ PlayerErrors Player::play(
     if (!paused && soloud.isRenderAheadEnabled())
         return playScheduled(soundHash, handle, 0.0, 0.0, busId, volume, pan,
                              scale, looping, loopingStartAt, loopingEndAt,
-                             loopingStartOffsetAt, loopingEndOffsetAt);
+                             loopingStartOffsetAt, loopingEndOffsetAt, 0.0,
+                             fadeIn);
 
     ActiveSound *sound = findByHash(soundHash);
 
@@ -2861,6 +2863,12 @@ PlayerErrors Player::play(
         }
         setLooping(newHandle, true);
     }
+
+    // The voice is still paused: it starts from silence and fades in when
+    // it is mixed, now or when a voice asked to start paused is resumed (see
+    // SoLoud::Soloud::fadeIn). The fade is not its volume.
+    if (fadeIn > 0)
+        soloud.fadeIn(newHandle, fadeIn);
 
     if (!paused)
     {
@@ -3044,7 +3052,8 @@ PlayerErrors Player::playScheduled(
     double loopingEndAt,
     long long loopingStartOffsetAt,
     long long loopingEndOffsetAt,
-    double repeatEvery)
+    double repeatEvery,
+    double fadeIn)
 {
     handle = 0;
 
@@ -3086,7 +3095,8 @@ PlayerErrors Player::playScheduled(
     {
         newHandle = soloud.playScheduled(
             atTime, *sound->sound.get(), volume, pan, 0, scale, looping,
-            loopingStartAt, loopingEndAt, loopingStartOffsetAt, loopingEndOffsetAt, repeatEvery);
+            loopingStartAt, loopingEndAt, loopingStartOffsetAt, loopingEndOffsetAt, repeatEvery,
+                fadeIn);
     }
     else
     {
@@ -3094,7 +3104,8 @@ PlayerErrors Player::playScheduled(
         if (it != busMap.end())
             newHandle = it->second.bus.playScheduled(
                 atTime, *sound->sound.get(), volume, pan, scale, looping,
-                loopingStartAt, loopingEndAt, loopingStartOffsetAt, loopingEndOffsetAt, repeatEvery);
+                loopingStartAt, loopingEndAt, loopingStartOffsetAt, loopingEndOffsetAt, repeatEvery,
+                fadeIn);
         else
             return PlayerErrors::busIdNotFound;
     }
@@ -3981,7 +3992,8 @@ PlayerErrors Player::play3d(
     double loopingEndAt,
     long long loopingStartOffsetAt,
     long long loopingEndOffsetAt,
-    float scale)
+    float scale,
+    double fadeIn)
 {
     handle = 0;
 
@@ -3991,7 +4003,8 @@ PlayerErrors Player::play3d(
         return play3dScheduled(soundHash, handle, 0.0, 0.0, busId, posX, posY,
                                posZ, velX, velY, velZ, volume, scale, looping,
                                loopingStartAt, loopingEndAt,
-                               loopingStartOffsetAt, loopingEndOffsetAt);
+                               loopingStartOffsetAt, loopingEndOffsetAt, 0.0,
+                               fadeIn);
 
     ActiveSound *sound = findByHash(soundHash);
     if (sound == 0)
@@ -4088,6 +4101,12 @@ PlayerErrors Player::play3d(
         }
         setLooping(newHandle, true);
     }
+
+    // The voice is still paused: it starts from silence and fades in when
+    // it is mixed, now or when a voice asked to start paused is resumed (see
+    // SoLoud::Soloud::fadeIn). The fade is not its volume.
+    if (fadeIn > 0)
+        soloud.fadeIn(newHandle, fadeIn);
 
     if (!paused)
     {
@@ -4243,7 +4262,8 @@ PlayerErrors Player::play3dScheduled(
     double loopingEndAt,
     long long loopingStartOffsetAt,
     long long loopingEndOffsetAt,
-    double repeatEvery)
+    double repeatEvery,
+    double fadeIn)
 {
     handle = 0;
 
@@ -4294,7 +4314,7 @@ PlayerErrors Player::play3dScheduled(
             loopingStartAt,
             loopingEndAt,
             loopingStartOffsetAt,
-            loopingEndOffsetAt, repeatEvery);
+            loopingEndOffsetAt, repeatEvery, fadeIn);
     }
     else
     {
@@ -4311,7 +4331,7 @@ PlayerErrors Player::play3dScheduled(
                 loopingStartAt,
                 loopingEndAt,
                 loopingStartOffsetAt,
-                loopingEndOffsetAt, repeatEvery);
+                loopingEndOffsetAt, repeatEvery, fadeIn);
         else
             return PlayerErrors::busIdNotFound;
     }

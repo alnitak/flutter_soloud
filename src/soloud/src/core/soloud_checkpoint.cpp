@@ -604,6 +604,10 @@ namespace SoLoud
 		{
 			cv.mFilterLive[i] = v->mFilter[i] != NULL;
 			cv.mFilterId[i] = v->mFilter[i] != NULL ? v->mFilter[i]->mInstanceId : 0;
+			// ###### flutter_soloud local patch (filter fade) ######
+			cv.mFilterFadeGain[i] = v->mFilter[i] != NULL ? v->mFilter[i]->mFadeGain : 1.0f;
+			cv.mFilterFadeTarget[i] = v->mFilter[i] != NULL ? v->mFilter[i]->mFadeTarget : 1.0f;
+			cv.mFilterFadeTime[i] = v->mFilter[i] != NULL ? v->mFilter[i]->mFadeTime : 0;
 			// Refill, in order of preference, the snapshot this same filter
 			// produced last time, a spare of the same type, or allocate.
 			FilterStateSnapshot *reuse = takeRecycledFilterState(aRecycle, aRecycleIdxBySlot, aSlot, v->mPlayIndex, i);
@@ -685,6 +689,19 @@ namespace SoLoud
 				return false;
 		}
 		return true;
+	}
+
+	// ###### flutter_soloud local patch (filter fade) ######
+	// Put the fade of the filter in slot aSlot back where the snapshot has
+	// it, when the slot still holds the instance the snapshot was taken of.
+	static void restoreFilterFade(const CheckpointVoice &aVoiceState, AudioSourceInstance *aVoice, unsigned int aSlot)
+	{
+		FilterInstance *filter = aVoice->mFilter[aSlot];
+		if (filter == NULL || filter->mInstanceId != aVoiceState.mFilterId[aSlot])
+			return;
+		filter->mFadeGain = aVoiceState.mFilterFadeGain[aSlot];
+		filter->mFadeTarget = aVoiceState.mFilterFadeTarget[aSlot];
+		filter->mFadeTime = aVoiceState.mFilterFadeTime[aSlot];
 	}
 
 	// Copy the POD fields of a voice snapshot back onto a live instance.
@@ -1094,6 +1111,8 @@ namespace SoLoud
 				if (cv.mFilterState[i] != NULL && voice->mFilter[i] != NULL &&
 					voice->mFilter[i]->mInstanceId == cv.mFilterId[i])
 					voice->mFilter[i]->restoreState(cv.mFilterState[i]);
+				// ###### flutter_soloud local patch (filter fade) ######
+				restoreFilterFade(cv, voice, i);
 			}
 		}
 
@@ -1539,6 +1558,8 @@ namespace SoLoud
 					if (e.mBirth.mFilterState[k] != NULL && v->mFilter[k] != NULL &&
 						v->mFilter[k]->mInstanceId == e.mBirth.mFilterId[k])
 						v->mFilter[k]->restoreState(e.mBirth.mFilterState[k]);
+					// ###### flutter_soloud local patch (filter fade) ######
+					restoreFilterFade(e.mBirth, v, k);
 				}
 				mActiveVoiceDirty = true;
 			}

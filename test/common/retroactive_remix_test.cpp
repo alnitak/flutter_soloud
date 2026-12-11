@@ -1370,6 +1370,102 @@ std::vector<float> fadeBackIn(const std::string& what, bool withClick,
     return out;
 }
 
+// The largest distance of the left channel of `buf` from a voice of level
+// `level` that fades in over `fadeSamples` samples, and the frame of its
+// first sample in `first`. That one is the frame before the first sound:
+// the resampler gives a voice that enters the mix an empty history, so its
+// first sample is a zero whatever the gain, and it is not compared.
+double fadeInError(const std::vector<float>& buf, float level,
+                   unsigned int fadeSamples, long long* first)
+{
+    const size_t frames = buf.size() / 2;
+    size_t sound = frames;
+    for (size_t i = 0; i < frames; ++i) {
+        if (buf[i * 2] != 0.0f) {
+            sound = i;
+            break;
+        }
+    }
+    *first = sound == frames ? -1 : (long long)sound - 1;
+    if (sound == frames || sound == 0)
+        return 1e9;
+    const size_t start = sound - 1;
+    double err = 0;
+    for (size_t i = sound; i < frames; ++i) {
+        const double k = (double)(i - start) + 1.0;
+        const double want = k >= fadeSamples ? level : level * k / fadeSamples;
+        err = std::max(err, std::fabs((double)buf[i * 2] - want));
+    }
+    return err;
+}
+
+// A voice that starts with a fade in (playScheduled with aFadeIn), and the
+// ring. The fade in starts with the first sample of the voice and lasts its
+// time, wherever the start is: at the playhead ("now": the window is mixed
+// again, and the voice starts after the crossfade of the rewrite), further
+// inside the window, or past the write head. The voice waits for its start
+// in silence, for less than a mix quantum when the window is mixed again:
+// the fade in must not be spent there.
+void testFadeInOfAStart()
+{
+    constexpr unsigned int kFadeSamples = 882;
+    for (const long ahead : {0L, 700L, 1000L, 5000L}) {
+        Rig rig;
+        PulseSource a(10000000, 1.0f);
+        rig.topUp();
+        rig.discard(2304);
+        const SoLoud::time playhead = rig.engine.getPlayheadTime();
+        const SoLoud::handle h = rig.engine.playScheduled(
+            ahead == 0 ? 0.0 : playhead + (double)ahead / kSampleRate, a,
+            -1.0f, 0.0f, 0, 1.0f, false, 0.0, 0.0, -1, -1, 0.0,
+            (double)kFadeSamples / kSampleRate);
+        EXPECT(h != 0, "%ld ahead: play failed", ahead);
+        EXPECT(rig.engine.getVolume(h) == 1.0f, "%ld ahead: the volume is %f",
+               ahead, rig.engine.getVolume(h));
+        const std::vector<float> buf =
+            readOn(rig, (unsigned int)ahead + kFadeSamples + 2048);
+        const float level = buf[buf.size() - 2];
+        EXPECT(level > 0.5f, "%ld ahead: the voice is not heard (%f)", ahead,
+               level);
+        long long first = -1;
+        const double err = fadeInError(buf, level, kFadeSamples, &first);
+        const long want = ahead < RETRO_REWRITE_CROSSFADE_FRAMES
+                              ? RETRO_REWRITE_CROSSFADE_FRAMES
+                              : ahead;
+        EXPECT(first >= want && first <= want + 4,
+               "%ld ahead: the voice starts at %lld, expected ~%ld", ahead,
+               first, want);
+        EXPECT(err < 1e-4, "%ld ahead: the fade in is off by %g", ahead, err);
+    }
+
+    // A rollback during the fade in (another voice starts) mixes it again
+    // as it was: the birth of the voice is replayed with its fade in.
+    {
+        constexpr unsigned int kLong = 6000;
+        Rig rig;
+        PulseSource a(10000000, 1.0f);
+        PulseSource silent(64, 0.0f);
+        rig.topUp();
+        rig.discard(2304);
+        const SoLoud::time playhead = rig.engine.getPlayheadTime();
+        rig.engine.playScheduled(playhead + 500.0 / kSampleRate, a, -1.0f, 0.0f,
+                                 0, 1.0f, false, 0.0, 0.0, -1, -1, 0.0,
+                                 (double)kLong / kSampleRate);
+        std::vector<float> buf(1000 * 2);
+        rig.engine.mRenderRing.read(buf.data(), 1000);
+        rig.engine.play(silent);
+        const std::vector<float> rest = readOn(rig, kLong + 2048);
+        buf.insert(buf.end(), rest.begin(), rest.end());
+        const float level = buf[buf.size() - 2];
+        long long first = -1;
+        const double err = fadeInError(buf, level, kLong, &first);
+        EXPECT(first >= 500 && first <= 504,
+               "the voice starts at %lld, expected ~500", first);
+        EXPECT(err < 1e-4,
+               "the fade in after a rollback during it is off by %g", err);
+    }
+}
+
 void testFadeBackInAndARollback()
 {
     for (const std::string what : {"pause", "seek", "turned back"}) {
@@ -2716,6 +2812,7 @@ void runAll()
     testScheduledStopWithFade();
     testScheduledStopWithFadeWhenTheRemixIsRefused();
     testAStopScheduledAgainDuringItsFade();
+    testFadeInOfAStart();
     testFadeBackInAndARollback();
     testWriteHeadScheduledFadeSurvivesRetroactivePlay();
     testPitchShiftedResamplerBlockBoundaryContinuity();

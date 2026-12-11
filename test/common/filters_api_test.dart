@@ -553,7 +553,7 @@ void main() {
             isTrue,
             reason: 'wet is ${wet.value}',
           );
-          f.deactivate();
+          await f.deactivate();
         });
 
         test('oscillateFilterParameter stays within its range', () async {
@@ -581,7 +581,7 @@ void main() {
             seen.add(v);
           }
           expect(seen.length, greaterThan(1), reason: 'it oscillates');
-          f.deactivate();
+          await f.deactivate();
         });
 
         test('SoLoud.fadeGlobalFilterParameter reaches the target', () async {
@@ -594,7 +594,7 @@ void main() {
           );
           final wet = filter.params.first.global();
           expect(await waitUntil(() => (wet.value - 0.4).abs() < 1e-3), isTrue);
-          f.deactivate();
+          await f.deactivate();
         });
 
         test('SoLoud.oscillateGlobalFilterParameter oscillates', () async {
@@ -614,7 +614,7 @@ void main() {
             seen.add(wet.value);
           }
           expect(seen.length, greaterThan(1), reason: 'it oscillates');
-          f.deactivate();
+          await f.deactivate();
         });
 
         test('an attribute index beyond the parameters is refused', () {
@@ -1075,7 +1075,7 @@ void main() {
         expect(_globals.customFilter(0).isActive, isFalse);
         final h = soloud.play(sound);
         expect(slot.wet(soundHandle: h).value, closeTo(1, 1e-4));
-        slot.deactivate();
+        await slot.deactivate();
       },
     );
   });

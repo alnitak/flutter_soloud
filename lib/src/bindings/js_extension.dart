@@ -404,6 +404,25 @@ external int wasmPlay(
   int handlePtr,
 );
 
+@JS('Module_soloud._playWithFadeIn')
+external int wasmPlayWithFadeIn(
+  int soundHash,
+  int busId,
+  double volume,
+  double pan,
+  // ignore: avoid_positional_boolean_parameters
+  bool paused,
+  // ignore: avoid_positional_boolean_parameters
+  bool looping,
+  double loopingStartAt,
+  double loopingEndAt,
+  int loopingStartOffsetAt,
+  int loopingEndOffsetAt,
+  double scale,
+  double fadeIn,
+  int handlePtr,
+);
+
 @JS('Module_soloud._playClocked')
 external int wasmPlayClocked(
   int soundHash,
@@ -753,6 +772,34 @@ external int wasmMoveFilter(
 @JS('Module_soloud._removeFilter')
 external int wasmRemoveFilter(int soundHash, int busId, int filterType);
 
+@JS('Module_soloud._addFilterWithFade')
+external int wasmAddFilterWithFade(
+  int soundHash,
+  int busId,
+  int filterType,
+  int customFilterId,
+  int position,
+  double fadeTime,
+);
+
+@JS('Module_soloud._fadeOutFilter')
+external int wasmFadeOutFilter(
+  int soundHash,
+  int busId,
+  int filterType,
+  int customFilterId,
+  double fadeTime,
+);
+
+@JS('Module_soloud._getFilterFadeOutState')
+external int wasmGetFilterFadeOutState(
+  int soundHash,
+  int busId,
+  int filterType,
+  int customFilterId,
+  int statePtr,
+);
+
 @JS('Module_soloud._setFilterParams')
 external int wasmSetFilterParams(
   int handle,
@@ -789,6 +836,28 @@ external int wasmPlay3d(
   int loopingStartOffsetAt,
   int loopingEndOffsetAt,
   double scale,
+  int handlePtr,
+);
+
+@JS('Module_soloud._play3dWithFadeIn')
+external int wasmPlay3dWithFadeIn(
+  int soundHash,
+  int busId,
+  double posX,
+  double posY,
+  double posZ,
+  double velX,
+  double velY,
+  double velZ,
+  double volume,
+  int paused,
+  int looping,
+  double loopingStartAt,
+  double loopingEndAt,
+  int loopingStartOffsetAt,
+  int loopingEndOffsetAt,
+  double scale,
+  double fadeIn,
   int handlePtr,
 );
 

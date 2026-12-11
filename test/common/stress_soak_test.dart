@@ -207,7 +207,7 @@ class _Soak {
     handles.clear();
     for (final f in _filters) {
       try {
-        f.deactivate(null, null);
+        await f.deactivate(null, null);
       } on SoLoudCppException {
         // Not active.
       }

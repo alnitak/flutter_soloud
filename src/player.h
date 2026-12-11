@@ -565,7 +565,8 @@ public:
                     float volume = 1.0f, float pan = 0.0f, bool paused = false,
                     bool looping = false, double loopingStartAt = 0.0,
                     double loopingEndAt = 0.0, long long loopingStartOffsetAt = -1,
-                    long long loopingEndOffsetAt = -1, float scale = 1.0f);
+                    long long loopingEndOffsetAt = -1, float scale = 1.0f,
+                    double fadeIn = 0.0);
 
   /// @brief Whether [sound] can repeat every [repeatEvery] seconds when
   /// played at speed [scale]: the check behind the `repeatEvery` argument of
@@ -692,7 +693,7 @@ public:
                              double loopingEndAt = 0.0,
                              long long loopingStartOffsetAt = -1,
                              long long loopingEndOffsetAt = -1,
-                             double repeatEvery = 0.0);
+                             double repeatEvery = 0.0, double fadeIn = 0.0);
 
   /// @brief Make a repeating voice (see the `repeatEvery` argument of
   /// [playClocked]) start no further pass: the passes that sound play to
@@ -1136,7 +1137,8 @@ public:
                       float volume = 1.0f, bool paused = 0,
                       bool looping = false, double loopingStartAt = 0.0,
                       double loopingEndAt = 0.0, long long loopingStartOffsetAt = -1,
-                      long long loopingEndOffsetAt = -1, float scale = 1.0f);
+                      long long loopingEndOffsetAt = -1, float scale = 1.0f,
+                      double fadeIn = 0.0);
 
   /// @brief play3dClocked() is the 3d version of the playClocked() call.
   ///
@@ -1208,7 +1210,7 @@ public:
                                double loopingEndAt = 0.0,
                                long long loopingStartOffsetAt = -1,
                                long long loopingEndOffsetAt = -1,
-                               double repeatEvery = 0.0);
+                               double repeatEvery = 0.0, double fadeIn = 0.0);
 
   /// You can set and get the current value of the speed of
   /// sound width the get3dSoundSpeed() and set3dSoundSpeed() functions.

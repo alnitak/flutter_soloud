@@ -110,7 +110,7 @@ Future<OutputBuffer> testAmplitudeModulatorFilterGlobal() async {
   filter.wet.value = 1;
   strBuf.writeln('Wet oscillation verified');
 
-  filter.deactivate();
+  await filter.deactivate();
   assert(!filter.isActive, 'Global amplitude modulator should be inactive');
   await SoLoud.instance.disposeSource(sound);
   deinit();
@@ -168,7 +168,7 @@ Future<OutputBuffer> testAmplitudeModulatorFilterSingle() async {
   strBuf.writeln('Sound-level set/get/fade/oscillate verified');
 
   await SoLoud.instance.stop(handle);
-  filter.deactivate();
+  await filter.deactivate();
   assert(!filter.isActive, 'Sound amplitude modulator should be inactive');
 
   // Mixing-bus filter.
@@ -193,7 +193,7 @@ Future<OutputBuffer> testAmplitudeModulatorFilterSingle() async {
   );
   strBuf.writeln('Bus-level set/get/fade verified');
 
-  busFilter.deactivate();
+  await busFilter.deactivate();
   assert(!busFilter.isActive, 'Bus amplitude modulator should be inactive');
   await bus.dispose();
   await SoLoud.instance.disposeSource(sound);

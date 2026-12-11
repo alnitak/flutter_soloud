@@ -101,6 +101,11 @@ namespace SoLoud
 		virtual BusInstance *createInstance();
 		// Set filter. Set to NULL to clear the filter.
 		virtual void setFilter(unsigned int aFilterId, Filter *aFilter);
+		// ###### flutter_soloud local patch (filter fade) ######
+		// setFilter, and with aFadeTime greater than 0 the live instance
+		// fades in from the unfiltered sound over that time (see
+		// Soloud::fadeFilter); the same in insertFilter.
+		void setFilter(unsigned int aFilterId, Filter *aFilter, time aFadeTime);
 		// Move the filter and its live instance from aFromSlot to aToSlot,
 		// leaving aFromSlot empty. Unlike setFilter, the live instance is
 		// moved as-is, preserving its current parameter values.
@@ -109,7 +114,7 @@ namespace SoLoud
 		// Set aFilter at aSlot and move the filters from aSlot up by one slot,
 		// live instances included, in one hold of the audio mutex. Does nothing
 		// when the last slot is taken.
-		void insertFilter(unsigned int aSlot, Filter *aFilter);
+		void insertFilter(unsigned int aSlot, Filter *aFilter, time aFadeTime = 0);
 		// Move the filter at aFromSlot to aToSlot, and the ones between by one
 		// slot toward aFromSlot, live instances included, in one hold of the
 		// audio mutex. The instances keep their parameters and fades.
@@ -120,13 +125,13 @@ namespace SoLoud
 		// aLoopStartOffset / aLoopEndOffset: optional exact frame offsets (-1 = inactive / use aLoopPoint/aLoopEndPoint).
 		handle playClocked(time aSoundTime, AudioSource &aSound, float aVolume = 1.0f, float aPan = 0.0f, float aScale = 1.0f, bool aLooping = false, time aLoopPoint = 0.0, time aLoopEndPoint = 0.0, long long aLoopStartOffset = -1, long long aLoopEndOffset = -1, time aRepeatEvery = 0.0);
 		// Play sound through the bus at an absolute engine time (see Soloud::getEngineTime), with sample accuracy.
-		handle playScheduled(time aEngineTime, AudioSource &aSound, float aVolume = 1.0f, float aPan = 0.0f, float aScale = 1.0f, bool aLooping = false, time aLoopPoint = 0.0, time aLoopEndPoint = 0.0, long long aLoopStartOffset = -1, long long aLoopEndOffset = -1, time aRepeatEvery = 0.0);
+		handle playScheduled(time aEngineTime, AudioSource &aSound, float aVolume = 1.0f, float aPan = 0.0f, float aScale = 1.0f, bool aLooping = false, time aLoopPoint = 0.0, time aLoopEndPoint = 0.0, long long aLoopStartOffset = -1, long long aLoopEndOffset = -1, time aRepeatEvery = 0.0, time aFadeIn = 0.0);
 		// Start playing a 3d audio source through the bus
 		handle play3d(AudioSource &aSound, float aPosX, float aPosY, float aPosZ, float aVelX = 0.0f, float aVelY = 0.0f, float aVelZ = 0.0f, float aVolume = 1.0f, bool aPaused = 0, float aScale = 1.0f, bool aLooping = false, time aLoopPoint = 0.0, time aLoopEndPoint = 0.0, long long aLoopStartOffset = -1, long long aLoopEndOffset = -1);
 		// Start playing a 3d audio source through the bus, delayed in relation to other sounds called via this function.
 		handle play3dClocked(time aSoundTime, AudioSource &aSound, float aPosX, float aPosY, float aPosZ, float aVelX = 0.0f, float aVelY = 0.0f, float aVelZ = 0.0f, float aVolume = 1.0f, float aScale = 1.0f, bool aLooping = false, time aLoopPoint = 0.0, time aLoopEndPoint = 0.0, long long aLoopStartOffset = -1, long long aLoopEndOffset = -1, time aRepeatEvery = 0.0);
 		// Start playing a 3d audio source through the bus at an absolute engine time (see Soloud::getEngineTime), with sample accuracy.
-		handle play3dScheduled(time aEngineTime, AudioSource &aSound, float aPosX, float aPosY, float aPosZ, float aVelX = 0.0f, float aVelY = 0.0f, float aVelZ = 0.0f, float aVolume = 1.0f, float aScale = 1.0f, bool aLooping = false, time aLoopPoint = 0.0, time aLoopEndPoint = 0.0, long long aLoopStartOffset = -1, long long aLoopEndOffset = -1, time aRepeatEvery = 0.0);
+		handle play3dScheduled(time aEngineTime, AudioSource &aSound, float aPosX, float aPosY, float aPosZ, float aVelX = 0.0f, float aVelY = 0.0f, float aVelZ = 0.0f, float aVolume = 1.0f, float aScale = 1.0f, bool aLooping = false, time aLoopPoint = 0.0, time aLoopEndPoint = 0.0, long long aLoopStartOffset = -1, long long aLoopEndOffset = -1, time aRepeatEvery = 0.0, time aFadeIn = 0.0);
 		// Set number of channels for the bus (default 2)
 		result setChannels(unsigned int aChannels);
 		// Enable or disable visualization data gathering
