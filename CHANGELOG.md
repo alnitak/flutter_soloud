@@ -14,6 +14,10 @@
 - **Pull and buffer streams**: no more click, sometimes loud, in the right channel when a stream starts playing, or when its data turns out to have more channels than the stream was set up with #646. Thanks to @Zekfad #643
 - **Pull streams**: `setRelativePlaySpeed` now holds; before, the speed went back to normal after a few milliseconds #647. Thanks to @Zekfad #644
 - **Pull streams**: a stream no longer stops before its end when its last data arrives after playback has run out of buffered audio.
+- **Buffer and pull streams**: no more click when a stream runs out of data or pauses to buffer, nor when it goes on: the sound fades out and back in over a few milliseconds. A pull stream moved with `seek` to a part that is not buffered yet fades in when its data arrives #643
+- **Pause**: a resumed sound goes on from the exact point where it was paused. Before, up to 12 ms of it could be replaced by silence, with a click #643
+- **`seek`**: the new position is heard at once. Before, up to 12 ms of the old position could still play after the call #643
+- **Active voice limit**: a sound that was left out of the mix, with more sounds playing than the limit (16 by default), fades in when it gets a place again instead of starting with a click.
 - **Scheduled stops**: `scheduleStop`, `stopScheduled`, `fadeScheduled(..., thenStop: true)` and the `duration` of `playScheduled` now end the sound on time also when more sounds play than the active voice limit (16 by default). Before, a sound left out of the mix was not stopped and its handle stayed valid. A sound fading out before its stop was the first to be left out.
 - **`fadeScheduled`** with the render-ahead ring: a fade shorter than 8 ms with `thenStop: true` no longer cuts the sound at once, without fading it, while a pull stream or a waveform is playing.
 - **`stop`**: its future no longer takes 300 ms, with a "stop() takes too much time" error in the log, for a voice group, for the handle of a mixing bus, or when called twice for the same handle.
