@@ -217,6 +217,7 @@ namespace SoLoud
 		}
 		mPublishedVoiceCount = 0;
 		mPublishedEngineTime.store(0, std::memory_order_relaxed);
+		mPublishedGlobalVolume.store(0, std::memory_order_relaxed);
 
 		m3dPosition[0] = 0;
 		m3dPosition[1] = 0;
@@ -738,6 +739,8 @@ namespace SoLoud
 		// The ring is reallocated below; nothing may be mixing into it.
 		stopRenderWorker_internal();
 		mGlobalVolume = 1;
+		// ###### flutter_soloud local patch (published voice state) ######
+		mPublishedGlobalVolume.store(1, std::memory_order_release);
 		mChannels = aChannels;
 		mSamplerate = aSamplerate;
 		mBufferSize = aBufferSize;

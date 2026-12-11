@@ -1399,6 +1399,9 @@ namespace SoLoud
 		unsigned int mPublishedVoiceCount;
 		// mStreamTime when the audio mutex was last released: getEngineTime().
 		std::atomic<double> mPublishedEngineTime;
+		// mGlobalVolume when the audio mutex was last released:
+		// getGlobalVolume(). The mixer writes mGlobalVolume during a fade.
+		std::atomic<float> mPublishedGlobalVolume;
 
 		// List of currently active voices
 		unsigned int mActiveVoice[VOICE_COUNT];

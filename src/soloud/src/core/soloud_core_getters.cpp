@@ -48,7 +48,15 @@ namespace SoLoud
 
 	float Soloud::getGlobalVolume() const
 	{
+		// ###### flutter_soloud local patch (published voice state) ######
+		// The mixer writes mGlobalVolume while a fade runs, under the audio
+		// mutex: read the copy its last release published, as the voice
+		// getters do.
+#if SOLOUD_PUBLISHED_VOICE_STATE
+		return mPublishedGlobalVolume.load(std::memory_order_acquire);
+#else
 		return mGlobalVolume;
+#endif
 	}
 
 	handle Soloud::getHandleFromVoice_internal(unsigned int aVoice) const
@@ -601,6 +609,7 @@ namespace SoLoud
 			publishVoiceSlot_internal(i);
 		mPublishedVoiceCount = mHighestVoice;
 		mPublishedEngineTime.store(mStreamTime, std::memory_order_release);
+		mPublishedGlobalVolume.store(mGlobalVolume, std::memory_order_release);
 #endif
 	}
 

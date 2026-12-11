@@ -803,15 +803,22 @@ namespace SoLoud
 
 	void Soloud::fadeGlobalVolume(float aTo, time aTime)
 	{
-		float from = getGlobalVolume();
+		// ###### flutter_soloud local patch (retroactive re-mix) ######
+		// ###### flutter_soloud local patch (published voice state) ######
+		// The fade starts from the volume the mixer has reached, read under
+		// the audio mutex: the mixer writes it while another fade runs.
+		lockAudioMutex_internal();
+		const float from = mGlobalVolume;
 		if (aTime <= 0 || aTo == from)
 		{
-			setGlobalVolume(aTo);
-			return;
+			// As setGlobalVolume().
+			mGlobalVolumeFader.mActive = 0;
+			mGlobalVolume = aTo;
 		}
-		// ###### flutter_soloud local patch (retroactive re-mix) ######
-		lockAudioMutex_internal();
-		mGlobalVolumeFader.set(from, aTo, aTime, mStreamTime);
+		else
+		{
+			mGlobalVolumeFader.set(from, aTo, aTime, mStreamTime);
+		}
 		engineStateChanged_internal();
 		unlockAudioMutex_internal();
 	}

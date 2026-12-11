@@ -32,6 +32,12 @@
 //                    returns what the locked read returns.
 //   read-after-set   With a mixer running, a read right after a set returns
 //                    the value set.
+//   global-volume    With the mixer running a global volume fade, fades
+//                    started from another thread and getGlobalVolume()
+//                    read only what the mutex's releases published (meant
+//                    for ThreadSanitizer: the mixer writes the volume during
+//                    a fade); a read right after a set returns the value
+//                    set, and a fade ends at its target.
 //   stale-handle     A handle whose slot holds another voice now reads as no
 //                    voice, never as the other one.
 //   bit-exact        A paused voice's volume and pan set from 0 to -0 read
@@ -816,6 +822,50 @@ void testReadAfterSet()
     soloud.deinit();
 }
 
+// ---- global-volume --------------------------------------------------------------
+
+void testGlobalVolume()
+{
+    std::printf("global-volume: global volume fades and reads, with the mixer fading\n");
+    SoLoud::Soloud soloud;
+    if (!initEngine(soloud, false))
+        return;
+    Tone tone(0.25f);
+    soloud.play(tone);
+    Mixer mixer(soloud, false);
+    mixer.setFree(true);
+    EXPECT(waitFor([&] { return mixer.blocks() >= 4; }, 5000), "the mixer did not mix");
+
+    std::mt19937 random(11);
+    for (int i = 0; i < 400; i++)
+    {
+        // A fade the mixer runs while the next ones start from where it is.
+        const float to = static_cast<float>(random() % 1000) / 1000.0f;
+        soloud.fadeGlobalVolume(to, 0.02 + static_cast<double>(random() % 50) / 1000.0);
+        const float read = soloud.getGlobalVolume();
+        EXPECT(std::isfinite(read) && read >= 0.0f && read <= 1.0f, "getGlobalVolume during a fade: %f", read);
+        if (i % 50 == 49)
+        {
+            const float set = static_cast<float>(random() % 1000) / 1000.0f;
+            soloud.setGlobalVolume(set);
+            EXPECT(soloud.getGlobalVolume() == set, "getGlobalVolume after setGlobalVolume(%f): %f", set,
+                   soloud.getGlobalVolume());
+        }
+    }
+    soloud.fadeGlobalVolume(0.5f, 0.02);
+    const unsigned int blocks = mixer.blocks();
+    // 0.02 s is a few blocks; give it many more.
+    EXPECT(waitFor([&] { return mixer.blocks() >= blocks + 40; }, 5000), "the mixer stopped");
+    EXPECT(soloud.getGlobalVolume() == 0.5f, "getGlobalVolume after the fade to 0.5 ended: %f",
+           soloud.getGlobalVolume());
+    soloud.fadeGlobalVolume(0.25f, 0);
+    EXPECT(soloud.getGlobalVolume() == 0.25f, "getGlobalVolume after a fade of 0 s to 0.25: %f",
+           soloud.getGlobalVolume());
+    mixer.setFree(false);
+    mixer.waitIdle();
+    soloud.deinit();
+}
+
 // ---- stale-handle ---------------------------------------------------------------
 
 void testStaleHandle()
@@ -1164,6 +1214,8 @@ int main(int argc, char **argv)
         testNoWaitTopUp();
     if (run("read-after-set"))
         testReadAfterSet();
+    if (run("global-volume"))
+        testGlobalVolume();
     if (run("stale-handle"))
         testStaleHandle();
     if (run("bit-exact"))
