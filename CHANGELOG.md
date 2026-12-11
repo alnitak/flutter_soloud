@@ -40,6 +40,7 @@
 - **`disposeSource`** and **`disposeAllSources`** no longer wait, sometimes for seconds, while the output device starts, stops or changes. They are called on the UI thread, so on Android this could end in an ANR.
 - **Crashes**: no more crash (use after free) when a sound is disposed while another thread plays it or calls one of its filters, nor when `deinit` runs while another thread calls into the engine. A play that loses the race to a dispose now finds no sound.
 - **Device idle stop and interruptions**: the mixer no longer stops mixing while an interruption is handled or the device starts or stops, and the end of an interruption no longer waits for the mixer before the device starts again.
+- **`biquadResonantFilter`**: the cutoff (`frequency`) now reaches 20000 Hz, as the native filter allows, instead of stopping at 8000 Hz. A low-pass can glide open until nothing is cut, instead of switching off its `wet` to let the highs back in.
 
 ## 5.5.2 (7 Dec 2026)
 
