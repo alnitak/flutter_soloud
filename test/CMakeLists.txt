@@ -1371,6 +1371,14 @@ target_link_libraries(device_list_test PRIVATE ${CMAKE_DL_LIBS} ${SOLOUD_M_LIB} 
 add_test(NAME device_list_test COMMAND device_list_test WORKING_DIRECTORY ${REPO_ROOT})
 set_tests_properties(device_list_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
 
+# ---- test/common/device_resampler_test.sh
+add_executable(device_resampler_test
+  ${REPO_ROOT}/test/common/device_resampler_test.cpp
+)
+target_link_libraries(device_resampler_test PRIVATE ${CMAKE_DL_LIBS} ${SOLOUD_M_LIB} Threads::Threads ${SOLOUD_PLATFORM_LIBS})
+add_test(NAME device_resampler_test COMMAND device_resampler_test WORKING_DIRECTORY ${REPO_ROOT})
+set_tests_properties(device_resampler_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
+
 # ---- test/common/engine_lifecycle_test.sh
 add_library(engine_lifecycle_test_obj0 OBJECT ${REPO_ROOT}/src/pffft/pffft.c)
 target_include_directories(engine_lifecycle_test_obj0 PRIVATE ${REPO_ROOT}/src/pffft)

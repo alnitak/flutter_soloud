@@ -1,0 +1,312 @@
+// Standalone tests for the output device's rate converter
+// (src/soloud/src/backend/miniaudio/soloud_miniaudio_resampler.h).
+//
+// A 48 kHz engine plays into a device at another rate through miniaudio's
+// own device path: a custom backend stands in for Core Audio, reports the
+// device's rate and period, and pulls each period with
+// ma_device_handle_backend_data_callback, as Core Audio's render callback
+// does. Each case plays one tone and fits it in what the device receives;
+// everything else (images, aliases, a frame dropped or repeated) is the
+// residual, which must lie kResidualDb or more under the tone. A tone above
+// the device's Nyquist must come out kResidualDb or more under where it went
+// in. The engine must be asked for exactly the frames the device consumed.
+// miniaudio's linear resampler, which the device used before, is measured
+// alongside for comparison: from 48 to 44.1 kHz it leaves an image of each
+// tone 3.9 kHz under it, 24 dB down at 10 kHz.
+//
+// Needs no audio hardware. Build and run from the flutter_soloud repository
+// root with:
+//
+//   ./test/common/device_resampler_test.sh [--asan|--tsan]
+
+#define MINIAUDIO_IMPLEMENTATION
+#define MA_ENABLE_ONLY_SPECIFIC_BACKENDS
+#define MA_ENABLE_CUSTOM
+#define MA_NO_DECODING
+#define MA_NO_ENCODING
+#define MA_NO_RESOURCE_MANAGER
+#define MA_NO_NODE_GRAPH
+#define MA_NO_ENGINE
+#define MA_NO_GENERATION
+#include "../../src/soloud/src/backend/miniaudio/miniaudio.h"
+#include "../../src/soloud/src/backend/miniaudio/soloud_miniaudio_resampler.h"
+
+#include <cmath>
+#include <cstdio>
+#include <vector>
+
+namespace
+{
+    int gFailures = 0;
+
+    void check(bool condition, const char *what)
+    {
+        if (!condition)
+        {
+            ++gFailures;
+            std::printf("  FAIL: %s\n", what);
+        }
+    }
+
+    constexpr ma_uint32 kEngineRate = 48000;
+    constexpr ma_uint32 kChannels = 2;
+    constexpr double kResidualDb = -95.0;
+    constexpr double kPi = 3.14159265358979323846;
+
+    // The device the custom backend opens.
+    ma_uint32 gDeviceRate = 44100;
+    ma_uint32 gDevicePeriod = 512;
+
+    ma_result onDeviceInit(ma_device *, const ma_device_config *, ma_device_descriptor *playback, ma_device_descriptor *)
+    {
+        playback->format = ma_format_f32;
+        playback->channels = kChannels;
+        playback->sampleRate = gDeviceRate;
+        playback->periodSizeInFrames = gDevicePeriod;
+        playback->periodCount = 2;
+        return MA_SUCCESS;
+    }
+    ma_result onDeviceNoop(ma_device *) { return MA_SUCCESS; }
+    ma_result onContextUninit(ma_context *) { return MA_SUCCESS; }
+    ma_result onEnumerate(ma_context *, ma_enum_devices_callback_proc, void *) { return MA_SUCCESS; }
+    ma_result onGetInfo(ma_context *, ma_device_type, const ma_device_id *, ma_device_info *info)
+    {
+        ma_strncpy_s(info->name, sizeof(info->name), "test", (size_t)-1);
+        info->isDefault = MA_TRUE;
+        return MA_SUCCESS;
+    }
+    ma_result onContextInit(ma_context *, const ma_context_config *, ma_backend_callbacks *callbacks)
+    {
+        // Asynchronous, as Core Audio is: no read, write or data loop.
+        callbacks->onContextUninit = onContextUninit;
+        callbacks->onContextEnumerateDevices = onEnumerate;
+        callbacks->onContextGetDeviceInfo = onGetInfo;
+        callbacks->onDeviceInit = onDeviceInit;
+        callbacks->onDeviceUninit = onDeviceNoop;
+        callbacks->onDeviceStart = onDeviceNoop;
+        callbacks->onDeviceStop = onDeviceNoop;
+        return MA_SUCCESS;
+    }
+
+    // The engine: one tone at a whole number of hertz, its phase exact.
+    struct Engine
+    {
+        ma_uint32 hz = 0;
+        ma_uint64 frames = 0;
+    };
+
+    void onData(ma_device *device, void *output, const void *, ma_uint32 frameCount)
+    {
+        Engine *e = (Engine *)device->pUserData;
+        float *out = (float *)output;
+        for (ma_uint32 i = 0; i < frameCount; ++i, ++e->frames)
+        {
+            const ma_uint64 phase = (e->hz * e->frames) % kEngineRate;
+            const float v = (float)(0.5 * std::sin(2.0 * kPi * (double)phase / kEngineRate));
+            for (ma_uint32 c = 0; c < kChannels; ++c)
+                out[i * kChannels + c] = v;
+        }
+    }
+
+    struct Played
+    {
+        bool ok = false;
+        std::vector<float> left; // what the device received
+        ma_uint64 engineFrames = 0;
+    };
+
+    // Plays [hz] at the engine's rate into the device for [frames] device
+    // frames, through the sinc resampler or miniaudio's linear one.
+    Played play(ma_uint32 hz, bool sinc, ma_uint64 frames)
+    {
+        Played played;
+        ma_context_config contextConfig = ma_context_config_init();
+        contextConfig.custom.onContextInit = onContextInit;
+        ma_backend backends[] = {ma_backend_custom};
+        ma_context context;
+        if (ma_context_init(backends, 1, &contextConfig, &context) != MA_SUCCESS)
+            return played;
+        Engine engine;
+        engine.hz = hz;
+        ma_device_config config = ma_device_config_init(ma_device_type_playback);
+        if (sinc)
+            use_device_resampler(config);
+        config.playback.format = ma_format_f32;
+        config.playback.channels = kChannels;
+        config.sampleRate = kEngineRate;
+        config.periodSizeInFrames = gDevicePeriod;
+        config.dataCallback = onData;
+        config.pUserData = &engine;
+        ma_device device;
+        if (ma_device_init(&context, &config, &device) != MA_SUCCESS)
+        {
+            ma_context_uninit(&context);
+            return played;
+        }
+        played.ok = device.sampleRate == kEngineRate && device.playback.internalSampleRate == gDeviceRate &&
+                    ma_device_start(&device) == MA_SUCCESS;
+        std::vector<float> buffer((size_t)gDevicePeriod * kChannels);
+        while (played.ok && played.left.size() < frames)
+        {
+            ma_device_handle_backend_data_callback(&device, buffer.data(), NULL, gDevicePeriod);
+            for (ma_uint32 i = 0; i < gDevicePeriod; ++i)
+                played.left.push_back(buffer[i * kChannels]);
+        }
+        // The fixed-size callback hands the engine a whole period at a time;
+        // count what the converter took from it.
+        played.engineFrames = engine.frames - device.playback.intermediaryBufferLen;
+        ma_device_uninit(&device);
+        ma_context_uninit(&context);
+        return played;
+    }
+
+    // The tone at [hz] fitted by least squares over [from, from + n) of
+    // [x], sampled at [rate]: its amplitude, and the rest's RMS against it,
+    // in dB.
+    void fit(const std::vector<float> &x, size_t from, size_t n, double hz, double rate, double *amplitude,
+             double *residualDb)
+    {
+        const double w = 2.0 * kPi * hz / rate;
+        double cc = 0, ss = 0, cs = 0, xc = 0, xs = 0;
+        for (size_t i = 0; i < n; ++i)
+        {
+            const double c = std::cos(w * (double)i), s = std::sin(w * (double)i), v = x[from + i];
+            cc += c * c;
+            ss += s * s;
+            cs += c * s;
+            xc += v * c;
+            xs += v * s;
+        }
+        const double det = cc * ss - cs * cs;
+        const double a = (xc * ss - xs * cs) / det, b = (xs * cc - xc * cs) / det;
+        double rest = 0;
+        for (size_t i = 0; i < n; ++i)
+        {
+            const double r = x[from + i] - (a * std::cos(w * (double)i) + b * std::sin(w * (double)i));
+            rest += r * r;
+        }
+        *amplitude = std::sqrt(a * a + b * b);
+        const double toneRms = *amplitude / std::sqrt(2.0);
+        *residualDb = 20.0 * std::log10(std::sqrt(rest / (double)n) / toneRms + 1e-30);
+    }
+
+    double rmsDb(const std::vector<float> &x, size_t from, size_t n, double reference)
+    {
+        double sum = 0;
+        for (size_t i = 0; i < n; ++i)
+            sum += (double)x[from + i] * x[from + i];
+        return 20.0 * std::log10(std::sqrt(sum / (double)n) / reference + 1e-30);
+    }
+
+    constexpr size_t kSkip = 8192; // past the resampler's delay
+    constexpr size_t kFit = 32768;
+
+    // The device at [rate]: tones up to its passband come out at the gain
+    // they went in at with nothing else kResidualDb near them, tones past
+    // its Nyquist don't come out, and the engine is asked for exactly what
+    // the device consumed.
+    void testRate(ma_uint32 rate, ma_uint32 period, const std::vector<ma_uint32> &tones)
+    {
+        gDeviceRate = rate;
+        gDevicePeriod = period;
+        std::printf("device at %u Hz, %u-frame period\n", rate, period);
+        const double nyquist = 0.5 * (rate < kEngineRate ? rate : kEngineRate);
+        for (ma_uint32 hz : tones)
+        {
+            const Played sinc = play(hz, true, kSkip + kFit);
+            const Played linear = play(hz, false, kSkip + kFit);
+            check(sinc.ok && linear.ok, "the device opens at its rate behind a 48 kHz engine");
+            if (!sinc.ok || !linear.ok)
+                return;
+            char what[160];
+            // The engine runs at its own rate behind the device: what it was
+            // asked for is what the device's frames took, give or take the
+            // last period's rounding.
+            const double expected = (double)sinc.left.size() * kEngineRate / rate;
+            std::snprintf(what, sizeof(what), "%u Hz: the engine is asked for the frames the device consumed", hz);
+            check(std::fabs((double)sinc.engineFrames - expected) <= (double)kEngineRate / rate + 2048, what);
+            if (hz <= soloud_device_resampler::kPassband * nyquist)
+            {
+                double gain, residual, linearGain, linearResidual;
+                fit(sinc.left, kSkip, kFit, hz, rate, &gain, &residual);
+                fit(linear.left, kSkip, kFit, hz, rate, &linearGain, &linearResidual);
+                const double gainDb = 20.0 * std::log10(gain / 0.5);
+                std::printf("  %5u Hz  gain %+.4f dB  rest %7.1f dB   (linear: gain %+5.1f dB, rest %6.1f dB)\n", hz,
+                            gainDb, residual, 20.0 * std::log10(linearGain / 0.5), linearResidual);
+                std::snprintf(what, sizeof(what), "%u Hz comes out at the gain it went in at", hz);
+                check(std::fabs(gainDb) < 0.05, what);
+                std::snprintf(what, sizeof(what), "%u Hz: everything else is %.0f dB under it", hz, -kResidualDb);
+                check(residual < kResidualDb, what);
+            }
+            else if (hz > nyquist)
+            {
+                const double level = rmsDb(sinc.left, kSkip, kFit, 0.5 / std::sqrt(2.0));
+                const double linearLevel = rmsDb(linear.left, kSkip, kFit, 0.5 / std::sqrt(2.0));
+                std::printf("  %5u Hz  past Nyquist: out at %7.1f dB   (linear: %6.1f dB)\n", hz, level, linearLevel);
+                std::snprintf(what, sizeof(what), "%u Hz past the device's Nyquist doesn't come out", hz);
+                check(level < kResidualDb, what);
+            }
+        }
+    }
+
+    // What the resampler reports matches what it does: the input an output
+    // count needs is what processing that many outputs consumes, and the
+    // outputs an input count gives are what processing all of it yields.
+    void testCounts(ma_uint32 rateOut)
+    {
+        ma_resampler_config config =
+            ma_resampler_config_init(ma_format_f32, kChannels, kEngineRate, rateOut, ma_resample_algorithm_custom);
+        config.pBackendVTable = soloud_device_resampler::vtable();
+        ma_resampler required, expected;
+        check(ma_resampler_init(&config, NULL, &required) == MA_SUCCESS &&
+                  ma_resampler_init(&config, NULL, &expected) == MA_SUCCESS,
+              "the resampler initialises");
+        std::vector<float> in(8192 * kChannels, 0.25f), out(8192 * kChannels);
+        bool requiredMatches = true, expectedMatches = true;
+        for (ma_uint64 n = 1; n < 1500; n += 37)
+        {
+            ma_uint64 need = 0;
+            ma_resampler_get_required_input_frame_count(&required, n, &need);
+            ma_uint64 inCount = need, outCount = n;
+            ma_resampler_process_pcm_frames(&required, in.data(), &inCount, out.data(), &outCount);
+            requiredMatches = requiredMatches && inCount == need && outCount == n;
+
+            ma_uint64 gives = 0;
+            ma_resampler_get_expected_output_frame_count(&expected, n, &gives);
+            inCount = n;
+            outCount = 8192;
+            ma_resampler_process_pcm_frames(&expected, in.data(), &inCount, out.data(), &outCount);
+            expectedMatches = expectedMatches && inCount == n && outCount == gives;
+        }
+        char what[160];
+        std::snprintf(what, sizeof(what), "48000 to %u: the required input count is what the outputs consume", rateOut);
+        check(requiredMatches, what);
+        std::snprintf(what, sizeof(what), "48000 to %u: the expected output count is what the input gives", rateOut);
+        check(expectedMatches, what);
+        ma_resampler_uninit(&required, NULL);
+        ma_resampler_uninit(&expected, NULL);
+    }
+} // namespace
+
+int main()
+{
+    const std::vector<ma_uint32> tones = {1000, 5000, 10000, 12000, 14000, 16000, 18000, 20000, 22000, 23000, 23900};
+    testRate(44100, 512, tones);
+    testRate(44100, 471, {10000, 20000, 23000});
+    testRate(44100, 2048, {10000, 20000, 23000});
+    testRate(22050, 512, {1000, 5000, 10000, 12000, 16000, 20000});
+    testRate(32000, 512, {1000, 10000, 14000, 18000, 22000});
+    testRate(88200, 512, {1000, 10000, 20000, 21000});
+    testRate(96000, 512, {1000, 10000, 20000, 21000});
+    // Not a ratio of common rates: 5507 phases, so neighbours are interpolated.
+    testRate(44056, 512, {1000, 10000, 16000, 20000, 23000});
+    for (ma_uint32 rate : {44100u, 22050u, 88200u, 96000u, 44056u})
+        testCounts(rate);
+    if (gFailures)
+    {
+        std::printf("%d failure(s)\n", gFailures);
+        return 1;
+    }
+    std::printf("All device resampler tests passed.\n");
+    return 0;
+}
