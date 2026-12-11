@@ -108,6 +108,10 @@ namespace soloud_test
     /// counted some.
     audioInterruptionCounting,
     audioInterruptionCounted,
+    /// In bindings.cpp, right after an export has taken an operation pin on
+    /// the Player (PlayerPin) and before it uses the Player. A teardown
+    /// started while a call is parked here must wait for it.
+    playerOperationPinned,
     barrierCount
   };
 
