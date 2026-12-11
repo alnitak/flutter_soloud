@@ -14,8 +14,10 @@
 - **`seek`** now returns a `Future<void>` instead of nothing. Without `fade` nothing else changes: the sound is moved before `seek` returns and the future needs no `await`. Projects that enable the `unawaited_futures` or `discarded_futures` lint get a warning on their `seek` calls: add `await`, or wrap the call in `unawaited(...)`.
 - **`Bus.dispose`** now returns a `Future<void>` instead of nothing, with the same lint warning. Without `fadeOut` nothing else changes: the bus is destroyed before `dispose` returns and the future needs no `await`.
 - **`deactivate`** of a filter now returns a `Future<void>` instead of nothing, with the same lint warning. Without `fade` nothing else changes: the filter is removed before `deactivate` returns and the future needs no `await`.
+- **Pull streams**: `addPullBufferDataStream` drops a chunk whose `offset` is not the one the stream is waiting for, such as a chunk requested before a seek that arrives after it. Before, it played at the new position, so quick seeks could jumble the audio. An `offset` of 0 still appends the chunk. #650
 
 ### Fixes
+- **Pull streams**: when the data does not arrive in time, the sound now pauses and `onBuffering` reports it, also for short gaps, then the sound resumes once enough data has arrived. Before, the position kept running through the silence, even past the end of the sound, and `onBuffering` was often not called. Thanks to @Zekfad #650
 - **iOS**: the app no longer freezes, sometimes for more than 2 seconds, when the audio route changes (headphones or a Bluetooth device connected or disconnected). Thanks to @AndrzejKaczynski #645
 - **Pull and buffer streams**: no more click, sometimes loud, in the right channel when a stream starts playing, or when its data turns out to have more channels than the stream was set up with #646. Thanks to @Zekfad #643
 - **Pull streams**: `setRelativePlaySpeed` now holds; before, the speed went back to normal after a few milliseconds #647. Thanks to @Zekfad #644
