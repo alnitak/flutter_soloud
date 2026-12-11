@@ -27,6 +27,9 @@
 //                    the value set.
 //   stale-handle     A handle whose slot holds another voice now reads as no
 //                    voice, never as the other one.
+//   bit-exact        A paused voice's volume and pan set from 0 to -0 read
+//                    -0, and a volume set to NaN is published once, not
+//                    again on every release of the mutex.
 //   mid-block-pause  A source pauses its own voice inside getAudio() and
 //                    tells another thread, as a pull stream that runs out of
 //                    data does. A read made on its word, before the block
@@ -754,6 +757,47 @@ void testStaleHandle()
     EXPECT(!soloud.isValidVoiceHandle(second), "a handle is still valid after deinit()");
 }
 
+// ---- bit-exact ------------------------------------------------------------------
+
+void testBitExact()
+{
+    std::printf("bit-exact: values that differ from the published ones only in their bits\n");
+    SoLoud::Soloud soloud;
+    if (!initEngine(soloud, false))
+        return;
+    Tone tone(0.25f);
+    const SoLoud::handle h = soloud.play(tone, 0.0f, 0.0f, true);
+    EXPECT(soloud.getVolume(h) == 0 && !std::signbit(soloud.getVolume(h)) &&
+               soloud.getPan(h) == 0 && !std::signbit(soloud.getPan(h)),
+           "setup: the voice must start with a volume and a pan of +0");
+    // -0 equals +0 as a number.
+    soloud.setVolume(h, -0.0f);
+    soloud.setPan(h, -0.0f);
+    EXPECT(std::signbit(soloud.getVolume(h)), "getVolume after setVolume(-0.0) read %g", soloud.getVolume(h));
+    EXPECT(std::signbit(soloud.getPan(h)), "getPan after setPan(-0.0) read %g", soloud.getPan(h));
+    const Reads now = apiReads(soloud, h);
+    const Reads locked = lockedReads(soloud, h);
+    EXPECT(std::signbit(now.volume) == std::signbit(locked.volume) &&
+               std::signbit(now.pan) == std::signbit(locked.pan),
+           "read %s, locked read %s", describe(now).c_str(), describe(locked).c_str());
+
+    // A NaN equals nothing: published again on every release of the mutex,
+    // it would make every reader of the slot retry for nothing.
+    soloud.setVolume(h, std::nanf(""));
+    EXPECT(std::isnan(soloud.getVolume(h)), "getVolume after setVolume(NaN) read %g", soloud.getVolume(h));
+    const unsigned int slot = (h & 0xfff) - 1;
+    const unsigned int seq = soloud.mPublishedVoice[slot].mSeq.load();
+    for (int i = 0; i < 3; i++)
+    {
+        soloud.lockAudioMutex_internal();
+        soloud.unlockAudioMutex_internal();
+    }
+    EXPECT(soloud.mPublishedVoice[slot].mSeq.load() == seq,
+           "3 releases of the mutex that changed nothing wrote the voice's slot %u times",
+           (soloud.mPublishedVoice[slot].mSeq.load() - seq) / 2);
+    soloud.deinit();
+}
+
 // ---- mid-block-pause ------------------------------------------------------------
 
 // Pauses its own voice inside its n-th getAudio(), as
@@ -1027,6 +1071,8 @@ int main(int argc, char **argv)
         testReadAfterSet();
     if (run("stale-handle"))
         testStaleHandle();
+    if (run("bit-exact"))
+        testBitExact();
     if (run("mid-block-pause"))
         testMidBlockPause();
     if (run("stress"))

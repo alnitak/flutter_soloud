@@ -23,6 +23,8 @@ freely, subject to the following restrictions:
 */
 
 #include "soloud.h"
+#include <cstdint>
+#include <cstring>
 #include <thread>
 
 // Getters - return information about SoLoud state
@@ -509,6 +511,26 @@ namespace SoLoud
 	// publishes too. A reader retries while a write is under way, which only
 	// lasts the few stores below unless the writer is preempted among them.
 
+	// Whether a published value is the one to publish, bit for bit. As
+	// numbers, -0.0 equals 0.0 and a NaN equals nothing: a volume or pan set
+	// from 0 to -0 would never be published, and a NaN would be published
+	// again on every release of the mutex.
+	static bool sameBits(float aA, float aB)
+	{
+		uint32_t a, b;
+		memcpy(&a, &aA, sizeof(a));
+		memcpy(&b, &aB, sizeof(b));
+		return a == b;
+	}
+
+	static bool sameBits(double aA, double aB)
+	{
+		uint64_t a, b;
+		memcpy(&a, &aA, sizeof(a));
+		memcpy(&b, &aB, sizeof(b));
+		return a == b;
+	}
+
 	void Soloud::publishVoiceSlot_internal(unsigned int aSlot)
 	{
 		SOLOUD_ASSERT(mInsideAudioThreadMutex);
@@ -544,14 +566,14 @@ namespace SoLoud
 		// Unchanged since the last write (the common case, and every empty
 		// slot): no write, so the readers of this slot never retry for it.
 		// Only this writer stores these fields, so relaxed loads see its own
-		// last stores.
+		// last stores. Compared bit for bit (sameBits()).
 		if (p.mHandle.load(std::memory_order_relaxed) == h &&
 			(h == 0 ||
-			(p.mVolume.load(std::memory_order_relaxed) == volume &&
-			p.mPan.load(std::memory_order_relaxed) == pan &&
-			p.mPosition.load(std::memory_order_relaxed) == position &&
+			(sameBits(p.mVolume.load(std::memory_order_relaxed), volume) &&
+			sameBits(p.mPan.load(std::memory_order_relaxed), pan) &&
+			sameBits(p.mPosition.load(std::memory_order_relaxed), position) &&
 			p.mPaused.load(std::memory_order_relaxed) == paused &&
-			p.mFadeOutTimeLeft.load(std::memory_order_relaxed) == fadeOutTimeLeft)))
+			sameBits(p.mFadeOutTimeLeft.load(std::memory_order_relaxed), fadeOutTimeLeft))))
 			return;
 		const unsigned int seq = p.mSeq.load(std::memory_order_relaxed);
 		p.mSeq.store(seq + 1, std::memory_order_relaxed);
