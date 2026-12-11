@@ -1334,6 +1334,53 @@ void testVoiceEnds(const std::string &path) {
     waitForReaders("deinit");
 }
 
+// A voice stopped while its reader is in a slow read: the reader keeps its
+// own handle on the file until that read returns. The file can be deleted
+// at once all the same, as when the voice's handle, closed by the stop, was
+// its only one: on Windows the reader's handle shares deleting. So does the
+// voice's own (a voice the render-ahead keeps after its stop keeps it): a
+// file open in a ReadAheadFile can be deleted, and read on, as on other
+// systems.
+void testDeleteAfterStop(const std::string &asset) {
+    std::printf("a file can be deleted as soon as its voice stops, its reader still reading it\n");
+    {
+        const std::string path = gDir + "/delete_while_open.bin";
+        const std::vector<unsigned char> bytes = randomBytes(256 * 1024, 31);
+        writeFile(path, bytes);
+        SoLoud::ReadAheadFile file;
+        CHECK(file.open(path.c_str(), nullptr, 64 * 1024) == SoLoud::SO_NO_ERROR, "delete while open: open");
+        std::error_code error;
+        const bool removed = fs::remove(path, error);
+        CHECK(removed && !error, "delete while open: %s", error ? error.message().c_str() : "not removed");
+        std::vector<unsigned char> got(bytes.size());
+        const unsigned int n = file.read(got.data(), (unsigned int)got.size());
+        CHECK(n == bytes.size() && got == bytes, "delete while open: read %u bytes", n);
+    }
+    waitForReaders("delete while open");
+    const std::string path = gDir + "/delete_after_stop.flac";
+    writeFile(path, readWholeFile(asset));
+    {
+        MixRig rig(path, true);
+        rig.voice = rig.engine.play(rig.stream);
+        std::vector<float> out;
+        rig.mix(out, 20);
+        SoLoud::gWavStreamReadAheadTestDelayUs.store(300000);
+        // Past its ring: its reader starts again there, with a slow read.
+        rig.engine.seek(rig.voice, rig.stream.getLength() * 0.7);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (SoLoud::gWavStreamReadAheadTestDelaying.load() < 1 && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        CHECK(SoLoud::gWavStreamReadAheadTestDelaying.load() == 1, "delete after stop: the reader in a slow read");
+        rig.engine.stop(rig.voice);
+        std::error_code error;
+        const bool removed = fs::remove(path, error);
+        CHECK(SoLoud::gWavStreamReadAheadTestDelaying.load() == 1, "delete after stop: the reader still reading");
+        SoLoud::gWavStreamReadAheadTestDelayUs.store(0);
+        CHECK(removed && !error, "delete after stop: %s", error ? error.message().c_str() : "not removed");
+    }
+    waitForReaders("delete after stop");
+}
+
 // A source held in memory (loadMem, as LoadMode.disk with bytes; loadToMem;
 // loadFile over a File of the app's) reads no file in the mix: none of its
 // voices starts a reader.
@@ -1418,6 +1465,7 @@ int main(int argc, char **argv) {
     testRenderAhead("example/assets/audio/sample-FLAC.flac", "example/assets/audio/explosion.mp3");
     testGrowingVoice("example/assets/audio/sample-FLAC.flac");
     testVoiceEnds("example/assets/audio/sample-FLAC.flac");
+    testDeleteAfterStop("example/assets/audio/sample-FLAC.flac");
     testNoReaderInMemory("example/assets/audio/sample-FLAC.flac");
 
     // Longer files the run script made, if any (FLACs of big frames and of

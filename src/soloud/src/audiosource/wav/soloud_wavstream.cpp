@@ -44,6 +44,7 @@ freely, subject to the following restrictions:
 #endif
 #include <windows.h>
 #include <io.h>
+#include <fcntl.h>
 #include <climits>
 #else
 #include <sys/stat.h>
@@ -446,6 +447,49 @@ namespace SoLoud
 #endif
 		}
 
+		// Opens aFile on aFilename, as DiskFile::open() does. On Windows the
+		// handle shares deleting (and renaming), which _wfopen's doesn't:
+		// the reader's handle outlives its voice's stop for as long as a read
+		// in flight takes, and a voice the render-ahead keeps after its stop
+		// keeps its own, and the app can delete the file all the same, as on
+		// other systems.
+		result openSharedFile(DiskFile &aFile, const char *aFilename)
+		{
+#if defined(_WIN32)
+			if (!aFilename)
+				return INVALID_PARAMETER;
+			const int wideLength = MultiByteToWideChar(CP_UTF8, 0, aFilename, -1, NULL, 0);
+			if (wideLength == 0)
+				return FILE_NOT_FOUND;
+			std::unique_ptr<wchar_t[]> wide(new (std::nothrow) wchar_t[wideLength]);
+			if (!wide || MultiByteToWideChar(CP_UTF8, 0, aFilename, -1, wide.get(), wideLength) == 0)
+				return FILE_NOT_FOUND;
+			const HANDLE handle = CreateFileW(wide.get(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+											  NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+			if (handle == INVALID_HANDLE_VALUE)
+				return FILE_NOT_FOUND;
+			const int fd = _open_osfhandle((intptr_t)handle, _O_RDONLY | _O_BINARY);
+			if (fd == -1)
+			{
+				CloseHandle(handle);
+				return FILE_NOT_FOUND;
+			}
+			// Closing the descriptor or the FILE closes the handle.
+			FILE *file = _fdopen(fd, "rb");
+			if (!file)
+			{
+				_close(fd);
+				return FILE_NOT_FOUND;
+			}
+			if (aFile.mFileHandle)
+				fclose(aFile.mFileHandle);
+			aFile.mFileHandle = file;
+			return SO_NO_ERROR;
+#else
+			return aFile.open(aFilename);
+#endif
+		}
+
 		// Fills the ring ahead of the voice until the voice goes. Owns its
 		// own handle on the file, so it never shares a position with the
 		// voice's.
@@ -536,7 +580,7 @@ namespace SoLoud
 
 	result ReadAheadFile::open(const char *aFilename, std::shared_ptr<const ReadAheadHead> aHead, unsigned int aRingBytes)
 	{
-		result res = mDisk.open(aFilename);
+		result res = openSharedFile(mDisk, aFilename);
 		if (res != SO_NO_ERROR)
 			return res;
 		mLength = mDisk.length();
@@ -566,7 +610,7 @@ namespace SoLoud
 			if (aRingBytes == 0 || mHeadEnd >= mLength)
 				break;
 			std::unique_ptr<DiskFile> readerFile(new (std::nothrow) DiskFile);
-			if (!readerFile || readerFile->open(aFilename) != SO_NO_ERROR)
+			if (!readerFile || openSharedFile(*readerFile, aFilename) != SO_NO_ERROR)
 				break;
 			// Opened by name again: the same file only if it is the very
 			// one, unchanged (not one put in its place, or written, since).
