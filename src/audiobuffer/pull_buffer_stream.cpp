@@ -119,6 +119,9 @@ PullBufferStreamInstance::PullBufferStreamInstance(PullBufferStream *aParent)
     mSamplerate = mBaseSamplerate;
     mChannels = mParent->mPCMformat.channels;
     mParent->mInstance = this;
+    // The wait for data of an earlier voice does not concern this one.
+    mParent->mPausedForBuffering.store(false);
+    mParent->mIsBuffering.store(false);
   }
 }
 
@@ -212,6 +215,12 @@ unsigned int PullBufferStreamInstance::getAudio(float *aBuffer,
     for (unsigned int ch = 0; ch < mChannels; ++ch) {
       std::memset(aBuffer + ch * aBufferSize, 0, sizeof(float) * aSamplesToRead);
     }
+    // The data ran out before the end of the stream: the voice waits for
+    // more, paused. Left playing, it would play silence while its position
+    // ran on past its audio, and only a delivery that found the buffer low
+    // would report buffering. Once the data has ended, what is left of it is
+    // being decoded, or the voice is ending.
+    if (!mParent->mDataIsEnded.load()) pauseForBuffering();
     mParent->requestMoreDataIfNeeded(/*aFromMixer*/ true);
     return 0;
   }
@@ -449,6 +458,56 @@ void PullBufferStreamInstance::deferMove(PullStreamMove aMove,
   mParent->mDeferredSeekTime.store(aSeconds, std::memory_order_relaxed);
   mParent->mDeferredMove.store(aMove, std::memory_order_release);
   mStreamPosition = aSeconds;
+}
+
+void PullBufferStreamInstance::pauseForBuffering() {
+  if (mFlags & AudioSourceInstance::PAUSED) return;
+  // A voice fading to a stop (stop() with a fade) is ending: paused, it
+  // would leave the mix, and the mixer would stop it at once, after a report
+  // of buffering that nothing would end. It plays silence to the end of its
+  // fade instead.
+  if (mDeclickAction == AudioSourceInstance::DECLICK_STOP) return;
+  // The position is where the audio stopped: SoLoud reads a block of the
+  // source only once it has played the one before, so that is the end of
+  // what the voice read. The block the mixer padded with silence when the
+  // data ran out within it, and the one mixing now, which is dropped from
+  // the position update (the voice tail patch in
+  // Soloud::mixVoicesLocked_internal()), do not move it, however the blocks
+  // of the mixer and of the source fall.
+  if (mBaseSamplerate > 0.0f && mChannels > 0) {
+    mStreamPosition =
+        static_cast<double>(mParent->mDecodedSamplesRead.load()) /
+        (static_cast<double>(mBaseSamplerate) * mChannels);
+  }
+  // As BufferStreamInstance::getAudio() does, with the audio mutex the mixer
+  // holds. A pause scheduled for later would only add a second one. The
+  // buffering check of a delivery resumes the voice
+  // (PullBufferStream::checkBuffering()).
+  mFlags |= AudioSourceInstance::PAUSED;
+  mPauseScheduler.mActive = 0;
+  if (mParent->mThePlayer != nullptr) {
+    mParent->mThePlayer->soloud.mActiveVoiceDirty = true;
+    mParent->mThePlayer->soloud.mVoiceInactiveCallbackPending = true;
+  }
+  // A pause the user asked for with a fade may still be fading
+  // (DECLICK_PAUSE): the mixer ends it now (the voice leaves the mix), and
+  // the pause stays the user's, so data that arrives must not resume the
+  // voice.
+  if (mDeclickAction != AudioSourceInstance::DECLICK_PAUSE)
+    mParent->mPausedForBuffering.store(true);
+  // Reported once per wait, as by the buffering check, with the time it
+  // reports: the audio buffered, none.
+  if (!mParent->mIsBuffering.exchange(true))
+    mParent->callOnBufferingCallback(true, findOwnHandleLocked(), 0.0);
+}
+
+SoLoud::handle PullBufferStreamInstance::findOwnHandleLocked() const {
+  if (mParent == nullptr || mParent->mThePlayer == nullptr) return 0;
+  const SoLoud::Soloud &soloud = mParent->mThePlayer->soloud;
+  for (unsigned int i = 0; i < soloud.mHighestVoice; ++i) {
+    if (soloud.mVoice[i] == this) return soloud.getHandleFromVoice_internal(i);
+  }
+  return 0;
 }
 
 bool PullBufferStreamInstance::hasEnded() {
@@ -801,18 +860,27 @@ PlayerErrors PullBufferStream::addAudioData(const void *aData,
 
     isSequential = (aOffset == 0 || aOffset == mSequentialReadOffset);
 
-    // Once the duration has been found, or the probe has given up, discard
-    // late tail chunks that were already in flight when the probe finished.
-    // They are not needed for playback and would otherwise be fed to the main
-    // decoder out of order. Sequential data that happens to fall in the tail
-    // range (e.g. after a seek or when normal playback reaches the end of the
-    // file) must still be accepted. (Without a probe the range is empty.)
-    if ((mDurationProbeState == DurationProbeState::Done ||
-         mDurationProbeState == DurationProbeState::None) &&
+    // A chunk that neither continues the feed nor is one the duration probe
+    // asked for (below) is not data the stream waits for: the answer to a
+    // request that a seek, a rewind or a reset has replaced since (several
+    // seeks in quick succession, say), or a tail chunk still in flight when
+    // the probe finished. Fed to the decoder, it would play where the feed
+    // stands, in place of the audio there. It is dropped, and ends the wait
+    // only if it answers the last request: otherwise the data of that request
+    // is still on its way. (Without a probe the tail range is empty.)
+    const bool forTailProbe =
+        mDurationProbeState == DurationProbeState::TailRequested &&
         aOffset >= mDurationProbeTailRangeStart.load() &&
-        aOffset < mDurationProbeTailRangeEnd.load() && !isSequential) {
+        aOffset < mDurationProbeTailRangeEnd.load();
+    if (!isSequential && !forTailProbe) {
+      const bool answersLastRequest = aOffset == mLastRequestedOffset;
+      SOLOUD_DEBUG_LOG(
+          "[PullBuffer] addAudioData dropped len=%u offset=%llu "
+          "expected=%llu\n",
+          aDataLen, static_cast<unsigned long long>(aOffset),
+          static_cast<unsigned long long>(mSequentialReadOffset));
       lock.unlock();
-      mWaitingForData.store(false);
+      if (answersLastRequest) mWaitingForData.store(false);
       requestMoreDataIfNeeded();
       return PlayerErrors::noError;
     }
@@ -831,9 +899,7 @@ PlayerErrors PullBufferStream::addAudioData(const void *aData,
     // read for the duration too if it holds what the probe is waiting for
     // (below): taking it for the probe's alone would leave the feed waiting
     // for the same offset without end.
-    if (mDurationProbeState == DurationProbeState::TailRequested &&
-        !isSequential && aOffset >= mDurationProbeTailRangeStart.load() &&
-        aOffset < mDurationProbeTailRangeEnd.load()) {
+    if (forTailProbe && !isSequential) {
       mTotalReceivedBytes += aDataLen;
       feedTailProbe(bytes, aDataLen, aOffset, /*aProbeOnly*/ true);
       SOLOUD_DEBUG_LOG(
@@ -1347,6 +1413,7 @@ void PullBufferStream::requestMoreDataIfNeeded(bool aFromMixer) {
       lock.lock();
     }
     if (!nextDataRequestLocked(offset)) return;
+    mLastRequestedOffset = offset;
   }
   // Called after releasing the decode mutex: on the web's main thread the
   // callback runs Dart synchronously, and Dart may deliver data from it.
@@ -1481,6 +1548,10 @@ void PullBufferStream::checkBuffering() {
   if (!isValid()) return;
   if (mParent == nullptr || mParent->handle.empty()) return;
 
+  // Paused by the mixer for running out of data, so it was playing: a pause
+  // by the user no longer holds it (see mPausedForBuffering).
+  if (takeBufferingPause()) mParent->handle[0].isUserPaused = false;
+
   // The figures the decision needs, read under the decode mutex; the Player
   // calls below run without it (see its declaration).
   float baseSamplerate = 0.0f;
@@ -1488,6 +1559,7 @@ void PullBufferStream::checkBuffering() {
   size_t availableSamples = 0;
   size_t backlogSamples = 0;
   size_t capacitySamples = 0;
+  double triggerPosition = 0.0;
   {
     std::lock_guard<std::mutex> lock(mDecodeMutex);
     mSeekCompletedSinceCheck.store(false);
@@ -1496,6 +1568,7 @@ void PullBufferStream::checkBuffering() {
     availableSamples = mCircularBuffer.available();
     backlogSamples = mDecodedBacklog.size();
     capacitySamples = mCircularBuffer.capacity();
+    triggerPosition = mBufferTriggerPosition;
   }
   if (baseSamplerate == 0.0f || channels == 0) return;
 
@@ -1518,7 +1591,15 @@ void PullBufferStream::checkBuffering() {
   // level, both heard as a click: the voice fades out before the first, over
   // no more than the audio it still has, and in after the second.
   const double kBufferingFadeTime = 0.01;
-
+  // The stream stops asking for data once this much is buffered (see
+  // nextDataRequestLocked()), and with a small buffer or a high trigger
+  // position that can be less than the resume time: waiting for that would
+  // never end. Nor does it once the data has ended: what is left plays.
+  const size_t aheadThresholdSamples = static_cast<size_t>(
+      (1.0 - std::clamp(triggerPosition, 0.0, 1.0)) * capacitySamples);
+  const bool canResume = availableTime >= kBufferingResumeTime ||
+                         availablePlusBacklog > aheadThresholdSamples ||
+                         mDataIsEnded.load();
 
   SoLoud::handle handle = mParent->handle[0].handle;
   const bool isPaused = mThePlayer->getPause(handle);
@@ -1531,13 +1612,18 @@ void PullBufferStream::checkBuffering() {
       backlogSamples == 0) {
     mThePlayer->setPause(handle, true, false,
                          std::min(kBufferingFadeTime, availableTime));
-    mIsBuffering.store(true);
-    callOnBufferingCallback(true, handle, availableTime);
+    // Reported once per wait: a voice the user unpaused while it waited is
+    // still in the same one.
+    if (!mIsBuffering.exchange(true))
+      callOnBufferingCallback(true, handle, availableTime);
     requestMoreDataIfNeeded();
-  } else if (availableTime >= kBufferingResumeTime && isPaused &&
-             !mParent->handle[0].isUserPaused) {
+  } else if (canResume && isPaused && !mParent->handle[0].isUserPaused) {
     mThePlayer->setPause(handle, false, false, kBufferingFadeTime);
     mIsBuffering.store(false);
+    callOnBufferingCallback(false, handle, availableTime);
+  } else if (canResume && mIsBuffering.exchange(false)) {
+    // The user paused the voice while it waited, and it stays paused, or
+    // unpaused it before the data came: the wait is over all the same.
     callOnBufferingCallback(false, handle, availableTime);
   }
 }

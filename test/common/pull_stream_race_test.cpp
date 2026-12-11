@@ -218,6 +218,11 @@ void deliverAt(const Stream &s, double seconds) {
 void mixerCompletesSeek() {
     std::printf("mixer-seek: the mixer decodes the data that completes a seek\n");
     const Stream s = startStream();
+    // A voice whose buffer is empty is paused to wait for its data, and the
+    // mixer reads no paused voice: the device stays stopped from the seek,
+    // which empties the buffer, until the data is queued, so that the
+    // mixer's first block after the seek finds it.
+    EXPECT(stopAudioDevice(1) == PlayerErrors::noError, "device stop");
     EXPECT(seek(s.voice, 300.0f) == PlayerErrors::noError, "seek to 300 s");
 
     // The feeder queues the data at 300 s and parks before decoding it, so
@@ -227,6 +232,7 @@ void mixerCompletesSeek() {
     std::thread feeder([&s] { deliverAt(s, 300.0); });
     EXPECT(barrierReached(DeviceBarrier::pullDataQueued, 3000),
            "the delivery did not reach the decode");
+    EXPECT(startAudioDevice() == PlayerErrors::noError, "device start");
     const bool completed = barrierReached(DeviceBarrier::pullSeekCompleted, 3000);
     EXPECT(completed, "the mixer did not complete the seek");
     soloud_test::releaseBarrier(DeviceBarrier::pullSeekCompleted);

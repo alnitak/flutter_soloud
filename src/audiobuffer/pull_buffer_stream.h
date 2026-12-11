@@ -59,6 +59,12 @@ private:
   /// mutex for its whole decode: waiting would stall the mixer (on the web's
   /// AudioWorklet thread a contended lock aborts).
   void deferMove(PullStreamMove aMove, double aSeconds);
+  /// Pauses the voice, from the mixer, when its data has run out before the
+  /// end of the stream, and reports buffering. See getAudio().
+  void pauseForBuffering();
+  /// This voice's handle, from SoLoud's voice table; the audio mutex is
+  /// held.
+  SoLoud::handle findOwnHandleLocked() const;
 
   PullBufferStream *mParent;
 };
@@ -120,6 +126,12 @@ public:
   bool isBuffering() const { return mIsBuffering.load(); }
   bool isDataEnded() const { return mDataIsEnded.load(); }
 
+  /// Clears the mark of a buffering pause the mixer made (see
+  /// mPausedForBuffering). Returns whether there was one. The Player calls
+  /// it, under sounds_mutex, when the user pauses or unpauses the voice: the
+  /// user decides over that pause from then on.
+  bool takeBufferingPause() { return mPausedForBuffering.exchange(false); }
+
   AudioMetadataFFI convertMetadataToFFI(const AudioMetadata &metadata) const;
 
   // Allow the instance to read from the buffer and trigger callbacks.
@@ -140,7 +152,9 @@ private:
   // mDecodeMutex held by the caller (see its declaration).
 
   /// Pauses the voice when the decoded audio runs low and resumes it once
-  /// enough is buffered again.
+  /// enough is buffered again. The mixer pauses it too, when it finds no
+  /// data at all (PullBufferStreamInstance::pauseForBuffering()): this check
+  /// is what resumes it.
   ///
   /// Runs only on a thread delivering data (addAudioData()), after it has
   /// released mDecodeMutex, and never on the audio thread: it calls
@@ -255,7 +269,18 @@ private:
   /// still in the decoder; cleared wherever mDataIsEnded is.
   std::atomic<bool> mDecoderDrained{false};
   std::atomic<bool> mIsBuffering{false};
+  /// Set by the mixer when it pauses the voice for running out of data
+  /// (PullBufferStreamInstance::pauseForBuffering()). The mixer cannot touch
+  /// the sound's handle list, so the next buffering check takes this and
+  /// clears the handle's user-paused flag, which a user pause can leave set
+  /// on a voice unpaused through its group: the voice was playing, so only a
+  /// later pause by the user holds it.
+  std::atomic<bool> mPausedForBuffering{false};
   std::atomic<bool> mWaitingForData{false};
+  /// The offset of the last request made (requestMoreDataIfNeeded()). A
+  /// chunk the stream no longer waits for is dropped (see addAudioData()),
+  /// and ends the wait only when it answers this request.
+  uint64_t mLastRequestedOffset = 0;
   std::atomic<bool> mMetadataReceived{false};
   std::atomic<PullBufferStreamInstance *> mInstance{nullptr};
   std::atomic<bool> mPendingSeek{false};

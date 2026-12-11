@@ -1852,6 +1852,14 @@ void Player::applyPauseState(unsigned int handle, bool pause, bool isUserAction,
             }
             if (s->soundType == SoundType::TYPE_BUFFER_STREAM)
                 bufferStream = static_cast<SoLoud::BufferStream *>(s->sound.get());
+            // The user decides over a buffering pause the mixer made before.
+            // Under sounds_mutex, which the buffering check holds: it must
+            // not take the pause for the mixer's after the user made it
+            // theirs.
+            if (isUserAction &&
+                s->soundType == SoundType::TYPE_PULL_BUFFER_STREAM)
+                static_cast<SoLoud::PullBufferStream *>(s->sound.get())
+                    ->takeBufferingPause();
         }
     }
     // The user decides over a buffering pause the mixer made before. Outside

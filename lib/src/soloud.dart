@@ -2169,7 +2169,15 @@ interface class SoLoud {
   /// [autoDispose] if true, this source will be automatically disposed when
   /// all its handles have finished playing.
   ///
-  /// [onBuffering] called when the engine starts buffering or stops buffering.
+  /// [onBuffering] called with `isBuffering` true when the sound runs out of
+  /// decoded audio, or nearly, before the end of the stream. The sound is then
+  /// paused, and its position holds, until enough audio is buffered again
+  /// (half a second, or less with a small buffer or at the end of the
+  /// stream); then it resumes and this is called with `isBuffering` false. A
+  /// sound played before its first data starts with such a wait. `time` is
+  /// the decoded audio buffered, in seconds. A pause by the user during the
+  /// wait holds: the sound stays paused, and the end of the wait is still
+  /// reported.
   ///
   /// [onMetadata] called when the stream format is detected and metadata is
   /// available.
@@ -2260,9 +2268,13 @@ interface class SoLoud {
   /// [audioChunk] the encoded audio data to add. The format is determined by
   /// the format parameter passed to [setPullBufferStream].
   ///
-  /// [offset] the byte offset of this chunk in the original encoded stream,
-  /// or 0 to append the next sequential chunk. Out-of-order chunks are
-  /// supported for special cases like duration probing.
+  /// [offset] the byte offset of this chunk in the original encoded stream:
+  /// pass the one [setPullBufferStream]'s `onMoreDataIsNeeded` gave. A chunk
+  /// for an offset the stream no longer waits for, such as one asked for
+  /// before a seek that arrives after it, is dropped. With 0 the chunk is
+  /// always taken as the next one, wherever it comes from. The chunks the
+  /// engine asks for out of order, to find the duration of an Ogg stream, are
+  /// taken too.
   ///
   /// Returns [PlayerErrors.noError] if success.
   ///
