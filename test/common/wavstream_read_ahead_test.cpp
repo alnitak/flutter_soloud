@@ -65,6 +65,16 @@
 #include <thread>
 #include <vector>
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
 #if defined(__has_feature)
 #if __has_feature(thread_sanitizer) || __has_feature(address_sanitizer)
 #define SANITIZED 1
@@ -174,13 +184,56 @@ std::shared_ptr<const SoLoud::ReadAheadHead> headOf(const std::string &path, uns
     return head;
 }
 
-// [base] with its seconds kept and [fraction] (in nanoseconds) in place of
-// its own, in the file clock's ticks.
-fs::file_time_type atSecond(fs::file_time_type base, long long seconds, long long fraction) {
-    const auto whole = std::chrono::floor<std::chrono::seconds>(base.time_since_epoch()) +
-                       std::chrono::seconds(seconds);
-    return fs::file_time_type(std::chrono::duration_cast<fs::file_time_type::duration>(
-        whole + std::chrono::nanoseconds(fraction)));
+// A file's time written, in nanoseconds from its clock's start (whole
+// seconds from the Unix epoch's), and setting it. Through std::filesystem,
+// but on Windows through a handle on the file, to the 100 ns the file
+// system keeps: libstdc++ (mingw) reads and sets whole seconds there.
+#if defined(_WIN32)
+// 1970 in 100 ns since 1601: from 1601, nanoseconds overflow.
+const unsigned long long kUnixEpochTicks = 116444736000000000ULL;
+#endif
+long long writtenNs(const std::string &path) {
+#if defined(_WIN32)
+    const HANDLE file = CreateFileW(fs::path(path).wstring().c_str(), FILE_READ_ATTRIBUTES,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                                    FILE_ATTRIBUTE_NORMAL, NULL);
+    FILETIME written = {};
+    const bool read = file != INVALID_HANDLE_VALUE && GetFileTime(file, NULL, NULL, &written);
+    if (file != INVALID_HANDLE_VALUE)
+        CloseHandle(file);
+    CHECK(read, "%s: its time written not read", path.c_str());
+    const unsigned long long ticks = ((unsigned long long)written.dwHighDateTime << 32) | written.dwLowDateTime;
+    return ((long long)ticks - (long long)kUnixEpochTicks) * 100;
+#else
+    return (long long)std::chrono::duration_cast<std::chrono::nanoseconds>(fs::last_write_time(path).time_since_epoch())
+        .count();
+#endif
+}
+
+void setWrittenNs(const std::string &path, long long ns) {
+#if defined(_WIN32)
+    const HANDLE file = CreateFileW(fs::path(path).wstring().c_str(), FILE_WRITE_ATTRIBUTES,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                                    FILE_ATTRIBUTE_NORMAL, NULL);
+    const unsigned long long ticks = (unsigned long long)(ns / 100) + kUnixEpochTicks;
+    FILETIME written;
+    written.dwLowDateTime = (DWORD)ticks;
+    written.dwHighDateTime = (DWORD)(ticks >> 32);
+    const bool set = file != INVALID_HANDLE_VALUE && SetFileTime(file, NULL, NULL, &written);
+    if (file != INVALID_HANDLE_VALUE)
+        CloseHandle(file);
+    CHECK(set, "%s: its time written not set", path.c_str());
+#else
+    fs::last_write_time(path, fs::file_time_type(std::chrono::duration_cast<fs::file_time_type::duration>(
+                                  std::chrono::nanoseconds(ns))));
+#endif
+}
+
+// [base] with its seconds and [seconds] more, and [fraction] (in
+// nanoseconds) in place of its own.
+long long atSecond(long long base, long long seconds, long long fraction) {
+    const long long second = 1000000000LL;
+    return base - ((base % second) + second) % second + seconds * second + fraction;
 }
 
 void waitForReaders(const char *what) {
@@ -329,10 +382,10 @@ void testStaleHead() {
     writeFile(path, before);
     auto head = headOf(path, 64 * 1024);
     // The same length, other bytes, written a second later.
-    const fs::file_time_type written = fs::last_write_time(path);
+    const long long written = writtenNs(path);
     const std::vector<unsigned char> after = randomBytes(256 * 1024, 6);
     writeFile(path, after);
-    fs::last_write_time(path, atSecond(written, 1, 0));
+    setWrittenNs(path, atSecond(written, 1, 0));
 
     SoLoud::ReadAheadFile file;
     CHECK(file.open(path.c_str(), head, 32 * 1024) == SoLoud::SO_NO_ERROR, "stale: open");
@@ -351,7 +404,7 @@ void testReplacedSameSizeAndTime() {
     auto head = headOf(path, 64 * 1024);
     const std::vector<unsigned char> after = randomBytes(256 * 1024, 16);
     writeFile(next, after);
-    fs::last_write_time(next, fs::last_write_time(path));
+    setWrittenNs(next, writtenNs(path));
     std::error_code error;
     fs::rename(next, path, error);
     CHECK(!error, "replaced: renamed (%s)", error.message().c_str());
@@ -373,16 +426,16 @@ void testRewrittenSameSecond() {
     const std::string path = gDir + "/same_second.bin";
     const std::vector<unsigned char> before = randomBytes(256 * 1024, 25);
     writeFile(path, before);
-    const fs::file_time_type written = fs::last_write_time(path);
-    fs::last_write_time(path, atSecond(written, 0, 100000000));
+    const long long written = writtenNs(path);
+    setWrittenNs(path, atSecond(written, 0, 100000000));
     auto head = headOf(path, 64 * 1024);
     // The same file (rewritten, not replaced), the same length, the same
     // second: half a second later.
     const std::vector<unsigned char> after = randomBytes(256 * 1024, 26);
     writeFile(path, after);
-    const fs::file_time_type rewritten = atSecond(written, 0, 600000000);
-    fs::last_write_time(path, rewritten);
-    if (fs::last_write_time(path) != rewritten) {
+    const long long rewritten = atSecond(written, 0, 600000000);
+    setWrittenNs(path, rewritten);
+    if (writtenNs(path) != rewritten) {
         std::printf("  skipped: the file system keeps no fraction of a second\n");
         return;
     }
@@ -405,7 +458,7 @@ void testTouchedFile() {
     const std::string path = gDir + "/touched.bin";
     const std::vector<unsigned char> bytes = randomBytes(1024 * 1024, 21);
     writeFile(path, bytes);
-    const fs::file_time_type written = fs::last_write_time(path);
+    const long long written = writtenNs(path);
     // Setting a file's access time (as an app's cache may whenever it uses
     // it) writes its time written back too, on some systems to the
     // microsecond or the second only.
@@ -416,9 +469,9 @@ void testTouchedFile() {
     for (const auto &touch : touches) {
         // A time written with a fraction of a second, as a download leaves
         // it.
-        fs::last_write_time(path, atSecond(written, 0, 123456700));
+        setWrittenNs(path, atSecond(written, 0, 123456700));
         auto head = headOf(path, 64 * 1024);
-        fs::last_write_time(path, atSecond(written, 0, touch.fraction));
+        setWrittenNs(path, atSecond(written, 0, touch.fraction));
 
         // With a slow reader, a read of the start would miss without the
         // head.
