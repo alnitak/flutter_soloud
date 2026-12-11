@@ -1372,6 +1372,17 @@ interface class SoLoud {
   /// failures. For diagnostics: most come from the OS, and on Android only
   /// [AudioDeviceNotification.started] and [AudioDeviceNotification.stopped]
   /// are reliable (see `ma_device_notification_proc` in miniaudio.h).
+  ///
+  /// It covers the device between [init] and [deinit] (or [deinitAsync]),
+  /// not their own start and stop. [init] starts the device before it hooks
+  /// up the notifications, and [deinit] unhooks them before it stops the
+  /// device: so after [init] the device runs with no
+  /// [AudioDeviceNotification.started] (ask [getAudioDeviceState]), the first
+  /// notification may well be the [AudioDeviceNotification.stopped] of an
+  /// idle stop, and the last one comes before [deinit] stops the device.
+  /// Listening before [init] doesn't change that. The stream stays open
+  /// across [deinit] and the next [init].
+  ///
   /// Listening asks nothing of the engine: the notifications arrive whether
   /// or not anything listens, and are dropped while nothing does. Never
   /// emitted on the web.
