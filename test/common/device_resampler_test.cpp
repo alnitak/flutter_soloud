@@ -2,14 +2,19 @@
 // (src/soloud/src/backend/miniaudio/soloud_miniaudio_resampler.h).
 //
 // An engine (48 kHz, and 192 kHz into a device far under it) plays into a
-// device at another rate through miniaudio's own device path: a custom backend stands in for Core Audio, reports the
-// device's rate and period, and pulls each period with
-// ma_device_handle_backend_data_callback, as Core Audio's render callback
-// does. Each case plays one tone and fits it in what the device receives;
-// everything else (images, aliases, a frame dropped or repeated) is the
-// residual, which must lie kResidualDb or more under the tone. A tone above
-// the device's Nyquist must come out kResidualDb or more under where it went
-// in. The engine must be asked for exactly the frames the device consumed.
+// device at another rate through miniaudio's own device path: a custom
+// backend stands in for Core Audio, reports the device's rate and period,
+// and pulls each period with ma_device_handle_backend_data_callback, as Core
+// Audio's render callback does. Each case plays one tone and fits it in what
+// the device receives; everything else (images, aliases, a frame dropped or
+// repeated) is the residual, which must lie kResidualDb or more under the
+// tone, and the tone must arrive at the phase the engine gave it, through
+// the converter's delay. No tone is a multiple of 100 Hz, so none repeats
+// within 16,000 engine frames: an engine frame skipped or repeated anywhere
+// before or in the fit moves its phase. A tone above the device's Nyquist
+// must come out kResidualDb or more under where it went in. The engine must
+// be asked for exactly the frames the device's output takes from the
+// converter's reset.
 // miniaudio's linear resampler, which the device used before, is measured
 // alongside for comparison: from 48 to 44.1 kHz it leaves an image of each
 // tone 3.9 kHz under it, 24 dB down at 10 kHz.
@@ -91,7 +96,8 @@ namespace
         return MA_SUCCESS;
     }
 
-    // The engine: one tone at a whole number of hertz, its phase exact.
+    // The engine: one tone at a whole number of hertz, its phase exact at
+    // every frame it is asked for.
     struct Engine
     {
         ma_uint32 hz = 0;
@@ -116,6 +122,7 @@ namespace
         bool ok = false;
         std::vector<float> left; // what the device received
         ma_uint64 engineFrames = 0;
+        ma_uint64 latency = 0; // the converter's delay, in engine frames
     };
 
     // Plays [hz] at the engine's rate into the device for [frames] device
@@ -148,6 +155,7 @@ namespace
         }
         played.ok = device.sampleRate == gEngineRate && device.playback.internalSampleRate == gDeviceRate &&
                     ma_device_start(&device) == MA_SUCCESS;
+        played.latency = ma_data_converter_get_input_latency(&device.playback.converter);
         std::vector<float> buffer((size_t)gDevicePeriod * kChannels);
         while (played.ok && played.left.size() < frames)
         {
@@ -164,10 +172,10 @@ namespace
     }
 
     // The tone at [hz] fitted by least squares over [from, from + n) of
-    // [x], sampled at [rate]: its amplitude, and the rest's RMS against it,
-    // in dB.
+    // [x], sampled at [rate]: its amplitude, its phase at [from] (of a sine,
+    // in radians), and the rest's RMS against it, in dB.
     void fit(const std::vector<float> &x, size_t from, size_t n, double hz, double rate, double *amplitude,
-             double *residualDb)
+             double *phase, double *residualDb)
     {
         const double w = 2.0 * kPi * hz / rate;
         double cc = 0, ss = 0, cs = 0, xc = 0, xs = 0;
@@ -189,6 +197,7 @@ namespace
             rest += r * r;
         }
         *amplitude = std::sqrt(a * a + b * b);
+        *phase = std::atan2(a, b);
         const double toneRms = *amplitude / std::sqrt(2.0);
         *residualDb = 20.0 * std::log10(std::sqrt(rest / (double)n) / toneRms + 1e-30);
     }
@@ -203,6 +212,17 @@ namespace
 
     constexpr size_t kSkip = 8192; // past the resampler's delay
     constexpr size_t kFit = 32768;
+
+    // The phase (of a sine, in radians) of the engine's tone at [hz] in the
+    // device's frame [frame]: device frame k shows the engine at frame
+    // k * engineRate / rate, less the converter's delay.
+    double expectedPhase(ma_uint32 hz, ma_uint64 frame, ma_uint32 rate, ma_uint32 engineRate, ma_uint64 latency)
+    {
+        // In cycles: hz * (frame / rate - latency / engineRate), exactly.
+        const long long den = (long long)rate * engineRate;
+        const long long num = (long long)hz * (long long)frame * engineRate - (long long)hz * (long long)latency * rate;
+        return 2.0 * kPi * (double)(((num % den) + den) % den) / (double)den;
+    }
 
     // The device at [rate] behind an engine at [engineRate]: tones up to its
     // passband come out at the gain they went in at with nothing else
@@ -223,25 +243,37 @@ namespace
             check(sinc.ok && linear.ok, "the device opens at its rate behind the engine");
             if (!sinc.ok || !linear.ok)
                 return;
-            char what[160];
-            // The engine runs at its own rate behind the device: what it was
-            // asked for is what the device's frames took, give or take the
-            // last period's rounding.
-            const double expected = (double)sinc.left.size() * engineRate / rate;
-            std::snprintf(what, sizeof(what), "%u Hz: the engine is asked for the frames the device consumed", hz);
-            check(std::fabs((double)sinc.engineFrames - expected) <= (double)engineRate / rate + 2048, what);
+            char what[200];
+            // From its reset, the converter takes the engine's first frame
+            // for the device's first, then engineRate / rate frames for each
+            // further one: N device frames take exactly
+            // 1 + (N - 1) * engineRate / rate, rounded down, as miniaudio
+            // asks for no more than the frames each output needs.
+            const ma_uint64 n = sinc.left.size();
+            const ma_uint64 expected = 1 + (n - 1) * engineRate / rate;
+            std::snprintf(what, sizeof(what), "%u Hz: the engine is asked for %llu frames for the device's %llu, not %llu",
+                          hz, (unsigned long long)sinc.engineFrames, (unsigned long long)n,
+                          (unsigned long long)expected);
+            check(sinc.engineFrames == expected, what);
             if (hz <= soloud_device_resampler::kPassband * nyquist)
             {
-                double gain, residual, linearGain, linearResidual;
-                fit(sinc.left, kSkip, kFit, hz, rate, &gain, &residual);
-                fit(linear.left, kSkip, kFit, hz, rate, &linearGain, &linearResidual);
+                double gain, phase, residual, linearGain, linearPhase, linearResidual;
+                fit(sinc.left, kSkip, kFit, hz, rate, &gain, &phase, &residual);
+                fit(linear.left, kSkip, kFit, hz, rate, &linearGain, &linearPhase, &linearResidual);
                 const double gainDb = 20.0 * std::log10(gain / 0.5);
-                std::printf("  %5u Hz  gain %+.4f dB  rest %7.1f dB   (linear: gain %+5.1f dB, rest %6.1f dB)\n", hz,
-                            gainDb, residual, 20.0 * std::log10(linearGain / 0.5), linearResidual);
+                const double phaseError =
+                    std::remainder(phase - expectedPhase(hz, kSkip, rate, engineRate, sinc.latency), 2.0 * kPi);
+                std::printf("  %5u Hz  gain %+.4f dB  rest %7.1f dB  phase %+.1e rad   (linear: gain %+5.1f dB, rest "
+                            "%6.1f dB)\n",
+                            hz, gainDb, residual, phaseError, 20.0 * std::log10(linearGain / 0.5), linearResidual);
                 std::snprintf(what, sizeof(what), "%u Hz comes out at the gain it went in at", hz);
                 check(std::fabs(gainDb) < 0.05, what);
                 std::snprintf(what, sizeof(what), "%u Hz: everything else is %.0f dB under it", hz, -kResidualDb);
                 check(residual < kResidualDb, what);
+                // A frame skipped or repeated moves it 2 pi hz / engineRate,
+                // 0.03 rad at 1001 Hz in 192 kHz.
+                std::snprintf(what, sizeof(what), "%u Hz arrives at the engine's phase, %.1e rad off", hz, phaseError);
+                check(std::fabs(phaseError) < 1e-3, what);
             }
             else if (hz > nyquist)
             {
@@ -353,20 +385,20 @@ namespace
 
 int main()
 {
-    const std::vector<ma_uint32> tones = {1000, 5000, 10000, 12000, 14000, 16000, 18000, 20000, 22000, 23000, 23900};
+    const std::vector<ma_uint32> tones = {1001, 5001, 10001, 12001, 14001, 16001, 18001, 20001, 22001, 23001, 23901};
     testRate(44100, 512, tones);
-    testRate(44100, 471, {10000, 20000, 23000});
-    testRate(44100, 2048, {10000, 20000, 23000});
-    testRate(22050, 512, {1000, 5000, 10000, 12000, 16000, 20000});
-    testRate(32000, 512, {1000, 10000, 14000, 18000, 22000});
-    testRate(88200, 512, {1000, 10000, 20000, 21000});
-    testRate(96000, 512, {1000, 10000, 20000, 21000});
+    testRate(44100, 471, {10001, 20001, 23001});
+    testRate(44100, 2048, {10001, 20001, 23001});
+    testRate(22050, 512, {1001, 5001, 10001, 12001, 16001, 20001});
+    testRate(32000, 512, {1001, 10001, 14001, 18001, 22001});
+    testRate(88200, 512, {1001, 10001, 20001, 21001});
+    testRate(96000, 512, {1001, 10001, 20001, 21001});
     // Not a ratio of common rates: 5507 phases, so neighbours are interpolated.
-    testRate(44056, 512, {1000, 10000, 16000, 20000, 23000});
+    testRate(44056, 512, {1001, 10001, 16001, 20001, 23001});
     // Far under the engine's rate the taps reach their cap: the passband
     // narrows (to 3.4 kHz here) so the stopband still starts at the
     // device's Nyquist, and a tone just past it doesn't fold back.
-    testRate(8000, 512, {1000, 3000, 3300, 4004, 4100, 6000, 20000, 90000}, 192000);
+    testRate(8000, 512, {1001, 3001, 3301, 4004, 4101, 6001, 20001, 90001}, 192000);
     for (ma_uint32 rate : {44100u, 22050u, 88200u, 96000u, 44056u})
         testCounts(rate);
     testSeek();
