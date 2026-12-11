@@ -1842,14 +1842,16 @@ void Player::applyPauseState(unsigned int handle, bool pause, bool isUserAction,
     // Track whether this handle was paused by the user, so the BufferStream
     // buffering logic does not automatically unpause it when data becomes
     // available. The user must explicitly unpause it again.
-    SoLoud::BufferStream *bufferStream = nullptr;
     {
-        // The voice-ended dispatch erases from the handle list concurrently
-        // (removeHandle).
-        std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
-        auto s = findByHandle(handle);
+        // Pinned: a disposal on another thread waits for this call to be done
+        // with the stream below.
+        const SoundUse s = useSoundByHandle(handle);
+        SoLoud::BufferStream *bufferStream = nullptr;
         if (s != nullptr)
         {
+            // The voice-ended dispatch erases from the handle list
+            // concurrently (removeHandle).
+            std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
             for (size_t i = 0; i < s->handle.size(); i++)
             {
                 if (s->handle[i].handle == handle)
@@ -1869,11 +1871,11 @@ void Player::applyPauseState(unsigned int handle, bool pause, bool isUserAction,
                 static_cast<SoLoud::PullBufferStream *>(s->sound.get())
                     ->takeBufferingPause();
         }
+        // The user decides over a buffering pause the mixer made before.
+        // Outside sounds_mutex: this takes the audio mutex.
+        if (isUserAction && bufferStream != nullptr)
+            bufferStream->takeBufferingPause(handle);
     }
-    // The user decides over a buffering pause the mixer made before. Outside
-    // sounds_mutex: this takes the audio mutex.
-    if (isUserAction && bufferStream != nullptr)
-        bufferStream->takeBufferingPause(handle);
 
     if (!pause)
     {

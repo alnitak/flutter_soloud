@@ -17,6 +17,9 @@
 //   * lookup: the calls that address a sound by its hash or by one of its
 //     voices: the filter calls on a sound or a voice, the waveform and 3D
 //     defaults, getLength(), countAudioSource() and seek().
+//   * pause: setPause(), setPauseWithFade() and pauseSwitch() on a voice of a
+//     BufferStream, which go on to take the stream's buffering pause for the
+//     user's (BufferStream::takeBufferingPause()) after the lookup.
 //
 // The disposal must not finish while the call is parked. Once the call is
 // released, both return, and no voice, handle (in a sound's list or in the
@@ -42,6 +45,7 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 extern "C"
 {
@@ -437,6 +441,20 @@ const Call kLookups[] = {
      { return static_cast<int>(seek(t.voice, 0.0f)); }},
 };
 
+/// The pause calls on a voice of a BufferStream: the user's pause takes the
+/// stream's buffering pause, through the stream, after the lookup.
+const Call kPauses[] = {
+    {"setPause()",
+     [](const Target &t, unsigned int *)
+     { return static_cast<int>(setPause(t.voice, true)); }},
+    {"setPauseWithFade()",
+     [](const Target &t, unsigned int *)
+     { return static_cast<int>(setPauseWithFade(t.voice, 1, 0.05)); }},
+    {"pauseSwitch()",
+     [](const Target &t, unsigned int *)
+     { return static_cast<int>(pauseSwitch(t.voice)); }},
+};
+
 enum class Disposal
 {
     oneSound,
@@ -488,13 +506,46 @@ bool prepareTarget(const char *what, Target &target)
     return target.voice != 0;
 }
 
-/// [call] parks right after it has looked the sound up, and [disposal] runs
-/// meanwhile. Returns [call]'s result; [handle] is the voice it made, if any.
-int raceDisposalAgainstParkedCall(const Call &call, Disposal disposal,
-                                  const char *what, unsigned int *handle)
+/// A BufferStream with a second of audio, and a voice of it.
+bool prepareStreamTarget(const char *what, Target &target)
+{
+    constexpr unsigned int kSampleRate = 44100;
+    constexpr unsigned int kChannels = 2;
+    target = {0, 0};
+    PlayerErrors err = setBufferStream(
+        &target.hash, 1u << 22, /*bufferingType: preserved*/ 0,
+        /*bufferingTimeNeeds*/ 0.0, kSampleRate, kChannels,
+        static_cast<int>(PCM_F32LE), nullptr, nullptr);
+    EXPECT(err == PlayerErrors::noError && target.hash != 0,
+           "%s: the buffer stream should be created (error %d)", what,
+           static_cast<int>(err));
+    if (target.hash == 0)
+        return false;
+    const std::vector<float> pcm(kSampleRate * kChannels, 0.01f);
+    err = addAudioDataStream(
+        target.hash, reinterpret_cast<const unsigned char *>(pcm.data()),
+        static_cast<unsigned int>(pcm.size() * sizeof(float)));
+    EXPECT(err == PlayerErrors::noError,
+           "%s: the stream should take its audio (error %d)", what,
+           static_cast<int>(err));
+    err = play(target.hash, 0, 0.0f, 0.0f, false, false, 0.0, 0.0, -1, -1,
+               1.0f, &target.voice);
+    EXPECT(err == PlayerErrors::noError && target.voice != 0,
+           "%s: the stream should play (error %d)", what,
+           static_cast<int>(err));
+    return target.voice != 0;
+}
+
+/// [call] parks right after it has looked the sound [prepare] makes up, and
+/// [disposal] runs meanwhile. Returns [call]'s result; [handle] is the voice
+/// it made, if any.
+int raceDisposalAgainstParkedCall(
+    const Call &call, Disposal disposal, const char *what,
+    unsigned int *handle,
+    bool (*prepare)(const char *, Target &) = prepareTarget)
 {
     Target target;
-    if (!prepareTarget(what, target))
+    if (!prepare(what, target))
     {
         disposeAllSound();
         return -1;
@@ -582,6 +633,25 @@ void raceLookupsAgainstDisposals()
     }
 }
 
+void racePausesAgainstDisposals()
+{
+    for (const Disposal disposal : {Disposal::oneSound, Disposal::allSounds})
+    {
+        for (const Call &call : kPauses)
+        {
+            char what[96];
+            std::snprintf(what, sizeof(what), "%s on a buffer stream vs %s",
+                          call.name, disposalName(disposal));
+            std::printf("%s, with the call parked after its lookup\n", what);
+
+            unsigned int handle = 0;
+            raceDisposalAgainstParkedCall(call, disposal, what, &handle,
+                                          prepareStreamTarget);
+            expectNothingLeft(what);
+        }
+    }
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -596,6 +666,7 @@ int main(int argc, char **argv)
     const Scenario kScenarios[] = {
         {"play", racePlaysAgainstDisposals},
         {"lookup", raceLookupsAgainstDisposals},
+        {"pause", racePausesAgainstDisposals},
     };
 
     const char *only = argc > 1 ? argv[1] : nullptr;
