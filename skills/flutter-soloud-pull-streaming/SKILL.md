@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-pull-streaming
-version: 6
+version: 7
 description: Teaches the pull-buffer streaming API of the flutter_soloud audio plugin — setPullBufferStream with its onMoreDataIsNeeded callback, addPullBufferDataStream with byte offsets, seek via engine re-requests, and bounded-memory playback of huge seekable sources (HTTP range requests, large files). Use when the user asks to stream a large remote/local audio file with seeking (podcast, audiobook, long music track or game soundtrack, encrypted audio), play multi-GB audio without loading it into memory, cut the memory or start-up delay of a big `loadUrl`/`loadMem`, or is deciding between push (setBufferStream) and pull streaming.
 ---
 
@@ -79,7 +79,7 @@ void resetPullBufferStream(AudioSource sound);
 PlayerErrors addPullBufferDataStream(
   AudioSource source,
   Uint8List audioChunk, {
-  int offset = 0, // byte offset in the ENCODED stream
+  int? offset, // byte offset in the ENCODED stream; null appends
 });
 
 ({PlayerErrors error, Duration startTime, Duration endTime})
@@ -90,7 +90,7 @@ PlayerErrors addPullBufferDataStream(
 - `audioSizeBytes` is the total size of the source as you will feed it (encoded bytes, or PCM bytes for the raw formats) and is mandatory upfront (server `Content-Length`, file length). It drives duration calculation and end-of-stream detection; for Ogg formats the engine also uses it to request the tail chunk for duration probing.
 - `bufferTriggerPosition` is about how much decoded audio remains **ahead of the playhead**, not absolute fill level: `0.8` fires the request when the playhead is within the last 20% of the decoded window. Values outside `[0.0, 1.0]` are clamped.
 - `sampleRate`/`channels` are **ignored** when `format` is `BufferType.auto` (the common case); they only matter for raw PCM formats (`f32le`, `s8`, `s16le`, `s32le`). `onAudioDuration` is called for PCM streams too.
-- `addPullBufferDataStream` takes a named `offset`. `offset: 0` means "append the next sequential chunk" — always pass the real requested offset from the callback instead: the engine drops a chunk whose offset it no longer waits for (one requested before a seek that arrives after it), while a chunk passed with `offset: 0` is always appended and would play at the wrong position. Empty chunks are a no-op returning `PlayerErrors.noError`. Any error throws a `SoLoudCppException` subclass, so the return value is always `noError`. On Web, when it is called synchronously inside `onMoreDataIsNeeded`, the data is added right after the callback returns and an error is only logged.
+- `addPullBufferDataStream` takes a named, nullable `offset`. Always pass the real requested offset from the callback, 0 included (the engine asks for 0 at the start, after a seek to the start and when a looping voice restarts): the engine drops a chunk whose offset it no longer waits for (one requested before a seek that arrives after it). Leaving `offset` out appends the chunk wherever the feed stands, so a late chunk would play at the wrong position. Since 5.5.3, `offset: 0` no longer means "append" (that is `null` now), and a negative offset throws `ArgumentError`. Empty chunks are a no-op returning `PlayerErrors.noError`. Any error throws a `SoLoudCppException` subclass, so the return value is always `noError`. On Web, when it is called synchronously inside `onMoreDataIsNeeded`, the data is added right after the callback returns and an error is only logged.
 - `getPullBufferTimeRange` returns the decoded window currently in the circular buffer as `Duration`s; the playhead normally sits near `startTime`. Use it to render a buffered-range indicator and to detect "smart" seeks (target inside the window = no refetch needed).
 - Divergence from audioplayers/just_audio: there is no `setUrl`, no `player.durationStream`, no `AudioSource.uri`. Duration arrives asynchronously through the `onAudioDuration` callback (seconds as `double`), and position is polled with `SoLoud.instance.getPosition(handle)`. There is no `Source` object per URL — you are the transport.
 
