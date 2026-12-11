@@ -4626,6 +4626,44 @@ if(SOLOUD_XIPH_FOUND)
   set_tests_properties(wavstream_missing_file_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
 endif()
 
+# ---- test/common/wavstream_read_ahead_test.sh
+if(SOLOUD_XIPH_FOUND)
+  add_executable(wavstream_read_ahead_test
+    ${REPO_ROOT}/test/common/wavstream_read_ahead_test.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_audiosource.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_bus.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_checkpoint.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_core_3d.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_core_basicops.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_core_faderops.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_core_filterops.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_core_getters.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_core_looping.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_core_setters.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_core_voicegroup.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_core_voiceops.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_fader.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_fft.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_fft_lut.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_file.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_filter.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_misc.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_queue.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_thread.cpp
+    ${REPO_ROOT}/src/soloud/src/audiosource/wav/soloud_wavstream.cpp
+    ${REPO_ROOT}/src/soloud/src/audiosource/wav/dr_impl.cpp
+    ${REPO_ROOT}/src/soloud/src/audiosource/wav/mb_ogg.cpp
+    ${REPO_ROOT}/src/audiobuffer/mp3_stream_decoder.cpp
+    ${REPO_ROOT}/src/soloud/src/backend/null/soloud_null.cpp
+  )
+  target_compile_definitions(wavstream_read_ahead_test PRIVATE WITH_NULL)
+  target_include_directories(wavstream_read_ahead_test PRIVATE ${XIPH_INCLUDE_DIR} ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src/audiosource/wav)
+  target_link_libraries(wavstream_read_ahead_test PRIVATE ${XIPH_VORBISFILE_LIB} ${XIPH_VORBIS_LIB} ${XIPH_OGG_LIB} ${XIPH_OPUS_LIB} ${XIPH_FLAC_LIB} Threads::Threads ${SOLOUD_PLATFORM_LIBS})
+ add_test(NAME wavstream_read_ahead_test COMMAND wavstream_read_ahead_test WORKING_DIRECTORY ${REPO_ROOT})
+  set_tests_properties(wavstream_read_ahead_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
+endif()
+
 # ---- test/common/wavstream_seek_test.sh
 add_executable(wavstream_seek_test
   ${REPO_ROOT}/test/common/wavstream_seek_test.cpp

@@ -26,8 +26,12 @@ freely, subject to the following restrictions:
 #define SOLOUD_WAVSTREAM_H
 
 #include <stdio.h>
+#include <atomic>
 #include <chrono>
+#include <memory>
+#include <vector>
 #include "soloud.h"
+#include "soloud_file.h"
 
 namespace SoLoud { class MBOggDecoder; }
 #ifndef dr_flac_h
@@ -44,6 +48,121 @@ namespace SoLoud
 {
 	class WavStream;
 	class File;
+
+	// ###### flutter_soloud local patch (wavstream read-ahead) ######
+	// A voice of a WavStream loaded from a file decodes inside the mix, on the
+	// audio thread, and reads the file as it decodes. A read the page cache
+	// can't serve waits on the storage there (on a phone, for it to wake from
+	// its low-power state), and every voice waits with it: on a slow device
+	// in the background that is long enough to underrun the output. So each
+	// such voice reads through a ReadAheadFile: a thread of its own reads the
+	// file ahead of the decoder into a ring of memory, and the audio thread
+	// copies from there. The source keeps the file's first bytes (its head),
+	// so a loop back to the start is served from memory too. A read the ring
+	// can't serve yet (a seek to a part not read ahead, a reader that fell
+	// behind) reads the file directly, on the audio thread. A source loaded
+	// into memory (loadMem, loadToMem, loadFile) reads no file in the mix,
+	// and has none of this. On the web (Emscripten) no reader is started: a
+	// voice reads its file directly past the head.
+
+	// Test knob: false makes new voices read the file directly, with no head
+	// or reader.
+	extern std::atomic<bool> gWavStreamReadAhead;
+	// Reads on voices with a reader that the ring couldn't serve, so went to
+	// the file on the reading thread, and their bytes. For tests.
+	extern std::atomic<unsigned long long> gWavStreamReadAheadMisses;
+	extern std::atomic<unsigned long long> gWavStreamReadAheadMissBytes;
+	// Reader threads still running (each ends soon after its voice). For
+	// tests.
+	extern std::atomic<int> gWavStreamReadAheadReaders;
+	// Test knob: microseconds every reader waits before each read, as slow
+	// storage would make it. 0 (the default) waits for nothing.
+	extern std::atomic<unsigned int> gWavStreamReadAheadTestDelayUs;
+
+	struct ReadAheadState;
+
+	// Which file an open handle is (its device and inode; on Windows, its
+	// volume's serial number and its file index), its size, and when it was
+	// last written, to the second. A head records them, and a voice uses
+	// the head only if its own handle is that file still.
+	struct ReadAheadFileIdentity
+	{
+		unsigned long long size;
+		long long modified;
+		unsigned long long device;
+		unsigned long long inode;
+	};
+	// Fills aId for aFile. False if the system can't tell.
+	bool readAheadFileIdentity(FILE *aFile, ReadAheadFileIdentity &aId);
+
+	// A file's first bytes of audio (from its start, or from where its audio
+	// starts past a long tag, such as an MP3's artwork), kept by its source,
+	// and the file they were read from (which file it is, its size and when
+	// it was last written), so a voice of a file replaced since doesn't play
+	// them.
+	struct ReadAheadHead
+	{
+		std::vector<unsigned char> bytes;
+		// Where bytes[0] is in the file.
+		unsigned int start;
+		unsigned int fileLength;
+		long long fileModified; // To the second.
+		unsigned long long fileDevice;
+		unsigned long long fileInode;
+	};
+
+	// A File over a file on disk for one voice, read ahead by a thread of its
+	// own. Reads, seeks, pos() and eof() behave as DiskFile's do: eof() is
+	// true once a read came short at the end, until the next seek (or
+	// length()). With no head and no reader (the knob off, or a file of 2 GB
+	// or more) it is a DiskFile. Only one thread at a time may call it (the
+	// voice's, under the audio mutex). Its destructor never waits, and frees
+	// no ring: the reader lets go of the file and frees the ring by itself.
+	class ReadAheadFile : public File
+	{
+	public:
+		ReadAheadFile();
+		virtual ~ReadAheadFile();
+		// Opens aFilename. aHead: the file's first bytes, as its source read
+		// them (may be null; not used if the file changed since). aRingBytes:
+		// the ring's size; 0 reads the file directly, with no reader.
+		result open(const char *aFilename, std::shared_ptr<const ReadAheadHead> aHead, unsigned int aRingBytes);
+		virtual int eof();
+		virtual unsigned int read(unsigned char *aDst, unsigned int aBytes);
+		virtual unsigned int length();
+		virtual void seek(int aOffset);
+		virtual unsigned int pos();
+		// Whether a reader runs for it (one could be started, and the file
+		// is longer than its head).
+		bool isReadingAhead() const { return mState != nullptr; }
+
+	private:
+		unsigned int readFile_internal(unsigned char *aDst, unsigned int aBytes);
+		void copyFromRing_internal(unsigned char *aDst, unsigned int aOffset, unsigned int aBytes);
+		void requestFrom_internal(unsigned int aOffset);
+		void publishReadPos_internal(unsigned int aOffset);
+		void kick_internal(unsigned int aEnd);
+
+		DiskFile mDisk; // Reads the ring can't serve, on the caller's thread.
+		// No head and no reader: every call is mDisk's.
+		bool mDirect;
+		std::shared_ptr<const ReadAheadHead> mHead;
+		std::shared_ptr<ReadAheadState> mState;
+		// The bytes the head holds, [mHeadStart, mHeadEnd): none without one.
+		unsigned int mHeadStart;
+		unsigned int mHeadEnd;
+		unsigned int mLength;
+		unsigned int mPos;
+		bool mEof;
+		// The request this voice made last: its generation, and the offset
+		// the reader fills from.
+		unsigned int mGeneration;
+		unsigned int mBase;
+		// Where this voice told the reader it reads from.
+		unsigned int mReadPos;
+		// Whether the disk handle is at mPos already.
+		bool mDiskAtPos;
+	};
 
 	class WavStreamInstance : public AudioSourceInstance
 	{
@@ -100,6 +219,26 @@ namespace SoLoud
 		// a tag.
 		void *mMp3SeekPoints;
 		unsigned int mMp3SeekPointCount;
+		// ###### flutter_soloud local patch (wavstream read-ahead) ######
+		// The file's first bytes of audio, read by load() for every voice to
+		// share (a voice keeps its own reference), and the file's length
+		// then. Null and 0 for a source not loaded from a file.
+		std::shared_ptr<const ReadAheadHead> mHead;
+		unsigned int mFileLength;
+		// Where the parser found the audio starts in the file (past its
+		// headers and tags), where a loop restarts; 0 if it doesn't say.
+		unsigned int mAudioStart;
+		// The most its decoder may read for one mix, if more than usual: a
+		// FLAC's biggest frames, as many as 50 ms of its audio takes; an Ogg
+		// page at its biggest and the 4 KB read that finishes it. 0 if the
+		// parser doesn't say. The head holds two of these, the ring four.
+		unsigned int mLargestRead;
+		// The ring a voice of this source reads ahead into: about eight
+		// seconds of the file, and the whole of it past the head when that
+		// fits (see soloud_wavstream.cpp).
+		unsigned int readAheadBytes() const;
+		void readHead_internal(DiskFile &aFile);
+		void resetReadAhead_internal();
 
 		WavStream();
 		virtual ~WavStream();
