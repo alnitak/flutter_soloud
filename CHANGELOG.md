@@ -5,6 +5,7 @@
 - **Seek without a click**: `seek(handle, time, fade: ...)` fades the sound to silence, moves it and fades it back in. Seeking again during the fade, as a slider does while it is dragged, moves the sound once, to the last position #643
 - **Pause without a click**: `setPause(handle, pause, fade: ...)` and `pauseSwitch(handle, fade: ...)` fade the sound out before pausing it, and fade it in when it resumes #643
 - **Stop or dispose many sounds without a click**: `stopAll`, `stopAudioSource`, `disposeSource`, `disposeAllSources` and `Bus.dispose` take the same `fadeOut`: the sounds fade to silence first. The disposes complete when the fade has ended #643
+- **Scheduled stops without a click**: `stopScheduled`, `scheduleStop` and the `duration` of `playScheduled` and `play3dScheduled` take a `fadeOut`: the sound fades to silence before the stop, and the fade ends exactly at the stop. A note with a `duration` gets a release with `fadeOut: const Duration(milliseconds: 20)` #643
 - **`fadeVolume`**: `fadeVolume(handle, to, time, thenStop: true)` stops the sound when the fade ends, as `fadeScheduled` does: a fade-out no longer needs a separate `scheduleStop`.
 
 ### Behaviour changes
