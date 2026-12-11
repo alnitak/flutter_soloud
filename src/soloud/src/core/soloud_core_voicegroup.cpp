@@ -32,6 +32,10 @@ namespace SoLoud
 	handle Soloud::createVoiceGroup()
 	{
 		lockAudioMutex_internal();
+		// ###### flutter_soloud local patch (published voice state) ######
+		// See mVoiceGroup: released before the audio mutex, whose release
+		// may run the voice-ended callbacks.
+		lockVoiceGroups_internal();
 
 		unsigned int i;
 		// Check if there's any deleted voice groups and re-use if found
@@ -42,17 +46,20 @@ namespace SoLoud
 				mVoiceGroup[i] = new unsigned int[17];
 				if (mVoiceGroup[i] == NULL)
 				{
+					unlockVoiceGroups_internal();
 					unlockAudioMutex_internal();
 					return 0;
 				}
 				mVoiceGroup[i][0] = 16;
 				mVoiceGroup[i][1] = 0;
+				unlockVoiceGroups_internal();
 				unlockAudioMutex_internal();
 				return 0xfffff000 | i;
 			}		
 		}
 		if (mVoiceGroupCount == 4096)
 		{
+			unlockVoiceGroups_internal();
 			unlockAudioMutex_internal();
 			return 0;
 		}
@@ -66,6 +73,7 @@ namespace SoLoud
 		if (vg == NULL)
 		{
 			mVoiceGroupCount = oldcount;
+			unlockVoiceGroups_internal();
 			unlockAudioMutex_internal();
 			return 0;
 		}
@@ -85,11 +93,13 @@ namespace SoLoud
 		mVoiceGroup[i] = new unsigned int[17];
 		if (mVoiceGroup[i] == NULL)
 		{
+			unlockVoiceGroups_internal();
 			unlockAudioMutex_internal();
 			return 0;
 		}
 		mVoiceGroup[i][0] = 16;
 		mVoiceGroup[i][1] = 0;
+		unlockVoiceGroups_internal();
 		unlockAudioMutex_internal();
 		return 0xfffff000 | i;
 	}
@@ -102,8 +112,13 @@ namespace SoLoud
 		int c = aVoiceGroupHandle & 0xfff;
 		
 		lockAudioMutex_internal();
+		// ###### flutter_soloud local patch (published voice state) ######
+		// See mVoiceGroup: released before the audio mutex, whose release
+		// may run the voice-ended callbacks.
+		lockVoiceGroups_internal();
 		delete[] mVoiceGroup[c];
 		mVoiceGroup[c] = NULL;
+		unlockVoiceGroups_internal();
 		unlockAudioMutex_internal();
 		return SO_NO_ERROR;
 	}
@@ -124,11 +139,16 @@ namespace SoLoud
 		unsigned int i;
 
 		lockAudioMutex_internal();
+		// ###### flutter_soloud local patch (published voice state) ######
+		// See mVoiceGroup: released before the audio mutex, whose release
+		// may run the voice-ended callbacks.
+		lockVoiceGroups_internal();
 
 		for (i = 1; i < mVoiceGroup[c][0]; i++)
 		{
 			if (mVoiceGroup[c][i] == aVoiceHandle)
 			{
+				unlockVoiceGroups_internal();
 				unlockAudioMutex_internal();
 				return SO_NO_ERROR; // already there
 			}
@@ -138,6 +158,7 @@ namespace SoLoud
 				mVoiceGroup[c][i] = aVoiceHandle;
 				mVoiceGroup[c][i + 1] = 0;
 				
+				unlockVoiceGroups_internal();
 				unlockAudioMutex_internal();
 				return SO_NO_ERROR;
 			}
@@ -147,6 +168,7 @@ namespace SoLoud
 		unsigned int * n = new unsigned int[mVoiceGroup[c][0] * 2 + 1];
 		if (n == NULL)
 		{
+			unlockVoiceGroups_internal();
 			unlockAudioMutex_internal();
 			return OUT_OF_MEMORY;
 		}
@@ -157,6 +179,7 @@ namespace SoLoud
 		n[0] *= 2;
 		delete[] mVoiceGroup[c];
 		mVoiceGroup[c] = n;
+		unlockVoiceGroups_internal();
 		unlockAudioMutex_internal();
 		return SO_NO_ERROR;
 	}
@@ -167,6 +190,13 @@ namespace SoLoud
 		if ((aVoiceGroupHandle & 0xfffff000) != 0xfffff000)
 			return 0;
 		unsigned int c = aVoiceGroupHandle & 0xfff;
+		// ###### flutter_soloud local patch (published voice state) ######
+		// Under the voice groups' own mutex, not the audio mutex (see
+		// mVoiceGroup).
+#if SOLOUD_PUBLISHED_VOICE_STATE
+		std::lock_guard<std::mutex> groupLock(mVoiceGroupMutex);
+		return c < mVoiceGroupCount && mVoiceGroup[c] != NULL;
+#else
 		if (c >= mVoiceGroupCount)
 			return 0;
 
@@ -175,6 +205,7 @@ namespace SoLoud
 		unlockAudioMutex_internal();
 
 		return res;
+#endif
 	}
 
 	// Is this voice group empty?
@@ -223,6 +254,9 @@ namespace SoLoud
 			while (!isValidVoiceHandle(mVoiceGroup[c][i])) // function locks mutex, so we need to unlock it before the call
 			{
 				lockAudioMutex_internal();
+				// ###### flutter_soloud local patch (published voice state) ######
+				// See mVoiceGroup.
+				lockVoiceGroups_internal();
 				// current index is an invalid handle, move all following handles backwards
 				unsigned int j;
 				for (j = i; j < mVoiceGroup[c][0] - 1; j++)
@@ -237,14 +271,31 @@ namespace SoLoud
 				// did we end up with an empty group? we're done then
 				if (mVoiceGroup[c][i] == 0)
 				{
+					unlockVoiceGroups_internal();
 					unlockAudioMutex_internal();
 					return;
 				}
+				unlockVoiceGroups_internal();
 				unlockAudioMutex_internal();
 			}
 			lockAudioMutex_internal();
 		}
 		unlockAudioMutex_internal();
+	}
+
+	// ###### flutter_soloud local patch (published voice state) ######
+	void Soloud::lockVoiceGroups_internal()
+	{
+#if SOLOUD_PUBLISHED_VOICE_STATE
+		mVoiceGroupMutex.lock();
+#endif
+	}
+
+	void Soloud::unlockVoiceGroups_internal()
+	{
+#if SOLOUD_PUBLISHED_VOICE_STATE
+		mVoiceGroupMutex.unlock();
+#endif
 	}
 
 	handle *Soloud::voiceGroupHandleToArray_internal(handle aVoiceGroupHandle) const

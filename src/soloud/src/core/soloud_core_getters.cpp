@@ -23,6 +23,7 @@ freely, subject to the following restrictions:
 */
 
 #include "soloud.h"
+#include <thread>
 
 // Getters - return information about SoLoud state
 
@@ -117,6 +118,11 @@ namespace SoLoud
 		if ((aVoiceHandle & 0xfffff000) == 0xfffff000)
 			return 0;
 
+		// ###### flutter_soloud local patch (published voice state) ######
+#if SOLOUD_PUBLISHED_VOICE_STATE
+		PublishedVoiceValues v;
+		return readPublishedSlot_internal(aVoiceHandle, v);
+#else
 		lockAudioMutex_internal();
 		if (getVoiceFromHandle_internal(aVoiceHandle) != -1)
 		{
@@ -125,6 +131,7 @@ namespace SoLoud
 		}
 		unlockAudioMutex_internal();
 		return 0;
+#endif
 	}
 
 
@@ -215,6 +222,11 @@ namespace SoLoud
 
 	float Soloud::getVolume(handle aVoiceHandle)
 	{
+		// ###### flutter_soloud local patch (published voice state) ######
+#if SOLOUD_PUBLISHED_VOICE_STATE
+		PublishedVoiceValues v;
+		return readPublishedVoice_internal(aVoiceHandle, v) ? v.mVolume : 0;
+#else
 		lockAudioMutex_internal();
 		int ch = getVoiceFromHandle_internal(aVoiceHandle);
 		if (ch == -1) 
@@ -225,6 +237,7 @@ namespace SoLoud
 		float v = mVoice[ch]->mSetVolume;
 		unlockAudioMutex_internal();
 		return v;
+#endif
 	}
 
 	float Soloud::getOverallVolume(handle aVoiceHandle)
@@ -243,6 +256,11 @@ namespace SoLoud
 
 	float Soloud::getPan(handle aVoiceHandle)
 	{
+		// ###### flutter_soloud local patch (published voice state) ######
+#if SOLOUD_PUBLISHED_VOICE_STATE
+		PublishedVoiceValues v;
+		return readPublishedVoice_internal(aVoiceHandle, v) ? v.mPan : 0;
+#else
 		lockAudioMutex_internal();
 		int ch = getVoiceFromHandle_internal(aVoiceHandle);
 		if (ch == -1) 
@@ -253,6 +271,7 @@ namespace SoLoud
 		float v = mVoice[ch]->mPan;
 		unlockAudioMutex_internal();
 		return v;
+#endif
 	}
 
 	time Soloud::getStreamTime(handle aVoiceHandle)
@@ -271,6 +290,11 @@ namespace SoLoud
 
 	time Soloud::getStreamPosition(handle aVoiceHandle)
 	{
+		// ###### flutter_soloud local patch (published voice state) ######
+#if SOLOUD_PUBLISHED_VOICE_STATE
+		PublishedVoiceValues v;
+		return readPublishedVoice_internal(aVoiceHandle, v) ? v.mPosition : 0;
+#else
 		lockAudioMutex_internal();
 		int ch = getVoiceFromHandle_internal(aVoiceHandle);
 		if (ch == -1)
@@ -281,6 +305,7 @@ namespace SoLoud
 		double v = mVoice[ch]->mStreamPosition;
 		unlockAudioMutex_internal();
 		return v;
+#endif
 	}
 
 	float Soloud::getRelativePlaySpeed(handle aVoiceHandle)
@@ -313,6 +338,11 @@ namespace SoLoud
 
 	bool Soloud::getPause(handle aVoiceHandle)
 	{
+		// ###### flutter_soloud local patch (published voice state) ######
+#if SOLOUD_PUBLISHED_VOICE_STATE
+		PublishedVoiceValues v;
+		return readPublishedVoice_internal(aVoiceHandle, v) && v.mPaused;
+#else
 		lockAudioMutex_internal();
 		int ch = getVoiceFromHandle_internal(aVoiceHandle);
 		if (ch == -1) 
@@ -328,6 +358,7 @@ namespace SoLoud
 			v = 1;
 		unlockAudioMutex_internal();
 		return v != 0;
+#endif
 	}
 
 	bool Soloud::getProtectVoice(handle aVoiceHandle)
@@ -463,5 +494,156 @@ namespace SoLoud
 		aY = m3dSpeakerPosition[3 * aChannel + 1];
 		aZ = m3dSpeakerPosition[3 * aChannel + 2];
 		return SO_NO_ERROR;
+	}
+
+	// ###### flutter_soloud local patch (published voice state) ######
+	// See PublishedVoiceState in soloud.h. The writer holds the audio mutex,
+	// so there is one at a time, and it never waits: the audio thread
+	// publishes too. A reader retries while a write is under way, which only
+	// lasts the few stores below unless the writer is preempted among them.
+
+	void Soloud::publishVoiceSlot_internal(unsigned int aSlot)
+	{
+		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+		PublishedVoiceState &p = mPublishedVoice[aSlot];
+		const AudioSourceInstance *voice = mVoice[aSlot];
+		unsigned int h = 0;
+		float volume = 0;
+		float pan = 0;
+		double position = 0;
+		unsigned int paused = 0;
+		double fadeOutTimeLeft = 0;
+		if (voice != NULL)
+		{
+			h = getHandleFromVoice_internal(aSlot);
+			volume = voice->mSetVolume;
+			pan = voice->mPan;
+			position = voice->mStreamPosition;
+			// As the locked getPause(): a voice fading to its pause is paused
+			// for the caller already.
+			paused = ((voice->mFlags & AudioSourceInstance::PAUSED) ||
+				voice->mDeclickAction == AudioSourceInstance::DECLICK_PAUSE) ? 1 : 0;
+			// As the locked getFadeOutTimeLeft() for one voice.
+			if (voice->mDeclickAction == AudioSourceInstance::DECLICK_HOLD ||
+				voice->mDeclickAction == AudioSourceInstance::DECLICK_PAUSE)
+			{
+				time samples = (time)voice->mDeclickDelaySamples + (time)voice->mDeclickSamplesLeft;
+				if (samples < 1)
+					samples = 1;
+				if (mSamplerate > 0)
+					fadeOutTimeLeft = samples / (time)mSamplerate;
+			}
+		}
+		// Unchanged since the last write (the common case, and every empty
+		// slot): no write, so the readers of this slot never retry for it.
+		// Only this writer stores these fields, so relaxed loads see its own
+		// last stores.
+		if (p.mHandle.load(std::memory_order_relaxed) == h &&
+			(h == 0 ||
+			(p.mVolume.load(std::memory_order_relaxed) == volume &&
+			p.mPan.load(std::memory_order_relaxed) == pan &&
+			p.mPosition.load(std::memory_order_relaxed) == position &&
+			p.mPaused.load(std::memory_order_relaxed) == paused &&
+			p.mFadeOutTimeLeft.load(std::memory_order_relaxed) == fadeOutTimeLeft)))
+			return;
+		const unsigned int seq = p.mSeq.load(std::memory_order_relaxed);
+		p.mSeq.store(seq + 1, std::memory_order_relaxed);
+		std::atomic_thread_fence(std::memory_order_release);
+		p.mHandle.store(h, std::memory_order_relaxed);
+		p.mVolume.store(volume, std::memory_order_relaxed);
+		p.mPan.store(pan, std::memory_order_relaxed);
+		p.mPosition.store(position, std::memory_order_relaxed);
+		p.mPaused.store(paused, std::memory_order_relaxed);
+		p.mFadeOutTimeLeft.store(fadeOutTimeLeft, std::memory_order_relaxed);
+		p.mSeq.store(seq + 2, std::memory_order_release);
+	}
+
+	void Soloud::publishVoiceStates_internal()
+	{
+#if SOLOUD_PUBLISHED_VOICE_STATE
+		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+		// Slots at or past mHighestVoice are empty. Those between it and the
+		// count published last time held a voice then: clear them too.
+		unsigned int count = mHighestVoice > mPublishedVoiceCount ? mHighestVoice : mPublishedVoiceCount;
+		if (count > VOICE_COUNT)
+			count = VOICE_COUNT;
+		unsigned int i;
+		for (i = 0; i < count; i++)
+			publishVoiceSlot_internal(i);
+		mPublishedVoiceCount = mHighestVoice;
+		mPublishedEngineTime.store(mStreamTime, std::memory_order_release);
+#endif
+	}
+
+	void Soloud::publishVoiceStateOf_internal(const AudioSourceInstance *aVoice)
+	{
+#if SOLOUD_PUBLISHED_VOICE_STATE
+		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+		if (aVoice == NULL)
+			return;
+		unsigned int i;
+		for (i = 0; i < mHighestVoice && i < VOICE_COUNT; i++)
+		{
+			if (mVoice[i] == aVoice)
+			{
+				publishVoiceSlot_internal(i);
+				return;
+			}
+		}
+#else
+		(void)aVoice;
+#endif
+	}
+
+	bool Soloud::readPublishedSlot_internal(handle aVoiceHandle, PublishedVoiceValues &aValues) const
+	{
+		// The slot as getVoiceFromHandle_internal() finds it: the low 12 bits
+		// are the slot + 1, and the handle must be the one of the voice there.
+		const unsigned int slot = (aVoiceHandle & 0xfff) - 1;
+		if (aVoiceHandle == 0 || slot >= VOICE_COUNT)
+			return false;
+		const PublishedVoiceState &p = mPublishedVoice[slot];
+		unsigned int h;
+		unsigned int paused;
+		unsigned int spins = 0;
+		for (;;)
+		{
+			const unsigned int seq = p.mSeq.load(std::memory_order_acquire);
+			if ((seq & 1) == 0)
+			{
+				h = p.mHandle.load(std::memory_order_relaxed);
+				aValues.mVolume = p.mVolume.load(std::memory_order_relaxed);
+				aValues.mPan = p.mPan.load(std::memory_order_relaxed);
+				aValues.mPosition = p.mPosition.load(std::memory_order_relaxed);
+				paused = p.mPaused.load(std::memory_order_relaxed);
+				aValues.mFadeOutTimeLeft = p.mFadeOutTimeLeft.load(std::memory_order_relaxed);
+				std::atomic_thread_fence(std::memory_order_acquire);
+				if (p.mSeq.load(std::memory_order_relaxed) == seq)
+					break;
+			}
+			// A write is under way: it is a few stores long, unless its
+			// thread was preempted among them.
+			if (++spins > 64)
+				std::this_thread::yield();
+		}
+		aValues.mPaused = paused != 0;
+		return h != 0 && h == aVoiceHandle;
+	}
+
+	bool Soloud::readPublishedVoice_internal(handle aVoiceHandle, PublishedVoiceValues &aValues)
+	{
+		if ((aVoiceHandle & 0xfffff000) != 0xfffff000)
+			return readPublishedSlot_internal(aVoiceHandle, aValues);
+		// As getVoiceFromHandle_internal(): a voice group answers for its
+		// first voice, and a handle that names no group is taken as a voice
+		// handle.
+		lockVoiceGroups_internal();
+		handle h = aVoiceHandle;
+		const handle *group = voiceGroupHandleToArray_internal(aVoiceHandle);
+		if (group != NULL)
+			h = *group;
+		const bool found = readPublishedSlot_internal(h, aValues);
+		unlockVoiceGroups_internal();
+		return found;
 	}
 }

@@ -158,8 +158,74 @@ namespace SoLoud
 #include "soloud_error.h"
 #include "soloud_render_ring.h"
 #include "soloud_checkpoint.h"
+
+// ###### flutter_soloud local patch (published voice state) ######
+// The mixer holds the audio mutex for a whole mix block, and a block runs
+// every voice's getAudio(): file reads and decoding for streamed sources.
+// getVolume(), getPan(), getPause(), getStreamPosition(),
+// isValidVoiceHandle(), getFadeOutTimeLeft(), isVoiceGroup() and
+// getEngineTime() took that mutex too, so a read made from the UI thread
+// waited for the rest of the block. They read a copy of each voice slot
+// instead (PublishedVoiceState), which every release of the audio mutex
+// refreshes, and isVoiceGroup() takes a mutex of the voice groups' own. They
+// return what the locked read would have returned when the mutex was last
+// released:
+// - a call that changes a voice publishes the change before it returns, so
+//   a read after it is exact;
+// - while the mixer mixes a block, a read returns the state from before that
+//   block, as a locked read made just before the block would have;
+// - with the render-ahead ring, the state is the mixer's, at the write head
+//   of the ring, up to the ring's depth ahead of what is heard
+//   (getPlayheadTime()), as the locked reads returned it.
+// A source that changes its voice inside getAudio() and tells another thread
+// about it before the block ends publishes the voice first
+// (publishVoiceStateOf_internal()).
+//
+// Not on the web: there the engine runs on the browser's main thread, or
+// mixes on an AudioWorklet with a recursive mutex that code running inside
+// the mix re-enters (see soloud_thread.cpp), and a read made there must see
+// the state being mixed. The reads keep taking the audio mutex there.
+#if defined(__EMSCRIPTEN__)
+#define SOLOUD_PUBLISHED_VOICE_STATE 0
+#else
+#define SOLOUD_PUBLISHED_VOICE_STATE 1
+#endif
+
 namespace SoLoud
 {
+	// ###### flutter_soloud local patch (published voice state) ######
+	// One voice slot as it was when the audio mutex was last released.
+	// Seqlock: written only with the audio mutex held (mSeq odd while it is
+	// written), read without it. Every field is atomic, so a reader never
+	// races on plain data, and the handle is read in the same window as the
+	// rest: a handle whose voice ended, or whose slot holds another voice
+	// now, reads as no voice, never as the other voice.
+	struct PublishedVoiceState
+	{
+		std::atomic<unsigned int> mSeq;
+		// Handle of the voice in the slot, 0 when it is empty.
+		std::atomic<unsigned int> mHandle;
+		// mSetVolume, mPan and mStreamPosition.
+		std::atomic<float> mVolume;
+		std::atomic<float> mPan;
+		std::atomic<double> mPosition;
+		// What getPause() answers: paused, or fading to a pause
+		// (DECLICK_PAUSE).
+		std::atomic<unsigned int> mPaused;
+		// What getFadeOutTimeLeft() answers for the voice alone, in seconds.
+		std::atomic<double> mFadeOutTimeLeft;
+	};
+
+	// A consistent read of a PublishedVoiceState.
+	struct PublishedVoiceValues
+	{
+		float mVolume;
+		float mPan;
+		double mPosition;
+		bool mPaused;
+		double mFadeOutTimeLeft;
+	};
+
 	// ###### flutter_soloud local patch (render-ahead worker) ######
 	// Render worker thread state (soloud.cpp).
 	struct RenderWorker;
@@ -493,6 +559,11 @@ namespace SoLoud
 
 		// Get current play time, in seconds.
 		time getStreamTime(handle aVoiceHandle);
+		// ###### flutter_soloud local patch (published voice state) ######
+		// getStreamPosition, getPause, getVolume, getPan and
+		// isValidVoiceHandle do not take the audio mutex: they return the
+		// state published when it was last released (see
+		// PublishedVoiceState).
 		// Get current sample position, in seconds.
 		time getStreamPosition(handle aVoiceHandle);
 		// Get current pause state.
@@ -1043,8 +1114,30 @@ namespace SoLoud
 
 		// Lock audio thread mutex.
 		void lockAudioMutex_internal();
-		// Unlock audio thread mutex.
+		// Unlock audio thread mutex. Publishes the voice states first (see
+		// PublishedVoiceState).
 		void unlockAudioMutex_internal();
+		// ###### flutter_soloud local patch (published voice state) ######
+		// Refresh mPublishedVoice and mPublishedEngineTime. Caller holds the
+		// audio mutex and is about to release it.
+		void publishVoiceStates_internal();
+		// Refresh the published state of the slot holding aVoice, if any:
+		// for a source that changes its own voice inside getAudio() and tells
+		// another thread before the mix block ends. Caller holds the audio
+		// mutex.
+		void publishVoiceStateOf_internal(const AudioSourceInstance *aVoice);
+		void publishVoiceSlot_internal(unsigned int aSlot);
+		// Lock-free reads for the getters. readPublishedVoice_internal()
+		// resolves a voice group handle to its first voice, as
+		// getVoiceFromHandle_internal() does; readPublishedSlot_internal()
+		// takes a voice handle only. Both return false when the handle names
+		// no voice. A thread that holds the audio mutex reads the state from
+		// before its hold, not its own changes: it reads mVoice instead.
+		bool readPublishedVoice_internal(handle aVoiceHandle, PublishedVoiceValues &aValues);
+		bool readPublishedSlot_internal(handle aVoiceHandle, PublishedVoiceValues &aValues) const;
+		// mVoiceGroupMutex, a no-op where the reads take the audio mutex.
+		void lockVoiceGroups_internal();
+		void unlockVoiceGroups_internal();
 		// Slow path of unlockAudioMutex_internal(): drains mEndedVoiceQueue.
 		// Kept out of line so the common (empty queue) path does not carry the
 		// snapshot buffer in its stack frame.
@@ -1272,8 +1365,23 @@ namespace SoLoud
 		AudioSourceInstance3dData m3dData[VOICE_COUNT];
 
 		// For each voice group, first int is number of ints alocated.
+		// ###### flutter_soloud local patch (published voice state) ######
+		// Changed with both the audio mutex and mVoiceGroupMutex held (in
+		// that order), so code holding either one may read them: the mixer
+		// and the locking calls under the audio mutex, the reads that do not
+		// take it (isVoiceGroup() and the getters given a group) under
+		// mVoiceGroupMutex alone. The audio thread never takes it.
 		unsigned int **mVoiceGroup;
 		unsigned int mVoiceGroupCount;
+		std::mutex mVoiceGroupMutex;
+
+		// ###### flutter_soloud local patch (published voice state) ######
+		// See PublishedVoiceState. Slots at or past mPublishedVoiceCount are
+		// published empty; it is only touched with the audio mutex held.
+		PublishedVoiceState mPublishedVoice[VOICE_COUNT];
+		unsigned int mPublishedVoiceCount;
+		// mStreamTime when the audio mutex was last released: getEngineTime().
+		std::atomic<double> mPublishedEngineTime;
 
 		// List of currently active voices
 		unsigned int mActiveVoice[VOICE_COUNT];

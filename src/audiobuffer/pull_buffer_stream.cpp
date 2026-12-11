@@ -488,6 +488,10 @@ void PullBufferStreamInstance::pauseForBuffering() {
   if (mParent->mThePlayer != nullptr) {
     mParent->mThePlayer->soloud.mActiveVoiceDirty = true;
     mParent->mThePlayer->soloud.mVoiceInactiveCallbackPending = true;
+    // getPause() reads the voice as it was when the audio mutex was last
+    // released, before this block: publish the pause now, before the flag
+    // and the report below tell a buffering check or Dart about it.
+    mParent->mThePlayer->soloud.publishVoiceStateOf_internal(this);
   }
   // A pause the user asked for with a fade may still be fading
   // (DECLICK_PAUSE): the mixer ends it now (the voice leaves the mix), and

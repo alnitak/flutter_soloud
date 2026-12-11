@@ -418,10 +418,17 @@ namespace SoLoud
 
 	time Soloud::getEngineTime()
 	{
+		// ###### flutter_soloud local patch (published voice state) ######
+		// mStreamTime as it was when the audio mutex was last released (see
+		// PublishedVoiceState).
+#if SOLOUD_PUBLISHED_VOICE_STATE
+		return mPublishedEngineTime.load(std::memory_order_acquire);
+#else
 		lockAudioMutex_internal();
 		time t = mStreamTime;
 		unlockAudioMutex_internal();
 		return t;
+#endif
 	}
 
 	unsigned int Soloud::getScheduledDelaySamples(time aEngineTime)

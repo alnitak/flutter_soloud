@@ -203,6 +203,20 @@ namespace SoLoud
 		}
 		mVoiceGroup = 0;
 		mVoiceGroupCount = 0;
+		// ###### flutter_soloud local patch (published voice state) ######
+		for (i = 0; i < VOICE_COUNT; i++)
+		{
+			PublishedVoiceState &p = mPublishedVoice[i];
+			p.mSeq.store(0, std::memory_order_relaxed);
+			p.mHandle.store(0, std::memory_order_relaxed);
+			p.mVolume.store(0, std::memory_order_relaxed);
+			p.mPan.store(0, std::memory_order_relaxed);
+			p.mPosition.store(0, std::memory_order_relaxed);
+			p.mPaused.store(0, std::memory_order_relaxed);
+			p.mFadeOutTimeLeft.store(0, std::memory_order_relaxed);
+		}
+		mPublishedVoiceCount = 0;
+		mPublishedEngineTime.store(0, std::memory_order_relaxed);
 
 		m3dPosition[0] = 0;
 		m3dPosition[1] = 0;
@@ -1042,6 +1056,10 @@ namespace SoLoud
 				deferred = true;
 				mRenderRingCallbacksDeferred.store(true, std::memory_order_release);
 			}
+			// ###### flutter_soloud local patch (published voice state) ######
+			// Released without unlockAudioMutex_internal(): publish here.
+			// Seqlock stores, which never wait.
+			publishVoiceStates_internal();
 			mInsideAudioThreadMutex = false;
 			if (mAudioThreadMutex)
 			{
@@ -4378,6 +4396,12 @@ namespace SoLoud
 	void Soloud::unlockAudioMutex_internal()
 	{
 		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+
+		// ###### flutter_soloud local patch (published voice state) ######
+		// Before the release, and before the voice-ended dispatch below
+		// releases it: a callback, or any thread that takes the mutex after
+		// this, reads what this hold left.
+		publishVoiceStates_internal();
 
 		if (mEndedVoiceCount != 0 && !mDispatchingEndedVoices)
 		{

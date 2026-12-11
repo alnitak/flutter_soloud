@@ -615,6 +615,36 @@ namespace SoLoud
 	time Soloud::getFadeOutTimeLeft(handle aVoiceHandle)
 	{
 		time left = 0;
+		// ###### flutter_soloud local patch (published voice state) ######
+		// What the loop below finds, from the states published when the
+		// audio mutex was last released (see PublishedVoiceState): the voice
+		// of a voice handle, or every voice of a group.
+#if SOLOUD_PUBLISHED_VOICE_STATE
+		PublishedVoiceValues v;
+		if ((aVoiceHandle & 0xfffff000) != 0xfffff000)
+		{
+			if (readPublishedSlot_internal(aVoiceHandle, v))
+				left = v.mFadeOutTimeLeft;
+			return left;
+		}
+		lockVoiceGroups_internal();
+		handle single[2] = { aVoiceHandle, 0 };
+		const handle *h = voiceGroupHandleToArray_internal(aVoiceHandle);
+		if (h == NULL)
+			h = single;
+		for (; *h; h++)
+		{
+			// Each one as getVoiceFromHandle_internal() resolves it.
+			handle voice = *h;
+			const handle *group = voiceGroupHandleToArray_internal(voice);
+			if (group != NULL)
+				voice = *group;
+			if (readPublishedSlot_internal(voice, v) && v.mFadeOutTimeLeft > left)
+				left = v.mFadeOutTimeLeft;
+		}
+		unlockVoiceGroups_internal();
+		return left;
+#else
 		FOR_ALL_VOICES_PRE
 			const AudioSourceInstance *voice = mVoice[ch];
 			if (voice->mDeclickAction == AudioSourceInstance::DECLICK_HOLD ||
@@ -629,6 +659,7 @@ namespace SoLoud
 			}
 		FOR_ALL_VOICES_POST
 		return left;
+#endif
 	}
 
 	// ###### flutter_soloud local patch (declick) ######

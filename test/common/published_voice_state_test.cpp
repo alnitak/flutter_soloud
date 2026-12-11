@@ -1,0 +1,1045 @@
+// Standalone native tests of the voice reads that do not take the audio mutex
+// (flutter_soloud local patch "published voice state").
+//
+// The mixer holds SoLoud's audio mutex for a whole mix block, and a block
+// runs every voice's getAudio(): file reads and decoding for streamed
+// sources. getVolume(), getPan(), getPause(), getStreamPosition(),
+// isValidVoiceHandle(), isVoiceGroup(), getFadeOutTimeLeft() and
+// getEngineTime() took that mutex, so a read made from the UI thread waited
+// for the rest of the block. They now read a copy of each voice that every
+// release of the mutex refreshes, and must still answer what the locked read
+// answered. Cases (run one by naming it):
+//
+//   stalled-mix      A source stalls 400 ms inside getAudio(), in the middle
+//                    of a block. Every read, of that voice, of another one
+//                    fading to a pause, of a voice group, and the engine
+//                    time, returns at once with the state from before the
+//                    block. Direct mix and render-ahead ring.
+//   locked-answers   A seeded run of plays, stops, sets, fades, pauses with a
+//                    fade, holds for a seek, seeks, scheduled pauses and
+//                    stops, voice groups and mixed blocks, with voices that
+//                    end and slots that are reused (and retired voices, with
+//                    the ring). After every step, every read of every handle
+//                    (live, stale, a group, made up) returns what the same
+//                    read made under the audio mutex returns. Direct mix and
+//                    render-ahead ring.
+//   read-after-set   With a mixer running, a read right after a set returns
+//                    the value set.
+//   stale-handle     A handle whose slot holds another voice now reads as no
+//                    voice, never as the other one.
+//   mid-block-pause  A source pauses its own voice inside getAudio() and
+//                    tells another thread, as a pull stream that runs out of
+//                    data does. A read made on its word, before the block
+//                    ends, reads the voice paused, and at once.
+//   stress           Plays, stops, sets and voice groups on one thread, the
+//                    mixer on another (direct; ring with its device-thread
+//                    top-up), and readers that check every value they read
+//                    is the one of the handle they asked about. Meant for
+//                    ThreadSanitizer.
+//
+// Null backend, no audio device, no assets: the tests mix by hand, from a
+// mixer thread where they need one. Build and run from the flutter_soloud
+// repository root with:
+//
+//   ./test/common/published_voice_state_test.sh [--asan|--tsan] [case]
+
+#include "soloud.h"
+#include "soloud_audiosource.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <iterator>
+#include <random>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+constexpr unsigned int kSampleRate = 44100;
+constexpr unsigned int kQuantum = 512;
+constexpr unsigned int kDevicePeriod = 256;
+constexpr unsigned int kRenderAhead = 2048;
+// How long a source stalls inside getAudio(), and how long a read may take
+// meanwhile: a read that waited for the block takes the whole stall.
+constexpr int kStallMs = 400;
+constexpr double kMaxReadMs = 50.0;
+
+std::atomic<int> gFailures{0};
+std::atomic<int> gAssertions{0};
+
+#define EXPECT(condition, format, ...) do { \
+    ++gAssertions; \
+    if (!(condition)) { \
+        ++gFailures; \
+        std::fprintf(stderr, "  FAIL [%s:%d] " format "\n", \
+                     __FILE__, __LINE__, ##__VA_ARGS__); \
+    } \
+} while (0)
+
+using Clock = std::chrono::steady_clock;
+
+double msSince(Clock::time_point aStart)
+{
+    return std::chrono::duration<double, std::milli>(Clock::now() - aStart).count();
+}
+
+template <typename Predicate>
+bool waitFor(Predicate aPredicate, int aLimitMs)
+{
+    const auto deadline = Clock::now() + std::chrono::milliseconds(aLimitMs);
+    while (!aPredicate())
+    {
+        if (Clock::now() >= deadline)
+            return false;
+        std::this_thread::sleep_for(std::chrono::microseconds(100));
+    }
+    return true;
+}
+
+// ---- Test source --------------------------------------------------------------
+
+// What a test does to a source from outside: stall its next getAudio().
+struct Stall
+{
+    std::atomic<bool> armed{false};
+    std::atomic<bool> inside{false};
+};
+
+class ToneSnapshot final : public SoLoud::SourceStateSnapshot {
+public:
+    unsigned int offset = 0;
+};
+
+class Tone;
+
+// Mono, a constant level, endless or `frames` long. Restorable, so the ring
+// re-mixes it and keeps it for a while after it ends (a retired voice). Seeks
+// are exact. With a Stall armed, the next getAudio() sleeps kStallMs first,
+// like a slow file read inside the mix.
+class ToneInstance final : public SoLoud::AudioSourceInstance {
+public:
+    explicit ToneInstance(const Tone &aParent) : mParent(aParent) {}
+    unsigned int getAudio(float *aBuffer, unsigned int aSamples, unsigned int aBufferSize) override;
+    bool hasEnded() override;
+    SoLoud::result seek(double aSeconds, float *, unsigned int) override
+    {
+        mOffset = static_cast<unsigned int>(std::floor(aSeconds * mBaseSamplerate));
+        mStreamPosition = aSeconds;
+        return SoLoud::SO_NO_ERROR;
+    }
+    SoLoud::result rewind() override
+    {
+        mOffset = 0;
+        mStreamPosition = 0;
+        return SoLoud::SO_NO_ERROR;
+    }
+    bool canBeRetired() override { return true; }
+    SoLoud::SourceStateSnapshot *captureSourceState() override
+    {
+        ToneSnapshot *snapshot = new ToneSnapshot();
+        snapshot->offset = mOffset;
+        return snapshot;
+    }
+    void restoreSourceState(SoLoud::SourceStateSnapshot *aState) override
+    {
+        mOffset = static_cast<ToneSnapshot *>(aState)->offset;
+    }
+
+private:
+    const Tone &mParent;
+    unsigned int mOffset = 0;
+};
+
+class Tone final : public SoLoud::AudioSource {
+public:
+    explicit Tone(float aLevel = 0.25f, unsigned int aFrames = 0, Stall *aStall = nullptr)
+        : level(aLevel), frames(aFrames), stall(aStall)
+    {
+        mBaseSamplerate = static_cast<float>(kSampleRate);
+        mChannels = 1;
+    }
+    SoLoud::AudioSourceInstance *createInstance() override { return new ToneInstance(*this); }
+
+    const float level;
+    const unsigned int frames;
+    Stall *const stall;
+};
+
+unsigned int ToneInstance::getAudio(float *aBuffer, unsigned int aSamples, unsigned int aBufferSize)
+{
+    if (mParent.stall != nullptr && mParent.stall->armed.exchange(false))
+    {
+        mParent.stall->inside.store(true);
+        std::this_thread::sleep_for(std::chrono::milliseconds(kStallMs));
+        mParent.stall->inside.store(false);
+    }
+    unsigned int count = aSamples;
+    if (mParent.frames != 0)
+        count = std::min(aSamples, mParent.frames - std::min(mOffset, mParent.frames));
+    for (unsigned int ch = 0; ch < mChannels; ch++)
+        for (unsigned int i = 0; i < count; i++)
+            aBuffer[ch * aBufferSize + i] = mParent.level;
+    mOffset += count;
+    return count;
+}
+
+bool ToneInstance::hasEnded()
+{
+    return mParent.frames != 0 && mOffset >= mParent.frames;
+}
+
+// ---- Engine helpers -----------------------------------------------------------
+
+bool initEngine(SoLoud::Soloud &aSoloud, bool aRing)
+{
+    if (aRing)
+        aSoloud.setRenderAheadConfig(kDevicePeriod, kRenderAhead);
+    const SoLoud::result result =
+        aSoloud.init(0, SoLoud::Soloud::NULLDRIVER, kSampleRate, kQuantum, 2);
+    EXPECT(result == SoLoud::SO_NO_ERROR, "init failed: %u", result);
+    if (aRing)
+        EXPECT(aSoloud.isRenderAheadEnabled(), "the render-ahead ring must be on");
+    aSoloud.setMaxActiveVoiceCount(64);
+    return result == SoLoud::SO_NO_ERROR;
+}
+
+// One block of the mixer. With the ring, the device takes a block's worth
+// of frames and the render worker mixes one quantum to refill it.
+void mixBlock(SoLoud::Soloud &aSoloud, bool aRing)
+{
+    std::vector<float> out(kRenderAhead * 2);
+    if (aRing)
+    {
+        aSoloud.mRenderRing.read(out.data(), std::min(kQuantum, aSoloud.mRenderRing.availableToRead()));
+        aSoloud.renderRingTopUp_internal();
+    }
+    else
+    {
+        aSoloud.mix(out.data(), kQuantum);
+    }
+}
+
+// Mixes blocks on a thread of its own: a number of them on request, or
+// without pause.
+class Mixer {
+public:
+    Mixer(SoLoud::Soloud &aSoloud, bool aRing) : mSoloud(aSoloud), mRing(aRing)
+    {
+        if (mRing)
+            mSoloud.renderRingTopUp_internal();
+        mThread = std::thread([this] { run(); });
+    }
+    ~Mixer()
+    {
+        mStop.store(true);
+        mThread.join();
+    }
+    void request(int aBlocks) { mPending.fetch_add(aBlocks); }
+    bool waitIdle(int aLimitMs = 5000)
+    {
+        return waitFor([this] { return mPending.load() == 0 && !mBusy.load(); }, aLimitMs);
+    }
+    void setFree(bool aFree) { mFree.store(aFree); }
+    unsigned int blocks() const { return mBlocks.load(); }
+
+private:
+    void run()
+    {
+        while (!mStop.load())
+        {
+            if (mFree.load() || mPending.load() > 0)
+            {
+                mBusy.store(true);
+                mixBlock(mSoloud, mRing);
+                mBlocks.fetch_add(1);
+                if (mPending.load() > 0)
+                    mPending.fetch_sub(1);
+                mBusy.store(false);
+                if (mFree.load())
+                    std::this_thread::sleep_for(std::chrono::microseconds(300));
+            }
+            else
+            {
+                std::this_thread::sleep_for(std::chrono::microseconds(100));
+            }
+        }
+    }
+
+    SoLoud::Soloud &mSoloud;
+    const bool mRing;
+    std::atomic<bool> mStop{false};
+    std::atomic<bool> mFree{false};
+    std::atomic<bool> mBusy{false};
+    std::atomic<int> mPending{0};
+    std::atomic<unsigned int> mBlocks{0};
+    std::thread mThread;
+};
+
+// ---- The reads ----------------------------------------------------------------
+
+struct Reads
+{
+    float volume = 0;
+    float pan = 0;
+    double position = 0;
+    bool paused = false;
+    bool valid = false;
+    bool group = false;
+    double fadeOutTimeLeft = 0;
+};
+
+bool operator==(const Reads &a, const Reads &b)
+{
+    return a.volume == b.volume && a.pan == b.pan && a.position == b.position &&
+           a.paused == b.paused && a.valid == b.valid && a.group == b.group &&
+           a.fadeOutTimeLeft == b.fadeOutTimeLeft;
+}
+
+std::string describe(const Reads &r)
+{
+    char text[256];
+    std::snprintf(text, sizeof(text),
+                  "volume %.9g pan %.9g position %.12g paused %d valid %d group %d fade left %.12g",
+                  r.volume, r.pan, r.position, r.paused, r.valid, r.group, r.fadeOutTimeLeft);
+    return text;
+}
+
+// The reads through the API.
+Reads apiReads(SoLoud::Soloud &aSoloud, SoLoud::handle aHandle)
+{
+    Reads r;
+    r.volume = aSoloud.getVolume(aHandle);
+    r.pan = aSoloud.getPan(aHandle);
+    r.position = aSoloud.getStreamPosition(aHandle);
+    r.paused = aSoloud.getPause(aHandle);
+    r.valid = aSoloud.isValidVoiceHandle(aHandle);
+    r.group = aSoloud.isVoiceGroup(aHandle);
+    r.fadeOutTimeLeft = aSoloud.getFadeOutTimeLeft(aHandle);
+    return r;
+}
+
+// The same reads as the getters made them under the audio mutex, before the
+// reads stopped taking it (the bodies of the locked getters).
+Reads lockedReads(SoLoud::Soloud &aSoloud, SoLoud::handle aHandle)
+{
+    Reads r;
+    aSoloud.lockAudioMutex_internal();
+    const int ch = aSoloud.getVoiceFromHandle_internal(aHandle);
+    if (ch != -1)
+    {
+        const SoLoud::AudioSourceInstance *voice = aSoloud.mVoice[ch];
+        r.volume = voice->mSetVolume;
+        r.pan = voice->mPan;
+        r.position = voice->mStreamPosition;
+        r.paused = (voice->mFlags & SoLoud::AudioSourceInstance::PAUSED) != 0 ||
+                   voice->mDeclickAction == SoLoud::AudioSourceInstance::DECLICK_PAUSE;
+    }
+    const bool groupMask = (aHandle & 0xfffff000) == 0xfffff000;
+    r.valid = !groupMask && ch != -1;
+    const unsigned int c = aHandle & 0xfff;
+    r.group = groupMask && c < aSoloud.mVoiceGroupCount && aSoloud.mVoiceGroup[c] != nullptr;
+    SoLoud::handle single[2] = {aHandle, 0};
+    SoLoud::handle *list = aSoloud.voiceGroupHandleToArray_internal(aHandle);
+    if (list == nullptr)
+        list = single;
+    for (; *list; list++)
+    {
+        const int v = aSoloud.getVoiceFromHandle_internal(*list);
+        if (v == -1)
+            continue;
+        const SoLoud::AudioSourceInstance *voice = aSoloud.mVoice[v];
+        if (voice->mDeclickAction == SoLoud::AudioSourceInstance::DECLICK_HOLD ||
+            voice->mDeclickAction == SoLoud::AudioSourceInstance::DECLICK_PAUSE)
+        {
+            double samples = (double)voice->mDeclickDelaySamples + (double)voice->mDeclickSamplesLeft;
+            if (samples < 1)
+                samples = 1;
+            if (aSoloud.mSamplerate > 0 && samples / aSoloud.mSamplerate > r.fadeOutTimeLeft)
+                r.fadeOutTimeLeft = samples / aSoloud.mSamplerate;
+        }
+    }
+    aSoloud.unlockAudioMutex_internal();
+    return r;
+}
+
+double lockedEngineTime(SoLoud::Soloud &aSoloud)
+{
+    aSoloud.lockAudioMutex_internal();
+    const double t = aSoloud.mStreamTime;
+    aSoloud.unlockAudioMutex_internal();
+    return t;
+}
+
+// ---- stalled-mix ----------------------------------------------------------------
+
+// Times one read and checks the bound.
+template <typename Read>
+auto timed(const char *aWhat, Read aRead) -> decltype(aRead())
+{
+    const auto start = Clock::now();
+    auto value = aRead();
+    const double ms = msSince(start);
+    EXPECT(ms < kMaxReadMs, "%s took %.1f ms while the mix was stalled", aWhat, ms);
+    return value;
+}
+
+void testStalledMix(bool aRing)
+{
+    std::printf("stalled-mix (%s): reads during a block stalled in getAudio()\n",
+                aRing ? "render-ahead ring" : "direct mix");
+    SoLoud::Soloud soloud;
+    if (!initEngine(soloud, aRing))
+        return;
+    Stall stall;
+    Tone slowTone(0.25f, 0, &stall);
+    Tone tone(0.25f);
+    const SoLoud::handle slow = soloud.play(slowTone, 0.5f, -0.25f);
+    const SoLoud::handle other = soloud.play(tone, 0.75f, 0.5f);
+    const SoLoud::handle group = soloud.createVoiceGroup();
+    soloud.addVoiceToGroup(group, other);
+    soloud.addVoiceToGroup(group, slow);
+
+    Mixer mixer(soloud, aRing);
+    mixer.request(4);
+    EXPECT(mixer.waitIdle(), "the mixer did not mix");
+    // A voice that is heard, fading to its pause: paused for the reads, with
+    // fade time left.
+    soloud.setPauseWithFade(other, true, 5.0);
+    soloud.seek(slow, 0.5);
+
+    const SoLoud::handle handles[] = {slow, other, group};
+    const char *names[] = {"stalled voice", "voice fading to a pause", "voice group"};
+    Reads before[3];
+    for (int i = 0; i < 3; i++)
+        before[i] = lockedReads(soloud, handles[i]);
+    const double engineTimeBefore = lockedEngineTime(soloud);
+    EXPECT(before[1].paused && before[1].fadeOutTimeLeft > 0,
+           "setup: the other voice must be fading to its pause (%s)", describe(before[1]).c_str());
+
+    stall.armed.store(true);
+    mixer.request(1);
+    EXPECT(waitFor([&] { return stall.inside.load(); }, 5000), "the mix never reached the stalled source");
+    const auto stallStart = Clock::now();
+
+    for (int i = 0; i < 3; i++)
+    {
+        const SoLoud::handle h = handles[i];
+        Reads now;
+        now.volume = timed("getVolume", [&] { return soloud.getVolume(h); });
+        now.pan = timed("getPan", [&] { return soloud.getPan(h); });
+        now.position = timed("getStreamPosition", [&] { return soloud.getStreamPosition(h); });
+        now.paused = timed("getPause", [&] { return soloud.getPause(h); });
+        now.valid = timed("isValidVoiceHandle", [&] { return soloud.isValidVoiceHandle(h); });
+        now.group = timed("isVoiceGroup", [&] { return soloud.isVoiceGroup(h); });
+        now.fadeOutTimeLeft = timed("getFadeOutTimeLeft", [&] { return soloud.getFadeOutTimeLeft(h); });
+        EXPECT(now == before[i], "%s: read %s while the block mixed, expected the state before it, %s",
+               names[i], describe(now).c_str(), describe(before[i]).c_str());
+    }
+    const double engineTime = timed("getEngineTime", [&] { return soloud.getEngineTime(); });
+    EXPECT(engineTime == engineTimeBefore, "getEngineTime read %.9f while the block mixed, expected %.9f",
+           engineTime, engineTimeBefore);
+    const double elapsed = msSince(stallStart);
+    EXPECT(stall.inside.load(), "the reads outlasted the stalled block (%.1f ms): they waited for it", elapsed);
+    std::printf("  every read done %.2f ms into the %d ms stall\n", elapsed, kStallMs);
+
+    // Once the block is mixed, the reads give the state it left.
+    EXPECT(mixer.waitIdle(), "the stalled block never ended");
+    EXPECT(soloud.getStreamPosition(slow) > before[0].position, "the stalled voice's position did not move on");
+    EXPECT(soloud.getEngineTime() > engineTimeBefore, "the engine time did not move on");
+    for (int i = 0; i < 3; i++)
+    {
+        const Reads now = apiReads(soloud, handles[i]);
+        const Reads locked = lockedReads(soloud, handles[i]);
+        EXPECT(now == locked, "%s after the block: read %s, locked read %s", names[i],
+               describe(now).c_str(), describe(locked).c_str());
+    }
+    soloud.deinit();
+}
+
+// ---- locked-answers -------------------------------------------------------------
+
+void testLockedAnswers(bool aRing, unsigned int aSeed, int aSteps)
+{
+    std::printf("locked-answers (%s): %d steps, seed %u\n",
+                aRing ? "render-ahead ring" : "direct mix", aSteps, aSeed);
+    SoLoud::Soloud soloud;
+    if (!initEngine(soloud, aRing))
+        return;
+    if (aRing)
+        soloud.renderRingTopUp_internal();
+    Tone endless(0.25f);
+    Tone shortest(0.25f, 300);
+    Tone shorter(0.25f, 1500);
+    Tone longer(0.25f, 6000);
+    Tone *shortTones[] = {&shortest, &shorter, &longer};
+    std::mt19937 random(aSeed);
+    auto chance = [&](int aPercent) { return static_cast<int>(random() % 100) < aPercent; };
+    auto uniform = [&](double aLow, double aHigh) {
+        return aLow + (aHigh - aLow) * std::uniform_real_distribution<double>(0, 1)(random);
+    };
+
+    std::vector<SoLoud::handle> voices; // live and stale
+    std::vector<SoLoud::handle> groups; // live and destroyed
+    auto pick = [&](const std::vector<SoLoud::handle> &aFrom) {
+        return aFrom.empty() ? SoLoud::handle(0) : aFrom[random() % aFrom.size()];
+    };
+    auto anyHandle = [&]() { return !groups.empty() && chance(20) ? pick(groups) : pick(voices); };
+    unsigned int live = 0;
+    int mismatches = 0;
+    int validReads = 0;
+    int pausedReads = 0;
+    int fadingReads = 0;
+    std::vector<float> device(kRenderAhead * 2);
+
+    for (int step = 0; step < aSteps; step++)
+    {
+        const int op = static_cast<int>(random() % 18);
+        const char *what = "";
+        switch (op)
+        {
+        case 0:
+        case 1:
+        {
+            what = "play";
+            Tone &source = chance(50) ? endless : *shortTones[random() % 3];
+            const SoLoud::handle h = soloud.play(source, static_cast<float>(uniform(0.1, 1)),
+                                                 static_cast<float>(uniform(-1, 1)), chance(15));
+            if (h != 0)
+                voices.push_back(h);
+            break;
+        }
+        case 2:
+            what = "stop";
+            if (live > 24 || chance(50))
+                soloud.stop(anyHandle());
+            break;
+        case 3:
+            what = "stopWithFade";
+            soloud.stopWithFade(anyHandle(), uniform(0.005, 0.1));
+            break;
+        case 4:
+            what = "setVolume";
+            soloud.setVolume(anyHandle(), static_cast<float>(uniform(0, 1)));
+            break;
+        case 5:
+            what = "setPan";
+            soloud.setPan(anyHandle(), static_cast<float>(uniform(-1, 1)));
+            break;
+        case 6:
+            what = "setPause";
+            soloud.setPause(anyHandle(), chance(50));
+            break;
+        case 7:
+            what = "setPauseWithFade";
+            soloud.setPauseWithFade(anyHandle(), chance(50), uniform(0.005, 0.2));
+            break;
+        case 8:
+            what = "fadeOutAndHold";
+            soloud.fadeOutAndHold(anyHandle(), uniform(0.005, 0.1));
+            break;
+        case 9:
+            what = "fadeIn";
+            soloud.fadeIn(anyHandle(), uniform(0.005, 0.1));
+            break;
+        case 10:
+            what = "seek";
+            soloud.seek(anyHandle(), uniform(0, 0.2));
+            break;
+        case 11:
+            what = "fadeVolume/schedule";
+            if (chance(40))
+                soloud.fadeVolume(anyHandle(), static_cast<float>(uniform(0, 1)), uniform(0.01, 0.1));
+            else if (chance(50))
+                soloud.schedulePause(anyHandle(), uniform(0.005, 0.05));
+            else
+                soloud.scheduleStop(anyHandle(), uniform(0.005, 0.05), chance(50) ? uniform(0.005, 0.05) : 0);
+            break;
+        case 12:
+            what = "voice group";
+            if (groups.size() < 6 || chance(30))
+            {
+                const SoLoud::handle g = soloud.createVoiceGroup();
+                if (g != 0)
+                    groups.push_back(g);
+            }
+            else if (chance(70))
+            {
+                soloud.addVoiceToGroup(pick(groups), pick(voices));
+            }
+            else
+            {
+                soloud.destroyVoiceGroup(pick(groups));
+            }
+            break;
+        default:
+        {
+            what = "mix";
+            const int blocks = 1 + static_cast<int>(random() % 4);
+            for (int b = 0; b < blocks; b++)
+            {
+                if (aRing && chance(30))
+                {
+                    // The device's own read, which tops the ring up from its
+                    // thread when the worker fell behind.
+                    soloud.readRenderRingForDevice_internal(device.data(), kDevicePeriod * 4);
+                }
+                else
+                {
+                    mixBlock(soloud, aRing);
+                }
+            }
+            break;
+        }
+        }
+
+        // Every handle ever seen, plus made-up ones: no slot, slot 0 with
+        // another play index, group handles that were never made.
+        std::vector<SoLoud::handle> handles = voices;
+        handles.insert(handles.end(), groups.begin(), groups.end());
+        const SoLoud::handle madeUp[] = {0, 1, 0xfff, 0x1001, 0xfffff000, 0xfffff000 | 77, 0xffffffff};
+        handles.insert(handles.end(), std::begin(madeUp), std::end(madeUp));
+        if (!voices.empty())
+        {
+            const SoLoud::handle h = voices.back();
+            handles.push_back((h & 0xfff) | (((h >> 12) + 1) << 12));
+        }
+        live = 0;
+        for (const SoLoud::handle h : handles)
+        {
+            const Reads now = apiReads(soloud, h);
+            const Reads locked = lockedReads(soloud, h);
+            if (!(now == locked))
+            {
+                if (++mismatches <= 10)
+                    EXPECT(false, "step %d (%s), handle 0x%08x: read %s, locked read %s", step, what, h,
+                           describe(now).c_str(), describe(locked).c_str());
+            }
+            if (locked.valid)
+            {
+                validReads++;
+                live++;
+            }
+            pausedReads += locked.paused;
+            fadingReads += locked.fadeOutTimeLeft > 0;
+        }
+        const double engineTime = soloud.getEngineTime();
+        const double lockedTime = lockedEngineTime(soloud);
+        if (engineTime != lockedTime && ++mismatches <= 10)
+            EXPECT(false, "step %d (%s): getEngineTime read %.9f, locked read %.9f", step, what,
+                   engineTime, lockedTime);
+
+        // Forget the oldest stale handles now and then.
+        if (voices.size() > 80)
+            voices.erase(voices.begin(), voices.begin() + 20);
+    }
+    EXPECT(mismatches == 0, "%d reads differed from the locked reads", mismatches);
+    // The run must have gone through the states it is about.
+    EXPECT(validReads > aSteps && pausedReads > 50 && fadingReads > 20,
+           "the run read too few live (%d), paused (%d) or fading (%d) voices",
+           validReads, pausedReads, fadingReads);
+    std::printf("  %d reads of live voices, %d paused, %d fading out\n", validReads, pausedReads, fadingReads);
+    soloud.deinit();
+}
+
+// ---- read-after-set -------------------------------------------------------------
+
+void testReadAfterSet()
+{
+    std::printf("read-after-set: reads right after sets, with the mixer running\n");
+    SoLoud::Soloud soloud;
+    if (!initEngine(soloud, false))
+        return;
+    Tone tone(0.25f);
+    const SoLoud::handle h = soloud.play(tone);
+    const SoLoud::handle group = soloud.createVoiceGroup();
+    soloud.addVoiceToGroup(group, h);
+    Mixer mixer(soloud, false);
+    mixer.setFree(true);
+    EXPECT(waitFor([&] { return mixer.blocks() >= 4; }, 5000), "the mixer did not mix");
+
+    std::mt19937 random(7);
+    double lastEngineTime = soloud.getEngineTime();
+    for (int i = 0; i < 300; i++)
+    {
+        const float volume = static_cast<float>(random() % 1000) / 1000.0f;
+        soloud.setVolume(i % 3 == 0 ? group : h, volume);
+        EXPECT(soloud.getVolume(h) == volume, "getVolume after setVolume(%f): %f", volume, soloud.getVolume(h));
+        EXPECT(soloud.getVolume(group) == volume, "getVolume(group) after setVolume(%f): %f", volume,
+               soloud.getVolume(group));
+        const float pan = static_cast<float>(random() % 1000) / 500.0f - 1.0f;
+        soloud.setPan(h, pan);
+        EXPECT(soloud.getPan(h) == pan, "getPan after setPan(%f): %f", pan, soloud.getPan(h));
+        const bool pause = i % 2 == 0;
+        soloud.setPause(h, pause);
+        EXPECT(soloud.getPause(h) == pause, "getPause after setPause(%d)", pause);
+        const double target = static_cast<double>(random() % 1000) / 100.0;
+        soloud.seek(h, target);
+        const double position = soloud.getStreamPosition(h);
+        // The mixer may have mixed a block since the seek.
+        EXPECT(position >= target && position < target + 0.1, "getStreamPosition after seek(%f): %f",
+               target, position);
+        const double engineTime = soloud.getEngineTime();
+        EXPECT(engineTime >= lastEngineTime, "the engine time went back: %f after %f", engineTime,
+               lastEngineTime);
+        lastEngineTime = engineTime;
+    }
+    // Heard again before the fades: a voice that is not heard pauses at once.
+    soloud.setVolume(h, 1.0f);
+    soloud.setPause(h, false);
+    unsigned int blocks = mixer.blocks();
+    EXPECT(waitFor([&] { return mixer.blocks() >= blocks + 8; }, 5000), "the mixer stopped");
+    soloud.setPauseWithFade(h, true, 5.0);
+    EXPECT(soloud.getPause(h), "getPause after setPauseWithFade(true)");
+    EXPECT(soloud.getFadeOutTimeLeft(h) > 4.0, "getFadeOutTimeLeft after setPauseWithFade(true, 5 s): %f",
+           soloud.getFadeOutTimeLeft(h));
+    soloud.setPauseWithFade(h, false, 0.01);
+    EXPECT(!soloud.getPause(h), "getPause after setPauseWithFade(false)");
+    EXPECT(soloud.getFadeOutTimeLeft(h) == 0, "getFadeOutTimeLeft after the resume: %f",
+           soloud.getFadeOutTimeLeft(h));
+    blocks = mixer.blocks();
+    EXPECT(waitFor([&] { return mixer.blocks() >= blocks + 8; }, 5000), "the mixer stopped");
+    soloud.fadeOutAndHold(h, 5.0);
+    EXPECT(soloud.getFadeOutTimeLeft(group) > 4.0, "getFadeOutTimeLeft(group) after fadeOutAndHold: %f",
+           soloud.getFadeOutTimeLeft(group));
+
+    soloud.stop(h);
+    EXPECT(!soloud.isValidVoiceHandle(h), "isValidVoiceHandle after stop");
+    const SoLoud::handle next = soloud.play(tone);
+    EXPECT(soloud.isValidVoiceHandle(next), "isValidVoiceHandle after play");
+    soloud.destroyVoiceGroup(group);
+    EXPECT(!soloud.isVoiceGroup(group), "isVoiceGroup after destroyVoiceGroup");
+    const SoLoud::handle another = soloud.createVoiceGroup();
+    EXPECT(soloud.isVoiceGroup(another), "isVoiceGroup after createVoiceGroup");
+    mixer.setFree(false);
+    mixer.waitIdle();
+    soloud.deinit();
+}
+
+// ---- stale-handle ---------------------------------------------------------------
+
+void testStaleHandle()
+{
+    std::printf("stale-handle: a handle whose slot holds another voice\n");
+    SoLoud::Soloud soloud;
+    if (!initEngine(soloud, false))
+        return;
+    Tone tone(0.25f);
+    const SoLoud::handle first = soloud.play(tone, 0.3f, -0.5f);
+    for (int i = 0; i < 4; i++)
+        mixBlock(soloud, false);
+    soloud.setPauseWithFade(first, true, 1.0);
+    EXPECT(soloud.getFadeOutTimeLeft(first) > 0.5, "setup: the first voice must fade to its pause");
+    mixBlock(soloud, false);
+    soloud.stop(first);
+    const SoLoud::handle second = soloud.play(tone, 0.7f, 0.5f, true);
+    EXPECT((first & 0xfff) == (second & 0xfff) && first != second,
+           "setup: the second voice must take the first one's slot (0x%08x, 0x%08x)", first, second);
+    EXPECT(!soloud.isValidVoiceHandle(first), "the first handle is still valid");
+    EXPECT(soloud.getVolume(first) == 0, "getVolume of the first handle: %f", soloud.getVolume(first));
+    EXPECT(soloud.getPan(first) == 0, "getPan of the first handle: %f", soloud.getPan(first));
+    EXPECT(!soloud.getPause(first), "getPause of the first handle reads the second voice, paused");
+    EXPECT(soloud.getStreamPosition(first) == 0, "getStreamPosition of the first handle: %f",
+           soloud.getStreamPosition(first));
+    EXPECT(soloud.getFadeOutTimeLeft(first) == 0, "getFadeOutTimeLeft of the first handle: %f",
+           soloud.getFadeOutTimeLeft(first));
+    EXPECT(soloud.isValidVoiceHandle(second) && soloud.getVolume(second) == 0.7f &&
+               soloud.getPan(second) == 0.5f && soloud.getPause(second),
+           "the second voice reads wrong");
+    soloud.deinit();
+    EXPECT(!soloud.isValidVoiceHandle(second), "a handle is still valid after deinit()");
+}
+
+// ---- mid-block-pause ------------------------------------------------------------
+
+// Pauses its own voice inside its n-th getAudio(), as
+// PullBufferStreamInstance::pauseForBuffering() does when the data runs out,
+// tells the test so, and stalls the rest of the block.
+class SelfPausing;
+
+class SelfPausingInstance final : public SoLoud::AudioSourceInstance {
+public:
+    explicit SelfPausingInstance(SelfPausing &aParent) : mParent(aParent) {}
+    unsigned int getAudio(float *aBuffer, unsigned int aSamples, unsigned int aBufferSize) override;
+    bool hasEnded() override { return false; }
+
+private:
+    SelfPausing &mParent;
+};
+
+class SelfPausing final : public SoLoud::AudioSource {
+public:
+    explicit SelfPausing(SoLoud::Soloud &aSoloud) : soloud(aSoloud)
+    {
+        mBaseSamplerate = static_cast<float>(kSampleRate);
+        mChannels = 1;
+    }
+    SoLoud::AudioSourceInstance *createInstance() override { return new SelfPausingInstance(*this); }
+
+    SoLoud::Soloud &soloud;
+    std::atomic<int> pauseAt{-1};
+    std::atomic<int> reads{0};
+    std::atomic<bool> told{false};
+    std::atomic<bool> stalling{false};
+};
+
+unsigned int SelfPausingInstance::getAudio(float *aBuffer, unsigned int aSamples, unsigned int aBufferSize)
+{
+    for (unsigned int ch = 0; ch < mChannels; ch++)
+        std::memset(aBuffer + ch * aBufferSize, 0, sizeof(float) * aSamples);
+    if (mParent.reads.fetch_add(1) != mParent.pauseAt.load())
+        return aSamples;
+    mFlags |= SoLoud::AudioSourceInstance::PAUSED;
+    mParent.soloud.mActiveVoiceDirty = true;
+#if defined(SOLOUD_PUBLISHED_VOICE_STATE)
+    mParent.soloud.publishVoiceStateOf_internal(this);
+#endif
+    mParent.stalling.store(true);
+    mParent.told.store(true);
+    std::this_thread::sleep_for(std::chrono::milliseconds(kStallMs));
+    mParent.stalling.store(false);
+    return 0;
+}
+
+void testMidBlockPause()
+{
+    std::printf("mid-block-pause: a voice that pauses itself inside getAudio()\n");
+    SoLoud::Soloud soloud;
+    if (!initEngine(soloud, false))
+        return;
+    SelfPausing source(soloud);
+    const SoLoud::handle h = soloud.play(source);
+    Mixer mixer(soloud, false);
+    mixer.request(2);
+    EXPECT(mixer.waitIdle(), "the mixer did not mix");
+    EXPECT(!soloud.getPause(h), "setup: the voice must play");
+
+    source.pauseAt.store(source.reads.load());
+    mixer.request(1);
+    EXPECT(waitFor([&] { return source.told.load(); }, 5000), "the voice never paused itself");
+    const auto start = Clock::now();
+    const bool paused = soloud.getPause(h);
+    const double ms = msSince(start);
+    EXPECT(paused, "getPause read the voice playing after it said it paused");
+    EXPECT(ms < kMaxReadMs, "getPause took %.1f ms: it waited for the block", ms);
+    EXPECT(source.stalling.load(), "the read outlasted the block: it waited for it");
+    EXPECT(mixer.waitIdle(), "the block never ended");
+    EXPECT(soloud.getPause(h), "the voice is not paused after the block");
+    soloud.deinit();
+}
+
+// ---- stress ---------------------------------------------------------------------
+
+// Every voice the controller plays gets a volume and a pan of its own,
+// derived from a serial number, and keeps them. A reader that reads anything
+// else for a handle read another voice.
+float volumeOf(unsigned int aSerial) { return 0.001f * static_cast<float>(1 + aSerial % 997); }
+float panOf(unsigned int aSerial) { return -1.0f + 0.002f * static_cast<float>(aSerial % 991); }
+
+void testStress(bool aRing)
+{
+    std::printf("stress (%s): reads against plays, stops, sets and the mixer\n",
+                aRing ? "render-ahead ring" : "direct mix");
+    SoLoud::Soloud soloud;
+    if (!initEngine(soloud, aRing))
+        return;
+    Tone endless(0.25f);
+    Tone shortTone(0.25f, 700);
+    constexpr int kTable = 48;
+    // handle << 32 | serial, for the readers.
+    std::atomic<unsigned long long> table[kTable];
+    for (auto &entry : table)
+        entry.store(0);
+    std::atomic<unsigned long long> groupTable[4];
+    for (auto &entry : groupTable)
+        entry.store(0);
+    std::atomic<bool> stop{false};
+    std::atomic<long long> reads{0};
+    std::atomic<int> wrong{0};
+
+    std::vector<std::thread> threads;
+    // The mixer. With the ring: the render worker, and the device callback,
+    // the ring's only reader, which tops the ring up itself when the worker
+    // falls behind.
+    threads.emplace_back([&] {
+        std::vector<float> out(kRenderAhead * 2);
+        while (!stop.load())
+        {
+            if (aRing)
+                soloud.renderRingTopUp_internal();
+            else
+                soloud.mix(out.data(), kQuantum);
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+    });
+    if (aRing)
+    {
+        threads.emplace_back([&] {
+            std::vector<float> out(kRenderAhead * 2);
+            while (!stop.load())
+            {
+                soloud.readRenderRingForDevice_internal(out.data(), kDevicePeriod);
+                std::this_thread::sleep_for(std::chrono::microseconds(100));
+            }
+        });
+    }
+    for (int r = 0; r < 2; r++)
+    {
+        threads.emplace_back([&, r] {
+            std::mt19937 random(100 + r);
+            while (!stop.load())
+            {
+                const unsigned long long entry = table[random() % kTable].load();
+                if (entry == 0)
+                    continue;
+                const SoLoud::handle h = static_cast<SoLoud::handle>(entry >> 32);
+                const unsigned int serial = static_cast<unsigned int>(entry);
+                const float volume = soloud.getVolume(h);
+                const float pan = soloud.getPan(h);
+                const double position = soloud.getStreamPosition(h);
+                soloud.getPause(h);
+                soloud.isValidVoiceHandle(h);
+                soloud.getFadeOutTimeLeft(h);
+                soloud.getEngineTime();
+                // With the ring, a voice paused by a re-mix can read a
+                // position a little below 0, as the locked read did.
+                if ((volume != 0 && volume != volumeOf(serial)) || (pan != 0 && pan != panOf(serial)) ||
+                    position < -1 || position > 30)
+                {
+                    if (wrong.fetch_add(1) < 5)
+                        EXPECT(false, "handle 0x%08x (voice %u) read volume %f pan %f position %f", h, serial,
+                               volume, pan, position);
+                }
+                const SoLoud::handle group = static_cast<SoLoud::handle>(groupTable[random() % 4].load());
+                if (group != 0)
+                {
+                    soloud.isVoiceGroup(group);
+                    soloud.getVolume(group);
+                    soloud.getFadeOutTimeLeft(group);
+                }
+                reads.fetch_add(1);
+            }
+        });
+    }
+
+    // The controller.
+    std::mt19937 random(aRing ? 11 : 10);
+    unsigned int serial = 0;
+    SoLoud::handle playing[kTable] = {};
+    unsigned int serials[kTable] = {};
+    SoLoud::handle groups[4] = {};
+    const auto end = Clock::now() + std::chrono::milliseconds(1500);
+    while (Clock::now() < end)
+    {
+        const int i = static_cast<int>(random() % kTable);
+        const int op = static_cast<int>(random() % 10);
+        if (op < 3 || playing[i] == 0)
+        {
+            if (playing[i] != 0)
+            {
+                if (random() % 2)
+                    soloud.stop(playing[i]);
+                else
+                    soloud.stopWithFade(playing[i], 0.01);
+            }
+            serial++;
+            const SoLoud::handle h = soloud.play(random() % 3 ? endless : shortTone, volumeOf(serial),
+                                                 panOf(serial), random() % 5 == 0);
+            playing[i] = h;
+            serials[i] = serial;
+            table[i].store(h == 0 ? 0 : (static_cast<unsigned long long>(h) << 32) | serial);
+        }
+        else if (op == 3)
+        {
+            // The same values: set again, so the setters run, but nothing
+            // a reader could take for another voice.
+            soloud.setVolume(playing[i], volumeOf(serials[i]));
+            soloud.setPan(playing[i], panOf(serials[i]));
+        }
+        else if (op == 4)
+        {
+            soloud.setPause(playing[i], random() % 2);
+        }
+        else if (op == 5)
+        {
+            soloud.setPauseWithFade(playing[i], random() % 2, 0.02);
+        }
+        else if (op == 6)
+        {
+            soloud.seek(playing[i], 0.001 * (random() % 1000));
+        }
+        else if (op == 7)
+        {
+            soloud.fadeOutAndHold(playing[i], 0.02);
+            soloud.fadeIn(playing[i], 0.02);
+        }
+        else
+        {
+            const int g = static_cast<int>(random() % 4);
+            if (groups[g] == 0)
+            {
+                groups[g] = soloud.createVoiceGroup();
+            }
+            else if (random() % 8 == 0)
+            {
+                groupTable[g].store(0);
+                soloud.destroyVoiceGroup(groups[g]);
+                groups[g] = 0;
+            }
+            else
+            {
+                soloud.addVoiceToGroup(groups[g], playing[i]);
+            }
+            groupTable[g].store(groups[g]);
+        }
+    }
+    stop.store(true);
+    for (std::thread &t : threads)
+        t.join();
+    EXPECT(wrong.load() == 0, "%d reads returned another voice's values", wrong.load());
+    EXPECT(reads.load() > 1000, "the readers read too little: %lld", reads.load());
+    std::printf("  %lld reads, %u voices played\n", reads.load(), serial);
+    soloud.deinit();
+}
+
+} // namespace
+
+int main(int argc, char **argv)
+{
+    const std::string only = argc > 1 ? argv[1] : "";
+    auto run = [&](const char *aName) { return only.empty() || only == aName; };
+
+    if (run("stalled-mix"))
+    {
+        testStalledMix(false);
+        testStalledMix(true);
+    }
+    if (run("locked-answers"))
+    {
+        testLockedAnswers(false, 12345, 3000);
+        testLockedAnswers(true, 54321, 1500);
+    }
+    if (run("read-after-set"))
+        testReadAfterSet();
+    if (run("stale-handle"))
+        testStaleHandle();
+    if (run("mid-block-pause"))
+        testMidBlockPause();
+    if (run("stress"))
+    {
+        testStress(false);
+        testStress(true);
+    }
+
+    if (gFailures.load() == 0)
+    {
+        std::printf("\nAll %d assertions passed.\n", gAssertions.load());
+        return 0;
+    }
+    std::printf("\n%d assertions, %d failures\n", gAssertions.load(), gFailures.load());
+    return 1;
+}

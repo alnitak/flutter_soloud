@@ -323,6 +323,10 @@ unsigned int BufferStreamInstance::getAudio(float *aBuffer,
         if (mParent->mThePlayer != nullptr) {
           mParent->mThePlayer->soloud.mActiveVoiceDirty = true;
           mParent->mThePlayer->soloud.mVoiceInactiveCallbackPending = true;
+          // getPause() reads the voice as it was when the audio mutex was
+          // last released, before this block: publish the pause now, before
+          // the report below tells Dart about it.
+          mParent->mThePlayer->soloud.publishVoiceStateOf_internal(this);
         }
 
         mParent->mIsBuffering = true;
