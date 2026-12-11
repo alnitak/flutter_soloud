@@ -86,12 +86,14 @@ namespace SoLoud
 
 	// Which file an open handle is (its device and inode; on Windows, its
 	// volume's serial number and its file index), its size, and when it was
-	// last written, to the second. A head records them, and a voice uses
-	// the head only if its own handle is that file still.
+	// last written, to the nanosecond as far as the system keeps it. A head
+	// records them, and a voice uses the head only if its own handle is that
+	// file still.
 	struct ReadAheadFileIdentity
 	{
 		unsigned long long size;
-		long long modified;
+		long long modified; // In seconds,
+		unsigned int modifiedNs; // and nanoseconds past them.
 		unsigned long long device;
 		unsigned long long inode;
 	};
@@ -109,7 +111,8 @@ namespace SoLoud
 		// Where bytes[0] is in the file.
 		unsigned int start;
 		unsigned int fileLength;
-		long long fileModified; // To the second.
+		long long fileModified; // In seconds,
+		unsigned int fileModifiedNs; // and nanoseconds past them.
 		unsigned long long fileDevice;
 		unsigned long long fileInode;
 	};

@@ -317,9 +317,9 @@ namespace SoLoud
 
 	// Which file an open handle is, to tell whether a head read earlier is
 	// still the file's head, and that two handles are on one file. The time
-	// is to the second: setting a file's access time (as an app's cache may
-	// whenever it uses a file) writes its time written back, on some systems
-	// to the microsecond or the second only.
+	// is to the nanosecond (on Windows, 100 ns) where the system keeps it,
+	// so a file rewritten in place at its size within the same second is
+	// told apart.
 	bool readAheadFileIdentity(FILE *aFile, ReadAheadFileIdentity &aId)
 	{
 		if (!aFile)
@@ -335,6 +335,7 @@ namespace SoLoud
 		const unsigned long long written =
 			((unsigned long long)info.ftLastWriteTime.dwHighDateTime << 32) | info.ftLastWriteTime.dwLowDateTime;
 		aId.modified = (long long)(written / 10000000ULL);
+		aId.modifiedNs = (unsigned int)(written % 10000000ULL) * 100u;
 		aId.device = info.dwVolumeSerialNumber;
 		aId.inode = ((unsigned long long)info.nFileIndexHigh << 32) | info.nFileIndexLow;
 #else
@@ -343,10 +344,33 @@ namespace SoLoud
 			return false;
 		aId.size = (unsigned long long)st.st_size;
 		aId.modified = (long long)st.st_mtime;
+#if defined(__APPLE__)
+		aId.modifiedNs = (unsigned int)st.st_mtimespec.tv_nsec;
+#else
+		aId.modifiedNs = (unsigned int)st.st_mtim.tv_nsec;
+#endif
 		aId.device = (unsigned long long)st.st_dev;
 		aId.inode = (unsigned long long)st.st_ino;
 #endif
 		return true;
+	}
+
+	namespace
+	{
+		// Whether aHead was read from the file aId is now: the same file, size
+		// and time written. That time may also have gone back to its second or
+		// its microsecond, and no further: setting a file's access time (as an
+		// app's cache may whenever it uses a file) writes its time written
+		// back too, on some systems to the microsecond or the second only. A
+		// write since can't make it either, being later.
+		bool headIsOf(const ReadAheadHead &aHead, const ReadAheadFileIdentity &aId)
+		{
+			if (aHead.fileLength != aId.size || aHead.fileModified != aId.modified ||
+				aHead.fileDevice != aId.device || aHead.fileInode != aId.inode)
+				return false;
+			return aId.modifiedNs == aHead.fileModifiedNs || aId.modifiedNs == 0 ||
+				   aId.modifiedNs == aHead.fileModifiedNs - aHead.fileModifiedNs % 1000;
+		}
 	}
 
 	// Shared by a voice's ReadAheadFile and its reader thread; whichever
@@ -522,9 +546,7 @@ namespace SoLoud
 			return SO_NO_ERROR;
 
 		// The head only if the file is the one it was read from.
-		if (aHead && aHead->fileLength == id.size && aHead->fileModified == id.modified &&
-			aHead->fileDevice == id.device && aHead->fileInode == id.inode && !aHead->bytes.empty() &&
-			aHead->start < mLength)
+		if (aHead && headIsOf(*aHead, id) && !aHead->bytes.empty() && aHead->start < mLength)
 		{
 			mHead = aHead;
 			mHeadStart = aHead->start;
@@ -545,7 +567,8 @@ namespace SoLoud
 			// Otherwise it changed while this opened: no head either.
 			ReadAheadFileIdentity readerId;
 			if (!readAheadFileIdentity(readerFile->mFileHandle, readerId) || readerId.device != id.device ||
-				readerId.inode != id.inode || readerId.size != id.size || readerId.modified != id.modified)
+				readerId.inode != id.inode || readerId.size != id.size || readerId.modified != id.modified ||
+				readerId.modifiedNs != id.modifiedNs)
 			{
 				mHead.reset();
 				mHeadStart = 0;
@@ -1372,6 +1395,7 @@ namespace SoLoud
 			return;
 		head->fileLength = (unsigned int)id.size;
 		head->fileModified = id.modified;
+		head->fileModifiedNs = id.modifiedNs;
 		head->fileDevice = id.device;
 		head->fileInode = id.inode;
 		// From the start, headers and tags included, unless they're long:

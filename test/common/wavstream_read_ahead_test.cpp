@@ -165,6 +165,7 @@ std::shared_ptr<const SoLoud::ReadAheadHead> headOf(const std::string &path, uns
     head->fileDevice = id.device;
     head->fileInode = id.inode;
     head->fileModified = id.modified;
+    head->fileModifiedNs = id.modifiedNs;
     const std::vector<unsigned char> bytes = readWholeFile(path);
     head->start = headStart;
     if (headStart < bytes.size())
@@ -355,7 +356,8 @@ void testReplacedSameSizeAndTime() {
     fs::rename(next, path, error);
     CHECK(!error, "replaced: renamed (%s)", error.message().c_str());
     auto now = headOf(path, 64 * 1024);
-    CHECK(now && now->fileLength == head->fileLength && now->fileModified == head->fileModified,
+    CHECK(now && now->fileLength == head->fileLength && now->fileModified == head->fileModified &&
+              now->fileModifiedNs == head->fileModifiedNs,
           "replaced: the same size and time written");
 
     SoLoud::ReadAheadFile file;
@@ -366,31 +368,72 @@ void testReplacedSameSizeAndTime() {
           got == after ? "the new file" : "not the new file");
 }
 
+void testRewrittenSameSecond() {
+    std::printf("a head isn't used for a file rewritten in place, at the same size, within the same second\n");
+    const std::string path = gDir + "/same_second.bin";
+    const std::vector<unsigned char> before = randomBytes(256 * 1024, 25);
+    writeFile(path, before);
+    const fs::file_time_type written = fs::last_write_time(path);
+    fs::last_write_time(path, atSecond(written, 0, 100000000));
+    auto head = headOf(path, 64 * 1024);
+    // The same file (rewritten, not replaced), the same length, the same
+    // second: half a second later.
+    const std::vector<unsigned char> after = randomBytes(256 * 1024, 26);
+    writeFile(path, after);
+    const fs::file_time_type rewritten = atSecond(written, 0, 600000000);
+    fs::last_write_time(path, rewritten);
+    if (fs::last_write_time(path) != rewritten) {
+        std::printf("  skipped: the file system keeps no fraction of a second\n");
+        return;
+    }
+    auto now = headOf(path, 64 * 1024);
+    CHECK(now && now->fileDevice == head->fileDevice && now->fileInode == head->fileInode &&
+              now->fileLength == head->fileLength && now->fileModified == head->fileModified &&
+              now->fileModifiedNs != head->fileModifiedNs,
+          "same second: the same file, length and second, another time within it");
+
+    SoLoud::ReadAheadFile file;
+    CHECK(file.open(path.c_str(), head, 32 * 1024) == SoLoud::SO_NO_ERROR, "same second: open");
+    std::vector<unsigned char> got(after.size());
+    const unsigned int n = file.read(got.data(), (unsigned int)got.size());
+    CHECK(n == after.size() && got == after, "same second: read %u bytes, %s", n,
+          got == after ? "same" : (std::memcmp(got.data(), before.data(), 1024) == 0 ? "the old head" : "other bytes"));
+}
+
 void testTouchedFile() {
-    std::printf("a file whose time written went back to the second keeps its head\n");
+    std::printf("a file whose time written went back to its microsecond or second keeps its head\n");
     const std::string path = gDir + "/touched.bin";
     const std::vector<unsigned char> bytes = randomBytes(1024 * 1024, 21);
     writeFile(path, bytes);
-    // A time written with a fraction of a second, as a download leaves it.
     const fs::file_time_type written = fs::last_write_time(path);
-    fs::last_write_time(path, atSecond(written, 0, 123456700));
-    auto head = headOf(path, 64 * 1024);
     // Setting a file's access time (as an app's cache may whenever it uses
-    // it) writes its time written back too, on some systems to the second.
-    fs::last_write_time(path, atSecond(written, 0, 0));
+    // it) writes its time written back too, on some systems to the
+    // microsecond or the second only.
+    const struct {
+        const char *name;
+        long long fraction;
+    } touches[] = {{"to the microsecond", 123456000}, {"to the second", 0}};
+    for (const auto &touch : touches) {
+        // A time written with a fraction of a second, as a download leaves
+        // it.
+        fs::last_write_time(path, atSecond(written, 0, 123456700));
+        auto head = headOf(path, 64 * 1024);
+        fs::last_write_time(path, atSecond(written, 0, touch.fraction));
 
-    // With a slow reader, a read of the start would miss without the head.
-    SoLoud::gWavStreamReadAheadTestDelayUs.store(20000);
-    SoLoud::ReadAheadFile file;
-    CHECK(file.open(path.c_str(), head, 256 * 1024) == SoLoud::SO_NO_ERROR, "touched: open");
-    CHECK(file.isReadingAhead(), "touched: a reader");
-    const unsigned long long before = SoLoud::gWavStreamReadAheadMisses.load();
-    std::vector<unsigned char> got(32 * 1024);
-    const unsigned int n = file.read(got.data(), (unsigned int)got.size());
-    const unsigned long long misses = SoLoud::gWavStreamReadAheadMisses.load() - before;
-    CHECK(n == got.size() && std::memcmp(got.data(), bytes.data(), n) == 0, "touched: bytes");
-    CHECK(misses == 0, "touched: %llu reads missed: the head wasn't used", misses);
-    SoLoud::gWavStreamReadAheadTestDelayUs.store(0);
+        // With a slow reader, a read of the start would miss without the
+        // head.
+        SoLoud::gWavStreamReadAheadTestDelayUs.store(20000);
+        SoLoud::ReadAheadFile file;
+        CHECK(file.open(path.c_str(), head, 256 * 1024) == SoLoud::SO_NO_ERROR, "touched %s: open", touch.name);
+        CHECK(file.isReadingAhead(), "touched %s: a reader", touch.name);
+        const unsigned long long before = SoLoud::gWavStreamReadAheadMisses.load();
+        std::vector<unsigned char> got(32 * 1024);
+        const unsigned int n = file.read(got.data(), (unsigned int)got.size());
+        const unsigned long long misses = SoLoud::gWavStreamReadAheadMisses.load() - before;
+        CHECK(n == got.size() && std::memcmp(got.data(), bytes.data(), n) == 0, "touched %s: bytes", touch.name);
+        CHECK(misses == 0, "touched %s: %llu reads missed: the head wasn't used", touch.name, misses);
+        SoLoud::gWavStreamReadAheadTestDelayUs.store(0);
+    }
 }
 
 void testGrowingFileDirect() {
@@ -1245,6 +1288,7 @@ int main(int argc, char **argv) {
     testKnobOff();
     testStaleHead();
     testReplacedSameSizeAndTime();
+    testRewrittenSameSecond();
     testTouchedFile();
     testGrowingFileDirect();
     testFileGoneUnderHead();
