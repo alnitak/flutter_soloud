@@ -39,7 +39,7 @@ namespace SoLoud
 	{
 		mDirty = 0;
 
-		// flutter_soloud: FREQUENCY's range (up to 8000 Hz) is fixed, but the
+		// flutter_soloud: FREQUENCY's range (up to 20000 Hz) is fixed, but the
 		// sample rate is not; at or above Nyquist the poles reach the unit
 		// circle and the output blows up to Inf. Keep the cutoff below it.
 		float frequency = mParam[FREQUENCY];
@@ -388,7 +388,10 @@ namespace SoLoud
 		{
 		case WET: return 1;
 		case TYPE: return 2;
-		case FREQUENCY: return 8000;
+		// ###### flutter_soloud local patch (biquad cutoff range) ######
+		// Up to the top of the audible band, so a low-pass can glide open past
+		// it; was 8000. filter() keeps the cutoff below Nyquist.
+		case FREQUENCY: return 20000;
 		case RESONANCE: return 20;
 		}
 		return 1;

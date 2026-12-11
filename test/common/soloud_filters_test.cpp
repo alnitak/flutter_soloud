@@ -501,29 +501,34 @@ void waveshaperHotInputProbe() {
           "waveshaper AMOUNT=0.5: 1.5 -> %g", pos.at(0, 3));
 }
 
-/// The biquad's FREQUENCY range (10..8000 Hz) is fixed, but the device sample
-/// rate is not: at 11025 Hz an 8000 Hz cutoff is above Nyquist. The cutoff
-/// must be kept below Nyquist so the output stays finite and bounded (bug F3).
+/// The biquad's FREQUENCY range (10..20000 Hz) is fixed, but the device sample
+/// rate is not: at 11025 Hz an 8000 Hz cutoff is above Nyquist, and at
+/// 44100 Hz a 20000 Hz one is close to it. The cutoff must be kept below
+/// Nyquist so the output stays finite and bounded (bug F3).
 void biquadAboveNyquistProbe() {
     SoLoud::BiquadResonantFilter f;
     using B = SoLoud::BiquadResonantFilter;
-    const Signal in = makeTestSignal(1, 11025, 11025.f);
-    for (int type = 0; type <= 2; type++) {
-        for (float freq : {5512.5f, 8000.f}) {
-            const Signal out = process(f, in, 11025.f, {{B::TYPE, (float)type},
-                                                         {B::FREQUENCY, freq},
-                                                         {B::RESONANCE, 20.f}});
-            std::printf("    biquad type %d, %g Hz @ 11025 Hz sr, res 20: finite=%d peak=%g\n",
-                        type, freq, allFinite(out), peak(out));
-            CHECK(allFinite(out) && peak(out) <= 100.f,
-                  "biquad type %d, %g Hz above Nyquist: finite=%d peak=%g", type, freq,
-                  allFinite(out), peak(out));
+    for (float rate : {11025.f, 44100.f}) {
+        const Signal in = makeTestSignal(1, (unsigned int)rate, rate);
+        for (int type = 0; type <= 2; type++) {
+            for (float freq : {5512.5f, 8000.f, 19000.f, 20000.f}) {
+                const Signal out = process(f, in, rate, {{B::TYPE, (float)type},
+                                                          {B::FREQUENCY, freq},
+                                                          {B::RESONANCE, 20.f}});
+                std::printf("    biquad type %d, %g Hz @ %g Hz sr, res 20: finite=%d peak=%g\n",
+                            type, freq, rate, allFinite(out), peak(out));
+                CHECK(allFinite(out) && peak(out) <= 100.f,
+                      "biquad type %d, %g Hz @ %g Hz: finite=%d peak=%g", type, freq, rate,
+                      allFinite(out), peak(out));
+            }
         }
     }
     // The parameter itself keeps the value that was set.
     std::unique_ptr<SoLoud::FilterInstance> inst(f.createInstance());
-    inst->setFilterParameter(B::FREQUENCY, 8000.f);
-    CHECK(inst->getFilterParameter(B::FREQUENCY) == 8000.f, "biquad FREQUENCY not kept");
+    inst->setFilterParameter(B::FREQUENCY, 20000.f);
+    CHECK(inst->getFilterParameter(B::FREQUENCY) == 20000.f, "biquad FREQUENCY not kept");
+    CHECK(f.getParamMax(B::FREQUENCY) == 20000.f, "biquad FREQUENCY max %g",
+          f.getParamMax(B::FREQUENCY));
 }
 
 } // namespace

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_soloud/src/bindings/flutter_soloud_ffigen.dart'
     as native;
 import 'package:flutter_soloud/src/filters/amplitude_modulator_filter.dart';
+import 'package:flutter_soloud/src/filters/biquad_resonant_filter.dart';
 import 'package:flutter_soloud/src/filters/custom_filter.dart';
 import 'package:flutter_soloud/src/filters/filters.dart';
 import 'package:flutter_soloud/src/sound_hash.dart';
@@ -171,6 +172,43 @@ void main() {
     expect(
       nativeBound('getParamMax', 'WAVEFORM'),
       AmplitudeModulatorEnum.waveform.max,
+    );
+  });
+
+  test('biquad resonant cutoff reaches the top of the audible band, as the '
+      'native filter allows', () {
+    // A low-pass glides open past what is heard only if its cutoff can go
+    // above it: 20000 Hz. The native filter keeps the cutoff below Nyquist
+    // whatever the sample rate.
+    expect(BiquadResonantEnum.frequency.max, 20000);
+
+    final source = File(
+      'src/soloud/src/filter/soloud_biquadresonantfilter.cpp',
+    ).readAsStringSync();
+    double nativeBound(String fn, String attr) {
+      final body = RegExp(
+        'float BiquadResonantFilter::$fn\\(.*?\\n\\t\\}',
+        dotAll: true,
+      ).firstMatch(source)!.group(0)!;
+      final m = RegExp('case $attr:\\s*return ([0-9.]+)f?;').firstMatch(body)!;
+      return double.parse(m.group(1)!);
+    }
+
+    expect(
+      nativeBound('getParamMin', 'FREQUENCY'),
+      BiquadResonantEnum.frequency.min,
+    );
+    expect(
+      nativeBound('getParamMax', 'FREQUENCY'),
+      BiquadResonantEnum.frequency.max,
+    );
+    expect(
+      nativeBound('getParamMin', 'RESONANCE'),
+      BiquadResonantEnum.resonance.min,
+    );
+    expect(
+      nativeBound('getParamMax', 'RESONANCE'),
+      BiquadResonantEnum.resonance.max,
     );
   });
 }
