@@ -57,6 +57,7 @@ SoundHandle play(AudioSource sound, {
   bool looping = false, Duration loopingStartAt = Duration.zero,
   Duration? loopingEndAt, int? loopingStartOffsetAt,
   int? loopingEndOffsetAt, double scale = 1,
+  Duration fadeIn = Duration.zero, // fade in from silence
 });
 
 SoundHandle playClocked(AudioSource sound, Duration soundTime, {
@@ -76,7 +77,7 @@ SoundHandle playScheduled(AudioSource sound, Duration atTime, {
 SoundHandle play3d(AudioSource sound, double posX, double posY, double posZ, {
   double velX = 0, double velY = 0, double velZ = 0,
   double volume = 1, bool paused = false, bool looping = false, ...,
-  double scale = 1,
+  double scale = 1, Duration fadeIn = Duration.zero,
 });
 
 SoundHandle play3dClocked(AudioSource sound, Duration soundTime,
@@ -116,11 +117,8 @@ No-op when `sfxBus` isn't playing or the handle is no longer valid.
 final lowPass = musicBus.filters.biquadResonantFilter..activate();
 // Parameters: methods without arguments; the bus must be playing.
 lowPass.frequency().value = 400;
-lowPass.wet().fadeFilterParameter(
-  to: 0,
-  time: const Duration(milliseconds: 300),
-);
-lowPass.deactivate();
+// Fades back to the unfiltered sound, then removes the filter.
+await lowPass.deactivate(fade: const Duration(milliseconds: 300));
 ```
 
 At most 8 filters per bus. Details in **flutter-soloud-filters**.

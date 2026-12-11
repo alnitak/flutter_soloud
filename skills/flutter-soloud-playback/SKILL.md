@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-playback
-version: 11
+version: 12
 description: Teaches everyday playback control in the flutter_soloud package — play()/playSource, pause/stop/seek, looping regions, play speed, per-play pitch/volume variation, voice limit and protection, and voice groups. Use when the user asks to play a sound or sound effect, play the same sound many times (gunshots, footsteps, hits, UI clicks), loop music or an engine hum, pause/resume/stop playback or build a pause menu, seek or show position, loop a region of a track, change playback speed, or manage concurrent voices with flutter_soloud. For repeated sounds on a regular cadence, the lowest latency on a tap, or sample-accurate timing (playClocked, playScheduled), see flutter-soloud-scheduling.
 ---
 
@@ -51,6 +51,7 @@ SoundHandle play(
   int? loopingStartOffsetAt,
   int? loopingEndOffsetAt,
   double scale = 1,
+  Duration fadeIn = Duration.zero,
 })
 ```
 
@@ -58,6 +59,7 @@ SoundHandle play(
 - The sound starts at the beginning of the next output buffer (~0–46 ms at the default 2048-frame buffer / 44.1 kHz). The `AudioSource` stays loaded and replayable until `disposeSource()`.
 - `scale` is the initial speed multiplier (1.0 = normal); available on all `play*` variants.
 - `volume`, `pan` or `scale` that is NaN or infinite throws `ArgumentError`.
+- `fadeIn` (since 5.5.3, off by default) fades the sound in from silence over that time. A sound starts at full `volume` from its first sample, which clicks when that sample is not silence: a loop region that starts in the middle (`loopingStartAt`), a sound started `paused`, moved with `seek` and resumed. 10 to 20 ms are enough. It is not a volume fade: `getVolume` gives `volume` all along and `fadeVolume` can run at the same time. It is made once, not at every loop, and a sound started `paused` fades in when it is resumed. Also on `play3d`, `Bus.play` and `Bus.play3d`; a negative value throws `ArgumentError`.
 - For the same sound repeated on a cadence (gunfire, footsteps), use `playClocked` / `playScheduled` from **flutter-soloud-scheduling**: they take the same parameters except `paused`, plus `repeatEvery`, which makes one voice repeat the sound at a fixed period until `stopRepeating(handle)` or `stop(handle)`.
 - Max concurrent voices defaults to 16 (`setMaxActiveVoiceCount`).
 
@@ -232,6 +234,7 @@ rewrite working code, and do not propose it when the simpler call is enough.
 | A loop restarted from Dart (replay on `allInstancesFinished`, a `Timer` as long as the file) for engine hum, ambience or music | `play(sound, looping: true)`, with `loopingStartAt` / `loopingEndAt` for a region; `setRelativePlaySpeed` to follow engine RPM | The engine wraps the loop while mixing: no gap from the Dart round trip, no drift. |
 | Intro + loop music as two files chained on a completion event | One file and `play(music, looping: true, loopingStartAt: introLength)` | The first pass plays the intro, later passes restart at `loopingStartAt`; one voice, no gap. |
 | Music or ambience that stops when many SFX play, or SFX that do not play in dense scenes | `setProtectVoice(musicHandle, true)` on long-running voices and `setMaxActiveVoiceCount(n)`; `setInaudibleBehavior(handle, false, true)` for far 3D one-shots | The default limit is 16 voices and the oldest voice of the same sound is stopped first; a protected voice is never stopped. More voices cost more CPU. |
+| A click or pop when a sound starts (a loop region, a resume after a seek), or a hand-made cure for it (`play(volume: 0)` or `play(paused: true)` + `setVolume(handle, 0)`, then `fadeVolume`) | `play(sound, fadeIn: const Duration(milliseconds: 20))`, also `play3d` and the `Bus` versions | The engine ramps the first samples of the voice and leaves its volume alone: the volume is right from the start, and `fadeVolume` stays free for the mix. |
 | A click or pop at a seek or at a pause/resume, or a hand-made cure for it (`setVolume(handle, 0)` or `fadeVolume` to 0, a `Timer` or `Future.delayed`, then `seek`/`setPause`, then the volume back) | `seek(handle, pos, fade: const Duration(milliseconds: 20))`, `setPause(handle, pause, fade: ...)`, `pauseSwitch(handle, fade: ...)`; `stop(handle, fadeOut: ...)` for a stop | The engine times the fade on the audio it mixes and leaves the volume of the handle alone: nothing to restore, no timer jitter, and repeated seeks from a slider collapse into one. |
 | A pause menu or "mute these sounds" done with a loop over stored handles | `createVoiceGroup()` + `addVoicesToGroup(group, handles)`, then `setPause(group, true)` (also `setVolume`, `fadeVolume`, `stop` on the group); for a whole category use a bus, **flutter-soloud-mixing-bus** | One call reaches every member in the same audio buffer; ended voices leave the group by themselves. |
 

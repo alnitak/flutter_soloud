@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-idioms
-version: 7
+version: 8
 description: Core mental model for the flutter_soloud audio plugin — the SoLoud.instance singleton lifecycle (init/deinit), the AudioSource vs SoundHandle distinction, synchronous play semantics, cross-platform constraints, and a map of which flutter_soloud feature fits which situation (scheduling, low latency, fades, filters, buses, 3D, loading, voices, streaming, metering). Start here for game audio (gunshots, footsteps, music, UI sounds) and for any flutter_soloud task. Use when the user asks to play a sound, add sound effects or music to a Flutter app or game, set up audio, debug SoLoudNotInitializedException or silent playback, or migrate from audioplayers/just_audio.
 ---
 
@@ -43,7 +43,7 @@ Future<void> main() async {
 - `bool get isInitialized` — synchronous readiness check (false while init is in flight or after failure/deinit).
 - `void deinit()` / `Future<void> deinitAsync()` — teardown: stops the engine and disposes ALL resources, including loaded sounds and mixing buses (a `Bus` is invalid afterwards). Call once at app exit; `deinitAsync` runs native teardown off the UI thread.
 - `Future<AudioSource> loadAsset(String key, {LoadMode mode = LoadMode.memory, ...})` — also `loadFile(String path)` (not on web), `loadUrl(String url)`, `loadMem(String path, Uint8List buffer)`, `loadWaveform(...)`. All async; all return `AudioSource`.
-- `SoundHandle play(AudioSource sound, {int busId = 0, double volume = 1, double pan = 0, bool paused = false, bool looping = false, Duration loopingStartAt = Duration.zero, Duration? loopingEndAt, int? loopingStartOffsetAt, int? loopingEndOffsetAt, double scale = 1})` — synchronous, returns the handle immediately. `playClocked` / `playScheduled` are the timed variants.
+- `SoundHandle play(AudioSource sound, {int busId = 0, double volume = 1, double pan = 0, bool paused = false, bool looping = false, Duration loopingStartAt = Duration.zero, Duration? loopingEndAt, int? loopingStartOffsetAt, int? loopingEndOffsetAt, double scale = 1, Duration fadeIn = Duration.zero})` — synchronous, returns the handle immediately. `fadeIn` fades the sound in from silence without touching its volume. `playClocked` / `playScheduled` are the timed variants.
 - `Future<AudioSource> playSource({String? asset, String? file, String? url, LoadMode mode = LoadMode.disk, ...})` — convenience load+play; exactly one of asset/file/url.
 - Per-voice control methods all take a `SoundHandle`: `stop(handle)`, `setPause(handle, bool)`, `setLooping(handle, bool)`, etc.
 - `disposeSource(AudioSource)` / `disposeAllSources()` — free loaded samples. Loaded sources live until disposed (or until `deinit()`); `play()` does not unload anything.
