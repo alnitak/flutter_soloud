@@ -321,6 +321,23 @@ namespace SoLoud
 		float tmp[512 * MAX_CHANNELS];
 		if (mFile == NULL)
 			return 0;
+		// ###### flutter_soloud local patch (wavstream end of audio) ######
+		// Ask an MP3's or a FLAC's decoder for no frame past the source's
+		// count, where hasEnded() ends the voice anyway. Past its last frame
+		// a decoder looks for another through whatever follows the audio
+		// (padding, or a tag dr_mp3 does not know, or any tag for dr_flac),
+		// and reads all of it in this call, inside the mix: megabytes for a
+		// tag that holds artwork. A count of 0 (a FLAC whose STREAMINFO does
+		// not give one) is not a limit.
+		if ((mParent->mFiletype == WAVSTREAM_MP3 || mParent->mFiletype == WAVSTREAM_FLAC) &&
+			mParent->mSampleCount > 0)
+		{
+			const unsigned int left = mOffset < mParent->mSampleCount ? mParent->mSampleCount - mOffset : 0;
+			if (aSamplesToRead > left)
+				aSamplesToRead = left;
+			if (aSamplesToRead == 0)
+				return 0;
+		}
 		switch (mParent->mFiletype)
 		{
 		case WAVSTREAM_FLAC:

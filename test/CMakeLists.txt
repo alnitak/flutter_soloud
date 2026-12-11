@@ -4661,6 +4661,41 @@ target_link_libraries(wavstream_seek_test PRIVATE Threads::Threads ${SOLOUD_PLAT
 add_test(NAME wavstream_seek_test COMMAND wavstream_seek_test WORKING_DIRECTORY ${REPO_ROOT})
 set_tests_properties(wavstream_seek_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
 
+# ---- test/common/wavstream_trailing_data_test.sh
+add_executable(wavstream_trailing_data_test
+  ${REPO_ROOT}/test/common/wavstream_trailing_data_test.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_audiosource.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_bus.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_checkpoint.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_3d.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_basicops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_faderops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_filterops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_getters.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_looping.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_setters.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_voicegroup.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_voiceops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_fader.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_fft.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_fft_lut.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_file.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_filter.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_misc.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_queue.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_thread.cpp
+  ${REPO_ROOT}/src/soloud/src/audiosource/wav/soloud_wavstream.cpp
+  ${REPO_ROOT}/src/soloud/src/audiosource/wav/dr_impl.cpp
+  ${REPO_ROOT}/src/audiobuffer/mp3_stream_decoder.cpp
+  ${REPO_ROOT}/src/soloud/src/backend/null/soloud_null.cpp
+)
+target_compile_definitions(wavstream_trailing_data_test PRIVATE WITH_NULL NO_XIPH_LIBS)
+target_include_directories(wavstream_trailing_data_test PRIVATE ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src/audiosource/wav)
+target_link_libraries(wavstream_trailing_data_test PRIVATE Threads::Threads ${SOLOUD_PLATFORM_LIBS})
+add_test(NAME wavstream_trailing_data_test COMMAND wavstream_trailing_data_test WORKING_DIRECTORY ${REPO_ROOT})
+set_tests_properties(wavstream_trailing_data_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
+
 # Sanitizer runtime options for every test (see the header).
 if(SOLOUD_TEST_ENV)
   get_property(_soloud_tests DIRECTORY PROPERTY TESTS)
