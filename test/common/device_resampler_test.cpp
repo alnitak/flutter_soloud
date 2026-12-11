@@ -1,8 +1,8 @@
 // Standalone tests for the output device's rate converter
 // (src/soloud/src/backend/miniaudio/soloud_miniaudio_resampler.h).
 //
-// A 48 kHz engine plays into a device at another rate through miniaudio's
-// own device path: a custom backend stands in for Core Audio, reports the
+// An engine (48 kHz, and 192 kHz into a device far under it) plays into a
+// device at another rate through miniaudio's own device path: a custom backend stands in for Core Audio, reports the
 // device's rate and period, and pulls each period with
 // ma_device_handle_backend_data_callback, as Core Audio's render callback
 // does. Each case plays one tone and fits it in what the device receives;
@@ -50,6 +50,8 @@ namespace
 
     constexpr ma_uint32 kEngineRate = 48000;
     constexpr ma_uint32 kChannels = 2;
+    // The engine's rate in the case that runs.
+    ma_uint32 gEngineRate = kEngineRate;
     constexpr double kResidualDb = -95.0;
     constexpr double kPi = 3.14159265358979323846;
 
@@ -101,8 +103,8 @@ namespace
         float *out = (float *)output;
         for (ma_uint32 i = 0; i < frameCount; ++i, ++e->frames)
         {
-            const ma_uint64 phase = (e->hz * e->frames) % kEngineRate;
-            const float v = (float)(0.5 * std::sin(2.0 * kPi * (double)phase / kEngineRate));
+            const ma_uint64 phase = (e->hz * e->frames) % gEngineRate;
+            const float v = (float)(0.5 * std::sin(2.0 * kPi * (double)phase / gEngineRate));
             for (ma_uint32 c = 0; c < kChannels; ++c)
                 out[i * kChannels + c] = v;
         }
@@ -133,7 +135,7 @@ namespace
             use_device_resampler(config);
         config.playback.format = ma_format_f32;
         config.playback.channels = kChannels;
-        config.sampleRate = kEngineRate;
+        config.sampleRate = gEngineRate;
         config.periodSizeInFrames = gDevicePeriod;
         config.dataCallback = onData;
         config.pUserData = &engine;
@@ -143,7 +145,7 @@ namespace
             ma_context_uninit(&context);
             return played;
         }
-        played.ok = device.sampleRate == kEngineRate && device.playback.internalSampleRate == gDeviceRate &&
+        played.ok = device.sampleRate == gEngineRate && device.playback.internalSampleRate == gDeviceRate &&
                     ma_device_start(&device) == MA_SUCCESS;
         std::vector<float> buffer((size_t)gDevicePeriod * kChannels);
         while (played.ok && played.left.size() < frames)
@@ -201,30 +203,32 @@ namespace
     constexpr size_t kSkip = 8192; // past the resampler's delay
     constexpr size_t kFit = 32768;
 
-    // The device at [rate]: tones up to its passband come out at the gain
-    // they went in at with nothing else kResidualDb near them, tones past
-    // its Nyquist don't come out, and the engine is asked for exactly what
-    // the device consumed.
-    void testRate(ma_uint32 rate, ma_uint32 period, const std::vector<ma_uint32> &tones)
+    // The device at [rate] behind an engine at [engineRate]: tones up to its
+    // passband come out at the gain they went in at with nothing else
+    // kResidualDb near them, tones past its Nyquist don't come out, and the
+    // engine is asked for exactly what the device consumed.
+    void testRate(ma_uint32 rate, ma_uint32 period, const std::vector<ma_uint32> &tones,
+                  ma_uint32 engineRate = kEngineRate)
     {
+        gEngineRate = engineRate;
         gDeviceRate = rate;
         gDevicePeriod = period;
-        std::printf("device at %u Hz, %u-frame period\n", rate, period);
-        const double nyquist = 0.5 * (rate < kEngineRate ? rate : kEngineRate);
+        std::printf("device at %u Hz, %u-frame period, engine at %u Hz\n", rate, period, engineRate);
+        const double nyquist = 0.5 * (rate < engineRate ? rate : engineRate);
         for (ma_uint32 hz : tones)
         {
             const Played sinc = play(hz, true, kSkip + kFit);
             const Played linear = play(hz, false, kSkip + kFit);
-            check(sinc.ok && linear.ok, "the device opens at its rate behind a 48 kHz engine");
+            check(sinc.ok && linear.ok, "the device opens at its rate behind the engine");
             if (!sinc.ok || !linear.ok)
                 return;
             char what[160];
             // The engine runs at its own rate behind the device: what it was
             // asked for is what the device's frames took, give or take the
             // last period's rounding.
-            const double expected = (double)sinc.left.size() * kEngineRate / rate;
+            const double expected = (double)sinc.left.size() * engineRate / rate;
             std::snprintf(what, sizeof(what), "%u Hz: the engine is asked for the frames the device consumed", hz);
-            check(std::fabs((double)sinc.engineFrames - expected) <= (double)kEngineRate / rate + 2048, what);
+            check(std::fabs((double)sinc.engineFrames - expected) <= (double)engineRate / rate + 2048, what);
             if (hz <= soloud_device_resampler::kPassband * nyquist)
             {
                 double gain, residual, linearGain, linearResidual;
@@ -300,6 +304,10 @@ int main()
     testRate(96000, 512, {1000, 10000, 20000, 21000});
     // Not a ratio of common rates: 5507 phases, so neighbours are interpolated.
     testRate(44056, 512, {1000, 10000, 16000, 20000, 23000});
+    // Far under the engine's rate the taps reach their cap: the passband
+    // narrows (to 3.4 kHz here) so the stopband still starts at the
+    // device's Nyquist, and a tone just past it doesn't fold back.
+    testRate(8000, 512, {1000, 3000, 3300, 4004, 4100, 6000, 20000, 90000}, 192000);
     for (ma_uint32 rate : {44100u, 22050u, 88200u, 96000u, 44056u})
         testCounts(rate);
     if (gFailures)

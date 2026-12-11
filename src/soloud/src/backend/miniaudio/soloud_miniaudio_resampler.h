@@ -15,7 +15,9 @@
 // This backend (ma_resample_algorithm_custom) interpolates with a
 // Kaiser-windowed sinc instead: flat to kPassband of the lower rate's Nyquist
 // (20 kHz at 44.1 kHz) and kStopbandDb under from that Nyquist up, so every
-// image and alias lies about that far under its tone. Its phases are the
+// image and alias lies about that far under its tone. A device far under the
+// engine's rate would take more than kMaxTaps: there the passband narrows
+// instead, and the stopband still starts at the Nyquist. Its phases are the
 // exact output positions for any ratio whose reduced output rate is up to
 // kMaxPhases (every pair of common rates: 48 to 44.1 kHz has 147); past that,
 // the two nearest phases are interpolated. Like the linear resampler it
@@ -38,7 +40,9 @@ namespace soloud_device_resampler
     constexpr double kStopbandDb = 100.0;
     constexpr double kPassband = 0.91;
     constexpr ma_uint32 kMaxPhases = 1024;
-    // A device at 8 kHz takes 856 taps; the cap binds only under 3.4 kHz.
+    // A device at 8 kHz behind a 48 kHz engine takes 856 taps. The cap binds
+    // past a ratio of 14.4 (under 3.4 kHz behind 48 kHz, under 13.4 kHz
+    // behind 192 kHz), where design() narrows the passband to fit.
     constexpr ma_uint32 kMaxTaps = 2048;
     constexpr double kPi = 3.14159265358979323846;
 
@@ -128,7 +132,15 @@ namespace soloud_device_resampler
     // one so every phase passes DC alike.
     inline void design(State *s, double nyquist)
     {
-        const double cutoff = 0.5 * (1.0 + kPassband) * nyquist; // cycles per input frame
+        // Mid-way through the transition band, whose top is the Nyquist. The
+        // narrowest band the taps can make: wider than kPassband's only past
+        // kMaxTaps, and then the band starts lower (from 3.4 kHz at 192 kHz
+        // into 8 kHz) rather than run past the Nyquist, where what it let
+        // through would fold back.
+        const double reach = (kStopbandDb - 7.95) / (14.36 * s->taps);
+        const double cutoff = reach > (1.0 - kPassband) * nyquist
+                                  ? nyquist - 0.5 * reach
+                                  : 0.5 * (1.0 + kPassband) * nyquist; // cycles per input frame
         const double beta = 0.1102 * (kStopbandDb - 8.7);
         const double i0Beta = besselI0(beta);
         const double half = s->taps / 2.0;
