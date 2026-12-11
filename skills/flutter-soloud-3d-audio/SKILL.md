@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-3d-audio
-version: 5
+version: 6
 description: Teaches positional (3D) audio in flutter_soloud — play3d/play3dClocked/play3dScheduled, listener position/orientation/velocity, per-voice and per-sound attenuation and Doppler (set3dSource*, set3dDefault*), the per-frame update pattern, and batching the updates of many moving sources (set3dAutoUpdate/update3dAudio). Use when the user asks for spatial audio, positional sound effects, distance-based volume falloff, sounds attached to game entities (enemies, vehicles, gunfire or footsteps at a world position), Doppler effects, or left/right panning based on world position, or when code computes pan and volume by hand from positions.
 ---
 
@@ -53,7 +53,7 @@ Playback:
 
 - `SoundHandle play3d(AudioSource sound, double posX, double posY, double posZ, {double velX = 0, double velY = 0, double velZ = 0, int busId = 0, double volume = 1, bool paused = false, bool looping = false, Duration loopingStartAt = Duration.zero, Duration? loopingEndAt, int? loopingStartOffsetAt, int? loopingEndOffsetAt, double scale = 1})` — one-shot, lowest latency; start is quantized to output-buffer boundaries. There is no `pan`: the position decides it. With `paused: true` you can set attenuation and distances first, then `setPause(handle, false)`, so the first buffer already has the falloff.
 - `SoundHandle play3dClocked(AudioSource sound, Duration soundTime, double posX, double posY, double posZ, {...})` — pass your app's monotonically increasing "physics time"; the engine spaces rapid-fire sounds sample-accurately so they don't clump at the next buffer boundary. Costs ~2 buffers of latency. No `paused` parameter. Use for machine-gun / footsteps / rhythmic 3D SFX; pattern in **flutter-soloud-scheduling**.
-- `SoundHandle play3dScheduled(AudioSource sound, Duration atTime, double posX, double posY, double posZ, {Duration? duration, ...})` — starts at an absolute engine time (`SoLoud.instance.getEngineTime()`), sample-accurate; `duration` auto-stops it at `atTime + duration`. No `paused` parameter.
+- `SoundHandle play3dScheduled(AudioSource sound, Duration atTime, double posX, double posY, double posZ, {Duration? duration, Duration fadeOut = Duration.zero, ...})` — starts at an absolute engine time (`SoLoud.instance.getEngineTime()`), sample-accurate; `duration` auto-stops it at `atTime + duration`, and `fadeOut` fades it to silence over the end of that duration so the stop does not click. No `paused` parameter.
 - Both take `Duration? repeatEvery`: one voice that starts the sound again at that period, on the exact sample, until `SoLoud.instance.stopRepeating(handle)` (the tails play out) or `stop(handle)`. Every pass sounds from the position of the voice, which `set3dSourcePosition` / `set3dSourceParameters` move for all of them, and a Doppler shift changes the cadence together with the pitch. Needs a sound loaded in memory. Details in **flutter-soloud-scheduling**.
 
 Listener (one global listener; default position is `(0,0,0)`):

@@ -66,7 +66,9 @@ SoundHandle playClocked(AudioSource sound, Duration soundTime, {
 });
 
 SoundHandle playScheduled(AudioSource sound, Duration atTime, {
-  Duration? duration, double volume = 1, double pan = 0, double scale = 1,
+  Duration? duration, // stops the sound at atTime + duration
+  Duration fadeOut = Duration.zero, // fade out over the end of duration
+  double volume = 1, double pan = 0, double scale = 1,
   bool looping = false, ... // absolute engine time, sample-accurate
   Duration? repeatEvery,
 });
@@ -82,7 +84,8 @@ SoundHandle play3dClocked(AudioSource sound, Duration soundTime,
 
 SoundHandle play3dScheduled(AudioSource sound, Duration atTime,
     double posX, double posY, double posZ,
-    {Duration? duration, ..., Duration? repeatEvery});
+    {Duration? duration, Duration fadeOut = Duration.zero, ...,
+    Duration? repeatEvery});
 ```
 
 A voice started with `repeatEvery` is ended with
