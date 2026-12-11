@@ -23,6 +23,8 @@ final handle = bus.playOnEngine(volume: 0.8, paused: false); // SoundHandle
 bus.isActive;      // true once playOnEngine succeeded
 bus.soundHandle;   // the bus's own voice handle (null before playOnEngine)
 bus.dispose();     // stops ALL sounds routed through the bus
+// or, without a click: fade the bus out, then destroy it
+await bus.dispose(fadeOut: const Duration(milliseconds: 20));
 ```
 
 `playOnEngine` again on the same bus stops the earlier bus voice — a bus can

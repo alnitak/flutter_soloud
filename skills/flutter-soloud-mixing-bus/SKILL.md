@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-mixing-bus
-version: 8
+version: 9
 description: Teaches how to use flutter_soloud mixing buses (Bus/Buses) to route groups of sounds through a shared sub-mix for collective volume, pause, fades and shared filters. Use when the user asks for separate music/SFX/UI/voice volume sliders, a per-category audio mixer or settings screen, ducking music under dialogue, pausing or muting all gameplay sounds for a pause menu, one effect (reverb, low-pass) on a whole category, filters that must work on web, a per-group level meter, or routing playing sounds between categories at runtime in a game or app using flutter_soloud, and when code loops over handles or multiplies per-sound volumes to do any of this.
 ---
 
@@ -41,7 +41,7 @@ Future<void> main() async {
   sfxBus.filters.echoFilter.delay().value = 0.2;
 
   // Cleanup: stops all sounds playing through the bus.
-  sfxBus.dispose();
+  await sfxBus.dispose();
 }
 ```
 
@@ -112,9 +112,15 @@ Future<void> main() async {
   `dispose()` or `deinit()`).
 - `bus.dispose()` — destroys the bus and **stops all sounds routed through
   it**; removes it from `Buses()` and closes `audioVisualizationEvents`.
+  It returns a `Future<void>`: without arguments the bus is destroyed
+  before the call returns and the future needs no `await` (wrap it in
+  `unawaited(...)` where a lint asks). The sounds are cut, which can click:
+  `await bus.dispose(fadeOut: const Duration(milliseconds: 20))` fades the
+  bus to silence first and completes when it is destroyed. The bus counts
+  as disposed from the call.
 
-Everything above is synchronous and the play methods return `SoundHandle`
-directly — do not `await` them.
+Everything above except `dispose(fadeOut:)` is synchronous and the play
+methods return `SoundHandle` directly — do not `await` them.
 
 ## Proactively recommend
 

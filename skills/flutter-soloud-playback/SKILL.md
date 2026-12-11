@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-playback
-version: 10
+version: 11
 description: Teaches everyday playback control in the flutter_soloud package — play()/playSource, pause/stop/seek, looping regions, play speed, per-play pitch/volume variation, voice limit and protection, and voice groups. Use when the user asks to play a sound or sound effect, play the same sound many times (gunshots, footsteps, hits, UI clicks), loop music or an engine hum, pause/resume/stop playback or build a pause menu, seek or show position, loop a region of a track, change playback speed, or manage concurrent voices with flutter_soloud. For repeated sounds on a regular cadence, the lowest latency on a tap, or sample-accurate timing (playClocked, playScheduled), see flutter-soloud-scheduling.
 ---
 
@@ -104,11 +104,15 @@ await SoLoud.instance.stop(handle);   // Future completes when the voice has act
 await SoLoud.instance.stop(handle, fadeOut: const Duration(milliseconds: 20));
 SoLoud.instance.stopAll();            // every voice, synchronous
 SoLoud.instance.stopAudioSource(source);  // every voice playing that source
+// No click for these too. They return at once; the voices end after the fade.
+SoLoud.instance.stopAll(fadeOut: const Duration(milliseconds: 20));
+SoLoud.instance.stopAudioSource(source, fadeOut: const Duration(milliseconds: 20));
 ```
 
 - `stop()` awaits the native voice-ended event (with an internal ~300 ms fallback). Stopping an already-ended handle is a no-op, not an error.
 - `stop()` cuts the sound where it is, which is heard as a click when the sound is loud at that moment. `fadeOut` (off by default, 10 to 20 ms are enough) fades it to silence first. A sound that is not heard (paused, not started yet, at volume 0) is stopped at once anyway, and a second `stop` during the fade never makes the sound last longer. It works on a voice group too. For a long, audible fade-out use `fadeVolume(handle, 0, d, thenStop: true)` (**flutter-soloud-volume-pan**).
-- None of these dispose the source — it stays loaded and replayable. Use `disposeSource(source)` to free memory.
+- `stopAll` and `stopAudioSource` take the same `fadeOut`. They stay synchronous and do not wait for the fade: each voice ends, and emits `handleIsNoMoreValid`, when its fade is over. A sound played during the fade is not stopped.
+- None of these dispose the source — it stays loaded and replayable. Use `disposeSource(source)` to free memory; it takes `fadeOut` too (**flutter-soloud-loading**).
 - Do not confuse with `stopAudioDevice()`, which suspends the output device but leaves voices untouched.
 
 ### Position and seek
