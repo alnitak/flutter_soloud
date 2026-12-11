@@ -45,7 +45,17 @@
 //     the engine never waits for a decode, and a sound decoded for an engine
 //     that was torn down meanwhile is dropped;
 //   * an M4A loaded with LoadMode.disk streams (one decoder worker per voice)
-//     and disposing it, or the engine, never waits for those workers.
+//     and disposing it, or the engine, never waits for those workers;
+//   * disposeSound() and disposeAllSound(), which Dart calls synchronously on
+//     the UI thread, return promptly with the sound's voices stopped and its
+//     hash gone while a device start, stop, change or scheduler-driven start
+//     is parked mid-flight -- including one parked inside the backend call --
+//     and while an initialization holds the lifecycle locks across its
+//     device open;
+//   * a teardown waits for a pinned device operation without making the
+//     dispose calls wait, refuses device operations that arrive meanwhile,
+//     and leaves nothing a refused dispose could apply to a later engine
+//     whose sound reuses the hash.
 //
 // Build and run from the flutter_soloud repository root with:
 //
@@ -153,12 +163,17 @@ extern "C"
                               int length, int loadIntoMem, unsigned int *hash);
     void disposeSound(unsigned int soundHash);
     void disposeAllSound();
+    enum PlayerErrors loadWaveform(int waveform, bool superWave, float scale,
+                                   float detune, unsigned int *hash);
     enum PlayerErrors play(unsigned int soundHash, unsigned int busId,
                            float volume, float pan, bool paused, bool looping,
                            double loopingStartAt, double loopingEndAt,
                            int loopingStartOffsetAt, int loopingEndOffsetAt,
                            float scale, unsigned int *handle);
     double getLength(unsigned int soundHash);
+    enum PlayerErrors changeDevice(int deviceID);
+    enum PlayerErrors startAudioDevice();
+    enum PlayerErrors stopAudioDevice(unsigned int force);
 
     // Test-only hooks (SOLOUD_LIFECYCLE_TEST_HOOKS).
     void soloudTestLockInitDeinit();
@@ -172,6 +187,17 @@ extern "C"
     void soloudTestWaitInitBarrierReached();
     void soloudTestReleaseInitBarrier();
     int soloudTestSoundCount();
+    int soloudTestEngineTeardownCompletedCount();
+    int soloudTestRefusedPlayerPins();
+    int soloudTestSoundIsLoaded(unsigned int hash);
+    int soloudTestVoiceIsValid(unsigned int handle);
+}
+
+namespace SoLoud
+{
+    // The backend's own notification path, as an OS interruption takes it.
+    // Declared here rather than by including soloud_internal.h.
+    void miniaudio_debugTriggerAudioInterruption(bool aBegan);
 }
 
 namespace
@@ -2308,6 +2334,564 @@ void testDisposeSoundWithSeveralVoices()
     resetGlobalState();
 }
 
+// ---------------------------------------------------------------------------
+// disposeSound()/disposeAllSound() vs device operations in flight
+
+/// Budget for disposeSound()/disposeAllSound(), measured around the call itself
+/// on the calling thread. Dart makes both synchronously on the UI thread. What
+/// this excludes is waiting for a device operation, which has been seen to
+/// take 46 s; the work the calls do themselves is a few voice stops and frees.
+/// (A call that waits for the parked operation does not return at all until
+/// the test releases it.)
+#ifdef SOLOUD_TEST_SANITIZED
+constexpr long long kDisposeBudgetMs = 500;
+#else
+constexpr long long kDisposeBudgetMs = 50;
+#endif
+
+/// Runs a call on its own thread and times the call itself, not the thread
+/// start. A call that wrongly waits for a parked device operation blocks until
+/// the test releases it, so it must not run on the test's own thread.
+class TimedCall
+{
+public:
+    explicit TimedCall(std::function<void()> call)
+        : mThread([this, call]
+                  {
+                      const auto start = std::chrono::steady_clock::now();
+                      call();
+                      mElapsedMs.store(millisSince(start));
+                  })
+    {
+    }
+
+    ~TimedCall()
+    {
+        if (mThread.joinable())
+            mThread.join();
+    }
+
+    TimedCall(const TimedCall &) = delete;
+    TimedCall &operator=(const TimedCall &) = delete;
+
+    /// How long the call took, or -1 while it is still blocked after
+    /// [timeoutMs]. Release whatever it waits on before destroying this.
+    long long waitMs(int timeoutMs = 2000)
+    {
+        waitFor([this]
+                { return mElapsedMs.load() >= 0; },
+                timeoutMs);
+        return mElapsedMs.load();
+    }
+
+private:
+    std::atomic<long long> mElapsedMs{-1};
+    std::thread mThread; // Last: it reads mElapsedMs.
+};
+
+/// A loaded sound with two looping voices, so "its voices are stopped" has
+/// something to be true about.
+struct PlayingSound
+{
+    unsigned int hash = 0;
+    unsigned int voices[2] = {0, 0};
+};
+
+PlayingSound playWaveform()
+{
+    PlayingSound sound;
+    if (loadWaveform(0, false, 1.0f, 1.0f, &sound.hash) != noError)
+        return PlayingSound();
+    for (unsigned int &voice : sound.voices)
+        play(sound.hash, 0, 0.0f, 0.0f, /*paused*/ false, /*looping*/ true, 0,
+             0, -1, -1, 1.0f, &voice);
+    return sound;
+}
+
+bool isLoadedAndPlaying(const PlayingSound &sound)
+{
+    return sound.hash != 0 && soloudTestSoundIsLoaded(sound.hash) == 1 &&
+           soloudTestVoiceIsValid(sound.voices[0]) == 1 &&
+           soloudTestVoiceIsValid(sound.voices[1]) == 1;
+}
+
+/// The Dart contract: once the call returns the sound is gone and none of its
+/// voices is left. Read through sound pins, which a parked device operation
+/// does not hold up.
+void expectDisposed(const PlayingSound &sound, const char *call,
+                    const char *scenario)
+{
+    EXPECT(soloudTestSoundIsLoaded(sound.hash) == 0,
+           "%s returned with the sound still loaded (%s)", call, scenario);
+    EXPECT(soloudTestVoiceIsValid(sound.voices[0]) == 0 &&
+               soloudTestVoiceIsValid(sound.voices[1]) == 0,
+           "%s returned with the sound's voices still playing (%s)", call,
+           scenario);
+}
+
+/// Times disposeSound() of [target], then disposeAllSound() for [other], while
+/// whatever the caller parked stays parked, and checks what each left behind.
+/// [release] un-parks it; it runs before the timed calls are joined, so a call
+/// that wrongly waits for the parked operation fails the test instead of
+/// wedging it.
+void expectPromptDisposal(const PlayingSound &target, const PlayingSound &other,
+                          const char *scenario,
+                          const std::function<void()> &release)
+{
+    TimedCall disposeOne([&target]
+                         { disposeSound(target.hash); });
+    const long long oneMs = disposeOne.waitMs();
+    EXPECT(oneMs >= 0 && oneMs < kDisposeBudgetMs,
+           "disposeSound() %s with %s (budget %lldms)",
+           oneMs < 0 ? "was still blocked after 2s" : "took too long", scenario,
+           kDisposeBudgetMs);
+    if (oneMs >= 0)
+    {
+        expectDisposed(target, "disposeSound()", scenario);
+        EXPECT(isLoadedAndPlaying(other),
+               "disposeSound() disposed more than its own sound (%s)", scenario);
+    }
+
+    TimedCall disposeAll([]
+                         { disposeAllSound(); });
+    const long long allMs = disposeAll.waitMs();
+    EXPECT(allMs >= 0 && allMs < kDisposeBudgetMs,
+           "disposeAllSound() %s with %s (budget %lldms)",
+           allMs < 0 ? "was still blocked after 2s" : "took too long", scenario,
+           kDisposeBudgetMs);
+    if (allMs >= 0)
+        expectDisposed(other, "disposeAllSound()", scenario);
+
+    std::printf("  %s: disposeSound %lldms, disposeAllSound %lldms\n", scenario,
+                oneMs, allMs);
+
+    release();
+}
+
+/// The dispose calls must not wait for a device operation in flight, wherever
+/// that operation is parked: pinned at its export (where it used to hold
+/// init_deinit_mutex), inside Player under the device-operation mutex, or on
+/// the lifecycle scheduler.
+void testDisposeDoesNotWaitForDeviceOperations()
+{
+    std::printf("dispose calls never wait for a device operation in flight\n");
+
+    using soloud_test::DeviceBarrier;
+    struct Scenario
+    {
+        const char *name;
+        DeviceBarrier barrier;
+        // Runs on its own thread and parks on [barrier], directly or by
+        // having the scheduler do so. [spare] is a loaded, idle sound.
+        std::function<void(unsigned int spare)> run;
+        // How long [run] needs after the barrier is reached to block where it
+        // means to, when that is not the barrier itself.
+        int settleMs = 0;
+    };
+    const Scenario scenarios[] = {
+        {"changeDevice() pinned at its export",
+         DeviceBarrier::changeDeviceEntered,
+         [](unsigned int)
+         { changeDevice(-1); }},
+        {"changeDevice() holding the device-operation mutex",
+         DeviceBarrier::changeDeviceStartDecided,
+         [](unsigned int)
+         { changeDevice(-1); }},
+        {"startAudioDevice() pinned at its export",
+         DeviceBarrier::startAudioDeviceEntered,
+         [](unsigned int)
+         { startAudioDevice(); }},
+        {"startAudioDevice() holding the device-operation mutex",
+         DeviceBarrier::startAudioDeviceLatchCleared,
+         [](unsigned int)
+         { startAudioDevice(); }},
+        {"stopAudioDevice() pinned at its export",
+         DeviceBarrier::stopAudioDeviceEntered,
+         [](unsigned int)
+         { stopAudioDevice(1); }},
+        {"stopAudioDevice() holding the device-operation mutex",
+         DeviceBarrier::stopAudioDeviceVoiceCountObserved,
+         [](unsigned int)
+         { stopAudioDevice(1); }},
+        // play() hands the start to the scheduler, which parks in
+        // performAudioDeviceStart() holding the device-operation mutex -- where
+        // a stale-device rebuild would run.
+        {"a scheduler-driven device start",
+         DeviceBarrier::performAudioDeviceStartEntered,
+         [](unsigned int spare)
+         {
+             stopAudioDevice(1);
+             unsigned int voice = 0;
+             play(spare, 0, 0.0f, 0.0f, false, true, 0, 0, -1, -1, 1.0f,
+                  &voice);
+         }},
+        // The chain that used to reach the UI thread: an explicit stop queued
+        // on the device-operation mutex behind the scheduler's start. It used
+        // to wait there holding init_deinit_mutex, which disposeSound() took.
+        {"an explicit stop queued behind a scheduler-driven start",
+         DeviceBarrier::performAudioDeviceStartEntered,
+         [](unsigned int spare)
+         {
+             stopAudioDevice(1);
+             unsigned int voice = 0;
+             play(spare, 0, 0.0f, 0.0f, false, true, 0, 0, -1, -1, 1.0f,
+                  &voice);
+             soloud_test::waitBarrierReached(
+                 DeviceBarrier::performAudioDeviceStartEntered);
+             stopAudioDevice(1);
+         },
+         /*settleMs*/ 50},
+    };
+
+    for (const Scenario &scenario : scenarios)
+    {
+        resetGlobalState();
+        if (!initEngineAs(kEngineA))
+        {
+            EXPECT(false, "the engine should initialize");
+            return;
+        }
+        registerCallbacksFor(kEngineA);
+
+        const PlayingSound target = playWaveform();
+        const PlayingSound other = playWaveform();
+        unsigned int spare = 0;
+        loadWaveform(0, false, 1.0f, 1.0f, &spare);
+        EXPECT(isLoadedAndPlaying(target) && isLoadedAndPlaying(other) &&
+                   spare != 0,
+               "the test sounds should load and play (%s)", scenario.name);
+
+        soloud_test::armBarrier(scenario.barrier);
+        std::thread operation([&scenario, spare]
+                              { scenario.run(spare); });
+        soloud_test::waitBarrierReached(scenario.barrier);
+        if (scenario.settleMs > 0)
+            std::this_thread::sleep_for(
+                std::chrono::milliseconds(scenario.settleMs));
+
+        expectPromptDisposal(target, other, scenario.name, [&scenario]
+                             { soloud_test::releaseBarrier(scenario.barrier); });
+        operation.join();
+    }
+
+    resetGlobalState();
+}
+
+/// The same while a device change is blocked inside the backend call itself,
+/// holding the backend's device lock: it is replacing the device and waits for
+/// a notification still admitted to the old one.
+void testDisposeDoesNotWaitForADeviceSwapInTheBackend()
+{
+    std::printf("dispose calls never wait for a device swap inside the "
+                "backend\n");
+    resetGlobalState();
+    if (!initEngineAs(kEngineA))
+    {
+        EXPECT(false, "the engine should initialize");
+        return;
+    }
+    registerCallbacksFor(kEngineA);
+
+    const PlayingSound target = playWaveform();
+    const PlayingSound other = playWaveform();
+    EXPECT(isLoadedAndPlaying(target) && isLoadedAndPlaying(other),
+           "the test sounds should load and play");
+
+    using soloud_test::DeviceBarrier;
+    soloud_test::armBarrier(DeviceBarrier::deviceNotificationAdmitted);
+    std::thread notifier([]
+                         { SoLoud::miniaudio_debugTriggerAudioInterruption(
+                               true); });
+    soloud_test::waitBarrierReached(DeviceBarrier::deviceNotificationAdmitted);
+
+    // Park the change at its decision first, so the sleep below only has to
+    // cover the few instructions between there and the backend's drain.
+    soloud_test::armBarrier(DeviceBarrier::changeDeviceStartDecided);
+    std::atomic<bool> swapped{false};
+    std::thread changer([&swapped]
+                        {
+                            changeDevice(-1);
+                            swapped = true; });
+    soloud_test::waitBarrierReached(DeviceBarrier::changeDeviceStartDecided);
+    soloud_test::releaseBarrier(DeviceBarrier::changeDeviceStartDecided);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    EXPECT(!swapped.load(),
+           "the swap should be held inside the backend by the notification");
+
+    expectPromptDisposal(target, other, "a device swap blocked in the backend",
+                         []
+                         { soloud_test::releaseBarrier(
+                               DeviceBarrier::deviceNotificationAdmitted); });
+    notifier.join();
+    changer.join();
+    // Clear the latch the interruption set.
+    SoLoud::miniaudio_debugTriggerAudioInterruption(false);
+
+    resetGlobalState();
+}
+
+/// An initialization holds init_deinit_mutex and loadMutex across the whole
+/// device open. Neither dispose call takes them any more.
+void testDisposeDoesNotWaitForInitialization()
+{
+    std::printf("dispose calls never wait for an initialization's device "
+                "open\n");
+    resetGlobalState();
+
+    soloudTestArmInitBarrier();
+    std::atomic<int> initResult{-1};
+    std::thread initWorker([&initResult]
+                           { initResult = initEngineAs(kEngineA) ? 1 : 0; });
+    soloudTestWaitInitBarrierReached();
+
+    TimedCall disposeOne([]
+                         { disposeSound(12345); });
+    const long long oneMs = disposeOne.waitMs();
+    TimedCall disposeAll([]
+                         { disposeAllSound(); });
+    const long long allMs = disposeAll.waitMs();
+
+    soloudTestReleaseInitBarrier();
+    initWorker.join();
+
+    EXPECT(oneMs >= 0 && oneMs < kDisposeBudgetMs,
+           "disposeSound() took %lldms (-1: blocked) while an initialization "
+           "held the lifecycle locks",
+           oneMs);
+    EXPECT(allMs >= 0 && allMs < kDisposeBudgetMs,
+           "disposeAllSound() took %lldms (-1: blocked) while an "
+           "initialization held the lifecycle locks",
+           allMs);
+    EXPECT(initResult.load() == 1, "the initialization should still succeed");
+
+    resetGlobalState();
+}
+
+/// A teardown that arrives while a device operation is pinned waits for it --
+/// that is what keeps the operation off a freed Player -- but the dispose
+/// calls must not wait with it, and must still do their job: teardown has not
+/// touched the Player yet. Device operations arriving meanwhile are refused.
+void testDisposeDuringTeardownWaitingForADeviceOperation()
+{
+    std::printf("dispose calls work while teardown waits out a device "
+                "operation\n");
+    resetGlobalState();
+    if (!initEngineAs(kEngineA))
+    {
+        EXPECT(false, "the engine should initialize");
+        return;
+    }
+    registerCallbacksFor(kEngineA);
+
+    const PlayingSound target = playWaveform();
+    const PlayingSound other = playWaveform();
+    EXPECT(isLoadedAndPlaying(target) && isLoadedAndPlaying(other),
+           "the test sounds should load and play");
+
+    using soloud_test::DeviceBarrier;
+    soloud_test::armBarrier(DeviceBarrier::changeDeviceEntered);
+    std::thread changer([]
+                        { changeDevice(-1); });
+    soloud_test::waitBarrierReached(DeviceBarrier::changeDeviceEntered);
+
+    std::atomic<bool> disposed{false};
+    std::thread teardown([&disposed]
+                         {
+                             dispose();
+                             disposed = true; });
+
+    // Device pins refused, sound pins still accepted: teardown is waiting for
+    // the parked change and has not started on the Player.
+    EXPECT(waitFor([]
+                   { return soloudTestRefusedPlayerPins() == 1; }),
+           "teardown should be waiting for the pinned device change (pins "
+           "refused: %d)",
+           soloudTestRefusedPlayerPins());
+
+    TimedCall disposeOne([&target]
+                         { disposeSound(target.hash); });
+    const long long oneMs = disposeOne.waitMs();
+    EXPECT(oneMs >= 0 && oneMs < kDisposeBudgetMs,
+           "disposeSound() took %lldms (-1: blocked) while teardown waited for "
+           "a device change",
+           oneMs);
+    if (oneMs >= 0)
+    {
+        expectDisposed(target, "disposeSound()", "teardown waiting");
+        EXPECT(isLoadedAndPlaying(other),
+               "disposeSound() disposed more than its own sound");
+    }
+
+    std::atomic<int> startResult{-1};
+    TimedCall start([&startResult]
+                    { startResult = startAudioDevice(); });
+    const long long startMs = start.waitMs();
+    EXPECT(startMs >= 0 && startMs < kDisposeBudgetMs &&
+               startResult.load() == backendNotInited,
+           "a device operation arriving once teardown has begun should be "
+           "refused at once: %lldms, result %d",
+           startMs, startResult.load());
+
+    EXPECT(!disposed.load(), "teardown must wait for the pinned device change");
+
+    soloud_test::releaseBarrier(DeviceBarrier::changeDeviceEntered);
+    changer.join();
+    teardown.join();
+
+    EXPECT(isInited() == 0 && soloudTestPlayerIsInited() == 0,
+           "the engine should be torn down");
+    EXPECT(soloudTestSoundCount() == 0,
+           "teardown should have destroyed the remaining sound, %d left",
+           soloudTestSoundCount());
+    EXPECT(soloudTestRefusedPlayerPins() == 0,
+           "pins should be accepted again after teardown");
+
+    TimedCall late([&other]
+                   { disposeSound(other.hash); });
+    const long long lateMs = late.waitMs();
+    EXPECT(lateMs >= 0 && lateMs < kDisposeBudgetMs,
+           "disposeSound() after teardown took %lldms", lateMs);
+
+    resetGlobalState();
+}
+
+/// Once teardown is disposing the Player, the dispose calls are refused and
+/// return at once; teardown destroys the sound instead. Nothing is queued, so
+/// nothing can reach a later engine -- whose sound, loaded under the same
+/// name, has the very same hash.
+void testDisposeWhileTeardownDisposesThePlayer()
+{
+    std::printf("dispose calls during Player teardown return at once and "
+                "leave nothing behind\n");
+    resetGlobalState();
+    if (!initEngineAs(kEngineA))
+    {
+        EXPECT(false, "the engine should initialize");
+        return;
+    }
+    registerCallbacksFor(kEngineA);
+
+    const std::vector<unsigned char> wav = makeWavBytes();
+    char name[] = "dispose-generation-check";
+    unsigned int hash = 0;
+    EXPECT(loadMem(name, const_cast<unsigned char *>(wav.data()),
+                   static_cast<int>(wav.size()), 1, &hash) == noError,
+           "loadMem should succeed");
+    unsigned int voice = 0;
+    play(hash, 0, 0.0f, 0.0f, false, true, 0, 0, -1, -1, 1.0f, &voice);
+    EXPECT(soloudTestVoiceIsValid(voice) == 1, "the sound should be playing");
+
+    using soloud_test::DeviceBarrier;
+    soloud_test::armBarrier(DeviceBarrier::playerDisposeEntered);
+    const int teardownsBefore = soloudTestEngineTeardownCompletedCount();
+    EXPECT(requestEngineTeardownForEngine(kEngineA),
+           "the owning engine should be allowed to tear down");
+    soloud_test::waitBarrierReached(DeviceBarrier::playerDisposeEntered);
+
+    EXPECT(soloudTestRefusedPlayerPins() == 3,
+           "every pin should be refused while the Player is disposed, got %d",
+           soloudTestRefusedPlayerPins());
+
+    TimedCall disposeOne([hash]
+                         { disposeSound(hash); });
+    const long long oneMs = disposeOne.waitMs();
+    TimedCall disposeAll([]
+                         { disposeAllSound(); });
+    const long long allMs = disposeAll.waitMs();
+
+    soloud_test::releaseBarrier(DeviceBarrier::playerDisposeEntered);
+
+    EXPECT(oneMs >= 0 && oneMs < kDisposeBudgetMs,
+           "disposeSound() took %lldms (-1: blocked) during Player teardown",
+           oneMs);
+    EXPECT(allMs >= 0 && allMs < kDisposeBudgetMs,
+           "disposeAllSound() took %lldms (-1: blocked) during Player teardown",
+           allMs);
+
+    EXPECT(waitFor([teardownsBefore]
+                   { return soloudTestEngineTeardownCompletedCount() >
+                            teardownsBefore; }),
+           "the teardown worker should complete");
+    EXPECT(soloudTestPlayerIsInited() == 0, "the engine should be torn down");
+    EXPECT(soloudTestSoundCount() == 0,
+           "the teardown must destroy the sound itself, %d left",
+           soloudTestSoundCount());
+
+    // The next engine loads the same name and gets the same hash.
+    if (!initEngineAs(kEngineB))
+    {
+        EXPECT(false, "the replacement engine should initialize");
+        return;
+    }
+    registerCallbacksFor(kEngineB);
+    unsigned int nextHash = 0;
+    loadMem(name, const_cast<unsigned char *>(wav.data()),
+            static_cast<int>(wav.size()), 1, &nextHash);
+    EXPECT(nextHash == hash,
+           "the hash should recur for the same name (%u vs %u), or this test "
+           "proves nothing",
+           nextHash, hash);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    EXPECT(soloudTestSoundIsLoaded(nextHash) == 1,
+           "a dispose refused during the previous engine's teardown reached "
+           "the next engine's sound");
+
+    resetGlobalState();
+}
+
+/// Pins against teardown and re-initialization under ThreadSanitizer: device
+/// operations and dispose calls hammer the engine while it is torn down and
+/// brought back up. Nothing here is asserted beyond completing; a pin that
+/// let either reach a freed or replaced Player is a crash or a TSan report.
+void testPinsSurviveConcurrentTeardownAndInit()
+{
+    std::printf("pinned calls race teardown and re-initialization\n");
+    resetGlobalState();
+
+    std::atomic<bool> stop{false};
+    std::atomic<int> deviceCalls{0};
+    std::atomic<int> disposeCalls{0};
+
+    std::thread devices([&]
+                        {
+                            while (!stop.load())
+                            {
+                                changeDevice(-1);
+                                startAudioDevice();
+                                stopAudioDevice(1);
+                                deviceCalls += 3;
+                            } });
+    std::thread sounds([&]
+                       {
+                           unsigned int hash = 1;
+                           while (!stop.load())
+                           {
+                               disposeSound(hash++);
+                               disposeAllSound();
+                               soloudTestSoundIsLoaded(hash);
+                               disposeCalls += 2;
+                           } });
+
+    for (int round = 0; round < 4; ++round)
+    {
+        initEngineAs(kEngineA);
+        registerCallbacksFor(kEngineA);
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        dispose();
+    }
+
+    stop = true;
+    devices.join();
+    sounds.join();
+
+    EXPECT(soloudTestRefusedPlayerPins() == 0,
+           "pins should be accepted again once teardown is done");
+    std::printf("  ok: %d device calls and %d dispose calls raced 4 "
+                "teardowns\n",
+                deviceCalls.load(), disposeCalls.load());
+    resetGlobalState();
+}
+
 } // namespace
 
 int main()
@@ -2365,6 +2949,12 @@ int main()
     testTeardownDuringDecodeDropsTheSound();
     testDiskStreamedM4aNeverBlocksLifecycle();
     testDisposeSoundWithSeveralVoices();
+    testDisposeDoesNotWaitForDeviceOperations();
+    testDisposeDoesNotWaitForADeviceSwapInTheBackend();
+    testDisposeDoesNotWaitForInitialization();
+    testDisposeDuringTeardownWaitingForADeviceOperation();
+    testDisposeWhileTeardownDisposesThePlayer();
+    testPinsSurviveConcurrentTeardownAndInit();
 
     {
         std::lock_guard<std::mutex> lock(gDartLoopMutex);

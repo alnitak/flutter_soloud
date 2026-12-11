@@ -26,6 +26,11 @@ namespace soloud_test
     /// been read but before Player::changeDevice() runs. Parks a change worker
     /// against a concurrent teardown.
     changeDeviceEntered = 0,
+    /// Inside the native startAudioDevice() and stopAudioDevice() exports,
+    /// after the Player has been pinned and before the Player call runs:
+    /// parks a device operation where it used to hold init_deinit_mutex.
+    startAudioDeviceEntered,
+    stopAudioDeviceEntered,
     /// In Player::changeDevice(), after `shouldStartReplacement` has been
     /// decided from the active-voice count and device state.
     changeDeviceStartDecided,

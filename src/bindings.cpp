@@ -47,7 +47,6 @@
 #include <memory.h>
 #include <memory>
 #include <mutex>
-#include <shared_mutex>
 #include <stdio.h>
 #include <string.h>
 #include <thread>
@@ -148,11 +147,10 @@ namespace
   /// teardown's stop() has run, leaving a live notification thread attached to
   /// a disposed engine.
   ///
-  /// Lock ordering: `init_deinit_mutex -> player_lifetime_mutex ->
-  /// mixer_lifecycle_mutex`. Never the reverse — startMixerCapture() holds a
-  /// PlayerLease across this and never takes init_deinit_mutex, and teardown
-  /// stops the capture before, not while, holding player_lifetime_mutex
-  /// exclusively. The Dart callback gate stays a leaf below it: a start
+  /// Lock ordering: `init_deinit_mutex -> mixer_lifecycle_mutex`. Never the
+  /// reverse — startMixerCapture() holds a PlayerLease across this and never
+  /// takes init_deinit_mutex, and teardown waits out the pins before, not
+  /// while, holding this. The Dart callback gate stays a leaf below it: a start
   /// publishes its listener under the gate while holding this lock, and
   /// nothing takes this lock while holding the gate.
   std::mutex mixer_lifecycle_mutex;
@@ -310,39 +308,169 @@ extern "C"
   // (due to ExitProcess terminating audio threads under loader lock) and crashes on macOS.
   std::unique_ptr<Player> &player = *new std::unique_ptr<Player>(std::make_unique<Player>());
 
-  /// Pins the `player` object for exports that run on any isolate's thread
-  /// (the realtime stream API is fed from background isolates) while another
-  /// isolate may tear the engine down: dispose() runs in `Isolate.run`.
+  /// Pins the global `player` for the length of an export that uses it, so a
+  /// teardown on another thread cannot dispose, destroy or replace that Player
+  /// while the export is still using it. Exports run on any isolate's thread:
+  /// the realtime stream API is fed from background isolates, the device
+  /// operations run on worker isolates, and dispose() runs in `Isolate.run`.
   ///
-  /// Such exports hold it shared for their whole call through PlayerLease.
-  /// Code that destroys, replaces or deinitializes `player` holds it
-  /// exclusively through PlayerLifetimeWriteGuard, so it waits for in-flight
-  /// calls and none can start meanwhile.
+  /// A pin is a count, not a lock: taking one never waits, and holding one
+  /// excludes nothing but the teardown, which waits for every pin to be
+  /// released before it disposes, destroys or replaces the Player (see
+  /// PlayerPinExclusion). So the device operations, whose backend call can
+  /// block for tens of seconds (a device rebuild has been seen to take 46 s),
+  /// pin the Player instead of holding init_deinit_mutex, and nothing that
+  /// waits for that mutex -- disposeSound(), which Dart calls synchronously
+  /// on the UI thread, used to take it -- waits for them.
   ///
-  /// Lock ordering: `init_deinit_mutex -> loadMutex -> player_lifetime_mutex
-  /// -> sounds_mutex -> audio mutex`. A leased call never takes
-  /// init_deinit_mutex or loadMutex, and the exclusive holder never waits for
-  /// anything a leased call holds.
-  std::shared_mutex player_lifetime_mutex;
+  /// There are two kinds because teardown drains them in two steps:
+  ///   * device pins (startAudioDevice(), stopAudioDevice(), changeDevice())
+  ///     last as long as a backend call. Teardown refuses new ones and waits
+  ///     for the ones in flight first. It is not touching the Player yet, so
+  ///     other pinned calls keep running normally meanwhile.
+  ///   * operation pins, taken by the other pinned exports, last as long as
+  ///     the export's own work. Teardown refuses new ones only once the device
+  ///     pins have drained, then waits out the ones in flight.
+  /// A refused pin means teardown already owns the Player: the caller returns
+  /// without touching it, with the result it would get once the engine is
+  /// torn down. One std::shared_mutex cannot drain in two steps, and a
+  /// writer waiting on it blocks new readers on some platforms (libc++), so
+  /// the short calls would queue behind the long ones.
+  ///
+  /// initEngine() needs no exclusion: it never destroys or replaces a Player
+  /// (it installs one only where `player` is null, which no pin can hold), and
+  /// every pinned call checks Player::isInited() itself.
+  ///
+  /// Lock ordering: player_pin_mutex is a leaf, held only to read `player` and
+  /// update the counters below. A pin holder must never take
+  /// init_deinit_mutex or loadMutex -- teardown waits for pins while holding
+  /// both -- nor wait for a teardown to finish.
+  enum class PlayerPinKind
+  {
+    device,
+    operation,
+  };
 
-  /// Raised before player_lifetime_mutex is taken exclusively. New leases see
-  /// it and fail at once instead of queueing on the lock: std::shared_mutex
-  /// may prefer readers (glibc does), so feeders pushing back to back would
-  /// otherwise starve the teardown forever. Only calls that read it before it
-  /// was raised can still delay the writer, and each of them is short.
-  std::atomic<bool> player_teardown_pending{false};
+  static std::mutex player_pin_mutex;
+  static std::condition_variable player_pin_released;
+  // Guarded by player_pin_mutex.
+  static int player_device_pins = 0;
+  static int player_operation_pins = 0;
+  static bool player_device_pins_refused = false;
+  static bool player_operation_pins_refused = false;
 
-  /// RAII shared hold on player_lifetime_mutex. Yields the player only while
-  /// it is initialized and no teardown is pending.
+  class PlayerPin
+  {
+  public:
+    explicit PlayerPin(PlayerPinKind kind) : mKind(kind)
+    {
+      std::lock_guard<std::mutex> guard(player_pin_mutex);
+      if (refused(kind) || player.get() == nullptr)
+        return;
+      mPlayer = player.get();
+      ++count(kind);
+    }
+
+    ~PlayerPin()
+    {
+      if (mPlayer == nullptr)
+        return;
+      bool teardownWaiting;
+      {
+        std::lock_guard<std::mutex> guard(player_pin_mutex);
+        // Only a teardown waits for pins, and only for the kind it is
+        // refusing, so there is no one to wake on most releases.
+        teardownWaiting = --count(mKind) == 0 && refused(mKind);
+      }
+      if (teardownWaiting)
+        player_pin_released.notify_all();
+    }
+
+    /// Waits for a teardown in progress to finish instead of being refused,
+    /// for a caller that must not give up (vst3AudioThreadBarrier()). It must
+    /// hold no pin itself: the teardown waits for that one.
+    struct WaitForTeardown
+    {
+    };
+    PlayerPin(PlayerPinKind kind, WaitForTeardown) : mKind(kind)
+    {
+      std::unique_lock<std::mutex> lock(player_pin_mutex);
+      player_pin_released.wait(lock, [kind]
+                               { return !refused(kind); });
+      if (player.get() == nullptr)
+        return;
+      mPlayer = player.get();
+      ++count(kind);
+    }
+
+    PlayerPin(const PlayerPin &) = delete;
+    PlayerPin &operator=(const PlayerPin &) = delete;
+
+    /// The pinned Player, or nullptr when there is none or teardown refused
+    /// the pin.
+    Player *get() const { return mPlayer; }
+
+  private:
+    static int &count(PlayerPinKind kind)
+    {
+      return kind == PlayerPinKind::device ? player_device_pins
+                                           : player_operation_pins;
+    }
+
+    static bool refused(PlayerPinKind kind)
+    {
+      return kind == PlayerPinKind::device ? player_device_pins_refused
+                                           : player_operation_pins_refused;
+    }
+
+    const PlayerPinKind mKind;
+    Player *mPlayer = nullptr;
+  };
+
+  /// Held by disposeLocked() for as long as it may dispose, destroy or replace
+  /// the Player. Constructing it refuses new device pins and waits out the
+  /// in-flight ones, then does the same for operation pins; destroying it
+  /// accepts pins again, against whichever Player is installed by then.
+  ///
+  /// Only ever constructed with init_deinit_mutex held, so there is never more
+  /// than one.
+  class PlayerPinExclusion
+  {
+  public:
+    PlayerPinExclusion()
+    {
+      std::unique_lock<std::mutex> lock(player_pin_mutex);
+      player_device_pins_refused = true;
+      player_pin_released.wait(lock, []
+                               { return player_device_pins == 0; });
+      player_operation_pins_refused = true;
+      player_pin_released.wait(lock, []
+                               { return player_operation_pins == 0; });
+    }
+
+    ~PlayerPinExclusion()
+    {
+      {
+        std::lock_guard<std::mutex> guard(player_pin_mutex);
+        player_device_pins_refused = false;
+        player_operation_pins_refused = false;
+      }
+      // For the callers that wait for a teardown to finish rather than give
+      // up (vst3AudioThreadBarrier()).
+      player_pin_released.notify_all();
+    }
+
+    PlayerPinExclusion(const PlayerPinExclusion &) = delete;
+    PlayerPinExclusion &operator=(const PlayerPinExclusion &) = delete;
+  };
+
+  /// An operation pin that yields the Player only while it is initialized.
   class PlayerLease
   {
   public:
-    PlayerLease()
+    PlayerLease() : mPin(PlayerPinKind::operation)
     {
-      if (player_teardown_pending.load(std::memory_order_acquire))
-        return;
-      mLock = std::shared_lock<std::shared_mutex>(player_lifetime_mutex);
-      Player *p = player.get();
+      Player *p = mPin.get();
       mPlayer = (p != nullptr && p->isInited()) ? p : nullptr;
     }
     PlayerLease(const PlayerLease &) = delete;
@@ -352,29 +480,8 @@ extern "C"
     Player *operator->() const { return mPlayer; }
 
   private:
-    std::shared_lock<std::shared_mutex> mLock;
+    const PlayerPin mPin;
     Player *mPlayer = nullptr;
-  };
-
-  /// RAII exclusive hold on player_lifetime_mutex for code that destroys,
-  /// replaces or deinitializes `player`. Turns new leases away for its whole
-  /// lifetime (see player_teardown_pending).
-  class PlayerLifetimeWriteGuard
-  {
-  public:
-    PlayerLifetimeWriteGuard()
-    {
-      player_teardown_pending.store(true, std::memory_order_release);
-      player_lifetime_mutex.lock();
-    }
-    ~PlayerLifetimeWriteGuard()
-    {
-      player_teardown_pending.store(false, std::memory_order_release);
-      player_lifetime_mutex.unlock();
-    }
-    PlayerLifetimeWriteGuard(const PlayerLifetimeWriteGuard &) = delete;
-    PlayerLifetimeWriteGuard &operator=(const PlayerLifetimeWriteGuard &) =
-        delete;
   };
 
   typedef void (*dartVoiceEndedCallback_t)(unsigned int *);
@@ -1591,8 +1698,11 @@ extern "C"
 
     if (player.get() == nullptr)
     {
-      PlayerLifetimeWriteGuard lifetime;
-      player = std::make_unique<Player>();
+      // Published under player_pin_mutex, which is what PlayerPin reads
+      // `player` under. With `player` null no pin can be holding one.
+      std::unique_ptr<Player> created = std::make_unique<Player>();
+      std::lock_guard<std::mutex> pinGuard(player_pin_mutex);
+      player = std::move(created);
     }
 
     player.get()->setStateChangedCallback(stateChangedCallback);
@@ -1793,25 +1903,35 @@ extern "C"
   /// Stop the audio output device without deinitializing the engine. By default
   /// this is a successful no-op while voices are active. [force] stops the
   /// device even during active playback without mutating any voice.
+  ///
+  /// Pinned with a device PlayerPin rather than init_deinit_mutex, exactly as
+  /// changeDevice() is -- see there for why and for the lock order. A pin
+  /// refused because teardown has begun reports backendNotInited.
   FFI_PLUGIN_EXPORT enum PlayerErrors stopAudioDevice(unsigned int force)
   {
-    std::lock_guard<std::mutex> guard(init_deinit_mutex);
-    if (player.get() == nullptr)
+    const PlayerPin pin(PlayerPinKind::device);
+    if (pin.get() == nullptr)
       return backendNotInited;
 
-    return player.get()->stopAudioDevice(force != 0);
+    SOLOUD_TEST_BARRIER(stopAudioDeviceEntered);
+
+    return pin.get()->stopAudioDevice(force != 0);
   }
 
   /// Restart the audio output device previously stopped by stopAudioDevice(),
   /// so existing voices and loaded sounds keep operating. Idempotent: a no-op
   /// if the device is already started.
+  ///
+  /// Pinned like stopAudioDevice().
   FFI_PLUGIN_EXPORT enum PlayerErrors startAudioDevice()
   {
-    std::lock_guard<std::mutex> guard(init_deinit_mutex);
-    if (player.get() == nullptr)
+    const PlayerPin pin(PlayerPinKind::device);
+    if (pin.get() == nullptr)
       return backendNotInited;
 
-    return player.get()->startAudioDevice();
+    SOLOUD_TEST_BARRIER(startAudioDeviceEntered);
+
+    return pin.get()->startAudioDevice();
   }
 
   /// Get the current state of the audio output device. Returns
@@ -1915,18 +2035,20 @@ extern "C"
     // window is wide on this path because device enumeration deliberately
     // happens before Player::mDeviceLifecycleOperationMutex is taken.
     //
-    // Holding init_deinit_mutex across enumeration and device replacement is
-    // affordable only because Dart runs changeDevice() on a worker isolate, so
-    // the blocking is never on Flutter's UI isolate.
+    // The pin is a device PlayerPin, not init_deinit_mutex. Holding that mutex
+    // across enumeration and device replacement made every other caller of it
+    // wait for the device, among them disposeSound(), which Dart calls on the
+    // UI thread. A pin only holds off teardown, which waits for it; a pin
+    // refused because teardown has begun reports backendNotInited.
     //
-    // Lock order. init_deinit_mutex is strictly outermost -- no Player member
-    // function acquires it -- and below that it is a partial order, not a
-    // chain:
+    // Lock order. The pin is not a lock: it is taken first and held
+    // throughout, and teardown waits for it while holding init_deinit_mutex
+    // and loadMutex, so nothing below may take either. Below it is a partial
+    // order, not a chain:
     //
-    //   init_deinit_mutex
-    //     -> Player::mDeviceLifecycleOperationMutex
-    //          -> Player::mInterruptionMutex -> Player::mPauseMutex
-    //          -> SoLoud::gDeviceOperationMutex        (backend device call)
+    //   Player::mDeviceLifecycleOperationMutex
+    //     -> Player::mInterruptionMutex -> Player::mPauseMutex
+    //     -> SoLoud::gDeviceOperationMutex        (backend device call)
     //
     //   SoLoud::gDeviceOperationMutex
     //     -> Player::mInterruptionMutex -> Player::mPauseMutex
@@ -1934,16 +2056,22 @@ extern "C"
     //           inline from a backend device call)
     //
     // gDeviceOperationMutex and mInterruptionMutex are therefore both reachable
-    // from the operation mutex, but never in opposite orders: no Player mutex
-    // is ever held across a backend device call. mPauseMutex is a leaf --
-    // nothing blocking runs under it.
-    std::lock_guard<std::mutex> guard(init_deinit_mutex);
-    if (player.get() == nullptr)
+    // from the operation mutex, but never in opposite orders: neither
+    // mInterruptionMutex nor mPauseMutex is ever held across a backend device
+    // call. mPauseMutex is a leaf -- nothing blocking runs under it.
+    //
+    // The dispose exports stay off all of this. disposeSound() and
+    // disposeAllSound() take Player::sounds_mutex -> SoLoud's audio mutex,
+    // and post idle work through mInterruptionMutex -> mPauseMutex. None of
+    // those is held across a backend device call, so a disposal never waits
+    // for this one.
+    const PlayerPin pin(PlayerPinKind::device);
+    if (pin.get() == nullptr)
       return backendNotInited;
 
     SOLOUD_TEST_BARRIER(changeDeviceEntered);
 
-    return player.get()->changeDevice(deviceID);
+    return pin.get()->changeDevice(deviceID);
   }
 
   /// Free the list of playback devices.
@@ -1964,6 +2092,15 @@ extern "C"
 
   /// Teardown body. The caller must hold init_deinit_mutex and loadMutex.
   ///
+  /// It first waits out every pinned call (see PlayerPin): the device
+  /// operations in flight, then the other pinned calls. Holding
+  /// init_deinit_mutex does not exclude the device operations, so this wait
+  /// is what keeps a device change from running inside a Player that teardown
+  /// is destroying. While it waits for a device operation, the other pinned
+  /// calls still run against the live Player; once it moves on, they are
+  /// refused and return at once, and Player::dispose() below destroys every
+  /// sound.
+  ///
   /// [ownedClaim] is the claim this teardown is entitled to retire, or nullptr
   /// for an unscoped teardown that retires whatever claim is current. A scoped
   /// caller must not strip a claim that has moved on: doing so would leave the
@@ -1974,6 +2111,12 @@ extern "C"
     // An in-flight init may have published readiness before releasing the
     // lifecycle lock. Reassert shutdown after acquiring it.
     engine_initialized.store(false, std::memory_order_release);
+
+    // Taken before anything is torn down, so teardown still starts only once
+    // the device operation in flight has finished -- the order it had when
+    // that operation held init_deinit_mutex. Held to the end: the Player must
+    // not be pinned again until its replacement is installed.
+    const PlayerPinExclusion pinExclusion;
 
     // Make every callable inert first, waiting out any invocation currently
     // executing. The gate is not retained past this point: what follows stops
@@ -2011,10 +2154,9 @@ extern "C"
     // Player::dispose() destroys the sounds itself, as the sole owner of native
     // sound destruction during teardown.
     {
-      // Wait out in-flight leased calls (e.g. a feeder isolate pushing into a
-      // realtime stream) and keep new ones out while the engine is
-      // deinitialized and the Player destroyed.
-      PlayerLifetimeWriteGuard lifetime;
+      // pinExclusion has waited out the pinned calls (e.g. a feeder isolate
+      // pushing into a realtime stream) and keeps new ones out while the
+      // engine is deinitialized and the Player destroyed.
       player.get()->dispose();
 #ifdef SOLOUD_ENABLE_VST3
       // The device is stopped: no mix can be using a plugin, so no barrier.
@@ -2281,6 +2423,9 @@ extern "C"
   /// so this is what proves the generation gate covers them.
   ///
   /// Returns false when [hash] names no buffer-backed sound.
+  ///
+  /// loadMutex keeps teardown off the Player, but no longer keeps
+  /// disposeSound() off the sound: a test must not dispose [hash] concurrently.
   FFI_PLUGIN_EXPORT bool soloudTestInvokeStreamCallbacks(unsigned int hash)
   {
     std::lock_guard<std::mutex> guard_load(loadMutex);
@@ -2388,6 +2533,37 @@ extern "C"
   {
     std::lock_guard<std::mutex> guard(init_deinit_mutex);
     return (player.get() != nullptr && player.get()->isInited()) ? 1 : 0;
+  }
+
+  /// Which pins teardown is refusing right now (see PlayerPin): bit 0 device
+  /// pins, bit 1 operation pins. Lets a test tell that a teardown has reached
+  /// its drain without sleeping and hoping.
+  FFI_PLUGIN_EXPORT int soloudTestRefusedPlayerPins()
+  {
+    std::lock_guard<std::mutex> guard(player_pin_mutex);
+    return (player_device_pins_refused ? 1 : 0) |
+           (player_operation_pins_refused ? 2 : 0);
+  }
+
+  /// Whether [hash] is loaded in the current Player. Reached through an
+  /// operation pin, as disposeSound() reaches it, so it never waits for
+  /// init_deinit_mutex. -1 when teardown refused the pin.
+  FFI_PLUGIN_EXPORT int soloudTestSoundIsLoaded(unsigned int hash)
+  {
+    const PlayerPin pin(PlayerPinKind::operation);
+    if (pin.get() == nullptr)
+      return -1;
+    return pin.get()->findByHash(hash) != nullptr ? 1 : 0;
+  }
+
+  /// Whether [handle] is a live voice in the current Player, reached like
+  /// soloudTestSoundIsLoaded(). -1 when teardown refused the pin.
+  FFI_PLUGIN_EXPORT int soloudTestVoiceIsValid(unsigned int handle)
+  {
+    const PlayerPin pin(PlayerPinKind::operation);
+    if (pin.get() == nullptr)
+      return -1;
+    return (pin.get()->isInited() && pin.get()->isValidHandle(handle)) ? 1 : 0;
   }
 #endif
 
@@ -3663,15 +3839,30 @@ extern "C"
   /// dispose it
   ///
   /// [soundHash]
+  ///
+  /// Dart calls this synchronously on the UI thread, so it must never wait for
+  /// a device operation. It therefore takes neither init_deinit_mutex nor
+  /// loadMutex -- initEngine() and teardown hold both across device work --
+  /// and pins the Player with an operation PlayerPin instead. Below the pin it
+  /// takes only Player::sounds_mutex, SoLoud's audio mutex and the lifecycle
+  /// scheduler's request locks, none of which is held across a backend device
+  /// call (see changeDevice() for the lock order).
+  ///
+  /// When it returns, the sound's voices are stopped and [soundHash] is gone,
+  /// with one exception, deferred to a teardown that is already running: once
+  /// teardown has started disposing the Player, the pin is refused and this
+  /// returns without touching it, and that teardown's Player::dispose() stops
+  /// every voice and destroys every sound instead. Nothing is queued, so
+  /// nothing can apply to a later engine whose sound has the same hash.
   FFI_PLUGIN_EXPORT void disposeSound(unsigned int soundHash)
   {
-    if (player.get() == nullptr || !player.get()->isInited())
+    const PlayerPin pin(PlayerPinKind::operation);
+    Player *const p = pin.get();
+    if (p == nullptr || !p->isInited())
       return;
-    std::lock_guard<std::mutex> guard_init(init_deinit_mutex);
-    std::lock_guard<std::mutex> guard_load(loadMutex);
     try
     {
-      player.get()->disposeSound(soundHash);
+      p->disposeSound(soundHash);
     }
     catch (const std::exception &e)
     {
@@ -3685,13 +3876,22 @@ extern "C"
 
   /// Dispose all sounds already loaded
   ///
+  /// Pinned and non-blocking exactly like disposeSound(), with the same
+  /// guarantee on return and the same single exception.
   FFI_PLUGIN_EXPORT void disposeAllSound()
   {
-    if (player.get() == nullptr || !player.get()->isInited())
+    const PlayerPin pin(PlayerPinKind::operation);
+    Player *const p = pin.get();
+    if (p == nullptr || !p->isInited())
       return;
-    std::lock_guard<std::mutex> guard_init(init_deinit_mutex);
-    std::lock_guard<std::mutex> guard_load(loadMutex);
-    player.get()->disposeAllSound();
+    try
+    {
+      p->disposeAllSound();
+    }
+    catch (...)
+    {
+      printf("Unknown error in disposeAllSound\n");
+    }
   }
 
   /// Query whether a sound is set to loop.
@@ -6152,20 +6352,21 @@ extern "C"
 
   /// Audio-thread barrier for VST3 unloading: returns once no mix that may
   /// have loaded a plugin pointer from the lookup table is still running.
-  /// Holds the lifetime lock only for the barrier itself, never across plugin
+  /// Pins the Player only for the barrier itself, never across plugin
   /// shutdown (which can close editor windows).
   ///
   /// Deliberately not a PlayerLease: a lease gives up while a teardown is
-  /// pending, and a barrier must never give up -- the device may still be
-  /// mixing until the teardown actually stops it. Taking the shared lock
-  /// unconditionally guarantees one of two outcomes: either this runs before
-  /// the teardown and synchronizes with the live mixer, or it waits for the
-  /// teardown to finish, by which point the device is stopped and the new
-  /// Player is not initialized, so nothing is mixing.
+  /// in progress, and a barrier must never give up -- the device may still be
+  /// mixing until the teardown actually stops it. Waiting for the pin
+  /// guarantees one of two outcomes: either this runs before the teardown
+  /// and synchronizes with the live mixer, or it waits for the teardown to
+  /// finish, by which point the device is stopped and the new Player is not
+  /// initialized, so nothing is mixing.
   static void vst3AudioThreadBarrier(void * /*userData*/)
   {
-    std::shared_lock<std::shared_mutex> lifetime(player_lifetime_mutex);
-    Player *p = player.get();
+    const PlayerPin pin(PlayerPinKind::operation,
+                        PlayerPin::WaitForTeardown{});
+    Player *p = pin.get();
     if (p != nullptr && p->isInited())
     {
       // Mixing (render worker or device callback) and the post-ring global
