@@ -33,6 +33,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <vector>
 
 namespace
@@ -290,6 +291,64 @@ namespace
         ma_resampler_uninit(&required, NULL);
         ma_resampler_uninit(&expected, NULL);
     }
+
+    // A seek, as ma_resampler_process_pcm_frames documents it: with no output
+    // and no output count, it takes every frame of the input count (zeros
+    // with no input) and moves on as processing them would; with no input
+    // count either, an output count's worth of zeros. A null count is never
+    // read or written, and an output with no count is refused.
+    void testSeek()
+    {
+        ma_resampler_config config =
+            ma_resampler_config_init(ma_format_f32, kChannels, kEngineRate, 44100, ma_resample_algorithm_custom);
+        config.pBackendVTable = soloud_device_resampler::vtable();
+        ma_resampler seeked, played;
+        check(ma_resampler_init(&config, NULL, &seeked) == MA_SUCCESS &&
+                  ma_resampler_init(&config, NULL, &played) == MA_SUCCESS,
+              "the resampler initialises");
+        std::vector<float> in(8192 * kChannels), zeros(8192 * kChannels, 0.0f);
+        for (size_t i = 0; i < in.size(); ++i)
+            in[i] = (float)std::sin(0.01 * (double)i);
+        std::vector<float> a(8192 * kChannels), b(8192 * kChannels);
+
+        // By the input count: 1000 frames, then 2000 frames of zeros.
+        ma_uint64 inCount = 1000;
+        check(ma_resampler_process_pcm_frames(&seeked, in.data(), &inCount, NULL, NULL) == MA_SUCCESS &&
+                  inCount == 1000,
+              "a seek by the input count takes all of it");
+        ma_uint64 playedIn = 1000, playedOut = 8192;
+        ma_resampler_process_pcm_frames(&played, in.data(), &playedIn, a.data(), &playedOut);
+        inCount = 2000;
+        check(ma_resampler_process_pcm_frames(&seeked, NULL, &inCount, NULL, NULL) == MA_SUCCESS && inCount == 2000,
+              "a seek by the input count with no input takes all of it");
+        playedIn = 2000;
+        playedOut = 8192;
+        ma_resampler_process_pcm_frames(&played, zeros.data(), &playedIn, a.data(), &playedOut);
+        // By the output count with no input and no input count: 300 outputs
+        // of zeros.
+        ma_uint64 outCount = 300;
+        check(ma_resampler_process_pcm_frames(&seeked, NULL, NULL, NULL, &outCount) == MA_SUCCESS && outCount == 300,
+              "a seek by the output count with no input gives all of it");
+        playedIn = 8192;
+        playedOut = 300;
+        ma_resampler_process_pcm_frames(&played, zeros.data(), &playedIn, NULL, &playedOut);
+
+        // Both go on alike.
+        ma_uint64 seekedIn = 4000, seekedOut = 3000;
+        playedIn = 4000;
+        playedOut = 3000;
+        ma_resampler_process_pcm_frames(&seeked, in.data() + 3000 * kChannels, &seekedIn, a.data(), &seekedOut);
+        ma_resampler_process_pcm_frames(&played, in.data() + 3000 * kChannels, &playedIn, b.data(), &playedOut);
+        check(seekedIn == playedIn && seekedOut == playedOut &&
+                  std::memcmp(a.data(), b.data(), sizeof(float) * kChannels * (size_t)seekedOut) == 0,
+              "after the seeks the resampler goes on as having processed the same frames");
+
+        inCount = 100;
+        check(ma_resampler_process_pcm_frames(&seeked, in.data(), &inCount, a.data(), NULL) == MA_INVALID_ARGS,
+              "an output with no output count is refused");
+        ma_resampler_uninit(&seeked, NULL);
+        ma_resampler_uninit(&played, NULL);
+    }
 } // namespace
 
 int main()
@@ -310,6 +369,7 @@ int main()
     testRate(8000, 512, {1000, 3000, 3300, 4004, 4100, 6000, 20000, 90000}, 192000);
     for (ma_uint32 rate : {44100u, 22050u, 88200u, 96000u, 44056u})
         testCounts(rate);
+    testSeek();
     if (gFailures)
     {
         std::printf("%d failure(s)\n", gFailures);

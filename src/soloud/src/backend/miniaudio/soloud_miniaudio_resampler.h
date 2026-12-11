@@ -266,14 +266,21 @@ namespace soloud_device_resampler
         }
     }
 
+    // Either count may be null, as ma_resampler_process_pcm_frames documents
+    // for a seek (no output): with no output count, it takes every frame of
+    // the input count; with no input count, zeros (if there is no input
+    // either) for every output. A null count is never written.
     inline ma_result onProcess(void *, ma_resampling_backend *backend, const void *framesIn,
                                ma_uint64 *frameCountIn, void *framesOut, ma_uint64 *frameCountOut)
     {
+        if ((framesOut != NULL && frameCountOut == NULL) || (frameCountIn == NULL && frameCountOut == NULL))
+            return MA_INVALID_ARGS;
         State *s = (State *)backend;
         const float *in = (const float *)framesIn;
         float *out = (float *)framesOut;
-        const ma_uint64 inCount = *frameCountIn;
-        const ma_uint64 outCount = *frameCountOut;
+        const ma_uint64 unbounded = ~(ma_uint64)0;
+        const ma_uint64 inCount = frameCountIn != NULL ? *frameCountIn : (in == NULL ? unbounded : 0);
+        const ma_uint64 outCount = frameCountOut != NULL ? *frameCountOut : unbounded;
         ma_uint64 inDone = 0, outDone = 0;
         while (outDone < outCount)
         {
@@ -296,8 +303,10 @@ namespace soloud_device_resampler
                 s->inTimeInt += 1;
             }
         }
-        *frameCountIn = inDone;
-        *frameCountOut = outDone;
+        if (frameCountIn != NULL)
+            *frameCountIn = inDone;
+        if (frameCountOut != NULL)
+            *frameCountOut = outDone;
         return MA_SUCCESS;
     }
 
