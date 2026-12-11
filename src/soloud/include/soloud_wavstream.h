@@ -120,10 +120,13 @@ namespace SoLoud
 	// A File over a file on disk for one voice, read ahead by a thread of its
 	// own. Reads, seeks, pos() and eof() behave as DiskFile's do: eof() is
 	// true once a read came short at the end, until the next seek (or
-	// length()). With no head and no reader (the knob off, or a file of 2 GB
-	// or more) it is a DiskFile. Only one thread at a time may call it (the
-	// voice's, under the audio mutex). Its destructor never waits, and frees
-	// no ring: the reader lets go of the file and frees the ring by itself.
+	// length()). The head and the reader hold the file as long as it was
+	// when it opened; a file still being written (a download) that grows
+	// past that is read on from the file, as a DiskFile reads it. With no
+	// head and no reader (the knob off, or a file of 2 GB or more) it is a
+	// DiskFile. Only one thread at a time may call it (the voice's, under the
+	// audio mutex). Its destructor never waits, and frees no ring: the reader
+	// lets go of the file and frees the ring by itself.
 	class ReadAheadFile : public File
 	{
 	public:
@@ -157,7 +160,11 @@ namespace SoLoud
 		// The bytes the head holds, [mHeadStart, mHeadEnd): none without one.
 		unsigned int mHeadStart;
 		unsigned int mHeadEnd;
+		// The file's length when it opened: what the head and the reader
+		// hold. And its length as last seen: more once a read past it found
+		// the file grown (length() reports it).
 		unsigned int mLength;
+		unsigned int mSeenLength;
 		unsigned int mPos;
 		bool mEof;
 		// The request this voice made last: its generation, and the offset

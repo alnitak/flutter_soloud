@@ -454,6 +454,50 @@ void testGrowingFileDirect() {
           bytes.size());
 }
 
+void appendToFile(const std::string &path, const std::vector<unsigned char> &bytes) {
+    FILE *f = std::fopen(path.c_str(), "ab");
+    if (!f) {
+        std::perror(path.c_str());
+        std::exit(2);
+    }
+    std::fwrite(bytes.data(), 1, bytes.size(), f);
+    std::fclose(f);
+}
+
+void testGrowingFileReadAhead() {
+    std::printf("with a head and a reader, a file that grows reads on past its length at open, as a DiskFile\n");
+    const std::string path = gDir + "/growing_ahead.bin";
+    std::vector<unsigned char> bytes = randomBytes(300 * 1024, 27);
+    writeFile(path, bytes);
+    SoLoud::ReadAheadFile file;
+    CHECK(file.open(path.c_str(), headOf(path, 64 * 1024), 64 * 1024) == SoLoud::SO_NO_ERROR, "growing ahead: open");
+    CHECK(file.isReadingAhead(), "growing ahead: a reader");
+    // Part of it, at a pace, from the head and the ring; then it grows.
+    std::vector<unsigned char> got(bytes.size());
+    unsigned int n = 0;
+    while (n < 200 * 1024) {
+        const unsigned int r = file.read(got.data() + n, 4096);
+        if (r == 0)
+            break;
+        n += r;
+        std::this_thread::sleep_for(std::chrono::microseconds(200));
+    }
+    const std::vector<unsigned char> more = randomBytes(100 * 1024, 28);
+    appendToFile(path, more);
+    bytes.insert(bytes.end(), more.begin(), more.end());
+    got.resize(bytes.size());
+    n += file.read(got.data() + n, (unsigned int)(bytes.size() - n));
+    CHECK(n == bytes.size() && got == bytes, "growing ahead: read %u of %zu bytes", n, bytes.size());
+    CHECK(file.length() == bytes.size(), "growing ahead: length %u of %zu", file.length(), bytes.size());
+    // At its new end, as a DiskFile: a read comes short and sets eof().
+    unsigned char rest[16];
+    CHECK(file.read(rest, sizeof(rest)) == 0 && file.eof(), "growing ahead: ends at its new end");
+    // Back to the start and through again.
+    file.seek(0);
+    std::vector<unsigned char> again(bytes.size());
+    CHECK(file.read(again.data(), (unsigned int)again.size()) == bytes.size() && again == bytes, "growing ahead: again");
+}
+
 void testFileGoneUnderHead() {
     std::printf("a file whose head holds all of it plays from memory, even once deleted\n");
     const std::string path = gDir + "/gone.bin";
@@ -1163,6 +1207,41 @@ void testRenderAhead(const std::string &path, const std::string &other) {
     waitForReaders("render-ahead");
 }
 
+// A FLAC still being written (a download) whose STREAMINFO already counts
+// every frame: its source loads, and its voice opens, with the first 40% of
+// the file. The rest is appended while the voice plays from its head and its
+// ring, before it reaches the part not yet written: it plays all of it, as
+// the whole file from memory, as a DiskFile read on through a growing file.
+// (A WAV doesn't: dr_wav counts its frames to the end of the file at load.)
+void testGrowingVoice(const std::string &asset) {
+    std::printf("mixer: a disk voice of a file still being written plays what is appended\n");
+    const std::vector<unsigned char> whole = readWholeFile(asset);
+    const std::string path = gDir + "/growing.flac";
+    const size_t part = whole.size() * 2 / 5;
+    writeFile(path, std::vector<unsigned char>(whole.begin(), whole.begin() + part));
+    std::vector<float> outputs[2];
+    for (int fromDisk = 0; fromDisk < 2; ++fromDisk) {
+        MixRig rig(fromDisk ? path : asset, fromDisk != 0);
+        rig.voice = rig.engine.play(rig.stream);
+        if (fromDisk) {
+            CHECK(rig.stream.mHead && rig.stream.mHead->fileLength == part, "growing: a head of the file at its load");
+            CHECK(SoLoud::gWavStreamReadAheadReaders.load() == 1, "growing: %d readers",
+                  SoLoud::gWavStreamReadAheadReaders.load());
+        }
+        std::vector<float> &out = outputs[fromDisk];
+        rig.mix(out, 100); // 1.2 s, of about 6 s written
+        if (fromDisk)
+            appendToFile(path, std::vector<unsigned char>(whole.begin() + part, whole.end()));
+        for (int b = 0; b < 4000 && rig.engine.isValidVoiceHandle(rig.voice); ++b)
+            rig.mix(out, 1, 0);
+        CHECK(!rig.engine.isValidVoiceHandle(rig.voice), "growing: the voice ends");
+    }
+    CHECK(sameSamples(outputs[0], outputs[1]), "growing: the disk voice (%zu samples) differs from memory (%zu)",
+          outputs[1].size(), outputs[0].size());
+    std::printf("  %zu samples from disk, %zu from memory\n", outputs[1].size(), outputs[0].size());
+    waitForReaders("growing");
+}
+
 // The voice's end, from the mixer and from Dart's calls, while its reader is
 // in a slow read (held back 300 ms before each): none of them waits for it,
 // and every reader ends afterwards.
@@ -1291,6 +1370,7 @@ int main(int argc, char **argv) {
     testRewrittenSameSecond();
     testTouchedFile();
     testGrowingFileDirect();
+    testGrowingFileReadAhead();
     testFileGoneUnderHead();
     testSteadyState();
     testSeekWakesReader();
@@ -1324,6 +1404,7 @@ int main(int argc, char **argv) {
     testMixerLoops("example/assets/audio/sample-FLAC.flac");
     testMixerSeeks("example/assets/audio/8_bit_mentality.mp3");
     testRenderAhead("example/assets/audio/sample-FLAC.flac", "example/assets/audio/explosion.mp3");
+    testGrowingVoice("example/assets/audio/sample-FLAC.flac");
     testVoiceEnds("example/assets/audio/sample-FLAC.flac");
     testNoReaderInMemory("example/assets/audio/sample-FLAC.flac");
 

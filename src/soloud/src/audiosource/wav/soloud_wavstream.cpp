@@ -513,8 +513,8 @@ namespace SoLoud
 	}
 
 	ReadAheadFile::ReadAheadFile()
-		: mDirect(true), mHeadStart(0), mHeadEnd(0), mLength(0), mPos(0), mEof(false), mGeneration(0), mBase(0),
-		  mReadPos(0), mDiskAtPos(false)
+		: mDirect(true), mHeadStart(0), mHeadEnd(0), mLength(0), mSeenLength(0), mPos(0), mEof(false), mGeneration(0),
+		  mBase(0), mReadPos(0), mDiskAtPos(false)
 	{
 	}
 
@@ -535,6 +535,7 @@ namespace SoLoud
 		if (res != SO_NO_ERROR)
 			return res;
 		mLength = mDisk.length();
+		mSeenLength = mLength;
 		mPos = 0;
 		mEof = false;
 		mDiskAtPos = true;
@@ -632,7 +633,7 @@ namespace SoLoud
 		// file's own too (the next read from it seeks first).
 		mEof = false;
 		mDiskAtPos = false;
-		return mLength;
+		return mSeenLength;
 	}
 
 	unsigned int ReadAheadFile::pos()
@@ -796,9 +797,34 @@ namespace SoLoud
 				break;
 			}
 		}
+		// Past the file's length when it opened, all the head and the reader
+		// hold. A file still being written (a download) grows past it, and a
+		// DiskFile reads on: so does this, from the file, if the file is
+		// longer now. Only here does the voice ask the file its length.
+		bool atEnd = done < aBytes && mPos >= mLength;
+		if (atEnd && mPos >= mSeenLength)
+		{
+			ReadAheadFileIdentity id;
+			if (readAheadFileIdentity(mDisk.mFileHandle, id) && id.size > mSeenLength)
+				mSeenLength = id.size < kLargestReadAheadFile ? (unsigned int)id.size : (unsigned int)kLargestReadAheadFile;
+		}
+		if (atEnd && mPos < mSeenLength)
+		{
+			const unsigned int want = aBytes - done;
+			const unsigned int got = readFile_internal(aDst + done, want);
+			done += got;
+			gWavStreamReadAheadMisses.fetch_add(1, std::memory_order_relaxed);
+			gWavStreamReadAheadMissBytes.fetch_add(got, std::memory_order_relaxed);
+			if (mPos > mSeenLength)
+				mSeenLength = mPos;
+			// Where it ends, the read says.
+			atEnd = false;
+			if (got < want)
+				diskEof = mDisk.eof() != 0;
+		}
 		// As fread: short at the end of the file sets eof(), short from an
 		// error doesn't.
-		if (done < aBytes && (mPos >= mLength || diskEof))
+		if (done < aBytes && (atEnd || diskEof))
 			mEof = true;
 		return done;
 	}
