@@ -15,6 +15,19 @@
 //     the mixer keeps mixing (the engine clock advances; with render-ahead,
 //     the render worker still reports a voice's end), and once the handler
 //     is released the evaluation the mixer could not make still happens.
+//   * interruption: an interruption's end is handled by counting the active
+//     voices, which waits for SoLoud's audio mutex. The handler must not hold
+//     Player::mInterruptionMutex meanwhile, since every lifecycle request
+//     takes it: while the mixer is parked holding the audio mutex inside a
+//     stream's seek (pullSeekDiscarding) and the handler waits to count, a
+//     device start, which clears the interruption latch under that lock,
+//     still returns.
+//   * recount: since the count is made without the lock, a voice that stops
+//     after it and asks for an idle stop before the handler's start (which
+//     supersedes it) must not leave the device running with nothing to play.
+//
+// The interruptions are delivered through the backend's notification path,
+// as the OS delivers them, holding no lock of the plugin's.
 //
 // Build and run with ./test/common/lock_wait_test.sh [--asan|--tsan]
 // [scenario].
@@ -22,6 +35,7 @@
 #include "bindings.h"
 #include "device_lifecycle_test_hooks.h"
 #include "enums.h"
+#include "soloud/include/soloud_internal.h"
 
 #include <atomic>
 #include <chrono>
@@ -345,7 +359,8 @@ void mixerDoesNotWaitForTheLifecycleLock()
     if (!waitForDeviceState(audioDeviceStarted, kProgressMs))
         endRun("the device never started for the voice");
     soloud_test::armBarrier(DeviceBarrier::audioInterruptionLocked);
-    BackgroundCall interruption([] { debugTriggerAudioInterruption(0); });
+    BackgroundCall interruption(
+        [] { SoLoud::miniaudio_debugTriggerAudioInterruption(false); });
     if (!waitBarrierReachedFor(DeviceBarrier::audioInterruptionLocked,
                                kProgressMs))
         endRun("the interruption never reached its handler");
@@ -401,7 +416,8 @@ void renderWorkerDoesNotWaitForTheLifecycleLock()
     if (!waitForDeviceState(audioDeviceStarted, kProgressMs))
         endRun("the device never started for the voices");
     soloud_test::armBarrier(DeviceBarrier::audioInterruptionLocked);
-    BackgroundCall interruption([] { debugTriggerAudioInterruption(0); });
+    BackgroundCall interruption(
+        [] { SoLoud::miniaudio_debugTriggerAudioInterruption(false); });
     if (!waitBarrierReachedFor(DeviceBarrier::audioInterruptionLocked,
                                kProgressMs))
         endRun("the interruption never reached its handler");
@@ -429,6 +445,149 @@ void renderWorkerDoesNotWaitForTheLifecycleLock()
            "%s: the device should start again", what);
 }
 
+/// When an OS interruption ends and the idle timeout is finite, the handler
+/// restarts the device only if voices are active. Counting them waits for
+/// SoLoud's audio mutex: for the mixer's mix, or a stream's seek or decode
+/// inside it. The handler must not hold mInterruptionMutex while it waits,
+/// since every lifecycle request takes it, and some take nothing else that
+/// the mixer holds: an explicit device start (Dart runs it on a worker
+/// isolate) clears the interruption latch under it.
+///
+/// The mixer parks holding the audio mutex, inside a pull stream's seek out
+/// of its buffer (pullSeekDiscarding). The interruption's end is then
+/// handled up to its count (audioInterruptionCounting), and released into
+/// it: it now waits for the parked mixer. A device start must still return.
+void deviceStartDoesNotWaitForAnInterruptionsCount()
+{
+    const char *what = "a device start vs an interruption's voice count";
+    std::printf("%s\n", what);
+
+    unsigned int stream = 0;
+    const PlayerErrors created =
+        setPullBufferStream(&stream, /*maxBufferSize*/ 1u << 20,
+                            /*bufferTriggerPosition*/ 0.5, 44100, 2,
+                            static_cast<int>(PCM_F32LE),
+                            /*audioSizeBytes*/ 64u << 20, nullptr, nullptr,
+                            nullptr, nullptr);
+    const unsigned int streamVoice =
+        created == PlayerErrors::noError && stream != 0 ? playQuietly(stream)
+                                                        : 0;
+    EXPECT(streamVoice != 0, "%s: a pull stream should play", what);
+    if (streamVoice == 0)
+    {
+        if (stream != 0)
+            disposeSound(stream);
+        return;
+    }
+    if (!waitForDeviceState(audioDeviceStarted, kProgressMs))
+        endRun("the device never started for the stream");
+
+    // The mixer parks inside the stream's seek, holding the audio mutex. The
+    // seek call gets its own thread: with no mixer running it would apply
+    // the seek itself, and park.
+    soloud_test::armBarrier(DeviceBarrier::pullSeekDiscarding);
+    BackgroundCall seeker([&] { seek(streamVoice, 10.0f); });
+    if (!waitBarrierReachedFor(DeviceBarrier::pullSeekDiscarding, kProgressMs))
+        endRun("the stream's seek never got to discarding its buffer");
+
+    soloud_test::armBarrier(DeviceBarrier::audioInterruptionCounting);
+    BackgroundCall interruption(
+        [] { SoLoud::miniaudio_debugTriggerAudioInterruption(false); });
+    if (!waitBarrierReachedFor(DeviceBarrier::audioInterruptionCounting,
+                               kProgressMs))
+        endRun("the interruption's end never got to counting the voices");
+    soloud_test::releaseBarrier(DeviceBarrier::audioInterruptionCounting);
+    EXPECT(!interruption.finishedWithin(kParkMs / 3),
+           "%s: the count should wait for the parked mixer", what);
+
+    PlayerErrors started = PlayerErrors::unknownError;
+    BackgroundCall start([&] { started = startAudioDevice(); });
+    EXPECT(start.finishedWithin(kParkMs),
+           "%s: the device start waited for the interruption's handler, "
+           "which held the lifecycle lock while it waited for the mixer",
+           what);
+
+    soloud_test::releaseBarrier(DeviceBarrier::pullSeekDiscarding);
+    EXPECT(interruption.finishedWithin(kProgressMs) &&
+               start.finishedWithin(kProgressMs) &&
+               seeker.finishedWithin(kProgressMs),
+           "%s: everything should finish once the mixer is released", what);
+    interruption.join();
+    start.join();
+    seeker.join();
+
+    EXPECT(started == PlayerErrors::noError,
+           "%s: the device start should succeed (%d)", what,
+           static_cast<int>(started));
+    EXPECT(waitForDeviceState(audioDeviceStarted, kProgressMs),
+           "%s: the device should be running (state %d)", what,
+           static_cast<int>(getAudioDeviceState()));
+
+    disposeSound(stream);
+    expectNothingLeft(what);
+}
+
+/// The handler counts the active voices without mInterruptionMutex, then
+/// takes it again to ask for the device to start. A voice may stop in
+/// between and ask for an idle stop, which that start then supersedes (a
+/// start supersedes all idle work). The handler must ask for an idle
+/// evaluation again after its start, or the device keeps running with
+/// nothing to play.
+///
+/// With a short idle timeout, the handler parks after counting the only
+/// voice (audioInterruptionCounted), and the mixer ends that voice and asks
+/// for an idle evaluation. Once the handler is released, the device must go
+/// idle.
+void deviceGoesIdleWhenAVoiceStopsAfterTheCount()
+{
+    const char *what = "a voice stopping after an interruption's count";
+    std::printf("%s\n", what);
+
+    setAudioDeviceIdleTimeout(kShortIdleTimeoutMs);
+    const unsigned int hash = loadTestWaveform();
+    const unsigned int voice = hash != 0 ? playQuietly(hash) : 0;
+    EXPECT(hash != 0 && voice != 0, "%s: a waveform should load and play",
+           what);
+    if (voice == 0)
+    {
+        setAudioDeviceIdleTimeout(kQuietIdleTimeoutMs);
+        if (hash != 0)
+            disposeSound(hash);
+        return;
+    }
+    if (!waitForDeviceState(audioDeviceStarted, kProgressMs))
+        endRun("the device never started for the voice");
+
+    soloud_test::armBarrier(DeviceBarrier::audioInterruptionCounted);
+    BackgroundCall interruption(
+        [] { SoLoud::miniaudio_debugTriggerAudioInterruption(false); });
+    if (!waitBarrierReachedFor(DeviceBarrier::audioInterruptionCounted,
+                               kProgressMs))
+        endRun("the interruption's end never counted the voice");
+
+    // Ended by the mixer, which then asks for an idle evaluation, right after
+    // it reports the end on the same thread.
+    scheduleStop(voice, 0.02f);
+    EXPECT(waitForVoiceEnded(voice, kProgressMs),
+           "%s: the voice's end should be reported", what);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+    soloud_test::releaseBarrier(DeviceBarrier::audioInterruptionCounted);
+    interruption.join();
+
+    EXPECT(waitForDeviceState(audioDeviceStopped, kProgressMs),
+           "%s: the device should go idle (state %d): the handler's start "
+           "superseded the idle stop the ended voice asked for",
+           what, static_cast<int>(getAudioDeviceState()));
+
+    setAudioDeviceIdleTimeout(kQuietIdleTimeoutMs);
+    disposeSound(hash);
+    expectNothingLeft(what);
+    EXPECT(startAudioDevice() == PlayerErrors::noError &&
+               waitForDeviceState(audioDeviceStarted, kProgressMs),
+           "%s: the device should start again", what);
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -444,6 +603,8 @@ int main(int argc, char **argv)
     const Scenario kScenarios[] = {
         {"idle", false, mixerDoesNotWaitForTheLifecycleLock},
         {"idle-ahead", true, renderWorkerDoesNotWaitForTheLifecycleLock},
+        {"interruption", false, deviceStartDoesNotWaitForAnInterruptionsCount},
+        {"recount", false, deviceGoesIdleWhenAVoiceStopsAfterTheCount},
     };
 
     const char *only = argc > 1 ? argv[1] : nullptr;

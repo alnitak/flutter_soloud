@@ -97,6 +97,12 @@ namespace soloud_test
     /// has been taken. An OS interruption's notification, or
     /// debugTriggerAudioInterruption(), parked here holds that lock.
     audioInterruptionLocked,
+    /// In Player::handleAudioInterruption(), when an interruption has ended
+    /// with a finite idle timeout: before the handler counts the active
+    /// voices (which waits for the audio mutex), and right after it has
+    /// counted some.
+    audioInterruptionCounting,
+    audioInterruptionCounted,
     barrierCount
   };
 
