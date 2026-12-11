@@ -475,6 +475,13 @@ external void wasmStopRepeating(int handle);
 @JS('Module_soloud._stopScheduled')
 external void wasmStopScheduled(int handle, double atTime);
 
+@JS('Module_soloud._stopScheduledWithFade')
+external int wasmStopScheduledWithFade(
+  int handle,
+  double atTime,
+  double fadeTime,
+);
+
 @JS('Module_soloud._fadeScheduled')
 external void wasmFadeScheduled(
   int handle,
@@ -656,6 +663,13 @@ external int wasmSchedulePause(int handle, double duration);
 
 @JS('Module_soloud._scheduleStop')
 external int wasmScheduleStop(int handle, double duration);
+
+@JS('Module_soloud._scheduleStopWithFade')
+external int wasmScheduleStopWithFade(
+  int handle,
+  double duration,
+  double fadeTime,
+);
 
 @JS('Module_soloud._oscillateVolume')
 external int wasmOscillateVolume(

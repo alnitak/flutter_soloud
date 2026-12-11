@@ -901,6 +901,19 @@ extern "C"
   /// should stop
   FFI_PLUGIN_EXPORT void stopScheduled(unsigned int handle, double atTime);
 
+  /// [stopScheduled] with a fade: the sound fades to silence over the
+  /// [fadeTime] seconds before [atTime], where the fade ends and the sound
+  /// stops. When [atTime] is nearer than [fadeTime] the fade starts now and
+  /// takes the time there is; a time in the past stops the sound
+  /// immediately. 0 is [stopScheduled]. A [handle] that is not valid is
+  /// ignored.
+  ///
+  /// Returns [PlayerErrors.noError] if success, [PlayerErrors.backendNotInited]
+  /// if the engine is not initialized, [PlayerErrors.invalidParameter] if
+  /// [atTime] or [fadeTime] is not finite or [fadeTime] is negative.
+  FFI_PLUGIN_EXPORT enum PlayerErrors stopScheduledWithFade(
+      unsigned int handle, double atTime, double fadeTime);
+
   /// Fade the volume of a sound starting at an absolute engine time
   /// (see [getEngineTime]).
   ///
@@ -1277,6 +1290,18 @@ extern "C"
   /// After specified time, stop the channel.
   FFI_PLUGIN_EXPORT enum PlayerErrors scheduleStop(unsigned int handle,
                                                    float time);
+
+  /// [scheduleStop] with a fade: the sound fades to silence over the
+  /// [fadeTime] seconds before the stop, which comes [time] seconds from
+  /// now, on that sample. When [time] is shorter than [fadeTime] the fade
+  /// starts now and takes the time there is. 0 is [scheduleStop].
+  ///
+  /// Returns [PlayerErrors.noError] if success, [PlayerErrors.backendNotInited]
+  /// if the engine is not initialized, [PlayerErrors.soundHandleNotFound] if
+  /// [handle] is not valid, [PlayerErrors.invalidParameter] if [time] or
+  /// [fadeTime] is not finite or [fadeTime] is negative.
+  FFI_PLUGIN_EXPORT enum PlayerErrors scheduleStopWithFade(
+      unsigned int handle, double time, double fadeTime);
 
   /// Set fader to oscillate the volume at specified frequency.
   FFI_PLUGIN_EXPORT enum PlayerErrors

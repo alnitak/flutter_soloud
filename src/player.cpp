@@ -3135,9 +3135,9 @@ void Player::stopRepeating(unsigned int handle)
     soloud.stopRepeating(handle);
 }
 
-void Player::stopScheduled(unsigned int handle, double atTime)
+void Player::stopScheduled(unsigned int handle, double atTime, double fadeTime)
 {
-    soloud.scheduleStopAt(handle, atTime);
+    soloud.scheduleStopAt(handle, atTime, fadeTime);
 }
 
 void Player::fadeScheduled(unsigned int handle, double atTime, float to,
@@ -3909,9 +3909,9 @@ void Player::schedulePause(SoLoud::handle handle, float time)
     soloud.schedulePause(handle, time);
 }
 
-void Player::scheduleStop(SoLoud::handle handle, float time)
+void Player::scheduleStop(SoLoud::handle handle, double time, double fadeTime)
 {
-    soloud.scheduleStop(handle, time);
+    soloud.scheduleStop(handle, time, fadeTime);
 }
 
 void Player::oscillateVolume(SoLoud::handle handle, float from, float to, float time)

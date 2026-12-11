@@ -117,6 +117,8 @@ namespace SoLoud
 		mStopSamplesLeft = -1;
 		// ###### flutter_soloud local patch (retired voices) ######
 		mStopEngineTime = -1;
+		// ###### flutter_soloud local patch (stop fade) ######
+		mStopFadeSamples = 0;
 		// ###### flutter_soloud local patch (declick) ######
 		mDeclickGain = 1.0f;
 		mDeclickTarget = 1.0f;

@@ -234,6 +234,23 @@ namespace SoLoud
 		// plays it once more. Not part of a checkpoint, as the stop it
 		// describes is not.
 		time mStopEngineTime;
+		// ###### flutter_soloud local patch (stop fade) ######
+		// Output samples over which the voice fades to silence before the
+		// stop mStopSamplesLeft counts down to: the fade ends with the last
+		// sample the voice produces. 0: none, the stop cuts the sound.
+		//
+		// The gain is not stored. The mixer derives it from the samples
+		// left before the stop (see applyStopFade()), so the fade ends on
+		// the stop whatever the size of the mix buffer, it waits with the
+		// countdown while the voice is paused, and a rollback of the
+		// render-ahead ring, which puts the countdown back, mixes the same
+		// fade again. Like the declick gain it is neither the volume of the
+		// voice nor part of mOverallVolume.
+		//
+		// It belongs to the stop it was set with: whatever else sets
+		// mStopSamplesLeft clears it. Not part of a checkpoint, as that
+		// countdown is not when it is set after the capture.
+		unsigned int mStopFadeSamples;
 		// ###### flutter_soloud local patch (declick) ######
 		// A gain of its own, apart from the volume, to fade a voice out
 		// before the mixer stops or pauses it, or around a seek, and to

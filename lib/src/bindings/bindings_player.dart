@@ -836,8 +836,14 @@ abstract class FlutterSoLoud {
   ///
   /// [handle] the sound handle.
   /// [atTime] the absolute engine time at which the sound should stop.
+  /// [fadeOut] if greater than zero, the sound fades to silence over that
+  /// time before the stop: the fade ends at [atTime].
   @mustBeOverridden
-  void stopScheduled(SoundHandle handle, Duration atTime);
+  void stopScheduled(
+    SoundHandle handle,
+    Duration atTime, {
+    Duration fadeOut = Duration.zero,
+  });
 
   /// Make a repeating voice (started with `repeatEvery`) start no further
   /// pass: the passes that sound play to their end, and the voice ends with
@@ -1247,8 +1253,15 @@ abstract class FlutterSoLoud {
   PlayerErrors schedulePause(SoundHandle handle, Duration duration);
 
   /// After specified time, stop the channel.
+  ///
+  /// With [fadeOut] greater than zero the sound fades to silence over that
+  /// time before the stop: the fade ends when [duration] has passed.
   @mustBeOverridden
-  PlayerErrors scheduleStop(SoundHandle handle, Duration duration);
+  PlayerErrors scheduleStop(
+    SoundHandle handle,
+    Duration duration, {
+    Duration fadeOut = Duration.zero,
+  });
 
   /// Set fader to oscillate the volume at specified frequency.
   @mustBeOverridden

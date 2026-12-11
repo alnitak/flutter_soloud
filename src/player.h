@@ -707,7 +707,10 @@ public:
   /// @param handle handle of the sound.
   /// @param atTime the absolute engine time, in seconds, at which the sound
   /// should stop.
-  void stopScheduled(unsigned int handle, double atTime);
+  /// @param fadeTime if greater than 0, the sound fades to silence over
+  /// that many seconds before the stop: the fade ends at [atTime], and takes
+  /// the time there is when [atTime] is nearer.
+  void stopScheduled(unsigned int handle, double atTime, double fadeTime = 0);
 
   /// @brief Fade the volume of a sound starting at an absolute engine time
   /// (see [getEngineTime]).
@@ -1060,10 +1063,14 @@ public:
   /// @param time the time in seconds to pause.
   void schedulePause(SoLoud::handle handle, float time);
 
-  /// @brief After specified time, pause the channel.
+  /// @brief After specified time, stop the channel.
   /// @param handle the sound handle.
-  /// @param time the time in seconds to pause.
-  void scheduleStop(SoLoud::handle handle, float time);
+  /// @param time the time in seconds to stop.
+  /// @param fadeTime if greater than 0, the sound fades to silence over
+  /// that many seconds before the stop: the fade ends when [time] has
+  /// passed, on that sample, and takes the time there is when [time] is
+  /// shorter.
+  void scheduleStop(SoLoud::handle handle, double time, double fadeTime = 0);
 
   /// @brief Set fader to oscillate the volume at specified frequency.
   /// @param handle the sound handle.

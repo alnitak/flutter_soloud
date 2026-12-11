@@ -2782,6 +2782,37 @@ namespace SoLoud
 	// every aBufferSize floats), by its declick gain, and move the gain on:
 	// first the wait before a ramp, then the ramp, then the value it ends
 	// at. The ramp is linear and reaches its target with its last sample.
+	static void applyDeclick(AudioSourceInstance *aVoice, float *aScratch, unsigned int aSamples, unsigned int aBufferSize, unsigned int aSamplerate);
+
+	// ###### flutter_soloud local patch (stop fade) ######
+	// Multiply the first aSamples output samples of a voice by the gain of
+	// the fade before its scheduled stop (AudioSourceInstance::
+	// mStopFadeSamples). aStopLeft is the number of samples the voice may
+	// still produce, counted from the first of these: the sample that has r
+	// more after it before the stop gets r / mStopFadeSamples, and 1 while r
+	// is not less than that. So the fade is linear, its last sample is
+	// silent and it is the last one before the stop.
+	static void applyStopFade(AudioSourceInstance *aVoice, float *aScratch, unsigned int aSamples, unsigned int aBufferSize, long long aStopLeft)
+	{
+		const long long fadeSamples = (long long)aVoice->mStopFadeSamples;
+		long long first = aStopLeft - fadeSamples;
+		if (first < 0)
+			first = 0;
+		if (first >= (long long)aSamples)
+			return;
+		const float scale = 1.0f / (float)fadeSamples;
+		unsigned int c, k;
+		for (c = 0; c < aVoice->mChannels; c++)
+		{
+			float *d = aScratch + c * aBufferSize;
+			for (k = (unsigned int)first; k < aSamples; k++)
+			{
+				const long long r = aStopLeft - 1 - (long long)k;
+				d[k] = r > 0 ? d[k] * ((float)r * scale) : 0.0f;
+			}
+		}
+	}
+
 	static void applyDeclick(AudioSourceInstance *aVoice, float *aScratch, unsigned int aSamples, unsigned int aBufferSize, unsigned int aSamplerate)
 	{
 		unsigned int pos = 0;
@@ -2910,6 +2941,9 @@ namespace SoLoud
 				// and stop it once the final partial window is panned.
 				unsigned int samplesToProduce = aSamplesToRead;
 				bool stopAfterProduce = false;
+				// ###### flutter_soloud local patch (stop fade) ######
+				// The samples before the stop, from the first of this pass.
+				const long long stopLeft = voice->mStopSamplesLeft;
 				if (voice->mStopSamplesLeft >= 0)
 				{
 					if (voice->mStopSamplesLeft <= (long long)aSamplesToRead)
@@ -3177,6 +3211,12 @@ namespace SoLoud
 				// After the voice's filters, before its pan and volume.
 				if (voice->mDeclickGain != 1.0f || voice->mDeclickSamplesLeft != 0)
 					applyDeclick(voice, aScratch, samplesToProduce, aBufferSize, mSamplerate);
+
+				// ###### flutter_soloud local patch (stop fade) ######
+				// The fade before a scheduled stop, when this pass reaches it.
+				if (voice->mStopFadeSamples != 0 && stopLeft >= 0 &&
+					stopLeft - (long long)samplesToProduce < (long long)voice->mStopFadeSamples)
+					applyStopFade(voice, aScratch, samplesToProduce, aBufferSize, stopLeft);
 
 				// Handle panning and channel expansion (and/or shrinking)
 				panAndExpand(voice, aBuffer, samplesToProduce, aBufferSize, aScratch, aChannels);
@@ -3775,6 +3815,9 @@ namespace SoLoud
 								mVoice[i]->mStopSamplesLeft > (long long)aSamples)
 							{
 								mVoice[i]->mStopSamplesLeft = aSamples;
+								// ###### flutter_soloud local patch (stop fade) ######
+								// Not the stop a fade was set for.
+								mVoice[i]->mStopFadeSamples = 0;
 							}
 						}
 						else

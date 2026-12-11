@@ -3080,6 +3080,13 @@ interface class SoLoud {
   /// cutoff is sample-accurate, so durations shorter than one output
   /// buffer are honored.
   ///
+  /// [fadeOut] if greater than zero, the sound fades to silence over the
+  /// last [fadeOut] of its [duration] instead of being cut there, so the
+  /// stop does not click: a release of 10 to 30 milliseconds is enough for
+  /// a note. The fade ends at [atTime] + [duration], it is never longer
+  /// than [duration], and it leaves the volume of the sound alone (see
+  /// [stopScheduled]). Without [duration] it does nothing.
+  ///
   /// [busId] if not 0, the sound will be played on the mixing bus with this
   /// ID instead of the main engine. See [Bus.playScheduled].
   ///
@@ -3155,6 +3162,8 @@ interface class SoLoud {
   /// Throws [ArgumentError] if [repeatEvery] is zero or negative, or is given
   /// together with [looping].
   ///
+  /// Throws [ArgumentError] if [fadeOut] is negative.
+  ///
   /// Throws [SoLoudNotImplementedException] if [repeatEvery] is given for a
   /// sound that is not held decoded in memory: a [LoadMode.disk] stream, a
   /// buffer stream that is [BufferingType.released] or still receives data,
@@ -3167,6 +3176,7 @@ interface class SoLoud {
     AudioSource sound,
     Duration atTime, {
     Duration? duration,
+    Duration fadeOut = Duration.zero,
     int busId = 0,
     double volume = 1,
     double pan = 0,
@@ -3191,11 +3201,16 @@ interface class SoLoud {
       endOffset: loopingEndOffsetAt,
     );
     checkRepeatEvery(repeatEvery, looping: looping);
+    if (fadeOut.isNegative) {
+      throw ArgumentError.value(fadeOut, 'fadeOut', 'must not be negative');
+    }
     _checkNotFadingToDispose(sound, from: 'playScheduled()');
+    // The stop of a duration with a fade is scheduled below.
+    final fadedStop = _fadedStopOf(duration, fadeOut);
     final ret = _controller.soLoudFFI.playScheduled(
       sound.soundHash,
       atTime,
-      duration: duration ?? Duration.zero,
+      duration: fadedStop != null ? Duration.zero : duration ?? Duration.zero,
       busId: busId,
       volume: volume,
       pan: pan,
@@ -3217,8 +3232,27 @@ interface class SoLoud {
     }
 
     _registerHandle(sound, ret.newHandle, from: 'playScheduled()');
+    if (fadedStop != null) {
+      _controller.soLoudFFI.stopScheduled(
+        ret.newHandle,
+        atTime + duration!,
+        fadeOut: fadedStop,
+      );
+    }
 
     return ret.newHandle;
+  }
+
+  /// The fade before the stop that [duration] schedules for a sound played
+  /// with [fadeOut], or `null` when that stop has no fade. The fade is not
+  /// longer than the sound: it would start before it.
+  static Duration? _fadedStopOf(Duration? duration, Duration fadeOut) {
+    if (duration == null ||
+        duration <= Duration.zero ||
+        fadeOut <= Duration.zero) {
+      return null;
+    }
+    return fadeOut < duration ? fadeOut : duration;
   }
 
   /// Makes a repeating voice, one started with the `repeatEvery` argument of
@@ -3259,12 +3293,46 @@ interface class SoLoud {
   /// in the past stops the sound immediately. The stop is sample-accurate:
   /// it is not quantized to output buffer boundaries.
   ///
+  /// [fadeOut] if greater than zero, the sound fades to silence before the
+  /// stop instead of being cut, so the stop does not click. The fade _ends_
+  /// at [atTime]: it starts [fadeOut] earlier and the sound is silent on
+  /// time.
+  ///
+  /// ```dart
+  /// // A note off with a release of 20 milliseconds.
+  /// SoLoud.instance.stopScheduled(
+  ///   handle,
+  ///   noteOff,
+  ///   fadeOut: const Duration(milliseconds: 20),
+  /// );
+  /// ```
+  ///
+  /// - When [atTime] is nearer than [fadeOut], the fade starts now and
+  ///   takes the time there is. An [atTime] in the past leaves none: the
+  ///   sound is cut. To stop a sound now without a click use [stop] with
+  ///   its `fadeOut`.
+  /// - The fade is not in the volume of the sound: [getVolume] does not
+  ///   change, and [setVolume] and the volume faders can still be used.
+  /// - Another [stopScheduled], or a [scheduleStop] with a `fadeOut`,
+  ///   replaces this stop and its fade. A [scheduleStop] without `fadeOut`
+  ///   does not: the earlier of the two stops the sound.
+  /// - Like the stop, the fade waits while the sound is paused.
+  ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
-  void stopScheduled(SoundHandle handle, Duration atTime) {
+  ///
+  /// Throws [ArgumentError] if [fadeOut] is negative.
+  void stopScheduled(
+    SoundHandle handle,
+    Duration atTime, {
+    Duration fadeOut = Duration.zero,
+  }) {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
     }
-    _controller.soLoudFFI.stopScheduled(handle, atTime);
+    if (fadeOut.isNegative) {
+      throw ArgumentError.value(fadeOut, 'fadeOut', 'must not be negative');
+    }
+    _controller.soLoudFFI.stopScheduled(handle, atTime, fadeOut: fadeOut);
   }
 
   /// Fade the volume of [handle] starting at an absolute engine time
@@ -5190,15 +5258,47 @@ interface class SoLoud {
   ///
   /// The sound instance is provided via its [handle].
   ///
+  /// [fadeOut] if greater than zero, the sound fades to silence before the
+  /// stop instead of being cut, so the stop does not click. The fade _ends_
+  /// when [time] has passed: it starts [fadeOut] earlier, or now when
+  /// [time] is shorter than that, and then it takes the time there is. See
+  /// [stopScheduled], whose notes about the fade hold here too.
+  ///
+  /// ```dart
+  /// // Stop in two seconds, fading out over the last half second.
+  /// SoLoud.instance.scheduleStop(
+  ///   handle,
+  ///   const Duration(seconds: 2),
+  ///   fadeOut: const Duration(milliseconds: 500),
+  /// );
+  /// ```
+  ///
+  /// With a [fadeOut] the stop is on its exact sample, as with
+  /// [stopScheduled]. Without one it is as precise as the audio buffer: the
+  /// sound ends in the buffer after the one in which [time] falls.
+  ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
+  ///
+  /// Throws [ArgumentError] if [fadeOut] is negative.
   ///
   /// Does nothing if [handle] is not a playing voice (for example a voice
   /// that has just ended).
-  void scheduleStop(SoundHandle handle, Duration time) {
+  void scheduleStop(
+    SoundHandle handle,
+    Duration time, {
+    Duration fadeOut = Duration.zero,
+  }) {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
     }
-    final error = _controller.soLoudFFI.scheduleStop(handle, time);
+    if (fadeOut.isNegative) {
+      throw ArgumentError.value(fadeOut, 'fadeOut', 'must not be negative');
+    }
+    final error = _controller.soLoudFFI.scheduleStop(
+      handle,
+      time,
+      fadeOut: fadeOut,
+    );
     _checkVoiceCommand('scheduleStop', error);
   }
 
@@ -5713,6 +5813,11 @@ interface class SoLoud {
   /// [atTime] + [duration], scheduled atomically on the native side in the
   /// same call (unlike [scheduleStop], which measures from call time).
   ///
+  /// [fadeOut] if greater than zero, the sound fades to silence over the
+  /// last [fadeOut] of its [duration] instead of being cut there, so the
+  /// stop does not click (see [playScheduled]). Without [duration] it does
+  /// nothing. Throws [ArgumentError] if it is negative.
+  ///
   /// [velX], [velY], [velZ] are the audio source velocity.
   ///
   /// [busId] if not 0, the sound will be played on the mixing bus with this
@@ -5784,6 +5889,7 @@ interface class SoLoud {
     double posY,
     double posZ, {
     Duration? duration,
+    Duration fadeOut = Duration.zero,
     double velX = 0,
     double velY = 0,
     double velZ = 0,
@@ -5815,15 +5921,20 @@ interface class SoLoud {
       endOffset: loopingEndOffsetAt,
     );
     checkRepeatEvery(repeatEvery, looping: looping);
+    if (fadeOut.isNegative) {
+      throw ArgumentError.value(fadeOut, 'fadeOut', 'must not be negative');
+    }
 
     _checkNotFadingToDispose(sound, from: 'play3dScheduled()');
+    // The stop of a duration with a fade is scheduled below.
+    final fadedStop = _fadedStopOf(duration, fadeOut);
     final ret = _controller.soLoudFFI.play3dScheduled(
       sound.soundHash,
       atTime,
       posX,
       posY,
       posZ,
-      duration: duration ?? Duration.zero,
+      duration: fadedStop != null ? Duration.zero : duration ?? Duration.zero,
       velX: velX,
       velY: velY,
       velZ: velZ,
@@ -5848,6 +5959,13 @@ interface class SoLoud {
     }
 
     _registerHandle(sound, ret.newHandle, from: 'play3dScheduled()');
+    if (fadedStop != null) {
+      _controller.soLoudFFI.stopScheduled(
+        ret.newHandle,
+        atTime + duration!,
+        fadeOut: fadedStop,
+      );
+    }
     return ret.newHandle;
   }
 

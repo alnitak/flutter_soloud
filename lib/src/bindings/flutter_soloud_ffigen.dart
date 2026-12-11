@@ -2611,6 +2611,24 @@ PlayerErrors scheduleStop(int handle, double time) {
   return PlayerErrors.fromValue(_scheduleStop(handle, time));
 }
 
+/// [scheduleStop] with a fade: the sound fades to silence over the
+/// [fadeTime] seconds before the stop, which comes [time] seconds from
+/// now, on that sample. When [time] is shorter than [fadeTime] the fade
+/// starts now and takes the time there is. 0 is [scheduleStop].
+///
+/// Returns [PlayerErrors.noError] if success, [PlayerErrors.backendNotInited]
+/// if the engine is not initialized, [PlayerErrors.soundHandleNotFound] if
+/// [handle] is not valid, [PlayerErrors.invalidParameter] if [time] or
+/// [fadeTime] is not finite or [fadeTime] is negative.
+@ffi.Native<ffi.UnsignedInt Function(ffi.UnsignedInt, ffi.Double, ffi.Double)>(
+  symbol: 'scheduleStopWithFade',
+)
+external int _scheduleStopWithFade(int handle, double time, double fadeTime);
+
+PlayerErrors scheduleStopWithFade(int handle, double time, double fadeTime) {
+  return PlayerErrors.fromValue(_scheduleStopWithFade(handle, time, fadeTime));
+}
+
 /// Seek playing in [time] seconds
 /// [time]
 /// [handle] the sound handle
@@ -4225,6 +4243,27 @@ external void stopRepeating(int handle);
 /// should stop
 @ffi.Native<ffi.Void Function(ffi.UnsignedInt, ffi.Double)>()
 external void stopScheduled(int handle, double atTime);
+
+/// [stopScheduled] with a fade: the sound fades to silence over the
+/// [fadeTime] seconds before [atTime], where the fade ends and the sound
+/// stops. When [atTime] is nearer than [fadeTime] the fade starts now and
+/// takes the time there is; a time in the past stops the sound
+/// immediately. 0 is [stopScheduled]. A [handle] that is not valid is
+/// ignored.
+///
+/// Returns [PlayerErrors.noError] if success, [PlayerErrors.backendNotInited]
+/// if the engine is not initialized, [PlayerErrors.invalidParameter] if
+/// [atTime] or [fadeTime] is not finite or [fadeTime] is negative.
+@ffi.Native<ffi.UnsignedInt Function(ffi.UnsignedInt, ffi.Double, ffi.Double)>(
+  symbol: 'stopScheduledWithFade',
+)
+external int _stopScheduledWithFade(int handle, double atTime, double fadeTime);
+
+PlayerErrors stopScheduledWithFade(int handle, double atTime, double fadeTime) {
+  return PlayerErrors.fromValue(
+    _stopScheduledWithFade(handle, atTime, fadeTime),
+  );
+}
 
 /// Stop the sound identified by [handle] at the end of a fade to silence,
 /// instead of cutting it as [stop] does (a cut waveform is a click).

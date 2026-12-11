@@ -574,9 +574,17 @@ namespace SoLoud
 		// Schedule a stream to pause
 		void schedulePause(handle aVoiceHandle, time aTime);
 		// Schedule a stream to stop
-		void scheduleStop(handle aVoiceHandle, time aTime);
+		// ###### flutter_soloud local patch (stop fade) ######
+		// With aFadeTime the voice fades to silence over that time before
+		// the stop, and is stopped on the sample the fade ends at (without
+		// it, at the end of the mix buffer the time falls in).
+		void scheduleStop(handle aVoiceHandle, time aTime, time aFadeTime = 0);
 		// Schedule a stream to stop at an absolute engine time (see getEngineTime). A time in the past stops immediately.
-		void scheduleStopAt(handle aVoiceHandle, time aEngineTime);
+		// ###### flutter_soloud local patch (stop fade) ######
+		// With aFadeTime the voice fades to silence over that time before
+		// the stop: the fade ends at aEngineTime. It takes the time there is
+		// when the stop is nearer than aFadeTime.
+		void scheduleStopAt(handle aVoiceHandle, time aEngineTime, time aFadeTime = 0);
 		// Schedule a volume fade to start at an absolute engine time (see getEngineTime), fading from the current volume to aTo over aFadeTime seconds. If aThenStop is true, the voice is stopped when the fade ends.
 		void scheduleFadeAt(handle aVoiceHandle, time aEngineTime, float aTo, time aFadeTime, bool aThenStop);
 		// ###### flutter_soloud local patch (stop with fade out) ######
@@ -843,7 +851,16 @@ namespace SoLoud
 		// clamps to the playhead). Returns false when the gate declines and
 		// the caller must fall back to the legacy path. Caller must hold the
 		// audio mutex.
-		bool retroactiveStopVoiceAt_internal(unsigned int aSlot, time aEngineTime);
+		// ###### flutter_soloud local patch (stop fade) ######
+		// With aFadeTime the voice fades out before the stop, from where the
+		// fade starts or from the playhead when that is later: the re-mix
+		// starts there.
+		bool retroactiveStopVoiceAt_internal(unsigned int aSlot, time aEngineTime, time aFadeTime = 0);
+		// ###### flutter_soloud local patch (stop fade) ######
+		// Set the countdown of a scheduled stop of the voice, aSamples
+		// output samples from the next one mixed, with a fade of aFadeSamples
+		// before it (at most aSamples). Caller must hold the audio mutex.
+		void setStopCountdown_internal(unsigned int aVoice, long long aSamples, time aEngineTime, long long aFadeSamples);
 		// Try to apply a parameter change (RetroJournalEntry::PARAM_*) to the
 		// voice at aSlot retroactively at aEventTime, as a scheduled fader of
 		// aDuration seconds (0 = step change) taking effect at that time

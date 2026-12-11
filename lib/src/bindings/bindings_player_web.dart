@@ -1467,8 +1467,20 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
   }
 
   @override
-  void stopScheduled(SoundHandle handle, Duration atTime) {
-    wasmStopScheduled(handle.id, atTime.toDouble());
+  void stopScheduled(
+    SoundHandle handle,
+    Duration atTime, {
+    Duration fadeOut = Duration.zero,
+  }) {
+    if (fadeOut == Duration.zero) {
+      wasmStopScheduled(handle.id, atTime.toDouble());
+    } else {
+      wasmStopScheduledWithFade(
+        handle.id,
+        atTime.toDouble(),
+        fadeOut.toDouble(),
+      );
+    }
   }
 
   @override
@@ -1883,8 +1895,18 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
   }
 
   @override
-  PlayerErrors scheduleStop(SoundHandle handle, Duration duration) {
-    final e = wasmScheduleStop(handle.id, duration.toDouble());
+  PlayerErrors scheduleStop(
+    SoundHandle handle,
+    Duration duration, {
+    Duration fadeOut = Duration.zero,
+  }) {
+    final e = fadeOut == Duration.zero
+        ? wasmScheduleStop(handle.id, duration.toDouble())
+        : wasmScheduleStopWithFade(
+            handle.id,
+            duration.toDouble(),
+            fadeOut.toDouble(),
+          );
     return PlayerErrors.values[e];
   }
 

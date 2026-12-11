@@ -709,6 +709,33 @@ CASE("voiceTimeAndSchedule") {
     CALL((stopScheduled(h, kNaN), 0));
     CALL((stopRepeating(h), 0));
     CALL((fadeScheduled(h, -1.0, kNaN, -1.0, true), 0));
+    // The stop with a fade refuses a fade or a time that is not one, with
+    // or without an engine. With real ones it needs the engine, and it
+    // ignores a handle that is not valid, as stopScheduled() does: noError.
+    for (double fade : {-1.0, (double)kNaN, (double)kInf, -(double)kInf})
+      ERR(stopScheduledWithFade(h, 1.0, fade));
+    for (double at : {(double)kNaN, (double)kInf, -(double)kInf})
+      ERR(stopScheduledWithFade(h, at, 0.02));
+    for (double fade : {0.0, 0.02, 1e300}) {
+      if (inited()) {
+        CALL(stopScheduledWithFade(h, 1.0, fade));
+        CALL(stopScheduledWithFade(h, 1e300, fade));
+        CALL(stopScheduledWithFade(h, -1e300, fade));
+      } else {
+        ERR(stopScheduledWithFade(h, 1.0, fade));
+      }
+    }
+  }
+  if (const unsigned int v = validHandle()) {
+    ctx("valid handle");
+    ERR(stopScheduledWithFade(v, kNaN, 0.02));
+    ERR(stopScheduledWithFade(v, 1.0, kNaN));
+    ERR(stopScheduledWithFade(v, 1.0, -0.02));
+    // Times no counter of samples holds.
+    CALL(stopScheduledWithFade(v, 1e300, 1e300));
+    CALL(stopScheduledWithFade(v, 1e300, 0.02));
+    CALL(stopScheduledWithFade(v, 1.0, 1e300));
+    CALL(stopScheduledWithFade(v, -1e300, 1e300));
   }
   CALL((resetStreamTime(), 0));
   CALL(getEngineTime());
@@ -899,6 +926,8 @@ CASE("fadesAndOscillators") {
     ERR(fadeRelativePlaySpeed(h, 0.5f, 1.0f));
     ERR(schedulePause(h, 1.0f));
     ERR(scheduleStop(h, 1.0f));
+    for (double fade : {0.0, 0.02, -1.0, (double)kNaN, (double)kInf})
+      ERR(scheduleStopWithFade(h, 1.0, fade));
     ERR(oscillateVolume(h, 0, 1, 1));
     ERR(oscillatePan(h, 0, 1, 1));
     ERR(oscillateRelativePlaySpeed(h, 0.5f, 1, 1));
@@ -915,6 +944,17 @@ CASE("fadesAndOscillators") {
     CALL(oscillateVolume(v, kNaN, kNaN, 0));
     CALL(oscillatePan(v, 0, 1, kNaN));
     CALL(oscillateRelativePlaySpeed(v, 0, 0, 0));
+    // The stop with a fade refuses a time or a fade that is not one.
+    ERR(scheduleStopWithFade(v, kNaN, 0.02));
+    ERR(scheduleStopWithFade(v, kInf, 0.02));
+    ERR(scheduleStopWithFade(v, 1.0, kNaN));
+    ERR(scheduleStopWithFade(v, 1.0, kInf));
+    ERR(scheduleStopWithFade(v, 1.0, -0.02));
+    // Times no counter of samples holds, and a time that has passed.
+    CALL(scheduleStopWithFade(v, 1e300, 1e300));
+    CALL(scheduleStopWithFade(v, 1e300, 0.02));
+    CALL(scheduleStopWithFade(v, 1.0, 1e300));
+    CALL(scheduleStopWithFade(v, -1.0, 0.02));
   }
 }
 

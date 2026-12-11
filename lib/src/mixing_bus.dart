@@ -379,6 +379,7 @@ class Bus {
     AudioSource sound,
     Duration atTime, {
     Duration? duration,
+    Duration fadeOut = Duration.zero,
     double volume = 1,
     double pan = 0,
     double scale = 1,
@@ -397,6 +398,7 @@ class Bus {
       sound,
       atTime,
       duration: duration,
+      fadeOut: fadeOut,
       busId: busId,
       volume: volume,
       pan: pan,
@@ -531,6 +533,7 @@ class Bus {
     double posY,
     double posZ, {
     Duration? duration,
+    Duration fadeOut = Duration.zero,
     double velX = 0,
     double velY = 0,
     double velZ = 0,
@@ -554,6 +557,7 @@ class Bus {
       posY,
       posZ,
       duration: duration,
+      fadeOut: fadeOut,
       velX: velX,
       velY: velY,
       velZ: velZ,

@@ -55,7 +55,14 @@
 //               one, sample for sample, and stopAudioSourceWithFade only
 //               the voices of its sound; a voice that is not heard ends at
 //               once; a fade of 0 stops at once; a bus fades with what it
-//               plays; a stop that is already nearer is kept.
+//               plays; a stop that is already nearer is kept;
+//   scheduled   a stop scheduled with a fade (scheduleStopAt, scheduleStop):
+//               the voice fades to silence over the fade time and the fade
+//               ends on the stop, to the sample, with every size of mix
+//               buffer; a stop nearer than the fade leaves it the time
+//               there is; the fade is not the volume; it waits with the
+//               stop while the voice is paused; a stop scheduled again
+//               during the fade does not step; buses and voice groups.
 //
 // No audio device and no assets are used.
 //
@@ -1907,6 +1914,320 @@ void stopAll() {
   }
 }
 
+/// The largest distance of [out] from a voice of level [level] that is
+/// stopped [stopSamples] samples after the first of [out], with a linear
+/// fade over the last [fadeSamples] of them. The fade reaches silence on
+/// the last sample before the stop; without one that sample is at [level].
+double scheduledError(const std::vector<float> &out, float level,
+                      long long stopSamples, long long fadeSamples) {
+  double err = 0;
+  for (size_t n = 0; n < out.size(); n++) {
+    // The samples after this one, before the stop.
+    const long long r = stopSamples - 1 - (long long)n;
+    double want = level;
+    if (r < 0)
+      want = 0;
+    else if (r < fadeSamples)
+      want = level * (double)r / (double)fadeSamples;
+    err = std::max(err, std::fabs(out[n] - want));
+  }
+  return err;
+}
+
+void scheduled() {
+  struct Case {
+    unsigned int bufferSize, mixSize, stopSamples, fadeSamples;
+  };
+  const Case cases[] = {
+      {512, 512, 3000, 882},    // the fade spans two buffers
+      {1024, 1024, 3000, 882},
+      {2048, 2048, 3000, 882},  // inside one buffer
+      {2048, 2048, 5000, 441},
+      {512, 512, 6000, 3000},   // several buffers
+      {512, 512, 2048, 512},    // the stop on a buffer boundary
+      {512, 512, 1536, 1},
+      {1024, 300, 3000, 882},   // mix calls smaller than the buffer
+      {2048, 441, 4000, 2000},
+      {512, 512, 600, 2000},    // the stop is nearer than the fade
+      {2048, 2048, 100, 882},
+  };
+  // scheduleStopAt: an engine time.
+  for (const Case &c : cases) {
+    Engine e(c.bufferSize);
+    DcSource src;
+    SoLoud::handle h;
+    const float L = start(e, src, h);
+    const double fade = (double)c.fadeSamples / kRate;
+    e.s.scheduleStopAt(h, e.s.getEngineTime() + (double)c.stopSamples / kRate,
+                       fade);
+    CHECK(e.s.isValidVoiceHandle(h), "%u/%u/%u/%u: ended at the call",
+          c.bufferSize, c.mixSize, c.stopSamples, c.fadeSamples);
+    const unsigned int calls = c.stopSamples / c.mixSize + 2;
+    const std::vector<float> out = e.mix(calls, 0, c.mixSize);
+    const long long fadeSamples =
+        c.fadeSamples < c.stopSamples ? c.fadeSamples : c.stopSamples;
+    const double err = scheduledError(out, L, c.stopSamples, fadeSamples);
+    CHECK(err <= 1e-5,
+          "buffer %u, mix %u: a stop in %u samples with a fade of %u is off "
+          "by %g",
+          c.bufferSize, c.mixSize, c.stopSamples, c.fadeSamples, err);
+    CHECK(!e.s.isValidVoiceHandle(h),
+          "buffer %u, mix %u, stop %u, fade %u: the voice did not end",
+          c.bufferSize, c.mixSize, c.stopSamples, c.fadeSamples);
+  }
+  // scheduleStop: a time from now. With a fade the voice ends on that
+  // sample, where the fade does.
+  for (const Case &c : cases) {
+    Engine e(c.bufferSize);
+    DcSource src;
+    SoLoud::handle h;
+    const float L = start(e, src, h);
+    e.s.scheduleStop(h, (double)c.stopSamples / kRate,
+                     (double)c.fadeSamples / kRate);
+    const unsigned int calls = c.stopSamples / c.mixSize + 2;
+    const std::vector<float> out = e.mix(calls, 0, c.mixSize);
+    const long long fadeSamples =
+        c.fadeSamples < c.stopSamples ? c.fadeSamples : c.stopSamples;
+    const double err = scheduledError(out, L, c.stopSamples, fadeSamples);
+    CHECK(err <= 1e-5,
+          "scheduleStop, buffer %u, mix %u: a stop in %u samples with a fade "
+          "of %u is off by %g",
+          c.bufferSize, c.mixSize, c.stopSamples, c.fadeSamples, err);
+    CHECK(!e.s.isValidVoiceHandle(h),
+          "scheduleStop, buffer %u, mix %u, stop %u, fade %u: the voice did "
+          "not end",
+          c.bufferSize, c.mixSize, c.stopSamples, c.fadeSamples);
+  }
+  // Without a fade nothing changes: the stop cuts the sound on its sample.
+  {
+    Engine e;
+    DcSource src;
+    SoLoud::handle h;
+    const float L = start(e, src, h);
+    e.s.scheduleStopAt(h, e.s.getEngineTime() + 1000.0 / kRate);
+    const std::vector<float> out = e.mix(3);
+    CHECK(scheduledError(out, L, 1000, 0) <= 1e-6,
+          "a stop without a fade is off by %g",
+          scheduledError(out, L, 1000, 0));
+  }
+  // Every channel fades.
+  for (unsigned int c = 0; c < 2; c++) {
+    Engine e(512, 2);
+    DcSource stereo(2);
+    const SoLoud::handle h = e.s.play(stereo, 1.0f);
+    const float L = e.mix(4, c).back();
+    e.s.scheduleStopAt(h, e.s.getEngineTime() + 1500.0 / kRate, 700.0 / kRate);
+    const std::vector<float> out = e.mix(4, c);
+    CHECK(L > 0.1f, "channel %u is silent", c);
+    CHECK(scheduledError(out, L, 1500, 700) <= 1e-5,
+          "channel %u of a stereo source is off the fade by %g", c,
+          scheduledError(out, L, 1500, 700));
+  }
+  // The fade is not in the volume, and a setVolume() during it neither
+  // cancels it nor steps.
+  {
+    Engine e;
+    DcSource src;
+    SoLoud::handle h;
+    const float L = start(e, src, h, 0.8f);
+    e.s.scheduleStopAt(h, e.s.getEngineTime() + 4096.0 / kRate, 4096.0 / kRate);
+    std::vector<float> out = e.mix(4);
+    CHECK(std::fabs(e.s.getVolume(h) - 0.8f) < 1e-6f,
+          "the fade moved the volume to %g", e.s.getVolume(h));
+    e.s.setVolume(h, 0.4f);
+    const std::vector<float> more = e.mix(5);
+    const float before = out.back();
+    out.insert(out.end(), more.begin(), more.end());
+    // The volume moves over one buffer: half the level in 512 samples,
+    // under a fade that goes on to silence.
+    CHECK(maxStep(more, before) <= L / 512.0 + L / 4096.0 + 1e-6,
+          "setVolume() during the fade: a step of %g", maxStep(more, before));
+    CHECK(out[4096] == 0 && !e.s.isValidVoiceHandle(h),
+          "setVolume() during the fade moved the stop");
+  }
+  // A paused voice keeps its stop for when it resumes, and its fade with
+  // it: the samples it plays are the same.
+  {
+    Engine e;
+    DcSource src;
+    SoLoud::handle h;
+    const float L = start(e, src, h);
+    e.s.scheduleStopAt(h, e.s.getEngineTime() + 3072.0 / kRate, 1024.0 / kRate);
+    std::vector<float> out = e.mix(1);
+    e.s.setPause(h, true);
+    const std::vector<float> paused = e.mix(8);
+    CHECK(maxStep(paused, 0) == 0 && paused[0] == 0, "a paused voice sounds");
+    CHECK(e.s.isValidVoiceHandle(h), "the stop did not wait for the pause");
+    e.s.setPause(h, false);
+    const std::vector<float> more = e.mix(6);
+    out.insert(out.end(), more.begin(), more.end());
+    // The first sample after a resume is the empty history of the
+    // resampler (see fadeInError()).
+    out[512] = L;
+    CHECK(scheduledError(out, L, 3072, 1024) <= 1e-5,
+          "a pause before the fade put it off by %g",
+          scheduledError(out, L, 3072, 1024));
+    CHECK(!e.s.isValidVoiceHandle(h), "the voice did not end after a pause");
+  }
+  // A stop scheduled again while its fade runs: the new fade starts from
+  // full level, and the sound comes back to it without a step.
+  {
+    Engine e;
+    DcSource src;
+    SoLoud::handle h;
+    const float L = start(e, src, h);
+    e.s.scheduleStopAt(h, e.s.getEngineTime() + 2048.0 / kRate, 2048.0 / kRate);
+    std::vector<float> out = e.mix(2);  // half of the fade
+    CHECK(std::fabs(out.back() - L / 2) < L * 0.01, "half a fade is at %g",
+          out.back());
+    e.s.scheduleStopAt(h, e.s.getEngineTime() + 8192.0 / kRate, 1024.0 / kRate);
+    const std::vector<float> more = e.mix(17);
+    // The way back takes DECLICK_RELEASE_TIME for a whole gain: half of it.
+    const double back = SoLoud::AudioSourceInstance::DECLICK_RELEASE_TIME * kRate;
+    CHECK(maxStep(more, out.back()) <= L / back * 1.05 + L / 1024.0,
+          "a stop scheduled again during its fade: a step of %g",
+          maxStep(more, out.back()));
+    CHECK(std::fabs(more[1024] - L) <= 1e-5, "the sound did not come back: %g",
+          more[1024]);
+    std::vector<float> tail(more.begin() + 4096, more.end());
+    CHECK(scheduledError(tail, L, 4096, 1024) <= 1e-5,
+          "the fade of the new stop is off by %g",
+          scheduledError(tail, L, 4096, 1024));
+    CHECK(!e.s.isValidVoiceHandle(h), "the voice did not end at its new stop");
+  }
+  // A stop of scheduleStop() without a fade is replaced by one with a fade.
+  {
+    Engine e;
+    DcSource src;
+    SoLoud::handle h;
+    const float L = start(e, src, h);
+    e.s.scheduleStop(h, 1000.0 / kRate);
+    e.s.scheduleStop(h, 4000.0 / kRate, 500.0 / kRate);
+    const std::vector<float> out = e.mix(9);
+    CHECK(scheduledError(out, L, 4000, 500) <= 1e-5,
+          "a stop with a fade after one without is off by %g",
+          scheduledError(out, L, 4000, 500));
+  }
+  // A scheduleStop() without a fade that comes before a stop with one is
+  // the stop it is alone: the fade is of the other stop, not of this one.
+  {
+    std::vector<float> alone, both;
+    for (const bool withFade : {false, true}) {
+      Engine e;
+      DcSource src;
+      SoLoud::handle h;
+      start(e, src, h);
+      if (withFade)
+        e.s.scheduleStopAt(h, e.s.getEngineTime() + 6000.0 / kRate,
+                           3000.0 / kRate);
+      e.s.scheduleStop(h, 700.0 / kRate);
+      (withFade ? both : alone) = e.mix(6);
+      CHECK(!e.s.isValidVoiceHandle(h), "the voice did not end (%d)", withFade);
+    }
+    double diff = 0;
+    for (size_t n = 0; n < alone.size(); n++)
+      diff = std::max(diff, (double)std::fabs(alone[n] - both[n]));
+    CHECK(diff <= 1e-6,
+          "a stop without a fade took the fade of a later one: off by %g",
+          diff);
+  }
+  // A stop() with a fade before the scheduled one: the nearer end wins and
+  // nothing steps.
+  {
+    Engine e;
+    DcSource src;
+    SoLoud::handle h;
+    const float L = start(e, src, h);
+    e.s.scheduleStopAt(h, e.s.getEngineTime() + 4000.0 / kRate, 1000.0 / kRate);
+    e.mix(1);
+    e.s.stopWithFade(h, 600.0 / kRate);
+    const std::vector<float> out = e.mix(3);
+    CHECK(fadeError(out, L, 600) <= 1e-5,
+          "stopWithFade before a scheduled stop is off by %g",
+          fadeError(out, L, 600));
+    CHECK(!e.s.isValidVoiceHandle(h), "the voice outlived stopWithFade");
+  }
+  // A voice under a bus: the bus is mixed in blocks of 512 samples, ahead
+  // of the output, so the stop is up to a block early. The fade is as long
+  // and as straight.
+  {
+    Engine e;
+    SoLoud::Bus bus;
+    DcSource src;
+    e.s.play(bus);
+    const SoLoud::handle h = bus.play(src, 1.0f);
+    const SoLoud::handle other = bus.play(src, 1.0f);
+    const float L = e.mix(6).back() / 2;
+    e.s.scheduleStopAt(h, e.s.getEngineTime() + 3000.0 / kRate, 1000.0 / kRate);
+    std::vector<float> out = e.mix(8);
+    for (float &x : out) x -= L;
+    size_t end = 0;
+    while (end < out.size() && out[end] > 1e-6) end++;
+    CHECK(end <= 3000 && end + 512 >= 3000,
+          "under a bus the voice is silent from sample %zu", end);
+    const std::vector<float> faded(out.begin() + (end > 2000 ? end - 2000 : 0),
+                                   out.end());
+    CHECK(scheduledError(faded, L, end > 2000 ? 2001 : (long long)end + 1,
+                         1000) <= 1e-5,
+          "under a bus the fade is off its line by %g",
+          scheduledError(faded, L, end > 2000 ? 2001 : (long long)end + 1,
+                         1000));
+    CHECK(!e.s.isValidVoiceHandle(h), "under a bus the voice did not end");
+    CHECK(e.s.isValidVoiceHandle(other), "the other voice of the bus ended");
+  }
+  // The voice of a bus: everything the bus plays fades.
+  {
+    Engine e;
+    SoLoud::Bus bus;
+    DcSource src;
+    const SoLoud::handle busHandle = e.s.play(bus);
+    bus.play(src, 1.0f);
+    bus.play(src, 1.0f);
+    const float L = e.mix(6).back();
+    e.s.scheduleStopAt(busHandle, e.s.getEngineTime() + 3000.0 / kRate,
+                       1000.0 / kRate);
+    const std::vector<float> out = e.mix(7);
+    CHECK(scheduledError(out, L, 3000, 1000) <= 1e-5,
+          "the fade of a bus is off its line by %g",
+          scheduledError(out, L, 3000, 1000));
+    CHECK(!e.s.isValidVoiceHandle(busHandle), "the bus voice did not end");
+  }
+  // A voice group: each of its voices.
+  {
+    Engine e;
+    DcSource src;
+    const SoLoud::handle a = e.s.play(src, 1.0f);
+    const SoLoud::handle b = e.s.play(src, 0.5f);
+    const SoLoud::handle group = e.s.createVoiceGroup();
+    e.s.addVoiceToGroup(group, a);
+    e.s.addVoiceToGroup(group, b);
+    const float L = e.mix(4).back();
+    e.s.scheduleStopAt(group, e.s.getEngineTime() + 2000.0 / kRate,
+                       800.0 / kRate);
+    const std::vector<float> out = e.mix(5);
+    CHECK(scheduledError(out, L, 2000, 800) <= 1e-5,
+          "the fade of a voice group is off by %g",
+          scheduledError(out, L, 2000, 800));
+    CHECK(!e.s.isValidVoiceHandle(a) && !e.s.isValidVoiceHandle(b),
+          "a voice of the group did not end");
+    e.s.destroyVoiceGroup(group);
+  }
+  // A time that has passed stops at once; a negative fade is none.
+  {
+    Engine e;
+    DcSource src;
+    SoLoud::handle h;
+    start(e, src, h);
+    e.s.scheduleStopAt(h, e.s.getEngineTime() - 1.0, 1000.0 / kRate);
+    CHECK(!e.s.isValidVoiceHandle(h), "a stop in the past waits for a fade");
+    const float L = start(e, src, h);
+    e.s.scheduleStopAt(h, e.s.getEngineTime() + 1000.0 / kRate, -1.0);
+    const std::vector<float> out = e.mix(3);
+    CHECK(scheduledError(out, L, 1000, 0) <= 1e-6,
+          "a negative fade is off by %g", scheduledError(out, L, 1000, 0));
+  }
+}
+
 int main(int argc, char **argv) {
   ctest::parseArgs(argc, argv);
   if (ctest::selected("duration")) duration();
@@ -1921,5 +2242,6 @@ int main(int argc, char **argv) {
   if (ctest::selected("virtual")) virtualVoices();
   if (ctest::selected("block")) block();
   if (ctest::selected("stop_all")) stopAll();
+  if (ctest::selected("scheduled")) scheduled();
   return ctest::summary("declick_test");
 }

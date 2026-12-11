@@ -1361,8 +1361,20 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
   }
 
   @override
-  void stopScheduled(SoundHandle handle, Duration atTime) {
-    native.stopScheduled(handle.id, atTime.toDouble());
+  void stopScheduled(
+    SoundHandle handle,
+    Duration atTime, {
+    Duration fadeOut = Duration.zero,
+  }) {
+    if (fadeOut == Duration.zero) {
+      native.stopScheduled(handle.id, atTime.toDouble());
+    } else {
+      native.stopScheduledWithFade(
+        handle.id,
+        atTime.toDouble(),
+        fadeOut.toDouble(),
+      );
+    }
   }
 
   @override
@@ -1710,8 +1722,18 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
   }
 
   @override
-  PlayerErrors scheduleStop(SoundHandle handle, Duration duration) {
-    final e = native.scheduleStop(handle.id, duration.toDouble());
+  PlayerErrors scheduleStop(
+    SoundHandle handle,
+    Duration duration, {
+    Duration fadeOut = Duration.zero,
+  }) {
+    final e = fadeOut == Duration.zero
+        ? native.scheduleStop(handle.id, duration.toDouble())
+        : native.scheduleStopWithFade(
+            handle.id,
+            duration.toDouble(),
+            fadeOut.toDouble(),
+          );
     return PlayerErrors.values[e.value];
   }
 

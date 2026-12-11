@@ -350,6 +350,12 @@ namespace SoLoud
 		// scheduled since (see restoreMixCheckpoint_internal()), and the
 		// resample blocks belong to other voices by then.
 		aVoice->mStopSamplesLeft = -1;
+		// ###### flutter_soloud local patch (stop fade) ######
+		// A voice cut inside a quantum by its scheduled stop is cut there
+		// again when a rollback plays it once more (aExactEnd), with the
+		// fade that stop had. Any other end has none.
+		if (!aExactEnd)
+			aVoice->mStopFadeSamples = 0;
 		aVoice->mResampleData[0] = NULL;
 		aVoice->mResampleData[1] = NULL;
 		return true;
@@ -1599,6 +1605,8 @@ namespace SoLoud
 				long long samples = (long long)floor(
 					(e.mTime - aFromTime) * (time)mSamplerate + 0.5);
 				v->mStopSamplesLeft = samples;
+				// ###### flutter_soloud local patch (stop fade) ######
+				v->mStopFadeSamples = 0;
 				// The original stop already queued or dispatched its ended
 				// event; the re-mix's reproduction must not fire it again.
 				if (mRemixSuppressEndedCount < RETRO_JOURNAL_CAPACITY)
@@ -2086,7 +2094,7 @@ namespace SoLoud
 		return true;
 	}
 
-	bool Soloud::retroactiveStopVoiceAt_internal(unsigned int aSlot, time aEngineTime)
+	bool Soloud::retroactiveStopVoiceAt_internal(unsigned int aSlot, time aEngineTime, time aFadeTime)
 	{
 		SOLOUD_ASSERT(mInsideAudioThreadMutex);
 		if (!mRenderRing.isInited() || aSlot >= VOICE_COUNT || mVoice[aSlot] == NULL)
@@ -2097,10 +2105,24 @@ namespace SoLoud
 			return false;
 		// A scheduled stop behind the playhead clamps to the playhead (the
 		// as-soon-as-possible behavior of a plain stop()).
-		time t = playheadTimeLocked_internal();
+		const time playhead = playheadTimeLocked_internal();
+		time t = playhead;
 		if (aEngineTime > t)
 			t = aEngineTime;
-		const int ci = retroactiveBegin_internal(t);
+		// ###### flutter_soloud local patch (stop fade) ######
+		// With a fade the sound changes from where the fade starts, so the
+		// re-mix starts there: at the playhead when the fade should have
+		// started before it, which leaves the fade the time there is. The
+		// stop itself may be past the write head: the countdown goes on
+		// after the re-mix.
+		time from = t;
+		if (aFadeTime > 0)
+		{
+			from = t - aFadeTime;
+			if (from < playhead)
+				from = playhead;
+		}
+		const int ci = retroactiveBegin_internal(from);
 		if (ci < 0)
 			return false;
 		AudioSourceInstance *v = mVoice[aSlot];
@@ -2117,12 +2139,21 @@ namespace SoLoud
 		// rollback that crosses this point either finds the instance
 		// retired, with the time of this stop, and cuts it here again, or
 		// takes the legacy path.
-		long long samples = (long long)floor(
-			(t - mRemixCheckpointTime) * (time)mSamplerate + 0.5);
+		// ###### flutter_soloud local patch (stop fade) ######
+		// With a fade the stop may be far past the window: more samples
+		// than a long long counts are a stop that never comes.
+		const time left = (t - mRemixCheckpointTime) * (time)mSamplerate;
+		long long samples = left >= 4.0e18 ? 4000000000000000000LL : (long long)floor(left + 0.5);
 		if (samples < 0)
 			samples = 0;
 		v->mStopSamplesLeft = samples;
 		v->mStopEngineTime = t;
+		// ###### flutter_soloud local patch (stop fade) ######
+		// None for a plain stop, which also clears the one of a stop
+		// scheduled before. The checkpoint is not after the start of the
+		// fade, so the fade is not longer than the countdown.
+		const time fade = floor((t - from) * (time)mSamplerate + 0.5);
+		v->mStopFadeSamples = fade >= 4294967295.0 ? 4294967295u : fade > 0 ? (unsigned int)fade : 0;
 		retroactiveEnd_internal(ci);
 		return true;
 	}
