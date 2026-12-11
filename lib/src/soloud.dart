@@ -1295,6 +1295,22 @@ interface class SoLoud {
     if (!_controller.soLoudFFI.stateChangedController.hasListener) {
       _controller.soLoudFFI.stateChangedEvents.listen((newState) {
         _log.fine(() => 'Audio engine state changed: $newState');
+        if (_audioDeviceNotificationsController.hasListener) {
+          _audioDeviceNotificationsController.add(switch (newState) {
+            PlayerStateNotification.started => AudioDeviceNotification.started,
+            PlayerStateNotification.stopped => AudioDeviceNotification.stopped,
+            PlayerStateNotification.rerouted =>
+              AudioDeviceNotification.rerouted,
+            PlayerStateNotification.interruptionBegan =>
+              AudioDeviceNotification.interruptionBegan,
+            PlayerStateNotification.interruptionEnded =>
+              AudioDeviceNotification.interruptionEnded,
+            PlayerStateNotification.unlocked =>
+              AudioDeviceNotification.unlocked,
+            PlayerStateNotification.audioDeviceStartFailed =>
+              AudioDeviceNotification.startFailed,
+          });
+        }
         if (newState == PlayerStateNotification.audioDeviceStartFailed) {
           _log.severe(
             'The audio output device could not be started. Playback state is '
@@ -1346,6 +1362,21 @@ interface class SoLoud {
   /// not emit here.
   Stream<AudioDeviceStartFailure> get audioDeviceStartFailures =>
       _audioDeviceStartFailuresController.stream;
+
+  final StreamController<AudioDeviceNotification>
+  _audioDeviceNotificationsController = StreamController.broadcast();
+
+  /// Every notification the backend sends about the output device, as it
+  /// arrives: starts and stops (an idle stop, an automatic start from a play
+  /// or unpause, one the OS made), reroutes, interruptions and start
+  /// failures. For diagnostics: most come from the OS, and on Android only
+  /// [AudioDeviceNotification.started] and [AudioDeviceNotification.stopped]
+  /// are reliable (see `ma_device_notification_proc` in miniaudio.h).
+  /// Listening asks nothing of the engine: the notifications arrive whether
+  /// or not anything listens, and are dropped while nothing does. Never
+  /// emitted on the web.
+  Stream<AudioDeviceNotification> get audioDeviceNotifications =>
+      _audioDeviceNotificationsController.stream;
 
   /// Registers a freshly loaded sound, or throws if [error] says it did not
   /// load.

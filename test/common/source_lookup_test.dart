@@ -2,7 +2,8 @@
 // findAudioSourceByHandle with live, ended, stopped, made-up handles and a
 // disposed source; playSource (from a file on native, from a data: URL in
 // the browser) with its parameters and auto-dispose; audioDeviceStartFailures
-// republishing the native start-failure notification.
+// republishing the native start-failure notification; audioDeviceNotifications
+// republishing every device notification.
 @Tags(['device'])
 library;
 
@@ -200,6 +201,43 @@ void main() {
         ..add(PlayerStateNotification.stopped);
       await Future<void>.delayed(const Duration(milliseconds: 100));
       expect(failures, isEmpty);
+    });
+  });
+
+  group('audioDeviceNotifications', () {
+    test('republishes every native device notification', () async {
+      expect(soloud.audioDeviceNotifications.isBroadcast, isTrue);
+      final notifications = <AudioDeviceNotification>[];
+      final sub = soloud.audioDeviceNotifications.listen(notifications.add);
+      addTearDown(sub.cancel);
+      SoLoudController().soLoudFFI.stateChangedController
+        ..add(PlayerStateNotification.started)
+        ..add(PlayerStateNotification.stopped)
+        ..add(PlayerStateNotification.rerouted)
+        ..add(PlayerStateNotification.interruptionBegan)
+        ..add(PlayerStateNotification.interruptionEnded)
+        ..add(PlayerStateNotification.unlocked)
+        ..add(PlayerStateNotification.audioDeviceStartFailed);
+      expect(await waitUntil(() => notifications.length >= 7), isTrue);
+      expect(notifications, [
+        AudioDeviceNotification.started,
+        AudioDeviceNotification.stopped,
+        AudioDeviceNotification.rerouted,
+        AudioDeviceNotification.interruptionBegan,
+        AudioDeviceNotification.interruptionEnded,
+        AudioDeviceNotification.unlocked,
+        AudioDeviceNotification.startFailed,
+      ]);
+    });
+
+    test('every PlayerStateNotification has a public notification', () {
+      // The switch in SoLoud's state listener is exhaustive, so a new native
+      // event fails to compile until it is mapped; this keeps the public enum
+      // from growing values nothing sends.
+      expect(
+        AudioDeviceNotification.values,
+        hasLength(PlayerStateNotification.values.length),
+      );
     });
   });
 }
