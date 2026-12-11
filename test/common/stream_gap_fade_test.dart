@@ -7,8 +7,8 @@
 //
 // - a buffer stream (preserved and released) that runs out of data fades
 //   out, pauses to buffer, and fades in when it resumes;
-// - a pull stream that runs out of data fades out, and fades in when data
-//   arrives;
+// - a pull stream that runs out of data fades out, pauses to buffer, and
+//   fades in when data arrives;
 // - a pull stream that pauses to buffer while it still plays fades out
 //   first, and fades in when it resumes;
 // - a seek with a fade to a part that is not buffered fades in when the
@@ -192,15 +192,17 @@ void main() {
       );
     }
 
-    test('that runs out of data fades out, and in when data comes', () async {
+    test('that runs out of data fades out, pauses to buffer, and fades in '
+        'when data comes', () async {
       late final AudioSource stream;
+      final buffering = <bool>[];
       // Only the first request is answered: the data ends 300 frames into a
       // block of the mixer.
       const first = 60 * _block + 300;
       var requests = 0;
       stream = pullStream((offset) {
         if (requests++ == 0) feed(stream, 0, first);
-      });
+      }, onBuffering: buffering.add);
       final handle = soloud.play(stream);
       final recorder = await recordWhenHeard(handle);
 
@@ -210,14 +212,18 @@ void main() {
             const Duration(microseconds: first * 1000000 ~/ _rate - 1000),
       );
       expect(dry, isTrue, reason: 'the stream did not play its data');
+      final paused = await waitUntil(() => soloud.getPause(handle));
+      expect(paused, isTrue, reason: 'the stream did not pause to buffer');
       await recorder.more(4096);
-      expect(soloud.getPause(handle), isFalse);
 
-      // More than the stream needs to play on without pausing to buffer.
+      // Half a second: what the stream needs to resume.
       feed(stream, first, _rate ~/ 2);
+      final resumed = await waitUntil(() => !soloud.getPause(handle));
+      expect(resumed, isTrue, reason: 'the stream did not resume');
       await recorder.more(8192);
 
       expectFadesAroundTheGap(await recorder.finish());
+      expect(buffering, containsAllInOrder([true, false]));
       await soloud.disposeSource(stream);
     });
 
