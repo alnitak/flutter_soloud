@@ -6,11 +6,14 @@
 - **Pause without a click**: `setPause(handle, pause, fade: ...)` and `pauseSwitch(handle, fade: ...)` fade the sound out before pausing it, and fade it in when it resumes #643
 - **Stop or dispose many sounds without a click**: `stopAll`, `stopAudioSource`, `disposeSource`, `disposeAllSources` and `Bus.dispose` take the same `fadeOut`: the sounds fade to silence first. The disposes complete when the fade has ended #643
 - **Scheduled stops without a click**: `stopScheduled`, `scheduleStop` and the `duration` of `playScheduled` and `play3dScheduled` take a `fadeOut`: the sound fades to silence before the stop, and the fade ends exactly at the stop. A note with a `duration` gets a release with `fadeOut: const Duration(milliseconds: 20)` #643
+- **Start without a click**: `play(sound, fadeIn: ...)` and `play3d(..., fadeIn: ...)`, also on a bus, fade the sound in from silence. Useful when a sound does not start from silence: a loop region that starts in the middle, a sound moved with `seek` before it is resumed. The volume of the sound is not touched #643
+- **Filters without a click**: `activate(fade: ...)` and `deactivate(fade: ...)` fade a filter in and out instead of switching it at once. `deactivate` removes the filter when the fade has ended, and `activate` during the fade keeps it. Every filter has it, custom ones included, and the `wet` parameter is not touched #643
 - **`fadeVolume`**: `fadeVolume(handle, to, time, thenStop: true)` stops the sound when the fade ends, as `fadeScheduled` does: a fade-out no longer needs a separate `scheduleStop`.
 
 ### Behaviour changes
 - **`seek`** now returns a `Future<void>` instead of nothing. Without `fade` nothing else changes: the sound is moved before `seek` returns and the future needs no `await`. Projects that enable the `unawaited_futures` or `discarded_futures` lint get a warning on their `seek` calls: add `await`, or wrap the call in `unawaited(...)`.
 - **`Bus.dispose`** now returns a `Future<void>` instead of nothing, with the same lint warning. Without `fadeOut` nothing else changes: the bus is destroyed before `dispose` returns and the future needs no `await`.
+- **`deactivate`** of a filter now returns a `Future<void>` instead of nothing, with the same lint warning. Without `fade` nothing else changes: the filter is removed before `deactivate` returns and the future needs no `await`.
 
 ### Fixes
 - **iOS**: the app no longer freezes, sometimes for more than 2 seconds, when the audio route changes (headphones or a Bluetooth device connected or disconnected). Thanks to @AndrzejKaczynski #645
