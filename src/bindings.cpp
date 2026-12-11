@@ -4778,7 +4778,7 @@ extern "C"
       return invalidParameter;
 
     if (soundHash == 0 && busId == 0)
-      *index = player.get()->mFilters.isFilterActive(filterType);
+      *index = pin.get()->mFilters.isFilterActive(filterType);
     else
     {
       if (soundHash != 0)
@@ -5436,8 +5436,8 @@ extern "C"
 
     if (soundHash == 0 && busId == 0)
     {
-      *index = player.get()->mFilters.isFilterActive(FilterType::CustomFilter,
-                                                     customFilterId);
+      *index = pin.get()->mFilters.isFilterActive(FilterType::CustomFilter,
+                                                  customFilterId);
     }
     else if (soundHash != 0)
     {
