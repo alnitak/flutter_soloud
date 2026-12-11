@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-loading
-version: 8
+version: 9
 description: Teaches how to load audio into flutter_soloud via loadAsset/loadMem/loadFile/loadUrl and joinTwoSources, choose between LoadMode.memory and LoadMode.disk, and manage the AudioSource lifecycle (disposeSource, autoDispose, allInstancesFinished). Use when a user asks to load or play an audio file, asset, URL, or byte buffer, to preload game sound effects (gunshots, footsteps, UI clicks) or background music, to fix load errors, "no sound" bugs or sounds that start late because they are loaded when played, to handle web platform constraints, or to clean up/dispose loaded sounds.
 ---
 
@@ -34,7 +34,7 @@ Future<void> main() async {
 All loaders are on `SoLoud.instance` and require `await SoLoud.instance.init()` first (otherwise every loader throws `SoLoudNotInitializedException`).
 
 - `Future<AudioSource> loadAsset(String key, {LoadMode mode = LoadMode.memory, AssetBundle? assetBundle, bool autoDispose = false})` — `key` is an asset key like `'assets/sound.mp3'` (NOT a file path). On native, the asset is copied to a temp file and loaded from there. On Web it reads the bundle bytes and delegates to `loadMem`, so it works everywhere.
-- `Future<AudioSource> loadMem(String path, Uint8List buffer, {LoadMode mode = LoadMode.memory, bool autoDispose = false})` — `buffer` is the bytes of a *supported audio file* (any format listed below), not raw PCM. `path` is only a reference name to distinguish this buffer (e.g. `'my_sound.mp3'`), not a real filesystem path. The only loader usable on Web (and the one `loadAsset`/`loadUrl` delegate to there). On Web `memory` feeds the data to the engine in chunks, yielding to the event loop to keep the UI responsive, and `disk` keeps the compressed bytes and decodes while playing (see `LoadMode` below). Bytes that cannot be decoded throw `SoLoudFileLoadFailedException` on every platform.
+- `Future<AudioSource> loadMem(String path, Uint8List buffer, {LoadMode mode = LoadMode.memory, bool autoDispose = false})` — `buffer` is the bytes of a *supported audio file* (any format listed below), not raw PCM. `path` is only a reference name to distinguish this buffer (e.g. `'my_sound.mp3'`), not a real filesystem path. The only loader usable on Web (and the one `loadAsset`/`loadUrl` delegate to there). On Web `memory` feeds the data to the engine in chunks, yielding to the event loop to keep the UI responsive. On every platform `disk` keeps a copy of the compressed bytes and decodes it while playing; it never reads a file (see `LoadMode` below). Bytes that cannot be decoded throw `SoLoudFileLoadFailedException` on every platform.
 - `Future<AudioSource> loadFile(String path, {LoadMode mode = LoadMode.memory, bool autoDispose = false})` — absolute filesystem path. NOT available on Web: it throws `UnimplementedError` there (use `loadMem` instead).
 - `Future<AudioSource> loadUrl(String url, {LoadMode mode = LoadMode.memory, http.Client? httpClient, bool autoDispose = false})` — downloads the file, then loads it (temp file on native, `loadMem` on Web). Non-`200` status throws `SoLoudNetworkStatusCodeException`. Pass your own `http.Client` when loading many URLs at startup — otherwise a new client is created per call. On Web the request is subject to normal CORS rules.
 - `Future<AudioSource> joinTwoSources(String path, Uint8List bufferLeft, Uint8List bufferRight, {bool autoDispose = false})` — builds one stereo `AudioSource` from two buffers (bytes of supported audio files). Non-mono input is converted to mono on the native side; both sides are resampled to the engine sample rate; if lengths differ, the shorter side is padded with silence to match the longer. Always loads fully into RAM (`LoadMode.memory`), no `mode` parameter.
@@ -50,6 +50,8 @@ enum LoadMode {
 ```
 
 Use `memory` (the default) for sound effects and short sounds. Use `disk` for long tracks such as background music or the songs of a music player: seeking is quick in every format that `disk` streams, MP3 included.
+
+`disk` from a file on native platforms (`loadFile`, and `loadAsset`/`loadUrl` through their temporary file): each playing voice reads its file ahead on a thread of its own, so a slow read from storage, as on a phone while the app is in the background, does not stall the mix. Each playing voice holds about 8 s of its file (256 KB to 1 MB), and each source about 2 s of its start (64 to 512 KB), so a loop or a seek back to the start reads nothing from the file.
 
 `disk` and the OS-decoded formats: M4A/MP4 files stream from disk on Android, iOS and macOS (sample-accurate seek, gapless loops). Raw AAC, AC-3 and E-AC-3 files, and M4A/MP4 on Windows and Linux, cannot be streamed from disk: they are fully decoded into memory when loaded, exactly like `memory`.
 
