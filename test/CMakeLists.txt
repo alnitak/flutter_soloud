@@ -4657,7 +4657,7 @@ if(SOLOUD_XIPH_FOUND)
     ${REPO_ROOT}/src/audiobuffer/mp3_stream_decoder.cpp
     ${REPO_ROOT}/src/soloud/src/backend/null/soloud_null.cpp
   )
-  target_compile_definitions(wavstream_read_ahead_test PRIVATE WITH_NULL)
+  target_compile_definitions(wavstream_read_ahead_test PRIVATE WITH_NULL SOLOUD_LIFECYCLE_TEST_HOOKS)
   target_include_directories(wavstream_read_ahead_test PRIVATE ${XIPH_INCLUDE_DIR} ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src/audiosource/wav)
   target_link_libraries(wavstream_read_ahead_test PRIVATE ${XIPH_VORBISFILE_LIB} ${XIPH_VORBIS_LIB} ${XIPH_OGG_LIB} ${XIPH_OPUS_LIB} ${XIPH_FLAC_LIB} Threads::Threads ${SOLOUD_PLATFORM_LIBS})
  add_test(NAME wavstream_read_ahead_test COMMAND wavstream_read_ahead_test WORKING_DIRECTORY ${REPO_ROOT})

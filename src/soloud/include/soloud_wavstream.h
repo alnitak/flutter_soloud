@@ -75,9 +75,12 @@ namespace SoLoud
 	// Reader threads still running (each ends soon after its voice). For
 	// tests.
 	extern std::atomic<int> gWavStreamReadAheadReaders;
+#if defined(SOLOUD_LIFECYCLE_TEST_HOOKS)
 	// Test knob: microseconds every reader waits before each read, as slow
-	// storage would make it. 0 (the default) waits for nothing.
+	// storage would make it. 0 (the default) waits for nothing. Only in the
+	// test builds.
 	extern std::atomic<unsigned int> gWavStreamReadAheadTestDelayUs;
+#endif
 
 	struct ReadAheadState;
 
