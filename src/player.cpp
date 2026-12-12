@@ -2801,6 +2801,7 @@ bool Player::makeRoomForVoice(ActiveSound &sound)
 bool Player::registerVoice(ActiveSound &sound, SoLoud::handle handle,
                            bool userPaused)
 {
+    SOLOUD_TEST_BARRIER(voiceBeforeRegistration);
     try
     {
         std::unique_lock<std::recursive_mutex> lock(sounds_mutex);
@@ -2813,6 +2814,11 @@ bool Player::registerVoice(ActiveSound &sound, SoLoud::handle handle,
             soloud.stop(handle);
             return false;
         }
+        // A clocked or scheduled voice can finish before registration.
+        // Check under the same lock as removeHandle: either the voice is
+        // already gone, or its callback will see the entry we add here.
+        if (!soloud.isValidVoiceHandle(handle))
+            return true;
         sound.handle.push_back({handle, MAX_DOUBLE, userPaused});
         mSoundByHandle[handle] = &sound;
     }

@@ -141,6 +141,8 @@ namespace soloud_test
     /// A voice has left the engine but the callback has yet to remove
     /// its handle from the Player.
     voiceEndedBeforeRemoval,
+    /// The engine has started the voice but Player has not registered it.
+    voiceBeforeRegistration,
     barrierCount
   };
 

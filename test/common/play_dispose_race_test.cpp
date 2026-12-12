@@ -661,6 +661,29 @@ void staleVoiceEnd()
     expectNothingLeft("new session");
 }
 
+void endBeforeRegistration()
+{
+    const auto hash = loadTestWaveform();
+    unsigned int voice = 0;
+    soloud_test::armBarrier(DeviceBarrier::voiceBeforeRegistration);
+    BackgroundCall starting([&] {
+        playClocked(hash, 0, 0, 1, 0, 1, false, 0, 0, -1, -1, &voice);
+    });
+    if (!waitBarrierReachedFor(DeviceBarrier::voiceBeforeRegistration, kProgressMs))
+        endRun("clocked play never reached registration");
+    EXPECT(getVoiceCount() == 1, "clocked voice did not start");
+    // Force the end callback in the same window as a short sound ending
+    // on the mixer before playClocked returns.
+    stopAll();
+    EXPECT(getVoiceCount() == 0, "voice did not end before registration");
+    soloud_test::releaseBarrier(DeviceBarrier::voiceBeforeRegistration);
+    starting.join();
+    EXPECT(soloudTestSoundHandleCount() == 0,
+           "registered an ended handle with no callback left to remove it");
+    disposeAllSound();
+    expectNothingLeft("end before registration");
+}
+
 void countDuringDispatch()
 {
     const auto limit = getMaxActiveVoiceCount();
@@ -726,6 +749,7 @@ int main(int argc, char **argv)
         {"pause", racePausesAgainstDisposals},
         {"count", countDuringDispatch},
         {"stale", staleVoiceEnd},
+        {"registration", endBeforeRegistration},
     };
 
     const char *only = argc > 1 ? argv[1] : nullptr;
