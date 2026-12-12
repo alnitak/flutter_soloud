@@ -4056,6 +4056,7 @@ set_tests_properties(render_ring_device_test PROPERTIES LABELS "common" SKIP_REG
 # ---- test/common/render_ring_test.sh
 add_executable(render_ring_test
   ${REPO_ROOT}/test/common/render_ring_test.cpp
+  ${REPO_ROOT}/src/device_lifecycle_test_hooks.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_audiosource.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_bus.cpp
@@ -4079,8 +4080,8 @@ add_executable(render_ring_test
   ${REPO_ROOT}/src/soloud/src/core/soloud_thread.cpp
   ${REPO_ROOT}/src/soloud/src/backend/null/soloud_null.cpp
 )
-target_compile_definitions(render_ring_test PRIVATE WITH_NULL)
-target_include_directories(render_ring_test PRIVATE ${REPO_ROOT}/src/soloud/include)
+target_compile_definitions(render_ring_test PRIVATE WITH_NULL SOLOUD_LIFECYCLE_TEST_HOOKS)
+target_include_directories(render_ring_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include)
 target_link_libraries(render_ring_test PRIVATE Threads::Threads ${SOLOUD_PLATFORM_LIBS})
 add_test(NAME render_ring_test COMMAND render_ring_test WORKING_DIRECTORY ${REPO_ROOT})
 set_tests_properties(render_ring_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)

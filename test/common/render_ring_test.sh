@@ -4,7 +4,8 @@
 # is needed.
 #
 # Pass --tsan to build under ThreadSanitizer, or --asan for AddressSanitizer
-# with UndefinedBehaviorSanitizer.
+# with UndefinedBehaviorSanitizer. Built with the test barriers
+# (SOLOUD_LIFECYCLE_TEST_HOOKS), which park the render worker.
 
 set -e
 
@@ -23,9 +24,12 @@ fi
 
 c++ -std=c++17 -Wall -Wextra -pthread "${SANITIZER[@]}" \
     -DWITH_NULL \
+    -DSOLOUD_LIFECYCLE_TEST_HOOKS \
+    -I src \
     -I src/soloud/include \
     -o "$OUT" \
     test/common/render_ring_test.cpp \
+    src/device_lifecycle_test_hooks.cpp \
     src/soloud/src/core/*.cpp \
     src/soloud/src/backend/null/soloud_null.cpp
 
