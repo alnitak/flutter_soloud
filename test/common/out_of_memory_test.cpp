@@ -39,6 +39,8 @@
 #include "soloud_wavstream.h"
 
 #include "audiobuffer/stream_decoder.h"
+#include "active_sound.h"
+#include "filters/filters.h"
 
 #include <signal.h>
 #include <sys/wait.h>
@@ -658,6 +660,29 @@ void exportCountdown(const char *label, std::function<PlayerErrors()> op,
     CHECK(leaks == 0, "%s: %d failures leaked", label, leaks);
 }
 
+// addFilter must not leave a filter in the engine if allocating its
+// owner or growing the filter list fails. No voice is needed for this.
+void scenarioFilterOwner() {
+  for (long n = 0; n < kMaxN; ++n) {
+    oom::clearTracked();
+    bool injected;
+    {
+      SoLoud::Soloud engine;
+      ActiveSound sound;
+      sound.sound = std::make_unique<SoLoud::Wav>();
+      Filters filters(&engine, &sound, nullptr);
+      const auto r = callExport(n, [&] { return filters.addFilter(EchoFilter); });
+      injected = r.injected;
+      CHECK((sound.sound->mFilter[0] != nullptr) == !injected,
+            "filter installed without an owner at #%ld", n);
+      CHECK(filters.isFilterActive(EchoFilter) == (injected ? -1 : 0),
+            "wrong filter index at #%ld", n);
+    }
+    CHECK(oom::liveTracked() == 0, "filter owner leaked at #%ld", n);
+    if (!injected) break;
+  }
+}
+
 void scenarioBindings() {
   std::printf("bindings exports (miniaudio null backend)\n");
   if (initEngine(-1, 44100, 1024, 2, 0, 0, 0) != noError) {
@@ -879,6 +904,7 @@ const Scenario kScenarios[] = {
     {"voices_filter", scenarioVoicesWithFilter},
     {"voice_groups", scenarioVoiceGroups},
     {"voice_limit", scenarioVoiceLimit},
+    {"filter_owner", scenarioFilterOwner},
     {"stream_decoders", scenarioStreamDecoders},
     {"bindings", scenarioBindings},
 };

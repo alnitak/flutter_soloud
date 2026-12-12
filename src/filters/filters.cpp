@@ -274,6 +274,11 @@ PlayerErrors Filters::addFilter(FilterType filterType, int customFilterId,
       return filterAlreadyAdded;
   }
 
+  // Allocate the owner and its slot before the engine can see the filter.
+  // A failed allocation after attachment would leave a leaked or freed
+  // filter in the source, bus or global chain.
+  filters.reserve(filtersSize + 1);
+  auto nfo = std::make_unique<FilterObject>(filterType, nullptr, assignedCustomId);
   SoLoud::Filter *newFilter = nullptr;
   switch (filterType) {
   case BiquadResonantFilter:
@@ -357,9 +362,7 @@ PlayerErrors Filters::addFilter(FilterType filterType, int customFilterId,
     }
   }
 
-  // Create FilterObject taking ownership of raw pointer
-  std::unique_ptr<FilterObject> nfo =
-      std::make_unique<FilterObject>(filterType, newFilter, assignedCustomId);
+  nfo->filter.reset(newFilter);
   filters.insert(filters.begin() + position, std::move(nfo));
 
   return noError;
