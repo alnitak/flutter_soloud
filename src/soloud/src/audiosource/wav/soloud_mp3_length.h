@@ -82,7 +82,10 @@ namespace SoLoud
 		unsigned char probe[kProbe];
 		const size_t n = mp3.streamLength - end < kProbe ?
 			(size_t)(mp3.streamLength - end) : kProbe;
-		const unsigned char *after = frame + bytes;
+		// ###### flutter_soloud local patch (MP3 probe pointer) ######
+		// Pointed into the decoder's buffer only when the probe is there:
+		// past the buffer, even unread, the pointer is undefined.
+		const unsigned char *after = probe;
 		if (!memory && end + n > mp3.streamCursor)
 		{
 			if (!file || end > INT_MAX || file->pos() > INT_MAX)
@@ -93,8 +96,9 @@ namespace SoLoud
 			file->seek(pos);
 			if (got != n)
 				return;
-			after = probe;
 		}
+		else
+			after = frame + bytes;
 		for (size_t i = 0; i < n; ++i)
 			if (after[i] != 0)
 				return;
