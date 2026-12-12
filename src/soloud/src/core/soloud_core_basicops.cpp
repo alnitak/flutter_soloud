@@ -162,7 +162,8 @@ namespace SoLoud
 
 		// Creation of an audio instance may take significant amount of time,
 		// so let's not do it inside the audio thread mutex.
-		aSound.mSoloud = this;
+		// ###### flutter_soloud local patch (source engine pointer) ######
+		bindSourceEngine_internal(*this, aSound);
 		SoLoud::AudioSourceInstance *instance = aSound.createInstance();
 
 		lockAudioMutex_internal();
@@ -332,7 +333,8 @@ namespace SoLoud
 			{
 				aSound.stop();
 			}
-			aSound.mSoloud = this;
+			// ###### flutter_soloud local patch (source engine pointer) ######
+			bindSourceEngine_internal(*this, aSound);
 			SoLoud::AudioSourceInstance *instance = aSound.createInstance();
 			lockAudioMutex_internal();
 			int ch = insertVoice_internal(aSound, instance, aVolume, aPan, 1, aBus);
@@ -491,7 +493,8 @@ namespace SoLoud
 			{
 				aSound.stop();
 			}
-			aSound.mSoloud = this;
+			// ###### flutter_soloud local patch (source engine pointer) ######
+			bindSourceEngine_internal(*this, aSound);
 			SoLoud::AudioSourceInstance *instance = aSound.createInstance();
 			lockAudioMutex_internal();
 			int ch = insertVoice_internal(aSound, instance, aVolume, aPan, 1, aBus);

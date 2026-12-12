@@ -29,6 +29,17 @@ freely, subject to the following restrictions:
 
 namespace SoLoud
 {
+	// ###### flutter_soloud local patch (source engine pointer) ######
+	// Bus::createInstance needs the engine before it can stop its previous
+	// voice. That voice can still be mixing and reading this pointer.
+	inline void bindSourceEngine_internal(Soloud &aEngine, AudioSource &aSound)
+	{
+		aEngine.lockAudioMutex_internal();
+		if (aSound.mSoloud != &aEngine)
+			aSound.mSoloud = &aEngine;
+		aEngine.unlockAudioMutex_internal();
+	}
+
 	// SDL1 back-end initialization call
 	result sdl1_init(SoLoud::Soloud *aSoloud, unsigned int aFlags = Soloud::CLIP_ROUNDOFF, unsigned int aSamplerate = 44100, unsigned int aBuffer = 2048, unsigned int aChannels = 2);
 

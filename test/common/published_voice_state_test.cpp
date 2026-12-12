@@ -75,6 +75,7 @@
 #include "player.h"
 #include "soloud.h"
 #include "soloud_audiosource.h"
+#include "soloud_bus.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1026,6 +1027,30 @@ void testGlobalVolumeReplacedMidBlock()
     soloud.deinit();
 }
 
+// BusInstance reads its source's engine pointer on the mixer. Replaying
+// the bus must not race that read, even when the pointer stays the same.
+void testBusReplay()
+{
+    SoLoud::Soloud soloud;
+    SoLoud::Bus bus;
+    if (!initEngine(soloud, false))
+        return;
+    Stall stall;
+    Tone tone(0.2f, 0, &stall);
+    const auto voice = soloud.play(bus);
+    EXPECT(voice && bus.play(tone), "could not play through the bus");
+    stall.armed.store(true);
+    std::thread mixer([&] { mixBlock(soloud, false); });
+    // Observe the mix without synchronizing the bus read with the
+    // upcoming write. Only the engine's own locking should order them.
+    EXPECT(waitFor([&] { return stall.inside.load(std::memory_order_relaxed); }, 5000),
+           "the mixer never entered the bus");
+    const auto next = soloud.play(bus);
+    mixer.join();
+    EXPECT(next && !soloud.isValidVoiceHandle(voice), "bus replay failed");
+    soloud.deinit();
+}
+
 void testPausedBirth()
 {
     SoLoud::Soloud soloud;
@@ -1562,6 +1587,8 @@ int main(int argc, char **argv)
     }
     if (run("paused-birth"))
         testPausedBirth();
+    if (run("bus-replay"))
+        testBusReplay();
     if (run("group-destroy"))
         testGroupDestruction();
     if (run("stale-handle"))
