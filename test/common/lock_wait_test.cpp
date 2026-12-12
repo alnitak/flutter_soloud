@@ -22,9 +22,11 @@
 //     stream's seek (pullSeekDiscarding) and the handler waits to count, a
 //     device start, which clears the interruption latch under that lock,
 //     still returns.
-//   * recount: since the count is made without the lock, a voice that stops
-//     after it and asks for an idle stop before the handler's start (which
-//     supersedes it) must not leave the device running with nothing to play.
+//   * recount, recount-stopped: since the count is made without the lock, a
+//     voice that stops after it and asks for an idle stop before the
+//     handler's start (which supersedes it, or runs first and is undone by
+//     it) must not leave the device running with nothing to play: once the
+//     handler's start has run, the device runs, then goes idle.
 //
 // The interruptions are delivered through the backend's notification path,
 // as the OS delivers them, holding no lock of the plugin's.
@@ -530,17 +532,24 @@ void deviceStartDoesNotWaitForAnInterruptionsCount()
 /// The handler counts the active voices without mInterruptionMutex, then
 /// takes it again to ask for the device to start. A voice may stop in
 /// between and ask for an idle stop, which that start then supersedes (a
-/// start supersedes all idle work). The handler must ask for an idle
-/// evaluation again after its start, or the device keeps running with
-/// nothing to play.
+/// start supersedes all idle work), or which stops the device before the
+/// start starts it again. The handler must ask for an idle evaluation again
+/// after its start, or the device keeps running with nothing to play.
 ///
 /// With a short idle timeout, the handler parks after counting the only
 /// voice (audioInterruptionCounted), and the mixer ends that voice and asks
-/// for an idle evaluation. Once the handler is released, the device must go
-/// idle.
-void deviceGoesIdleWhenAVoiceStopsAfterTheCount()
+/// for an idle evaluation. The handler is then released: in recount most
+/// likely while that idle stop is still pending, in recount-stopped once it
+/// has stopped the device. The device going idle at the end proves nothing
+/// unless it comes after the handler's start: the scheduler parks in that
+/// start (performAudioDeviceStartEntered), the device must run once it is
+/// released, and only then go idle.
+void deviceGoesIdleWhenAVoiceStopsAfterTheCount(bool idleStopFirst)
 {
-    const char *what = "a voice stopping after an interruption's count";
+    const char *what = idleStopFirst
+                           ? "a voice stopping after an interruption's count, "
+                             "its idle stop done before the recovery"
+                           : "a voice stopping after an interruption's count";
     std::printf("%s\n", what);
 
     setAudioDeviceIdleTimeout(kShortIdleTimeoutMs);
@@ -570,14 +579,40 @@ void deviceGoesIdleWhenAVoiceStopsAfterTheCount()
     scheduleStop(voice, 0.02f);
     EXPECT(waitForVoiceEnded(voice, kProgressMs),
            "%s: the voice's end should be reported", what);
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    if (idleStopFirst)
+        EXPECT(waitForDeviceState(audioDeviceStopped, kProgressMs),
+               "%s: the ended voice's idle stop should stop the device "
+               "(state %d)",
+               what, static_cast<int>(getAudioDeviceState()));
+    else
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
+    const int startsBefore = soloud_test::backendDeviceStartCount();
+    soloud_test::armBarrier(DeviceBarrier::performAudioDeviceStartEntered);
     soloud_test::releaseBarrier(DeviceBarrier::audioInterruptionCounted);
     interruption.join();
+    if (!waitBarrierReachedFor(DeviceBarrier::performAudioDeviceStartEntered,
+                               kProgressMs))
+        endRun("the interruption's end never had the device started");
+    // No idle stop runs while the scheduler is parked in the start.
+    const bool stoppedAtStart = getAudioDeviceState() == audioDeviceStopped;
+    if (idleStopFirst)
+        EXPECT(stoppedAtStart,
+               "%s: the device should be stopped when the recovery starts it",
+               what);
+    soloud_test::releaseBarrier(DeviceBarrier::performAudioDeviceStartEntered);
 
+    EXPECT(waitForDeviceState(audioDeviceStarted, kProgressMs),
+           "%s: the device should run after the interruption's start "
+           "(state %d)",
+           what, static_cast<int>(getAudioDeviceState()));
+    if (stoppedAtStart)
+        EXPECT(soloud_test::backendDeviceStartCount() > startsBefore,
+               "%s: the interruption's start should start the stopped device",
+               what);
     EXPECT(waitForDeviceState(audioDeviceStopped, kProgressMs),
-           "%s: the device should go idle (state %d): the handler's start "
-           "superseded the idle stop the ended voice asked for",
+           "%s: the device should then go idle (state %d): nothing asked "
+           "for an idle stop after the handler's start",
            what, static_cast<int>(getAudioDeviceState()));
 
     setAudioDeviceIdleTimeout(kQuietIdleTimeoutMs);
@@ -586,6 +621,16 @@ void deviceGoesIdleWhenAVoiceStopsAfterTheCount()
     EXPECT(startAudioDevice() == PlayerErrors::noError &&
                waitForDeviceState(audioDeviceStarted, kProgressMs),
            "%s: the device should start again", what);
+}
+
+void deviceGoesIdleWhenAVoiceStopsAfterTheCountPending()
+{
+    deviceGoesIdleWhenAVoiceStopsAfterTheCount(false);
+}
+
+void deviceGoesIdleWhenAVoiceStopsAfterTheCountStopped()
+{
+    deviceGoesIdleWhenAVoiceStopsAfterTheCount(true);
 }
 
 } // namespace
@@ -604,7 +649,9 @@ int main(int argc, char **argv)
         {"idle", false, mixerDoesNotWaitForTheLifecycleLock},
         {"idle-ahead", true, renderWorkerDoesNotWaitForTheLifecycleLock},
         {"interruption", false, deviceStartDoesNotWaitForAnInterruptionsCount},
-        {"recount", false, deviceGoesIdleWhenAVoiceStopsAfterTheCount},
+        {"recount", false, deviceGoesIdleWhenAVoiceStopsAfterTheCountPending},
+        {"recount-stopped", false,
+         deviceGoesIdleWhenAVoiceStopsAfterTheCountStopped},
     };
 
     const char *only = argc > 1 ? argv[1] : nullptr;
