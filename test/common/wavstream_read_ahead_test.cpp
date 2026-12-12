@@ -11,7 +11,8 @@
 //   returns the same bytes, counts, pos() and eof(), with rings and heads of
 //   every shape (tiny and odd, holding the whole file, none), with no reader,
 //   with the knob off, and with a head the file no longer matches (a file
-//   replaced since its source loaded);
+//   replaced since its source loaded), and an identity whose file index
+//   can't tell one file from another (ReFS) matches no file;
 // - read at a pace, nothing is read on the reading thread once the reader
 //   has started, through the whole file and back round a loop, and a file
 //   that fits the ring loops without the disk at all;
@@ -463,6 +464,36 @@ void testRewrittenSameSecond() {
     const unsigned int n = file.read(got.data(), (unsigned int)got.size());
     CHECK(n == after.size() && got == after, "same second: read %u bytes, %s", n,
           got == after ? "same" : (std::memcmp(got.data(), before.data(), 1024) == 0 ? "the old head" : "other bytes"));
+}
+
+// Windows gives a file the file system has no 64-bit index for (ReFS, whose
+// file IDs are 128 bits) an index of all ones: every such file of one size
+// and time written on the volume would have the same identity. A voice uses
+// no head by an identity with that index, nor takes its reader's handle to
+// be its own file by it; by any other index it does. Only ReFS gives one,
+// so the comparisons are tested here, on identities made for them.
+void testUnknownFileIndex() {
+    std::printf("an identity whose file index is all ones (ReFS) is no file's\n");
+    SoLoud::ReadAheadFileIdentity id = {};
+    id.size = 300 * 1024;
+    id.modified = 1700000000;
+    id.modifiedNs = 123456700;
+    id.device = 0x1234ABCDULL;
+    SoLoud::ReadAheadHead head;
+    head.start = 0;
+    head.fileLength = (unsigned int)id.size;
+    head.fileModified = id.modified;
+    head.fileModifiedNs = id.modifiedNs;
+    head.fileDevice = id.device;
+    for (const unsigned long long index : {0x0001000000004321ULL, ~0ULL}) {
+        id.inode = index;
+        head.fileInode = index;
+        const bool known = index != ~0ULL;
+        CHECK(SoLoud::readAheadHeadIsOf(head, id) == known, "file index %llx: the head %s", index,
+              known ? "isn't of its file" : "is of a file it can't tell");
+        CHECK(SoLoud::readAheadSameFile(id, id) == known, "file index %llx: the same file %s", index,
+              known ? "isn't" : "by an index that can't tell");
+    }
 }
 
 void testTouchedFile() {
@@ -1631,6 +1662,7 @@ int main(int argc, char **argv) {
     testReplacedSameSizeAndTime();
     testRewrittenSameSecond();
     testTouchedFile();
+    testUnknownFileIndex();
     testGrowingFileDirect();
     testGrowingFileReadAhead();
     testGrowingFileSeek();

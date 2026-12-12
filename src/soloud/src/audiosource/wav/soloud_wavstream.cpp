@@ -359,20 +359,36 @@ namespace SoLoud
 
 	namespace
 	{
-		// Whether aHead was read from the file aId is now: the same file, size
-		// and time written. That time may also have gone back to its second or
-		// its microsecond, and no further: setting a file's access time (as an
-		// app's cache may whenever it uses a file) writes its time written
-		// back too, on some systems to the microsecond or the second only. A
-		// write since can't make it either, being later.
-		bool headIsOf(const ReadAheadHead &aHead, const ReadAheadFileIdentity &aId)
+		// Whether an identity tells which file it is: not with a file index
+		// of all ones, Windows' index for a file the file system has none of
+		// 64 bits for (ReFS, whose file IDs are 128 bits). Two files of the
+		// same size and time written on the volume would have the same
+		// identity.
+		bool identityKnown(unsigned long long aInode)
 		{
-			if (aHead.fileLength != aId.size || aHead.fileModified != aId.modified ||
-				aHead.fileDevice != aId.device || aHead.fileInode != aId.inode)
-				return false;
-			return aId.modifiedNs == aHead.fileModifiedNs || aId.modifiedNs == 0 ||
-				   aId.modifiedNs == aHead.fileModifiedNs - aHead.fileModifiedNs % 1000;
+			return aInode != ~0ULL;
 		}
+	}
+
+	// Whether aHead was read from the file aId is now: the same file, size
+	// and time written. That time may also have gone back to its second or
+	// its microsecond, and no further: setting a file's access time (as an
+	// app's cache may whenever it uses a file) writes its time written back
+	// too, on some systems to the microsecond or the second only. A write
+	// since can't make it either, being later.
+	bool readAheadHeadIsOf(const ReadAheadHead &aHead, const ReadAheadFileIdentity &aId)
+	{
+		if (!identityKnown(aId.inode) || aHead.fileLength != aId.size || aHead.fileModified != aId.modified ||
+			aHead.fileDevice != aId.device || aHead.fileInode != aId.inode)
+			return false;
+		return aId.modifiedNs == aHead.fileModifiedNs || aId.modifiedNs == 0 ||
+			   aId.modifiedNs == aHead.fileModifiedNs - aHead.fileModifiedNs % 1000;
+	}
+
+	bool readAheadSameFile(const ReadAheadFileIdentity &aA, const ReadAheadFileIdentity &aB)
+	{
+		return identityKnown(aA.inode) && aA.device == aB.device && aA.inode == aB.inode && aA.size == aB.size &&
+			   aA.modified == aB.modified && aA.modifiedNs == aB.modifiedNs;
 	}
 
 	// Shared by a voice's ReadAheadFile and its reader thread; whichever
@@ -610,7 +626,7 @@ namespace SoLoud
 			return SO_NO_ERROR;
 
 		// The head only if the file is the one it was read from.
-		if (aHead && headIsOf(*aHead, id) && !aHead->bytes.empty() && aHead->start < mLength)
+		if (aHead && readAheadHeadIsOf(*aHead, id) && !aHead->bytes.empty() && aHead->start < mLength)
 		{
 			mHead = aHead;
 			mHeadStart = aHead->start;
@@ -635,11 +651,10 @@ namespace SoLoud
 				break;
 			// Opened by name again: the same file only if it is the very
 			// one, unchanged (not one put in its place, or written, since).
-			// Otherwise it changed while this opened: no head either.
+			// Otherwise it changed while this opened, or its identity can't
+			// tell (readAheadSameFile): no head either, and no reader.
 			ReadAheadFileIdentity readerId;
-			if (!readAheadFileIdentity(readerFile->mFileHandle, readerId) || readerId.device != id.device ||
-				readerId.inode != id.inode || readerId.size != id.size || readerId.modified != id.modified ||
-				readerId.modifiedNs != id.modifiedNs)
+			if (!readAheadFileIdentity(readerFile->mFileHandle, readerId) || !readAheadSameFile(readerId, id))
 			{
 				mHead.reset();
 				mHeadStart = 0;
@@ -1519,8 +1534,11 @@ namespace SoLoud
 		{
 			return;
 		}
+		// No head for a file whose identity can't tell it from another: no
+		// voice would use it.
 		ReadAheadFileIdentity id;
-		if (!readAheadFileIdentity(aFile.mFileHandle, id) || id.size != mFileLength || id.size > kLargestReadAheadFile)
+		if (!readAheadFileIdentity(aFile.mFileHandle, id) || !identityKnown(id.inode) || id.size != mFileLength ||
+			id.size > kLargestReadAheadFile)
 			return;
 		head->fileLength = (unsigned int)id.size;
 		head->fileModified = id.modified;

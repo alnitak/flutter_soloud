@@ -124,6 +124,15 @@ namespace SoLoud
 		unsigned long long fileInode;
 	};
 
+	// Whether aHead was read from the file aId is now, and whether aA and aB
+	// are one file, unchanged: the same file (device and inode), size and
+	// time written. Never for a file index (inode) of all ones: Windows gives
+	// that where the file system has no 64-bit index for the file (ReFS,
+	// whose IDs are 128 bits), and any file of the same size and time on the
+	// volume would match it.
+	bool readAheadHeadIsOf(const ReadAheadHead &aHead, const ReadAheadFileIdentity &aId);
+	bool readAheadSameFile(const ReadAheadFileIdentity &aA, const ReadAheadFileIdentity &aB);
+
 	// A File over a file on disk for one voice, read ahead by a thread of its
 	// own. Reads, seeks, pos() and eof() behave as DiskFile's do: eof() is
 	// true once a read came short at the end, until the next seek (or
