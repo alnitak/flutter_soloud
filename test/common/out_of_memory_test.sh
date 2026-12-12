@@ -10,7 +10,8 @@
 #   - voice groups are created and grown (createVoiceGroup, addVoiceToGroup),
 #   - the stream decoders are fed,
 #   - the FFI exports loadMem, play, play3d, loadWaveform, setBufferStream +
-#     addAudioDataStream, createBus + busPlayOnEngine run.
+#     addAudioDataStream, createBus + busPlayOnEngine run, and disposeSound
+#     disposes a sound with a voice playing.
 # Checks: no crash or deadlock (each scenario runs in a child process), an
 # error or a complete success, the object usable again, no leaked
 # allocation, no C++ exception escaping an FFI export. malloc failures inside

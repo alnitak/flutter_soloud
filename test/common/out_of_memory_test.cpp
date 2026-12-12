@@ -693,6 +693,71 @@ void scenarioBindings() {
       },
       stopVoice, alive);
 
+  // disposeSound with a voice playing. Whatever allocation fails, the sound
+  // is gone afterwards, and so is its voice: a disposal that throws after it
+  // has marked the sound disposed must not leave it loaded, its voice
+  // playing and every later play of it refused.
+  {
+    const char *label = "disposeSound with a voice playing";
+    int escaped = 0, playing = 0, loaded = 0, broken = 0, leaks = 0;
+    long firstPlaying = -1;
+    long n = 0;
+    for (; n < kMaxN; n = nextN(n)) {
+      unsigned int disposedHash = 0, voice = 0;
+      Bytes copy = wav;
+      char name[] = "oom-dispose.wav";
+      if (loadMem(name, copy.data(), static_cast<int>(copy.size()), 1,
+                  &disposedHash) != noError ||
+          play(disposedHash, 0, 1.0f, 0.0f, false, true, 0, 0, -1, -1, 1.0f,
+               &voice) != noError) {
+        CHECK(false, "%s: the sound did not load and play at N=%ld", label, n);
+        break;
+      }
+      oom::clearTracked();
+      const ExportResult r = callExport(n, [&] {
+        disposeSound(disposedHash);
+        return noError;
+      });
+      if (r.threw) ++escaped;
+      if (getIsValidVoiceHandle(voice) != 0) {
+        ++playing;
+        if (firstPlaying < 0) firstPlaying = n;
+      }
+      // Loaded again under the same name: refused while the old sound is
+      // still in the list.
+      Bytes again = wav;
+      unsigned int reloaded = 0;
+      const PlayerErrors e = loadMem(name, again.data(),
+                                     static_cast<int>(again.size()), 1,
+                                     &reloaded);
+      if (e != noError) ++loaded;
+      bool ok = false;
+      if (!finishesWithin([&] { ok = alive(); }, 5000)) wedged(label, n);
+      if (!ok) ++broken;
+      disposeSound(e == noError ? reloaded : disposedHash);
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      if (oom::liveTracked() != 0) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        if (oom::liveTracked() != 0) ++leaks;
+      }
+      if (!r.injected) break;
+    }
+    std::printf("  %s: %ld allocation points, %d escaped\n", label, n,
+                escaped);
+    CHECK(n < kMaxN, "%s: never completed", label);
+    CHECK(escaped == 0, "%s: std::bad_alloc escaped the FFI export %d times",
+          label, escaped);
+    CHECK(playing == 0,
+          "%s: the voice kept playing after %d failed disposals (first at "
+          "allocation #%ld)",
+          label, playing, firstPlaying);
+    CHECK(loaded == 0,
+          "%s: the sound stayed loaded after %d failed disposals", label,
+          loaded);
+    CHECK(broken == 0, "%s: engine unusable after %d failures", label, broken);
+    CHECK(leaks == 0, "%s: %d failures leaked", label, leaks);
+  }
+
   exportCountdown(
       "loadWaveform",
       [&] { return loadWaveform(0, false, 0.25f, 1.0f, &hash); },

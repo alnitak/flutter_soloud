@@ -3436,20 +3436,37 @@ void Player::disposeSound(unsigned int soundHash)
 
         if (it != sounds.end())
         {
+            ActiveSound *const sound = it->get();
             // A play that looked the sound up before this registers its
             // voice after it, and stops the voice itself (registerVoice()).
-            it->get()->disposed = true;
+            // Nothing from here on allocates, so nothing throws: a disposal
+            // that failed after this would leave the sound loaded and
+            // indexed, marked disposed, with its voices playing and every
+            // later play of it refused.
+            sound->disposed = true;
             // Stop all handles for this sound before destroying to prevent
             // the audio thread from accessing filters during destruction.
-            // Walk a copy: stop() can dispatch the voice-ended callback
-            // synchronously, and its removeHandle() erases from the
-            // sound's own handle list.
-            const std::vector<ActiveHandle> handles = it->get()->handle;
-            for (const auto &handleInfo : handles)
+            // Each is taken off the list before it is stopped: stop() can
+            // dispatch the voice-ended callback synchronously, and its
+            // removeHandle() erases from this list (walking a copy instead
+            // would allocate). stop() rather than stopAudioSource() for
+            // these: with the render-ahead ring it cuts the voice at the
+            // playhead, where stopAudioSource() lets the audio already
+            // mixed ahead play out.
+            while (!sound->handle.empty())
             {
-                mSoundByHandle.erase(handleInfo.handle);
-                soloud.stop(handleInfo.handle);
+                const SoLoud::handle handle = sound->handle.back().handle;
+                sound->handle.pop_back();
+                mSoundByHandle.erase(handle);
+                soloud.stop(handle);
             }
+            // Then every other voice of the source, by its id: one a play
+            // has started and not registered yet (registerVoice() then stops
+            // it again, harmlessly), and the instances the render-ahead ring
+            // keeps of the voices stopped above, which read the source that
+            // is destroyed below.
+            if (sound->sound)
+                soloud.stopAudioSource(*sound->sound);
             mSoundByHash.erase(soundHash);
 
             // Mark BufferStream for destruction before removing it
