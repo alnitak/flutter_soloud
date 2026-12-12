@@ -824,7 +824,8 @@ PlayerErrors BufferStream::addData(const void *aData, unsigned int aDataLen,
     }
   }
 
-  checkBuffering(static_cast<unsigned int>(bytesWritten));
+  if (allDataAdded)
+    checkBuffering(static_cast<unsigned int>(bytesWritten));
   mUncompressedBytesReceived += bytesWritten;
 
   mSampleCount += static_cast<unsigned int>(bytesWritten / sizeof(float));
@@ -833,6 +834,9 @@ PlayerErrors BufferStream::addData(const void *aData, unsigned int aDataLen,
   // capacity. So mark this stream as ended and no more data can be added.
   if (!allDataAdded) {
     dataIsEnded = true;
+    // Like setDataIsEnded(), drain even a buffer shorter than the
+    // threshold. Publish the final sample count before waking the mixer.
+    checkBuffering(0);
     return PlayerErrors::pcmBufferFull;
   }
 

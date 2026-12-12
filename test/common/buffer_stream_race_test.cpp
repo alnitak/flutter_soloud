@@ -184,6 +184,28 @@ void deliverSeconds(unsigned int hash, double seconds) {
     EXPECT(err == PlayerErrors::noError, "addAudioDataStream: %d", (int)err);
 }
 
+/// A full stream is ended automatically, even below the buffering threshold.
+void fullWhileBuffering() {
+    unsigned int hash = 0;
+    const unsigned int capacity = kSampleRate * kChannels * sizeof(float) / 2;
+    EXPECT(setBufferStream(&hash, capacity, kPreserved, 1.0, kSampleRate,
+                           kChannels, kPcmF32, onBuffering, nullptr) == noError,
+           "stream setup");
+    const auto waiting = playVoice(hash);
+    const auto paused = playVoice(hash);
+    EXPECT(waiting && paused && getPause(waiting) && getPause(paused),
+           "both voices should start buffering");
+    EXPECT(setPause(paused, true) == noError, "user pause");
+    const std::vector<float> pcm(kSampleRate * kChannels, 0.01f);
+    EXPECT(addAudioDataStream(hash, reinterpret_cast<const unsigned char *>(pcm.data()),
+                              pcm.size() * sizeof(float)) == pcmBufferFull,
+           "oversized delivery should end the stream");
+    EXPECT(getIsValidVoiceHandle(waiting) && !getPause(waiting),
+           "an ended stream should play its remaining half second");
+    EXPECT(getPause(paused), "a user pause should still hold");
+    disposeSound(hash);
+}
+
 /// A user pause on a group must survive the next delivery to every member.
 void groupPause() {
     unsigned int push = 0, pull = 0;
@@ -668,6 +690,7 @@ int main(int argc, char **argv) {
     if (want("decode-reset")) decodeThreadAgainstReset();
     if (want("group-unpause")) groupUnpause();
     if (want("group-pause")) groupPause();
+    if (want("full")) fullWhileBuffering();
     if (want("advance-check")) advanceDuringCheck();
     if (want("end-during-decode")) endDuringDecode();
     if (want("stress")) stress();
