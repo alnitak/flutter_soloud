@@ -464,6 +464,11 @@ void freeverbSemantic(SoLoud::Filter &f) {
     Signal in(2, 88200);
     in.at(0, 10) = 1.f;
     in.at(1, 10) = 1.f;
+    // Writing the instance's own wet value must not change the reverb.
+    const Signal fresh = process(f, in, sr, {});
+    const Signal explicitWet = process(f, in, sr, {{V::WET, 1.f}});
+    CHECK(maxDiff(fresh, explicitWet) < 1e-6f, "freeverb default wet differs by %f",
+          maxDiff(fresh, explicitWet));
     const Signal small = process(f, in, sr, {{V::ROOMSIZE, 0.2f}, {V::DAMP, 0.5f}, {V::WIDTH, 1.f}});
     const Signal large = process(f, in, sr, {{V::ROOMSIZE, 0.95f}, {V::DAMP, 0.5f}, {V::WIDTH, 1.f}});
     const double tailSmall = rms(small, 0, 22050, 44100);
