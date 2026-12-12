@@ -363,6 +363,13 @@ void lofiSemantic(SoLoud::Filter &f) {
 void flangerSemantic(SoLoud::Filter &f) {
     const float sr = 44100.f;
     using F = SoLoud::FlangerFilter;
+    // The LFO starts at its maximum delay. One period later the same
+    // tap should read the impulse from a full delay line ago.
+    Signal impulse(1, 129);
+    impulse.at(0, 0) = 1.f;
+    const Signal taps = process(f, impulse, 8192.f, {{F::DELAY, 1.f / 64}, {F::FREQ, 64.f}}, 128);
+    CHECK(taps.at(0, 0) == 0.5f && taps.at(0, 128) == 0.5f,
+          "flanger maximum delay: direct %f, delayed %f", taps.at(0, 0), taps.at(0, 128));
     // A flanger is a comb filter: a constant (DC) input passes at unity once
     // the delay line is full, while it modulates a tone.
     Signal dc(1, 22050);
