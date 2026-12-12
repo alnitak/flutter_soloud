@@ -60,6 +60,8 @@ freely, subject to the following restrictions:
 #include "soloud.h"
 #include "dr_flac.h"
 #include "dr_mp3.h"
+// ###### flutter_soloud local patch (MP3 end of audio) ######
+#include "soloud_mp3_length.h"
 #include "dr_wav.h"
 #include "soloud_wavstream.h"
 #include "soloud_file.h"
@@ -1168,8 +1170,10 @@ namespace SoLoud
 						delete mFile;
 					mFile = 0;
 				}
+				// ###### flutter_soloud local patch (MP3 end of audio) ######
 				else
-				if (mParent->mMp3SeekPoints)
+					limitMp3ToAudio(*mCodec.mMp3, mFile);
+				if (mCodec.mMp3 && mParent->mMp3SeekPoints)
 				{
 					// ###### flutter_soloud local patch (MP3 seek table) ######
 					// Without a seek table, dr_mp3 seeks backwards by decoding the
@@ -1746,6 +1750,8 @@ namespace SoLoud
 			mChannels = MAX_CHANNELS;
 		}
 
+		// ###### flutter_soloud local patch (MP3 end of audio) ######
+		limitMp3ToAudio(decoder, fp);
 		drmp3_uint64 samples = drmp3_get_pcm_frame_count(&decoder);
 
 		mBaseSamplerate = (float)decoder.sampleRate;

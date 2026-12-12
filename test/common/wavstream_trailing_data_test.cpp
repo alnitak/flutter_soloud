@@ -193,6 +193,24 @@ void testUnknownFlacLength() {
            "unknown-length FLAC did not restart");
 }
 
+// An inaccurate byte field alone must not cut off a valid last frame.
+void testStaleXingSize() {
+    auto bytes = readAll("example/assets/audio/explosion.mp3");
+    if (bytes.size() < 1024 || std::string(bytes.begin() + 36, bytes.begin() + 40) != "Xing") {
+        EXPECT(false, "missing Xing fixture");
+        return;
+    }
+    const unsigned int size = (unsigned int)bytes.size() / 2;
+    for (int i = 0; i < 4; ++i)
+        bytes[48 + i] = (unsigned char)(size >> (24 - 8 * i));
+    SoLoud::WavStream source;
+    EXPECT(source.loadMem(bytes.data(), (unsigned int)bytes.size(), true, true) == SoLoud::SO_NO_ERROR,
+           "MP3 with an inaccurate Xing size loads");
+    const auto audio = playTheEnd(source, nullptr);
+    EXPECT(audio.frames == source.mSampleCount && audio.ended, "stale Xing size cut audio at %llu of %u",
+           audio.frames, source.mSampleCount);
+}
+
 void testFile(const std::string &asset, Tail tail) {
     const std::vector<unsigned char> audio = readAll(asset);
     EXPECT(!audio.empty(), "%s can be read", asset.c_str());
@@ -259,10 +277,12 @@ void testFile(const std::string &asset, Tail tail) {
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     testUnknownFlacLength();
-    // An MP3 without a Xing or Info frame: its count comes from its frames,
-    // so the zeros after it are not counted. (Counted from such a frame, an
-    // MP3 followed by zeros decodes a frame short of its count, and its
-    // decoder still reads them at the end.)
+    testStaleXingSize();
+    // Info after ID3v2, and a Xing file shorter than the first refill.
+    testFile("example/assets/audio/sample-MP3.mp3", Tail::Zeros);
+    testFile("example/assets/audio/explosion.mp3", Tail::Zeros);
+    // Also cover an MP3 without a Xing or Info frame, whose count
+    // comes from its frames.
     const char *const assets[] = {
         "example/assets/audio/sample-FLAC.flac",
         "example/assets/audio/8_bit_mentality.mp3",
