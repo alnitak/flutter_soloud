@@ -36,6 +36,7 @@
 #include "../../src/soloud/src/backend/miniaudio/miniaudio.h"
 #include "../../src/soloud/src/backend/miniaudio/soloud_miniaudio_resampler.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -250,10 +251,13 @@ namespace
     // engine is asked for exactly what the device consumed. The passband
     // reaches [passbandEdge] Hz at least, given here rather than derived
     // from the design, so that a design that narrowed it fails: the tones up
-    // to it are checked whatever the design says.
-    void testRate(ma_uint32 rate, ma_uint32 period, const std::vector<ma_uint32> &tones, double passbandEdge,
+    // to it are checked whatever the design says, and a tone at it is played
+    // too, as one under it misses a cutoff lowered by less than the gap.
+    void testRate(ma_uint32 rate, ma_uint32 period, std::vector<ma_uint32> tones, ma_uint32 passbandEdge,
                   ma_uint32 engineRate = kEngineRate)
     {
+        if (std::find(tones.begin(), tones.end(), passbandEdge) == tones.end())
+            tones.insert(std::upper_bound(tones.begin(), tones.end(), passbandEdge), passbandEdge);
         gEngineRate = engineRate;
         gDeviceRate = rate;
         gDevicePeriod = period;
@@ -263,7 +267,7 @@ namespace
                     engineRate, passband);
         check(passband > 0, "the converter's design is known");
         char edgeWhat[200];
-        std::snprintf(edgeWhat, sizeof(edgeWhat), "the passband reaches %.0f Hz, not just %.0f Hz", passbandEdge,
+        std::snprintf(edgeWhat, sizeof(edgeWhat), "the passband reaches %u Hz, not just %.0f Hz", passbandEdge,
                       passband);
         check(passband >= passbandEdge, edgeWhat);
         const double checkedTo = passband > passbandEdge ? passband : passbandEdge;
@@ -443,10 +447,8 @@ int main()
     testRate(44100, 2048, {10001, 20001, 23001}, 20065);
     testRate(22050, 512, {1001, 5001, 10001, 12001, 16001, 20001}, 10032);
     testRate(32000, 512, {1001, 10001, 14001, 18001, 22001}, 14559);
-    // Up from the engine's rate, a tone at the edge too: 21001 Hz alone
-    // misses a cutoff 500 Hz lower.
-    testRate(88200, 512, {1001, 10001, 20001, 21001, 21839}, 21839);
-    testRate(96000, 512, {1001, 10001, 20001, 21001, 21839}, 21839);
+    testRate(88200, 512, {1001, 10001, 20001, 21001}, 21839);
+    testRate(96000, 512, {1001, 10001, 20001, 21001}, 21839);
     // Not a ratio of common rates: 5507 phases, so neighbours are interpolated.
     testRate(44056, 512, {1001, 10001, 16001, 20001, 23001}, 20045);
     // Far under the engine's rate the taps reach their cap: the passband
