@@ -39,6 +39,7 @@
 #include "enums.h"
 #include "soloud/include/soloud.h"
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -364,8 +365,21 @@ void raceFilterChangeAgainstParkedPlay(const Play &play,
                                kProgressMs))
         endRun("the play never read the sound's filters");
 
+    // The thread is at its call before the wait below starts: one first
+    // scheduled only after the play was released and had registered its
+    // voice would find the voice in the sound's handle list, and the wait
+    // would pass without the race.
+    std::atomic<bool> calling{false};
     PlayerErrors changed = PlayerErrors::unknownError;
-    BackgroundCall changing([&] { changed = change.run(hash); });
+    BackgroundCall changing([&] {
+        calling.store(true);
+        changed = change.run(hash);
+    });
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kProgressMs);
+    while (!calling.load() && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    if (!calling.load())
+        endRun("the filter call's thread never started");
 
     const bool finishedWhileParked = changing.finishedWithin(kParkMs);
     EXPECT(!finishedWhileParked,
