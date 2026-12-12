@@ -1842,10 +1842,10 @@ void Player::applyPauseState(unsigned int handle, bool pause, bool isUserAction,
     // Track whether this handle was paused by the user, so the BufferStream
     // buffering logic does not automatically unpause it when data becomes
     // available. The user must explicitly unpause it again.
-    {
+    auto recordPause = [&](SoLoud::handle member) {
         // Pinned: a disposal on another thread waits for this call to be done
         // with the stream below.
-        const SoundUse s = useSoundByHandle(handle);
+        const SoundUse s = useSoundByHandle(member);
         SoLoud::BufferStream *bufferStream = nullptr;
         if (s != nullptr)
         {
@@ -1854,7 +1854,7 @@ void Player::applyPauseState(unsigned int handle, bool pause, bool isUserAction,
             std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
             for (size_t i = 0; i < s->handle.size(); i++)
             {
-                if (s->handle[i].handle == handle)
+                if (s->handle[i].handle == member)
                 {
                     s->handle[i].isUserPaused = pause && isUserAction;
                     break;
@@ -1874,8 +1874,29 @@ void Player::applyPauseState(unsigned int handle, bool pause, bool isUserAction,
         // The user decides over a buffering pause the mixer made before.
         // Outside sounds_mutex: this takes the audio mutex.
         if (isUserAction && bufferStream != nullptr)
-            bufferStream->takeBufferingPause(handle);
+            bufferStream->takeBufferingPause(member);
+    };
+
+    if (soloud.isVoiceGroup(handle))
+    {
+        // A group has no ActiveSound of its own. Copy its members while
+        // the array is stable, then use the same pause bookkeeping as for
+        // individual handles without nesting the audio mutex.
+        SoLoud::handle members[VOICE_COUNT];
+        unsigned int count = 0;
+        soloud.lockAudioMutex_internal();
+        auto *group = soloud.voiceGroupHandleToArray_internal(handle);
+        while (group && count < VOICE_COUNT && group[count])
+        {
+            members[count] = group[count];
+            ++count;
+        }
+        soloud.unlockAudioMutex_internal();
+        for (unsigned int i = 0; i < count; ++i)
+            recordPause(members[i]);
     }
+    else
+        recordPause(handle);
 
     if (!pause)
     {

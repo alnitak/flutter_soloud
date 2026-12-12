@@ -180,11 +180,40 @@ void deliverSeconds(unsigned int hash, double seconds) {
     EXPECT(err == PlayerErrors::noError, "addAudioDataStream: %d", (int)err);
 }
 
-/// setPause() on a voice group pauses or unpauses its voices, but finds no
-/// voice of a sound for the group's handle, so a voice the user paused and
-/// then unpaused through its group keeps its user-paused flag. Once the
-/// mixer has paused it for running out of data, the next delivery must
-/// resume it anyway. A pause by the user after the mixer's still holds.
+/// A user pause on a group must survive the next delivery to every member.
+void groupPause() {
+    unsigned int push = 0, pull = 0;
+    EXPECT(setBufferStream(&push, 4u << 20, kPreserved, 0.5, kSampleRate,
+                           kChannels, kPcmF32, onBuffering, nullptr) == noError,
+           "push setup");
+    EXPECT(setPullBufferStream(&pull, 2u << 20, 0.5, kSampleRate, kChannels,
+                               kPcmF32, 16u << 20, onBuffering, nullptr,
+                               onMoreData, nullptr) == noError, "pull setup");
+    const std::vector<float> pcm(kSampleRate * kChannels, 0.01f);
+    auto deliver = [&] {
+        deliverSeconds(push, 1);
+        EXPECT(addPullBufferDataStream(pull, reinterpret_cast<const unsigned char *>(pcm.data()),
+                                       pcm.size() * sizeof(float), 0) == noError, "pull delivery");
+    };
+    deliver();
+    const auto a = playVoice(push);
+    const auto b = playVoice(pull);
+    const auto group = createVoiceGroup();
+    addVoiceToGroup(group, a);
+    addVoiceToGroup(group, b);
+    EXPECT(a && b && group && !getPause(a) && !getPause(b), "members should start playing");
+    EXPECT(setPause(group, true) == noError && getPause(a) && getPause(b), "group pause");
+    deliver();
+    EXPECT(getPause(a), "delivery undid the group's pause of a buffer stream");
+    EXPECT(getPause(b), "delivery undid the group's pause of a pull stream");
+    setPause(group, false);
+    EXPECT(!getPause(a) && !getPause(b), "group resume");
+    destroyVoiceGroup(group);
+    disposeSound(push);
+    disposeSound(pull);
+}
+
+/// A voice resumed via its group should resume after a buffering pause too.
 void groupUnpause() {
     std::printf("group-unpause: a voice unpaused through its group runs dry\n");
     clearBufferingEvents();
@@ -605,6 +634,7 @@ int main(int argc, char **argv) {
 
     if (want("decode-reset")) decodeThreadAgainstReset();
     if (want("group-unpause")) groupUnpause();
+    if (want("group-pause")) groupPause();
     if (want("advance-check")) advanceDuringCheck();
     if (want("stress")) stress();
 
