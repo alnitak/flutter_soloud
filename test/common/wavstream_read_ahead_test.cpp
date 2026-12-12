@@ -1588,7 +1588,7 @@ void testGrownBeforePlay(const std::string &asset) {
     for (const auto &c : cases) {
         writeFile(path, std::vector<unsigned char>(whole.begin(), whole.begin() + c.written));
         std::vector<float> outputs[2];
-        unsigned long long misses = 0;
+        unsigned long long misses = 0, directReads = 0;
         for (int fromDisk = 0; fromDisk < 2; ++fromDisk) {
             MixRig rig(fromDisk ? path : asset, fromDisk != 0);
             if (fromDisk) {
@@ -1599,6 +1599,7 @@ void testGrownBeforePlay(const std::string &asset) {
                 appendToFile(path, std::vector<unsigned char>(whole.begin() + c.written, whole.end()));
             }
             const unsigned long long ringBytesBefore = SoLoud::gWavStreamReadAheadRingBytes.load();
+            const unsigned long long directBefore = SoLoud::gWavStreamReadAheadDirectReads.load();
             rig.voice = rig.engine.play(rig.stream);
             std::vector<float> &out = outputs[fromDisk];
             if (fromDisk) {
@@ -1615,12 +1616,16 @@ void testGrownBeforePlay(const std::string &asset) {
             const unsigned long long before = SoLoud::gWavStreamReadAheadMisses.load();
             rig.mix(out, 300); // 3.5 s
             SoLoud::gWavStreamReadAheadTestDelayUs.store(0);
-            if (fromDisk)
+            if (fromDisk) {
                 misses = SoLoud::gWavStreamReadAheadMisses.load() - before;
+                directReads = SoLoud::gWavStreamReadAheadDirectReads.load() - directBefore;
+            }
         }
         CHECK(sameSamples(outputs[0], outputs[1]), "grown, %s: the disk voice (%zu samples) differs from memory (%zu)",
               c.name, outputs[1].size(), outputs[0].size());
         CHECK(misses == 0, "grown, %s: %llu reads in the mix missed the ring", c.name, misses);
+        // A read past the ring straight from the file is no miss.
+        CHECK(directReads == 0, "grown, %s: the disk voice read the file directly %llu times", c.name, directReads);
         std::printf("  %-20s %llu reads in the mix missed the ring\n", c.name, misses);
         waitForReaders("grown before play");
     }
