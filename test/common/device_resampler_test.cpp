@@ -443,8 +443,10 @@ int main()
     testRate(44100, 2048, {10001, 20001, 23001}, 20065);
     testRate(22050, 512, {1001, 5001, 10001, 12001, 16001, 20001}, 10032);
     testRate(32000, 512, {1001, 10001, 14001, 18001, 22001}, 14559);
-    testRate(88200, 512, {1001, 10001, 20001, 21001}, 21839);
-    testRate(96000, 512, {1001, 10001, 20001, 21001}, 21839);
+    // Up from the engine's rate, a tone at the edge too: 21001 Hz alone
+    // misses a cutoff 500 Hz lower.
+    testRate(88200, 512, {1001, 10001, 20001, 21001, 21839}, 21839);
+    testRate(96000, 512, {1001, 10001, 20001, 21001, 21839}, 21839);
     // Not a ratio of common rates: 5507 phases, so neighbours are interpolated.
     testRate(44056, 512, {1001, 10001, 16001, 20001, 23001}, 20045);
     // Far under the engine's rate the taps reach their cap: the passband
