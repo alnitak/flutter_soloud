@@ -664,6 +664,9 @@ void testReopen() {
     const std::vector<unsigned char> secondBytes = randomBytes(300 * 1024, 42);
     writeFile(first, firstBytes);
     writeFile(second, secondBytes);
+    // The readers of the tests before end soon after their files, not at
+    // once: one still running would be counted as this test's.
+    waitForReaders("before reopen");
     const int baseline = SoLoud::gWavStreamReadAheadReaders.load();
     const int shapes[][2] = {{1, 0}, {1, 1}, {0, 1}}; // the second open with a head, a ring
     for (const auto &shape : shapes) {
