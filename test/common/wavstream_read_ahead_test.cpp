@@ -1276,12 +1276,14 @@ bool sameSamples(const std::vector<float> &a, const std::vector<float> &b) {
 // checked against the length the voice knows. A read that reaches the
 // file's end does ask, once, whether it grew (a download): a FLAC's decoder
 // reads ahead to the end before the wrap (endQueriesPerWrap 1), a WAV's no
-// further than its audio (0).
+// further than its audio (0). The voice's reader runs through it all: a
+// voice whose reader didn't start reads past its head from the file, which
+// counts as no miss.
 void testMixerLoops(const std::string &path, unsigned int endQueriesPerWrap) {
     std::printf("mixer: a looping disk voice with a loop fade, as from memory\n");
     std::vector<float> outputs[2];
     unsigned long long wrapMisses = 0, endSizeQueries = 0, regionSizeQueries = 0;
-    unsigned int wraps = 0, endWraps = 0;
+    unsigned int wraps = 0, endWraps = 0, windowsWithoutReader = 0;
     for (int fromDisk = 0; fromDisk < 2; ++fromDisk) {
         MixRig rig(path, fromDisk != 0);
         const double length = rig.stream.getLength();
@@ -1307,6 +1309,7 @@ void testMixerLoops(const std::string &path, unsigned int endQueriesPerWrap) {
                 wrapMisses += SoLoud::gWavStreamReadAheadMisses.load() - before;
                 endSizeQueries += SoLoud::gWavStreamReadAheadSizeQueries.load() - queriesBefore;
                 endWraps += rig.engine.getLoopCount(rig.voice) - loopsBefore;
+                windowsWithoutReader += SoLoud::gWavStreamReadAheadReaders.load() != 1;
             }
         }
         wraps += endWraps;
@@ -1324,9 +1327,14 @@ void testMixerLoops(const std::string &path, unsigned int endQueriesPerWrap) {
             wrapMisses += SoLoud::gWavStreamReadAheadMisses.load() - before;
             regionSizeQueries += SoLoud::gWavStreamReadAheadSizeQueries.load() - queriesBefore;
             wraps += rig.engine.getLoopCount(rig.voice) - loopsBefore;
+            windowsWithoutReader += SoLoud::gWavStreamReadAheadReaders.load() != 1;
         }
     }
     CHECK(wraps >= 7, "loops: %u wraps", wraps);
+    CHECK(windowsWithoutReader == 0,
+          "loops: the disk voice ran without its one reader in %u of its 4 windows, so its reads past the head "
+          "went to the file uncounted",
+          windowsWithoutReader);
     CHECK(sameSamples(outputs[0], outputs[1]), "loops: the disk voice (%zu samples) differs from memory (%zu)",
           outputs[1].size(), outputs[0].size());
     CHECK(wrapMisses == 0, "loops: %llu reads at the wraps missed the head", wrapMisses);
