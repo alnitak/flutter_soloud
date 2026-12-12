@@ -126,6 +126,18 @@ void main() {
       );
     });
 
+    test('the position counts from the start of the sound', () async {
+      final at = soloud.getEngineTime() + const Duration(milliseconds: 400);
+      final handle = soloud.playScheduled(tone, at);
+      final now = await engineTimeWhen(
+        () => soloud.getEngineTime() >= at + const Duration(milliseconds: 200),
+      );
+      expect(
+        (soloud.getPosition(handle) - (now - at)).abs(),
+        lessThan(_tolerance),
+      );
+    }, skip: 'bug P13: the position includes the wait before the start');
+
     test('stop cancels a pending voice', () async {
       final at = soloud.getEngineTime() + const Duration(seconds: 1);
       final h = soloud.playScheduled(tone, at);

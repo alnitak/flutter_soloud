@@ -23,6 +23,12 @@ Line numbers are approximate. IDs already used and retired: E1–E9, F1–F5,
 O1–O3, S1–S9, K1–K2, P1–P12, A1–A35, B1–B26, C1–C7, H1–H2, J1–J18, L1, L2,
 L4, L5, L6, M1–M8.
 
+## All platforms
+
+| ID | Bug | Where | Test |
+|---|---|---|---|
+| P13 | `getPosition` of a sound started with `playScheduled` (or held back with `setDelaySamples`) counts the wait before its start: 0.2 s after a start scheduled 0.4 s ahead it returns 0.6 s. The position of its `handleIsNoMoreValid` event too, when it is stopped | `Soloud::mixVoicesLocked_internal()` advances `mStreamPosition` while `mDelaySamples` runs out | common/scheduled_playback_test |
+
 ## Android
 
 | ID | Bug | Where | Test |
