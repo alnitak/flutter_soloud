@@ -13,6 +13,9 @@
 //   with the knob off, and with a head the file no longer matches (a file
 //   replaced since its source loaded), and an identity whose file index
 //   can't tell one file from another (ReFS) matches no file;
+// - a file that grows while it opens, between the length the open asks
+//   and the identity it reads, still gets its ring and its reader, and one
+//   put in its place then gets no reader;
 // - read at a pace, nothing is read on the reading thread once the reader
 //   has started, through the whole file and back round a loop, and a file
 //   that fits the ring loops without the disk at all;
@@ -632,6 +635,84 @@ void testGrowingFileSeek() {
     n = file.read(got.data(), 4096);
     CHECK(n == 1000 && std::memcmp(got.data(), bytes.data() + bytes.size() - 1000, n) == 0 && file.eof(),
           "growing seek: read %u bytes up to its end", n);
+}
+
+// What the open hook (gWavStreamReadAheadTestOpened) does to the file, once:
+// appends these bytes to it, or puts the file at gReplacement in its place.
+std::vector<unsigned char> gAppendWhileOpening;
+std::string gReplacement;
+bool gChangedWhileOpening = false;
+
+void changeWhileOpening(const char *path) {
+    SoLoud::gWavStreamReadAheadTestOpened.store(nullptr);
+    if (!gReplacement.empty()) {
+        std::error_code error;
+        fs::rename(gReplacement, path, error);
+        gChangedWhileOpening = !error;
+    } else {
+        appendToFile(path, gAppendWhileOpening);
+        gChangedWhileOpening = true;
+    }
+}
+
+// A file still being written (a download) grows while a voice opens it,
+// after the open asked its length and before it asked which file it is
+// (the hook appends then): the voice holds it at one size, with its ring
+// and its reader, not as a file it can't read ahead. Its source's head is
+// of the file before it grew, so not used. A file put in its place at that
+// point is another file than the one the voice opened: no reader of it
+// runs, and the voice reads the file it opened.
+void testChangedWhileOpening() {
+    std::printf("a file that grows while it opens is read ahead; one replaced then isn't\n");
+    const std::string path = gDir + "/grows_while_opening.bin";
+    std::vector<unsigned char> bytes = randomBytes(300 * 1024, 47);
+    writeFile(path, bytes);
+    auto head = headOf(path, 64 * 1024);
+    waitForReaders("before growing while opening");
+    const unsigned long long ringBefore = SoLoud::gWavStreamReadAheadRingBytes.load();
+    gAppendWhileOpening = randomBytes(100 * 1024, 48);
+    gReplacement.clear();
+    gChangedWhileOpening = false;
+    {
+        SoLoud::ReadAheadFile file;
+        SoLoud::gWavStreamReadAheadTestOpened.store(changeWhileOpening);
+        CHECK(file.open(path.c_str(), head, 64 * 1024) == SoLoud::SO_NO_ERROR, "grows while opening: open");
+        SoLoud::gWavStreamReadAheadTestOpened.store(nullptr);
+        CHECK(gChangedWhileOpening, "grows while opening: setup: the open never asked which file it is");
+        bytes.insert(bytes.end(), gAppendWhileOpening.begin(), gAppendWhileOpening.end());
+        const unsigned long long ring = SoLoud::gWavStreamReadAheadRingBytes.load() - ringBefore;
+        CHECK(file.isReadingAhead() && SoLoud::gWavStreamReadAheadReaders.load() == 1 && ring == 64 * 1024,
+              "grows while opening: %s, %d readers, a ring of %llu bytes: every read goes to the file",
+              file.isReadingAhead() ? "reading ahead" : "not reading ahead", SoLoud::gWavStreamReadAheadReaders.load(),
+              ring);
+        CHECK(file.length() == bytes.size(), "grows while opening: length %u of %zu", file.length(), bytes.size());
+        std::vector<unsigned char> got(bytes.size());
+        const unsigned int n = file.read(got.data(), (unsigned int)got.size());
+        CHECK(n == bytes.size() && got == bytes, "grows while opening: read %u of %zu bytes", n, bytes.size());
+    }
+    waitForReaders("grows while opening");
+
+    const std::string next = gDir + "/grows_while_opening.next";
+    const std::vector<unsigned char> before = readWholeFile(path);
+    head = headOf(path, 64 * 1024);
+    writeFile(next, randomBytes(before.size(), 49));
+    gReplacement = next;
+    gChangedWhileOpening = false;
+    SoLoud::ReadAheadFile file;
+    SoLoud::gWavStreamReadAheadTestOpened.store(changeWhileOpening);
+    CHECK(file.open(path.c_str(), head, 64 * 1024) == SoLoud::SO_NO_ERROR, "replaced while opening: open");
+    SoLoud::gWavStreamReadAheadTestOpened.store(nullptr);
+    gReplacement.clear();
+    if (!gChangedWhileOpening) {
+        // Windows may refuse to replace a file that is open.
+        std::printf("  replaced while opening: skipped, the file couldn't be replaced while open\n");
+        return;
+    }
+    CHECK(!file.isReadingAhead(), "replaced while opening: a reader of the file put in its place");
+    std::vector<unsigned char> got(before.size());
+    const unsigned int n = file.read(got.data(), (unsigned int)got.size());
+    CHECK(n == before.size() && got == before, "replaced while opening: read %u bytes, %s", n,
+          got == before ? "the file it opened" : "not the file it opened");
 }
 
 void testFileGoneUnderHead() {
@@ -1734,6 +1815,7 @@ int main(int argc, char **argv) {
     testGrowingFileDirect();
     testGrowingFileReadAhead();
     testGrowingFileSeek();
+    testChangedWhileOpening();
     testFileGoneUnderHead();
     testReopen();
     testSteadyState();

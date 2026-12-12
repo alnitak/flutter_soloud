@@ -159,6 +159,7 @@ namespace SoLoud
 	std::atomic<int> gWavStreamReadAheadTestDelaying(0);
 	std::atomic<unsigned long long> gWavStreamReadAheadSizeQueries(0);
 	std::atomic<unsigned long long> gWavStreamReadAheadRingBytes(0);
+	std::atomic<void (*)(const char *)> gWavStreamReadAheadTestOpened(nullptr);
 #endif
 
 	namespace
@@ -646,9 +647,20 @@ namespace SoLoud
 		mDirect = true;
 		if (!gWavStreamReadAhead.load(std::memory_order_relaxed))
 			return SO_NO_ERROR;
+#if defined(SOLOUD_LIFECYCLE_TEST_HOOKS)
+		if (void (*opened)(const char *) = gWavStreamReadAheadTestOpened.load(std::memory_order_acquire))
+			opened(aFilename);
+#endif
 		ReadAheadFileIdentity id;
-		if (!readAheadFileIdentity(mDisk.mFileHandle, id) || id.size > kLargestReadAheadFile || id.size != mLength)
+		if (!readAheadFileIdentity(mDisk.mFileHandle, id) || id.size > kLargestReadAheadFile)
 			return SO_NO_ERROR;
+		// ###### flutter_soloud local patch (wavstream read-ahead) ######
+		// One size for the length and the identity, the identity's: a file
+		// still being written (a download) may have grown since its length
+		// was asked, and the head, the ring and the reader hold it as it is
+		// now. Both were asked of this handle, so of the same file.
+		mLength = (unsigned int)id.size;
+		mSeenLength = mLength;
 
 		// The head only if the file is the one it was read from.
 		if (aHead && readAheadHeadIsOf(*aHead, id) && !aHead->bytes.empty() && aHead->start < mLength)
