@@ -2749,16 +2749,20 @@ float Player::getApproximateVolume(unsigned int channel)
 unsigned int Player::getActiveVoiceCount_internal()
 {
     std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
-    unsigned int count = 0;
+    // Asked by handle, after the lists are read: on the web
+    // isValidVoiceHandle() takes the audio mutex, and releasing it can
+    // dispatch a voice's end on this thread, whose removeHandle() erases
+    // from a list (sounds_mutex is recursive).
+    std::vector<SoLoud::handle> handles;
     for (auto &s : sounds)
-    {
-        // The engine releases the voice before dispatching its end. Until
-        // removeHandle runs, that handle must not consume a playback slot.
         for (const auto &voice : s->handle)
-            if (soloud.isValidVoiceHandle(voice.handle))
-                ++count;
-    }
-    return count;
+            handles.push_back(voice.handle);
+    // The engine releases the voice before dispatching its end. Until
+    // removeHandle runs, that handle must not consume a playback slot.
+    return static_cast<unsigned int>(
+        std::count_if(handles.begin(), handles.end(),
+                      [&](SoLoud::handle h)
+                      { return soloud.isValidVoiceHandle(h); }));
 }
 
 /// A sound streamed from disk (LoadMode.disk) keeps only its file's path, and
@@ -2786,9 +2790,14 @@ size_t Player::voiceCount(ActiveSound &sound)
     // An ended voice waiting for removeHandle no longer consumes the
     // released stream. Only a live reader prevents a new play.
     std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
-    return std::count_if(sound.handle.begin(), sound.handle.end(),
-                         [&](const ActiveHandle &voice)
-                         { return soloud.isValidVoiceHandle(voice.handle); });
+    // By handle, as in getActiveVoiceCount_internal().
+    std::vector<SoLoud::handle> handles;
+    handles.reserve(sound.handle.size());
+    for (const auto &voice : sound.handle)
+        handles.push_back(voice.handle);
+    return std::count_if(handles.begin(), handles.end(),
+                         [&](SoLoud::handle h)
+                         { return soloud.isValidVoiceHandle(h); });
 }
 
 bool Player::makeRoomForVoice(ActiveSound &sound)

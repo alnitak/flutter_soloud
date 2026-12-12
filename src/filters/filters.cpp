@@ -175,10 +175,17 @@ void Filters::fadeInstances(int index, bool on, double fadeTime) {
   if (mSound == nullptr && mBusData == nullptr) {
     mSoloud->fadeFilter(0, index, on, fadeTime);
   } else if (mSound != nullptr) {
-    for (const auto &h : mSound->handle) {
+    // By handle: a fade takes the audio mutex, and releasing it can dispatch
+    // a voice's end on this thread, whose removeHandle() erases from the
+    // list (the caller holds sounds_mutex, which is recursive).
+    std::vector<SoLoud::handle> handles;
+    handles.reserve(mSound->handle.size());
+    for (const auto &h : mSound->handle)
+      handles.push_back(h.handle);
+    for (const SoLoud::handle handle : handles) {
       // Handle 0 addresses the global filters.
-      if (h.handle != 0)
-        mSoloud->fadeFilter(h.handle, index, on, fadeTime);
+      if (handle != 0)
+        mSoloud->fadeFilter(handle, index, on, fadeTime);
     }
   } else if (mBusData->handle != 0) {
     mSoloud->fadeFilter(mBusData->handle, index, on, fadeTime);
@@ -189,8 +196,13 @@ bool Filters::fadeDone(int index) {
   if (mSound == nullptr && mBusData == nullptr)
     return mSoloud->isFilterFadeDone(0, index);
   if (mSound != nullptr) {
-    for (const auto &h : mSound->handle) {
-      if (h.handle != 0 && !mSoloud->isFilterFadeDone(h.handle, index))
+    // By handle, as in fadeInstances().
+    std::vector<SoLoud::handle> handles;
+    handles.reserve(mSound->handle.size());
+    for (const auto &h : mSound->handle)
+      handles.push_back(h.handle);
+    for (const SoLoud::handle handle : handles) {
+      if (handle != 0 && !mSoloud->isFilterFadeDone(handle, index))
         return false;
     }
     return true;

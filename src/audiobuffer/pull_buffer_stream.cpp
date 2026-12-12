@@ -1620,6 +1620,11 @@ void PullBufferStream::checkBuffering() {
   // buffer this delivery filled, it would ask for no more data and wait for
   // ever. Read once the block has ended, the pause is seen and resumed.
   const bool isPaused = mThePlayer->getPauseLocked(handle);
+  // Releasing the audio mutex can dispatch the voice's end on this thread,
+  // and the removeHandle() of that takes it out of mParent->handle (see
+  // BufferStream::checkBufferingHoldingSoundsLock()). An ended voice needs
+  // nothing more.
+  if (mParent->handle.empty() || mParent->handle[0].handle != handle) return;
 
   if (!mDataIsEnded.load() && availableTime < kBufferingPauseTime &&
       !isPaused &&

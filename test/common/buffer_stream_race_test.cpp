@@ -845,6 +845,54 @@ void playDuringDelivery() {
     disposeSound(hash);
 }
 
+/// Stops [voice] from this thread while a delivery is parked at
+/// bufferingPauseTaken, holding the audio mutex: its end is queued, as the
+/// mixer queues one, and is dispatched on the delivery's thread as it
+/// releases the mutex. Then lets the delivery go on and waits for it.
+void endAtPauseTake(std::thread &delivery, unsigned int voice) {
+    if (!barrierReached(DeviceBarrier::bufferingPauseTaken, 5000))
+        deadlocked("the delivery's check never took a buffering pause");
+    SoLoud::Soloud &soloud = player->soloud;
+    const int slot = soloud.getVoiceFromHandle_internal(voice);
+    EXPECT(slot >= 0, "the voice is gone before the check");
+    if (slot >= 0) soloud.stopVoice_internal(static_cast<unsigned int>(slot));
+    soloud_test::releaseBarrier(DeviceBarrier::bufferingPauseTaken);
+    delivery.join();
+    EXPECT(!getIsValidVoiceHandle(voice), "the stopped voice still plays");
+}
+
+/// A voice that ends as a delivery's check takes its buffering pause: the
+/// end is dispatched on the delivery's thread when the check releases the
+/// audio mutex, and its removeHandle() takes the voice out of the sound's
+/// list. The check must not go on through its index into that list. With
+/// one voice and too little data, it would write past the end of the list
+/// (a container overflow under ASan); with two, the second would go
+/// unchecked, paused for want of the data that has come.
+void endDuringCheck() {
+    std::printf("end-in-check: a voice ends as a delivery's check takes its "
+                "buffering pause\n");
+    unsigned int hash = 0;
+    EXPECT(setBufferStream(&hash, 64u << 20, kPreserved, 0.5, kSampleRate,
+                           kChannels, kPcmF32, onBuffering, nullptr) == noError,
+           "stream setup");
+    const unsigned int alone = playVoice(hash);
+    EXPECT(alone != 0 && getPause(alone), "the voice should wait for data");
+    soloud_test::armBarrier(DeviceBarrier::bufferingPauseTaken);
+    std::thread short_([hash] { deliverSeconds(hash, 0.1); });
+    endAtPauseTake(short_, alone);
+
+    const unsigned int ending = playVoice(hash);
+    const unsigned int waiting = playVoice(hash);
+    EXPECT(ending != 0 && waiting != 0 && getPause(ending) && getPause(waiting),
+           "both voices should wait for data");
+    soloud_test::armBarrier(DeviceBarrier::bufferingPauseTaken);
+    std::thread enough([hash] { deliverSeconds(hash, 1.0); });
+    endAtPauseTake(enough, ending);
+    EXPECT(getIsValidVoiceHandle(waiting) && !getPause(waiting),
+           "the other voice still waits, with a second of audio ahead");
+    disposeSound(hash);
+}
+
 void stress() {
     stressPreserved();
     stressReleased();
@@ -874,6 +922,7 @@ int main(int argc, char **argv) {
     if (want("end-during-decode")) endDuringDecode();
     if (want("stuck-decoder")) stuckDecoder();
     if (want("play-during-delivery")) playDuringDelivery();
+    if (want("end-in-check")) endDuringCheck();
     if (want("stress")) stress();
 
     dispose();

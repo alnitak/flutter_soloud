@@ -159,6 +159,11 @@ namespace soloud_test
     /// has read the stream's length: a play() checking its new voice has
     /// read there what the deliveries have counted.
     bufferCheckLengthRead,
+    /// In BufferStream::takeBufferingPause(), with the audio mutex still
+    /// held: a voice that ends meanwhile has its end dispatched on this
+    /// thread as the mutex is released, and that removeHandle() takes the
+    /// voice out of the sound's list.
+    bufferingPauseTaken,
     barrierCount
   };
 

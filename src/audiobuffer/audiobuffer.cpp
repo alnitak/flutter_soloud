@@ -611,10 +611,17 @@ void BufferStream::resetBuffer() {
     streamDecoder->setBufferIcyMetaInt(mIcyMetaInt);
   }
 
-  for (int i = 0; i < mParent->handle.size(); i++) {
-    mThePlayer->soloud.seek(mParent->handle[i].handle, 0.0f);
-    mParent->handle[i].bufferingTime = 0.0f;
+  // The times first, then the seeks, by handle: a seek takes the audio
+  // mutex, and releasing it can dispatch a voice's end on this thread, which
+  // takes the voice out of the list (see checkBufferingHoldingSoundsLock()).
+  std::vector<SoLoud::handle> handles;
+  handles.reserve(mParent->handle.size());
+  for (ActiveHandle &h : mParent->handle) {
+    h.bufferingTime = 0.0f;
+    handles.push_back(h.handle);
   }
+  for (const SoLoud::handle handle : handles)
+    mThePlayer->soloud.seek(handle, 0.0f);
 }
 
 void BufferStream::setDataIsEnded() {
@@ -932,6 +939,7 @@ bool BufferStream::takeBufferingPause(SoLoud::handle aHandle) {
     taken = static_cast<BufferStreamInstance *>(soloud.mVoice[voice])
                 ->mPausedForBuffering.exchange(false);
   }
+  SOLOUD_TEST_BARRIER(bufferingPauseTaken);
   soloud.unlockAudioMutex_internal();
   return taken;
 }
@@ -954,12 +962,29 @@ void BufferStream::checkBufferingHoldingSoundsLock(
       (mBaseSamplerate * mChannels);
   SoLoud::time totalDataTime = currBufferTime + addedDataTime;
 
-  for (size_t i = 0; i < mParent->handle.size(); i++) {
-    SoLoud::handle handle = mParent->handle[i].handle;
+  // The voices by handle, each looked up again in the list after every call
+  // below that takes the audio mutex: releasing it can dispatch a voice's
+  // end on this thread, and the removeHandle() of that erases the voice
+  // from mParent->handle (sounds_mutex is recursive). An index or a
+  // reference into the list kept across such a call can point past its
+  // end, or at the next voice.
+  std::vector<SoLoud::handle> handles;
+  handles.reserve(mParent->handle.size());
+  for (const ActiveHandle &h : mParent->handle) handles.push_back(h.handle);
+  const auto entryOf = [this](SoLoud::handle handle) -> ActiveHandle * {
+    for (ActiveHandle &h : mParent->handle)
+      if (h.handle == handle) return &h;
+    return nullptr;
+  };
+
+  for (const SoLoud::handle handle : handles) {
     if (!mThePlayer->isValidHandle(handle)) continue;
     // Paused by the mixer for running out of data, so it was playing: a
     // pause by the user no longer holds it.
-    if (takeBufferingPause(handle)) mParent->handle[i].isUserPaused = false;
+    const bool pauseTaken = takeBufferingPause(handle);
+    ActiveHandle *entry = entryOf(handle);
+    if (entry == nullptr) continue; // Ended meanwhile.
+    if (pauseTaken) entry->isUserPaused = false;
 
     SOLOUD_TEST_BARRIER(bufferCheckReadingPosition);
     // Under the audio mutex, as the pause below: getPosition() returns the
@@ -979,6 +1004,8 @@ void BufferStream::checkBufferingHoldingSoundsLock(
     // takeBufferingPause() above waits for the block; this read does not
     // depend on either.)
     bool isPaused = mThePlayer->getPauseLocked(handle);
+    entry = entryOf(handle);
+    if (entry == nullptr) continue;
     SoLoud::time availableAhead =
         totalDataTime >= pos ? (totalDataTime - pos) : 0.0;
 
@@ -994,10 +1021,10 @@ void BufferStream::checkBufferingHoldingSoundsLock(
         (pos >= currBufferTime || mIsBuffering);
 
     if (needsBuffering && !isPaused) {
-      mParent->handle[i].bufferingTime = totalDataTime;
+      entry->bufferingTime = totalDataTime;
       // This is an automatic buffering pause, so the user-paused flag should
       // not prevent a future buffering unpause.
-      mParent->handle[i].isUserPaused = false;
+      entry->isUserPaused = false;
       mThePlayer->setPause(handle, true, false);
       isPaused = true;
       mIsBuffering = true;
@@ -1007,15 +1034,15 @@ void BufferStream::checkBufferingHoldingSoundsLock(
       // paused by the buffering mechanism.
       // Also respect a user-initiated pause: if the user pressed pause, do not
       // automatically resume even when enough data is buffered.
-      if (isPaused && !mParent->handle[i].isUserPaused) {
-        mParent->handle[i].bufferingTime = totalDataTime;
+      if (isPaused && !entry->isUserPaused) {
+        entry->bufferingTime = totalDataTime;
         mThePlayer->setPause(handle, false, false);
         isPaused = false;
         mIsBuffering = false;
         callOnBufferingCallback(false, handle, totalDataTime);
-      } else if (isPaused && mParent->handle[i].isUserPaused) {
+      } else if (isPaused && entry->isUserPaused) {
         if (mIsBuffering) {
-          mParent->handle[i].bufferingTime = totalDataTime;
+          entry->bufferingTime = totalDataTime;
           mIsBuffering = false;
           callOnBufferingCallback(false, handle, totalDataTime);
         }
@@ -1027,10 +1054,13 @@ void BufferStream::checkBufferingHoldingSoundsLock(
     // If data is ended and the handle is paused, unpause it to listen to the
     // rest of the data. This also clears the user-paused flag so that a
     // user-paused stream drains its remaining buffer when the stream ends.
-    if (dataIsEnded && isPaused && !mParent->handle[i].isUserPaused) {
+    // The pauses above take the audio mutex.
+    entry = entryOf(handle);
+    if (entry == nullptr) continue;
+    if (dataIsEnded && isPaused && !entry->isUserPaused) {
+      entry->bufferingTime = MAX_DOUBLE;
       mThePlayer->setPause(handle, false, false);
       isPaused = false;
-      mParent->handle[i].bufferingTime = MAX_DOUBLE;
       callOnBufferingCallback(false, handle, totalDataTime);
     }
   }
