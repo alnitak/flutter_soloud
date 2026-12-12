@@ -1053,7 +1053,13 @@ namespace SoLoud
 		bool deferred = false;
 		auto unlockLeavingCallbacks = [&]()
 		{
-			if (mVoiceInactiveCallbackPending || mEndedVoiceCount != 0)
+			// ###### flutter_soloud local patch (non-blocking idle request) ######
+			// A voice-inactive callback that could not act is left to the
+			// worker too, to make again: while this callback mixes the quanta
+			// and the ring stays deep enough, the worker mixes none of its
+			// own after which it would.
+			if (mVoiceInactiveCallbackPending || mEndedVoiceCount != 0 ||
+				mVoiceInactiveCallbackRetry.load(std::memory_order_acquire))
 			{
 				deferred = true;
 				mRenderRingCallbacksDeferred.store(true, std::memory_order_release);
@@ -1090,7 +1096,13 @@ namespace SoLoud
 	void Soloud::renderRingDeliverDeferred_internal()
 	{
 		if (!mRenderRingCallbacksDeferred.exchange(false, std::memory_order_acq_rel))
+		{
+			// ###### flutter_soloud local patch (non-blocking idle request) ######
+			// Nothing left behind, but a voice-inactive callback that could
+			// not act is made again (only a load if none waits).
+			reportVoiceInactive_internal(false);
 			return;
+		}
 		lockAudioMutex_internal();
 		const bool notifyVoiceInactive = mVoiceInactiveCallbackPending;
 		mVoiceInactiveCallbackPending = false;
