@@ -3855,6 +3855,11 @@ double Player::getPosition(SoLoud::handle handle)
     return soloud.getStreamPosition(handle);
 }
 
+double Player::getPositionLocked(SoLoud::handle handle)
+{
+    return soloud.getStreamPositionLocked(handle);
+}
+
 float Player::getGlobalVolume()
 {
     return soloud.getGlobalVolume();

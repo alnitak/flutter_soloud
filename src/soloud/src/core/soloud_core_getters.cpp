@@ -305,6 +305,14 @@ namespace SoLoud
 		PublishedVoiceValues v;
 		return readPublishedVoice_internal(aVoiceHandle, v) ? v.mPosition : 0;
 #else
+		return getStreamPositionLocked(aVoiceHandle);
+#endif
+	}
+
+	// ###### flutter_soloud local patch (exact position read) ######
+	// The body getStreamPosition() had before the published voice state.
+	time Soloud::getStreamPositionLocked(handle aVoiceHandle)
+	{
 		lockAudioMutex_internal();
 		int ch = getVoiceFromHandle_internal(aVoiceHandle);
 		if (ch == -1)
@@ -315,7 +323,6 @@ namespace SoLoud
 		double v = mVoice[ch]->mStreamPosition;
 		unlockAudioMutex_internal();
 		return v;
-#endif
 	}
 
 	float Soloud::getRelativePlaySpeed(handle aVoiceHandle)

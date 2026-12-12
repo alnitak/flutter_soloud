@@ -103,6 +103,12 @@ namespace soloud_test
     /// decoded chunk to the buffer and before its buffering check, which reads
     /// and updates the sound's handle list.
     bufferStreamBackgroundDecoded,
+    /// In BufferStream::checkBufferingHoldingSoundsLock(), for a voice the
+    /// check has taken the buffering pause of: right before it reads the
+    /// voice's position, and right after. A mix block under way moves the
+    /// voice on; the check must read where the block leaves it.
+    bufferCheckReadingPosition,
+    bufferCheckPositionRead,
     /// In Player::handleAudioInterruption(), right after mInterruptionMutex
     /// has been taken. An OS interruption's notification, or
     /// debugTriggerAudioInterruption(), parked here holds that lock.

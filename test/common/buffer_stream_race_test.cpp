@@ -19,6 +19,12 @@
 //                 group runs dry, and the mixer pauses it for buffering. The
 //                 next delivery must resume it; a pause by the user while it
 //                 buffers must still hold it.
+//   advance-check A voice is just short of the end of the data delivered so
+//                 far, and a delivery adds less than the stream needs ahead.
+//                 While its buffering check reads the voice's position, a
+//                 mix block (parked in a pull stream's voice) carries the
+//                 voice past that end. The check must read the position the
+//                 block leaves, and pause the voice to buffer.
 //   stress        For 1.5 s each: a PRESERVED stream of raw PCM is fed in
 //                 short bursts, so its voice keeps running dry and the mixer
 //                 pauses it, while another thread plays and stops more voices
@@ -107,6 +113,7 @@ void onFileLoaded(enum PlayerErrors *e, char *n, unsigned int *h,
     (void)e; (void)n; (void)h; (void)t;
 }
 void onStateChanged(enum PlayerStateEvents *s) { std::free(s); }
+void onMoreData(uint64_t offset) { (void)offset; }
 
 std::vector<unsigned char> readFile(const char *path, size_t limit) {
     std::ifstream in(path, std::ios::binary);
@@ -219,6 +226,103 @@ void groupUnpause() {
     destroyVoiceGroup(group);
     stop(voice);
     disposeSound(hash);
+}
+
+/// A delivery's buffering check pauses a voice that has reached the end of
+/// the data delivered before, when what it adds is less than the stream
+/// needs ahead. Here the voice is 0.5 ms short of that end, and a mix block
+/// carries it past while the check reads its position: the mixer parks in
+/// that block in a pull stream's voice (pullSamplesRead), with the audio
+/// mutex held, and not the buffer mutex the delivery takes. The check must
+/// read the position the block leaves, which waits for the block, and pause
+/// the voice; read from before the block, the voice seems short of the end,
+/// and plays on into the little it has.
+void advanceDuringCheck() {
+    std::printf("advance-check: a mix block carries the voice past the end of "
+                "its data while a delivery's check reads its position\n");
+    clearBufferingEvents();
+    unsigned int hash = 0;
+    PlayerErrors err = setBufferStream(&hash, 64u << 20, kPreserved,
+                                       /*bufferingTimeNeeds*/ 2.0, kSampleRate,
+                                       kChannels, kPcmF32, onBuffering, nullptr);
+    EXPECT(err == PlayerErrors::noError, "setBufferStream: %d", (int)err);
+    deliverSeconds(hash, 3.0);
+    const unsigned int voice = playVoice(hash);
+    EXPECT(voice != 0 && getPause(voice) == 0, "the stream should play");
+
+    // The voice that parks the mixer: a pull stream with 2 s of raw floats.
+    unsigned int pullHash = 0;
+    err = setPullBufferStream(&pullHash, 1u << 20, 0.5, kSampleRate, kChannels,
+                              kPcmF32, uint64_t(kSampleRate) * kChannels *
+                                           sizeof(float) * 60,
+                              nullptr, nullptr, onMoreData, nullptr);
+    EXPECT(err == PlayerErrors::noError, "setPullBufferStream: %d", (int)err);
+    const std::vector<float> pcm(size_t(kSampleRate) * kChannels * 2, 0.01f);
+    err = addPullBufferDataStream(
+        pullHash, reinterpret_cast<const unsigned char *>(pcm.data()),
+        static_cast<unsigned int>(pcm.size() * sizeof(float)), 0);
+    EXPECT(err == PlayerErrors::noError, "addPullBufferDataStream: %d",
+           (int)err);
+    const unsigned int pullVoice = playVoice(pullHash);
+    EXPECT(pullVoice != 0, "the pull stream should play");
+
+    // No block runs until the device starts again.
+    EXPECT(stopAudioDevice(1) == PlayerErrors::noError, "device stop");
+    const double end = 3.0;
+    EXPECT(seek(voice, static_cast<float>(end - 0.0005)) ==
+               PlayerErrors::noError,
+           "seek");
+    const double before = getPosition(voice);
+    EXPECT(before < end && before > end - 0.01,
+           "the voice should be just short of %.1f s, it is at %.4f s", end,
+           before);
+
+    // The delivery's check takes the voice's buffering pause and parks
+    // before it reads the position.
+    soloud_test::armBarrier(DeviceBarrier::bufferCheckReadingPosition);
+    const std::vector<float> more(size_t(kSampleRate * 1.5) * kChannels, 0.01f);
+    std::atomic<int> delivered{-1};
+    std::thread delivery([hash, &more, &delivered] {
+        delivered.store(static_cast<int>(addAudioDataStream(
+            hash, reinterpret_cast<const unsigned char *>(more.data()),
+            static_cast<unsigned int>(more.size() * sizeof(float)))));
+    });
+    if (!barrierReached(DeviceBarrier::bufferCheckReadingPosition, 3000))
+        deadlocked("the delivery did not reach its buffering check");
+    // The next block parks in the pull stream's voice.
+    soloud_test::armBarrier(DeviceBarrier::pullSamplesRead);
+    EXPECT(startAudioDevice() == PlayerErrors::noError, "device start");
+    if (!barrierReached(DeviceBarrier::pullSamplesRead, 3000))
+        deadlocked("the mixer did not mix the pull stream's voice");
+
+    // The check reads the position while the block is parked. Read without
+    // the audio mutex, it is the one from before the block, and the check
+    // gets past it at once; read under the mutex, it waits for the block.
+    // The block is released once the check is past the read, or after a
+    // second, which leaves a read of the first kind ample time.
+    soloud_test::armBarrier(DeviceBarrier::bufferCheckPositionRead);
+    soloud_test::releaseBarrier(DeviceBarrier::bufferCheckReadingPosition);
+    barrierReached(DeviceBarrier::bufferCheckPositionRead, 1000);
+    soloud_test::releaseBarrier(DeviceBarrier::pullSamplesRead);
+    if (!barrierReached(DeviceBarrier::bufferCheckPositionRead, 3000))
+        deadlocked("the check did not read the position after the block");
+    soloud_test::releaseBarrier(DeviceBarrier::bufferCheckPositionRead);
+    delivery.join();
+    EXPECT(delivered.load() == static_cast<int>(PlayerErrors::noError),
+           "addAudioDataStream: %d", delivered.load());
+
+    // The voice has 1.5 s to play before it would run dry by itself.
+    EXPECT(getPause(voice) != 0,
+           "the check should pause the voice to buffer, past the end at "
+           "%.4f s with less than 2 s ahead; it plays on",
+           getPosition(voice));
+    EXPECT(bufferingStarts(voice) == 1,
+           "the check should report the buffering once, %zu reports",
+           bufferingStarts(voice));
+    stop(voice);
+    stop(pullVoice);
+    disposeSound(hash);
+    disposeSound(pullHash);
 }
 
 /// The decode thread parks right before a buffering check that will unpause
@@ -501,6 +605,7 @@ int main(int argc, char **argv) {
 
     if (want("decode-reset")) decodeThreadAgainstReset();
     if (want("group-unpause")) groupUnpause();
+    if (want("advance-check")) advanceDuringCheck();
     if (want("stress")) stress();
 
     dispose();

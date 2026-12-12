@@ -589,6 +589,13 @@ namespace SoLoud
 		// PublishedVoiceState).
 		// Get current sample position, in seconds.
 		time getStreamPosition(handle aVoiceHandle);
+		// ###### flutter_soloud local patch (exact position read) ######
+		// getStreamPosition() under the audio mutex, as it was before the
+		// published voice state: it waits for the mix block under way, and
+		// reads where that block leaves the voice. For the buffering check
+		// of buffer streams, which reads the pause the same way
+		// (getPauseLocked()). Never from the audio thread.
+		time getStreamPositionLocked(handle aVoiceHandle);
 		// Get current pause state.
 		bool getPause(handle aVoiceHandle);
 		// ###### flutter_soloud local patch (exact pause read) ######

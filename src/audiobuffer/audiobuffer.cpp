@@ -901,9 +901,17 @@ void BufferStream::checkBufferingHoldingSoundsLock(
     // pause by the user no longer holds it.
     if (takeBufferingPause(handle)) mParent->handle[i].isUserPaused = false;
 
+    SOLOUD_TEST_BARRIER(bufferCheckReadingPosition);
+    // Under the audio mutex, as the pause below: getPosition() returns the
+    // position from before the mix block under way, which may carry the
+    // voice past the end of the data buffered before this delivery. Read
+    // from before the block with the pause from after it, the voice would
+    // seem further from that end than it is, and play on into an underrun
+    // instead of pausing to buffer.
     SoLoud::time pos = mBuffer.bufferingType == BufferingType::RELEASED
                            ? getStreamTimeConsumed()
-                           : mThePlayer->getPosition(handle);
+                           : mThePlayer->getPositionLocked(handle);
+    SOLOUD_TEST_BARRIER(bufferCheckPositionRead);
     // Under the audio mutex, as in PullBufferStream::checkBuffering():
     // getPause() returns the state from before the mix block under way, in
     // which the mixer may pause the voice to wait for data. (The mixer does

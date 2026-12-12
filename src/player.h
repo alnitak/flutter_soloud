@@ -915,6 +915,14 @@ public:
   /// @return time in seconds.
   double getPosition(SoLoud::handle handle);
 
+  /// @brief Gets the position under SoLoud's audio mutex, once the mix block
+  /// under way has ended (Soloud::getStreamPositionLocked()). getPosition()
+  /// returns the position from before that block without waiting: for the
+  /// buffering check of buffer streams, which reads the pause under the
+  /// mutex too (getPauseLocked()), and must read both of the same voice.
+  /// Never from the audio thread.
+  double getPositionLocked(SoLoud::handle handle);
+
   /// @brief Get current global volume.
   /// @return the volume.
   float getGlobalVolume();
