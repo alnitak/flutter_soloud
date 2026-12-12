@@ -568,9 +568,9 @@ final class NativeAudioMetadata extends ffi.Struct {
 }
 
 typedef dartOnMetadataCallback_tFunction =
-    ffi.Void Function(NativeAudioMetadata metadata);
+    ffi.Void Function(ffi.Pointer<NativeAudioMetadata> metadata);
 typedef DartdartOnMetadataCallback_tFunction =
-    void Function(NativeAudioMetadata metadata);
+    void Function(ffi.Pointer<NativeAudioMetadata> metadata);
 
 /// callback to tell dart the metadata
 typedef dartOnMetadataCallback_t =

@@ -179,8 +179,11 @@ struct AudioMetadataFFI
     struct M4aMetadataFFI m4aMetadata;
 };
 
-// callback to tell dart the metadata
-typedef void (*dartOnMetadataCallback_t)(struct AudioMetadataFFI metadata);
+// callback to tell dart the metadata. [metadata] is allocated with malloc() and
+// belongs to the receiver, which frees it with nativeFree(). A pointer, not
+// the struct: in debug mode Dart takes seconds to make the first callback that
+// receives a struct this large by value.
+typedef void (*dartOnMetadataCallback_t)(struct AudioMetadataFFI *metadata);
 
 #ifdef __cplusplus
 #include <cstring>
