@@ -1223,6 +1223,24 @@ namespace SoLoud
 			(long long)mRenderRing.getReadPosition();
 	}
 
+	// ###### flutter_soloud local patch (voice snapshot allocation) ######
+	// The voice or its filter change is already live. Failure to snapshot
+	// it must not unwind through the audio lock. Keep the entry so replay
+	// knows to fall back to forward-only placement. Its normal cleanup
+	// releases any snapshots that were completed before the failure.
+	static void captureBirthSnapshot(Soloud &aSoloud, RetroJournalEntry &e)
+	{
+		try
+		{
+			fillCheckpointVoice(aSoloud, e.mBirth, e.mSlot);
+			e.mRestorable = voiceSnapshotRestorable(e.mBirth);
+		}
+		catch (const std::bad_alloc &)
+		{
+			e.mRestorable = false;
+		}
+	}
+
 	void Soloud::journalBirth_internal(unsigned int aSlot, time aBirthTime)
 	{
 		SOLOUD_ASSERT(mInsideAudioThreadMutex);
@@ -1255,8 +1273,8 @@ namespace SoLoud
 		e.mBirth.mSourceState = NULL;
 		for (i = 0; i < FILTERS_PER_STREAM; i++)
 			e.mBirth.mFilterState[i] = NULL;
-		fillCheckpointVoice(*this, e.mBirth, aSlot);
-		e.mRestorable = voiceSnapshotRestorable(e.mBirth);
+		// ###### flutter_soloud local patch (voice snapshot allocation) ######
+		captureBirthSnapshot(*this, e);
 		insertJournalEntry(*this, e);
 	}
 
@@ -1386,18 +1404,7 @@ namespace SoLoud
 				mSourceSnapshotSpares.give(e.mBirth.mSourceState);
 				e.mBirth.mSourceState = NULL;
 				// ###### flutter_soloud local patch (voice snapshot allocation) ######
-				// The voice has already changed. A failed snapshot must not
-				// unwind through its caller's audio lock or undo a live
-				// filter's ownership. Fall back to forward-only placement.
-				try
-				{
-					fillCheckpointVoice(*this, e.mBirth, aVoice);
-					e.mRestorable = voiceSnapshotRestorable(e.mBirth);
-				}
-				catch (const std::bad_alloc &)
-				{
-					e.mRestorable = false;
-				}
+				captureBirthSnapshot(*this, e);
 				if (v->mDelaySamples != oldDelay && mSamplerate > 0)
 				{
 					// The first sounding sample moved with the delay; keep

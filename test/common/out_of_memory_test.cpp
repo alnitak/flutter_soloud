@@ -751,6 +751,48 @@ void liveFilter(FilterTarget target, bool insert, bool ring = false) {
   }
 }
 
+// Playing paused always journals the new voice before its first mix.
+// The voice itself can be valid even if its optional snapshot failed.
+void scenarioBirthSnapshot() {
+  const Bytes data = makeWav(4096);
+  for (long n = 0; n < kMaxN; ++n) {
+    oom::clearTracked();
+    bool injected;
+    {
+      SoLoud::Soloud engine;
+      engine.setRenderAheadConfig(512, 2048);
+      engine.init(0, SoLoud::Soloud::NULLDRIVER, 44100, 512, 2);
+      SoLoud::Wav wav;
+      wav.loadMem(data.data(), static_cast<unsigned>(data.size()), true, false);
+      SoLoud::EchoFilter echo;
+      wav.setFilter(0, &echo);
+      SoLoud::handle voice = 0;
+      oom::arm(n);
+      try {
+        voice = engine.play(wav, 1, 0, true);
+      } catch (const std::bad_alloc &) {
+        // Creating the source instance can throw before taking the lock.
+      }
+      injected = oom::disarm();
+      unsigned count = 0;
+      if (!finishesWithin([&] { count = engine.getVoiceCount(); }, 1000))
+        wedged("voice birth snapshot", n);
+      CHECK(count == (voice ? 1u : 0u), "untracked voice at #%ld", n);
+      if (voice) {
+        CHECK(!engine.mRetroJournal.empty() &&
+                  engine.mRetroJournal.back().mRestorable == !injected,
+              "wrong snapshot status at #%ld", n);
+        engine.setPause(voice, false);
+        engine.renderRingTopUp_internal();
+        CHECK(engine.isValidVoiceHandle(voice), "voice lost at #%ld", n);
+      }
+      engine.deinit();
+    }
+    CHECK(oom::liveTracked() == 0, "voice birth leaked at #%ld", n);
+    if (!injected) break;
+  }
+}
+
 void scenarioBindings() {
   std::printf("bindings exports (miniaudio null backend)\n");
   if (initEngine(-1, 44100, 1024, 2, 0, 0, 0) != noError) {
@@ -972,6 +1014,7 @@ const Scenario kScenarios[] = {
     {"voices_filter", scenarioVoicesWithFilter},
     {"voice_groups", scenarioVoiceGroups},
     {"voice_limit", scenarioVoiceLimit},
+    {"birth_snapshot", scenarioBirthSnapshot},
     {"filter_global_add", [] { liveFilter(FilterTarget::global, false); }},
     {"filter_global_insert", [] { liveFilter(FilterTarget::global, true); }},
     {"filter_sound_add", [] { liveFilter(FilterTarget::sound, false); }},
