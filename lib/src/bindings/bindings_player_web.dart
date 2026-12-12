@@ -69,17 +69,18 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
   bool _ownsMixerCapture = false;
 
   /// Serializes native engine lifecycle calls (initEngine / changeDevice /
-  /// deinit / disposeAllSound).
+  /// deinit).
   ///
   /// In the multi-threaded (AudioWorklet) build, initEngine and changeDevice
   /// run through ASYNCIFY: while the AudioWorklet thread starts up, the WASM
-  /// call is suspended with the native side still holding the non-recursive
-  /// `init_deinit_mutex`/`loadMutex`. A concurrent native call from the main
-  /// thread (e.g. `deinit()` racing `init()`, see the AsynchronousDeinit
-  /// test) would then lock a mutex the same thread already holds, and musl
-  /// aborts with "pthread mutex deadlock detected". Engine ops therefore run
-  /// through this queue, and deinit/disposeAllSound are deferred only while
-  /// an op is actually in flight (otherwise they run synchronously, like on
+  /// call is suspended. initEngine still holds the non-recursive
+  /// `init_deinit_mutex`/`loadMutex`: a teardown from the main thread (e.g.
+  /// `deinit()` racing `init()`, see the AsynchronousDeinit test) would lock
+  /// a mutex the same thread already holds, and musl aborts with "pthread
+  /// mutex deadlock detected". changeDevice holds a device pin, which a
+  /// teardown waits for on the thread that would resume it. Engine ops
+  /// therefore run through this queue, and deinit is deferred only while an
+  /// op is actually in flight (otherwise it runs synchronously, like on
   /// every other platform). On the single-threaded build ops complete
   /// synchronously and the queue is a no-op pass-through.
   Future<void> _engineOpQueue = Future<void>.value();
@@ -91,7 +92,7 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
 
   /// Number of engine ops currently executing (including while suspended in
   /// an ASYNCIFY sleep). When zero, the native lifecycle locks are free and
-  /// deinit/disposeAllSound can run synchronously.
+  /// deinit can run synchronously.
   int _engineOpsInFlight = 0;
 
   /// Runs [op] after every previously queued engine op has completed.
@@ -688,9 +689,9 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
 
   @override
   void deinit() {
-    // Synchronous when no engine op is in flight (the native lifecycle locks
-    // are free then). Deferred only while an ASYNCIFY-suspended
-    // initEngine/changeDevice holds them.
+    // Synchronous when no engine op is in flight. Deferred only while an
+    // ASYNCIFY-suspended initEngine holds init_deinit_mutex, or a suspended
+    // changeDevice the pin a teardown waits for (see [_engineOpQueue]).
     if (_engineOpsInFlight == 0) {
       _doDeinit();
       return;
@@ -1546,20 +1547,13 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
 
   @override
   void disposeAllSound() {
-    // See deinit(): the native call takes the non-recursive init_deinit_mutex,
-    // so it is deferred only while an engine op is in flight.
-    if (_engineOpsInFlight == 0) {
-      _doDisposeAllSound();
-      return;
-    }
-    unawaited(
-      _enqueueEngineOp(() async {
-        _doDisposeAllSound();
-      }),
-    );
-  }
-
-  void _doDisposeAllSound() {
+    // Synchronous, as disposeSound() is, also while an engine op is
+    // suspended (see [_engineOpQueue]): the native call takes neither
+    // init_deinit_mutex nor loadMutex, and waits for no pin. Of the locks a
+    // suspended changeDevice holds it takes only gDeviceOperationMutex, in
+    // the idle check's pause (which leaves the device alone on the web): a
+    // recursive mutex, which this thread holds already. During a suspended
+    // initEngine the engine isn't initialized yet, and it disposes nothing.
     try {
       wasmDisposeAllSound();
     } on Object catch (e) {
