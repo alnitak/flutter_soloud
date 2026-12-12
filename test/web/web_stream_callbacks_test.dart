@@ -10,11 +10,12 @@ import 'dart:js_interop_unsafe';
 
 import 'package:flutter_soloud/src/bindings/bindings_player_web.dart';
 import 'package:flutter_soloud/src/enums.dart';
+import 'package:flutter_soloud/src/sound_hash.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Enough of the module for a pull stream and a teardown: an allocator
-/// that never reuses memory, a pull stream that always gets the hash 7, and
-/// a teardown that counts its calls.
+/// that never reuses memory, a pull stream that always gets the hash 7, a
+/// teardown that counts its calls, and a disposal of a sound.
 const _standIn = '''
 (function () {
   const heap = new ArrayBuffer(1 << 16);
@@ -35,6 +36,7 @@ const _standIn = '''
       return 0;
     },
     _dispose: function () { m.disposes++; },
+    _disposeSound: function (hash) {},
   };
   globalThis.Module_soloud = m;
 })();
@@ -45,9 +47,11 @@ void _raise(String name, List<JSAny> args) {
   globalContext.callMethodVarArgs<JSAny?>(name.toJS, args);
 }
 
-int get _disposes =>
-    ((globalContext['Module_soloud']! as JSObject)['disposes']! as JSNumber)
+int _moduleInt(String name) =>
+    ((globalContext['Module_soloud']! as JSObject)[name]! as JSNumber)
         .toDartInt;
+
+int get _disposes => _moduleInt('disposes');
 
 void main() {
   setUp(() {
@@ -132,4 +136,24 @@ void main() {
     expect(_disposes, 1);
     expect(calls, isEmpty);
   });
+
+  test(
+    'the callbacks queued behind one that disposes the source are dropped',
+    () async {
+      final calls = <String>[];
+      late final FlutterSoLoudWeb web;
+      web = pullStream(
+        calls,
+        onDuration: () => web.disposeSound(SoundHash.fromValue(7)),
+      );
+      await Future<void>.delayed(Duration.zero);
+      calls.clear();
+
+      deliver();
+      await Future<void>.delayed(Duration.zero);
+      expect(calls, [
+        'duration 12.5',
+      ], reason: 'the request and the buffering were of the source disposed');
+    },
+  );
 }

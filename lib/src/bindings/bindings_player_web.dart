@@ -565,6 +565,7 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
   @override
   Future<void> deinitAsync() async {
     _nativeCallSession++;
+    _streamIds.clear();
     _deinitQueued = true;
     await _enqueueEngineOp(() async {
       _doDeinit();
@@ -695,6 +696,7 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     // ASYNCIFY-suspended initEngine holds init_deinit_mutex, or a suspended
     // changeDevice the pin a teardown waits for (see [_engineOpQueue]).
     _nativeCallSession++;
+    _streamIds.clear();
     if (_engineOpsInFlight == 0) {
       _doDeinit();
       return;
@@ -864,6 +866,25 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
   /// [_afterNativeCall] queued under another value is dropped.
   int _nativeCallSession = 0;
 
+  /// [_afterNativeCall] for a callback of the stream [hash], registered as
+  /// [streamId] (see [_streamIds]): dropped also if the stream is disposed
+  /// before it runs.
+  void _afterStreamCall(int hash, int streamId, void Function() callback) {
+    _afterNativeCall(() {
+      if (_streamIds[hash] == streamId) callback();
+    });
+  }
+
+  /// The streams set up through this binding, by sound hash, each with an
+  /// id of its own: what a stream's callbacks queued is dropped if the
+  /// stream has been disposed by the time it runs, and with it the stream's
+  /// id is gone, or another stream's in its place.
+  final Map<int, int> _streamIds = {};
+  int _nextStreamId = 0;
+
+  /// Registers the stream [hash] in [_streamIds] and returns its id.
+  int _addStream(int hash) => _streamIds[hash] = ++_nextStreamId;
+
   @override
   ({PlayerErrors error, SoundHash soundHash}) setBufferStream(
     int maxBufferSize,
@@ -894,6 +915,8 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     final ret = (error: PlayerErrors.values[result], soundHash: soundHash);
     wasmFree(hashPtr);
 
+    final streamId = _addStream(hash);
+
     if (onBuffering != null) {
       // Create a new JS function named `dartOnBufferingCallback_$hash`.
       // To the function name is added the hash of the sound to make it unique.
@@ -908,7 +931,9 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
         'dartOnBufferingCallback_$hash'.toJS,
         // The handle arrives as a signed 32-bit number; handles are unsigned.
         ((bool isBuffering, int handle, double time) {
-          _afterNativeCall(
+          _afterStreamCall(
+            hash,
+            streamId,
             () => onBuffering(isBuffering, handle.toUnsigned(32), time),
           );
         }).toJS,
@@ -922,6 +947,7 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
         // The struct lives only for this call: [onMetadata] reads it now
         // and runs the app's callback after the call (see
         // [_afterNativeCall]).
+        if (_streamIds[hash] != streamId) return;
         onMetadata(metadataPtr.toDartInt);
       }
 
@@ -967,12 +993,16 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     final ret = (error: PlayerErrors.values[result], soundHash: soundHash);
     wasmFree(hashPtr);
 
+    final streamId = _addStream(hash);
+
     if (onBuffering != null) {
       globalThis.setProperty(
         'dartOnBufferingCallback_$hash'.toJS,
         // The handle arrives as a signed 32-bit number; handles are unsigned.
         ((bool isBuffering, int handle, double time) {
-          _afterNativeCall(
+          _afterStreamCall(
+            hash,
+            streamId,
             () => onBuffering(isBuffering, handle.toUnsigned(32), time),
           );
         }).toJS,
@@ -985,6 +1015,7 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
         // The struct lives only for this call: [onMetadata] reads it now
         // and runs the app's callback after the call (see
         // [_afterNativeCall]).
+        if (_streamIds[hash] != streamId) return;
         onMetadata(metadataPtr.toDartInt);
       }
 
@@ -1002,7 +1033,7 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
         // the runtime convert the BigInt to a Dart integer automatically.
         // Data the callback adds goes in once the call that asked for it
         // has returned.
-        _afterNativeCall(() => onMoreDataIsNeeded(offset));
+        _afterStreamCall(hash, streamId, () => onMoreDataIsNeeded(offset));
       }
 
       globalThis.setProperty(
@@ -1013,14 +1044,14 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
       // callback is registered only after the WASM call returns. Fire the
       // initial request after the current call stack so callers can finish
       // assigning the returned [SoundHash] before the callback runs.
-      _afterNativeCall(() => onMoreDataIsNeeded(0));
+      _afterStreamCall(hash, streamId, () => onMoreDataIsNeeded(0));
     }
 
     if (onAudioDuration != null) {
       @JSExport()
       void webAudioDurationCallback(JSNumber duration) {
         final seconds = duration.toDartDouble;
-        _afterNativeCall(() => onAudioDuration(seconds));
+        _afterStreamCall(hash, streamId, () => onAudioDuration(seconds));
       }
 
       globalThis.setProperty(
@@ -1041,7 +1072,7 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
       final bytesPerSecond = sampleRate * channels * bytesPerSample;
       if (ret.error == PlayerErrors.noError && bytesPerSecond > 0) {
         final duration = audioSizeBytes / bytesPerSecond;
-        _afterNativeCall(() => onAudioDuration(duration));
+        _afterStreamCall(hash, streamId, () => onAudioDuration(duration));
       }
     }
 
@@ -1554,6 +1585,7 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
 
   @override
   void disposeSound(SoundHash soundHash) {
+    _streamIds.remove(soundHash.hash);
     try {
       wasmDisposeSound(soundHash.hash);
     } catch (e) {
@@ -1570,6 +1602,7 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     // the idle check's pause (which leaves the device alone on the web): a
     // recursive mutex, which this thread holds already. During a suspended
     // initEngine the engine isn't initialized yet, and it disposes nothing.
+    _streamIds.clear();
     try {
       wasmDisposeAllSound();
     } on Object catch (e) {

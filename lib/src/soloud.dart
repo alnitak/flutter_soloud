@@ -1874,6 +1874,8 @@ interface class SoLoud {
           1000;
     }
 
+    // Set once the stream is, for its metadata callback.
+    AudioSource? newSound;
     final ret = SoLoudController().soLoudFFI.setBufferStream(
       bufferSize,
       bufferingType,
@@ -1890,16 +1892,9 @@ interface class SoLoud {
                   : (metadata as NativeAudioMetadata).toAudioMetadata();
               // On the web this runs inside the call into the module that
               // raised it, and the struct lives only that long: read it now,
-              // run the app's callback after the call, unless the engine
-              // has gone meanwhile, as the web binding does the stream's
-              // other callbacks.
+              // run the app's callback after the call.
               if (kIsWeb) {
-                final epoch = _soundsEpoch;
-                scheduleMicrotask(() {
-                  if (isInitialized && epoch == _soundsEpoch) {
-                    onMetadata(data);
-                  }
-                });
+                _metadataAfterCall(newSound, data, onMetadata);
               } else {
                 onMetadata(data);
               }
@@ -1911,9 +1906,30 @@ interface class SoLoud {
       throw SoLoudCppException.fromPlayerError(ret.error);
     }
 
-    final newSound = _addNewSound(ret.error, '', ret.soundHash.hash)
+    final sound = _addNewSound(ret.error, '', ret.soundHash.hash)
       ..autoDispose = autoDispose;
-    return newSound;
+    newSound = sound;
+    return sound;
+  }
+
+  /// Runs a stream's [onMetadata] with [data] once the call into the web
+  /// module that raised it has returned, as the web binding does a stream's
+  /// other callbacks: not if the engine has gone meanwhile, nor the stream
+  /// [source] (null if it was raised before the stream was set up).
+  void _metadataAfterCall(
+    AudioSource? source,
+    AudioMetadata data,
+    void Function(AudioMetadata) onMetadata,
+  ) {
+    final epoch = _soundsEpoch;
+    scheduleMicrotask(() {
+      if (!isInitialized || epoch != _soundsEpoch) return;
+      if (source != null &&
+          !identical(_activeSounds[source.soundHash], source)) {
+        return;
+      }
+      onMetadata(data);
+    });
   }
 
   /// Resets the buffer of the data stream.
@@ -2270,6 +2286,8 @@ interface class SoLoud {
       throw SoLoudCppException.fromPlayerError(PlayerErrors.invalidParameter);
     }
 
+    // Set once the stream is, for its metadata callback.
+    AudioSource? newSound;
     final ret = SoLoudController().soLoudFFI.setPullBufferStream(
       bufferSizeBytes,
       bufferTriggerPosition,
@@ -2286,16 +2304,9 @@ interface class SoLoud {
                   : (metadata as NativeAudioMetadata).toAudioMetadata();
               // On the web this runs inside the call into the module that
               // raised it, and the struct lives only that long: read it now,
-              // run the app's callback after the call, unless the engine
-              // has gone meanwhile, as the web binding does the stream's
-              // other callbacks.
+              // run the app's callback after the call.
               if (kIsWeb) {
-                final epoch = _soundsEpoch;
-                scheduleMicrotask(() {
-                  if (isInitialized && epoch == _soundsEpoch) {
-                    onMetadata(data);
-                  }
-                });
+                _metadataAfterCall(newSound, data, onMetadata);
               } else {
                 onMetadata(data);
               }
@@ -2309,9 +2320,10 @@ interface class SoLoud {
       throw SoLoudCppException.fromPlayerError(ret.error);
     }
 
-    final newSound = _addNewSound(ret.error, '', ret.soundHash.hash)
+    final sound = _addNewSound(ret.error, '', ret.soundHash.hash)
       ..autoDispose = autoDispose;
-    return newSound;
+    newSound = sound;
+    return sound;
   }
 
   /// Reset the pull buffer stream.
