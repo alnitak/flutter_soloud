@@ -150,6 +150,11 @@ namespace SoLoud
 	public:
 		ReadAheadFile();
 		virtual ~ReadAheadFile();
+		// ###### flutter_soloud local patch (wavstream read-ahead) ######
+		// Not copied: a copy would share the file handle, which both would
+		// close, and an assignment would lose the reader it overwrote.
+		ReadAheadFile(const ReadAheadFile &) = delete;
+		ReadAheadFile &operator=(const ReadAheadFile &) = delete;
 		// Opens aFilename. aHead: the file's first bytes, as its source read
 		// them (may be null; not used if the file changed since). aRingBytes:
 		// the ring's size; 0 reads the file directly, with no reader. A file
