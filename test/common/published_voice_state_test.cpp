@@ -1026,6 +1026,44 @@ void testGlobalVolumeReplacedMidBlock()
     soloud.deinit();
 }
 
+// ---- group-destroy --------------------------------------------------------------
+
+void testGroupDestruction()
+{
+    SoLoud::Soloud soloud;
+    Tone source;
+    if (!initEngine(soloud, false))
+        return;
+    const auto first = soloud.play(source);
+    const auto second = soloud.play(source);
+    const auto barrier = soloud_test::DeviceBarrier::voiceGroupBeforeLock;
+    for (bool add : {true, false})
+    {
+        const auto group = soloud.createVoiceGroup();
+        EXPECT(soloud.addVoiceToGroup(group, first) == SoLoud::SO_NO_ERROR,
+               "could not seed the group");
+        soloud_test::armBarrier(barrier);
+        bool ok = false;
+        std::thread caller([&] {
+            ok = add ? soloud.addVoiceToGroup(group, second) == SoLoud::INVALID_PARAMETER
+                     : soloud.isVoiceGroupEmpty(group);
+        });
+        soloud_test::waitBarrierReached(barrier);
+        EXPECT(soloud.destroyVoiceGroup(group) == SoLoud::SO_NO_ERROR, "could not destroy group");
+        soloud_test::releaseBarrier(barrier);
+        caller.join();
+        EXPECT(ok, "operation on a destroyed group succeeded (add=%d)", add);
+    }
+    const auto group = soloud.createVoiceGroup();
+    soloud.addVoiceToGroup(group, first);
+    soloud.addVoiceToGroup(group, second);
+    soloud.stop(first);
+    EXPECT(!soloud.isVoiceGroupEmpty(group), "trim lost a live member");
+    soloud.stop(second);
+    EXPECT(soloud.isVoiceGroupEmpty(group), "trim kept a dead member");
+    soloud.deinit();
+}
+
 // ---- stale-handle ---------------------------------------------------------------
 
 void testStaleHandle()
@@ -1492,6 +1530,8 @@ int main(int argc, char **argv)
         testGlobalVolume();
         testGlobalVolumeReplacedMidBlock();
     }
+    if (run("group-destroy"))
+        testGroupDestruction();
     if (run("stale-handle"))
         testStaleHandle();
     if (run("bit-exact"))

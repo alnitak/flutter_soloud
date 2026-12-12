@@ -143,6 +143,8 @@ namespace soloud_test
     voiceEndedBeforeRemoval,
     /// The engine has started the voice but Player has not registered it.
     voiceBeforeRegistration,
+    /// A voice group operation is about to take the audio mutex.
+    voiceGroupBeforeLock,
     barrierCount
   };
 
