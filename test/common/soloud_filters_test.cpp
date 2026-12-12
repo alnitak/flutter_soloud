@@ -449,6 +449,14 @@ void waveshaperSemantic(SoLoud::Filter &f) {
 void robotizeSemantic(SoLoud::Filter &f) {
     const float sr = 44100.f;
     using R = SoLoud::RobotizeFilter;
+    // At 48 kHz a 32-bit signed sample clock overflows after 12.4 hours.
+    // A whole number of cycles later the saw must still start at zero.
+    std::unique_ptr<SoLoud::FilterInstance> robot(f.createInstance());
+    robot->setFilterParameter(R::FREQ, 10);
+    robot->setFilterParameter(R::WAVE, SoLoud::Soloud::WAVE_SAW);
+    float sample = 1;
+    robot->filter(&sample, 1, 1, 1, 48000, 16.0 * 3600);
+    CHECK(sample == 0, "robotize phase after 16 hours: %f", sample);
     // Square wave modulator at 10 Hz: half of each 100 ms period is muted
     // (multiplier 0), the other half passes (multiplier 1).
     Signal dc(1, 44100);
