@@ -3680,10 +3680,11 @@ namespace SoLoud
 
 		if (mustlive >= mMaxActiveVoices)
 		{
-			// Oopsie. Well, nothing to sort, since the "must live" voices already
-			// ate all our active voice slots.
-			// This is a potentially an error situation, but we have no way to report
-			// error from here. And asserting could be bad, too.
+			// ###### flutter_soloud local patch (must-tick voice buffers) ######
+			// No sorting is needed, but the selected voices still need
+			// buffers before the mixer can read them.
+			if (aMapBuffers)
+				mapResampleBuffers_internal();
 			return;
 		}
 

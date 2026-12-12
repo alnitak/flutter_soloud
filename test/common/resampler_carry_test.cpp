@@ -356,6 +356,28 @@ void testInaudibleTick()
            to - from, count, r.out.size(), first);
 }
 
+// A must-tick voice takes the only available slot even when a second
+// voice is eligible. It still needs a resampler to play that slot.
+void testMustTickAtLimit()
+{
+    SoLoud::Soloud soloud;
+    soloud.init(0, SoLoud::Soloud::NULLDRIVER, 44100, 512, 1);
+    soloud.setMaxActiveVoiceCount(1);
+    Saw saw(44100);
+    const auto other = soloud.play(saw);
+    const auto chosen = soloud.play(saw);
+    soloud.setInaudibleBehavior(chosen, true, false);
+    float out[512] = {};
+    soloud.mix(out, 512);
+    auto read = [&](SoLoud::handle h) {
+        return static_cast<SawInstance *>(soloud.mVoice[soloud.getVoiceFromHandle_internal(h)])->mNext;
+    };
+    EXPECT(read(chosen) > 0 && read(other) == 0,
+           "must-tick voice read %lld frames, other read %lld", read(chosen), read(other));
+    EXPECT(std::fabs(out[256]) > 0.01f, "the selected voice was silent");
+    soloud.deinit();
+}
+
 // The source has already advanced to the end of the block, but the mixer
 // has not played all of it when the app changes the voice limit.
 void testResizePool()
@@ -406,6 +428,7 @@ int main()
     testBus();
     testInaudibleTick();
     testResizePool();
+    testMustTickAtLimit();
     testLargeStep();
 
     std::fprintf(stderr, "\n%d assertions, %d failures\n", gAssertions,
