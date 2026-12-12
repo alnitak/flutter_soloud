@@ -87,6 +87,10 @@ namespace SoLoud
 	extern std::atomic<unsigned long long> gWavStreamReadAheadSizeQueries;
 	// The bytes of the rings of the readers still running. For tests.
 	extern std::atomic<unsigned long long> gWavStreamReadAheadRingBytes;
+	// Reads on voices with neither a head nor a reader, every one of them
+	// from the file on the reading thread, and none counted as a miss. For
+	// tests.
+	extern std::atomic<unsigned long long> gWavStreamReadAheadDirectReads;
 	// Test hook: called with the file's name by a ReadAheadFile's open()
 	// once it has opened the file and asked its length, before it asks which
 	// file it is. Null (the default) calls nothing.

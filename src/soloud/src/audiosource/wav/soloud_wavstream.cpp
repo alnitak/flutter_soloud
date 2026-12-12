@@ -159,6 +159,7 @@ namespace SoLoud
 	std::atomic<int> gWavStreamReadAheadTestDelaying(0);
 	std::atomic<unsigned long long> gWavStreamReadAheadSizeQueries(0);
 	std::atomic<unsigned long long> gWavStreamReadAheadRingBytes(0);
+	std::atomic<unsigned long long> gWavStreamReadAheadDirectReads(0);
 	std::atomic<void (*)(const char *)> gWavStreamReadAheadTestOpened(nullptr);
 #endif
 
@@ -853,7 +854,12 @@ namespace SoLoud
 	unsigned int ReadAheadFile::read(unsigned char *aDst, unsigned int aBytes)
 	{
 		if (mDirect)
+		{
+#if defined(SOLOUD_LIFECYCLE_TEST_HOOKS)
+			gWavStreamReadAheadDirectReads.fetch_add(1, std::memory_order_relaxed);
+#endif
 			return mDisk.read(aDst, aBytes);
+		}
 		if (aBytes == 0)
 			return 0;
 		unsigned int done = 0;
