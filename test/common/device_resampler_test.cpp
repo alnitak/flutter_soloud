@@ -324,11 +324,32 @@ namespace
         ma_resampler_uninit(&expected, NULL);
     }
 
+    // Both resamplers process the same frames, from where each is, with an
+    // output: what one gives must be what the other gives, bit for bit.
+    // Right after a seek, the outputs are made of the frames it loaded.
+    void checkGoOnAlike(ma_resampler &seeked, ma_resampler &played, const float *in, ma_uint64 frames,
+                        const char *what)
+    {
+        std::vector<float> a(8192 * kChannels), b(8192 * kChannels);
+        ma_uint64 seekedIn = frames, seekedOut = 8192;
+        ma_uint64 playedIn = frames, playedOut = 8192;
+        ma_resampler_process_pcm_frames(&seeked, in, &seekedIn, a.data(), &seekedOut);
+        ma_resampler_process_pcm_frames(&played, in, &playedIn, b.data(), &playedOut);
+        check(seekedIn == frames && playedIn == frames && seekedOut == playedOut && seekedOut > 0 &&
+                  std::memcmp(a.data(), b.data(), sizeof(float) * kChannels * (size_t)seekedOut) == 0,
+              what);
+    }
+
     // A seek, as ma_resampler_process_pcm_frames documents it: with no output
     // and no output count, it takes every frame of the input count (zeros
     // with no input) and moves on as processing them would; with no input
     // count either, an output count's worth of zeros. A null count is never
-    // read or written, and an output with no count is refused.
+    // read or written, and an output with no count is refused. Each seek is
+    // compared with a resampler that processed the same frames with an
+    // output, by the outputs that follow it at once: those of a seek with
+    // input are made of the frames it was given (a seek that loaded zeros in
+    // their place would be caught there, and nowhere later, once the
+    // history has moved past them).
     void testSeek()
     {
         ma_resampler_config config =
@@ -341,21 +362,28 @@ namespace
         std::vector<float> in(8192 * kChannels), zeros(8192 * kChannels, 0.0f);
         for (size_t i = 0; i < in.size(); ++i)
             in[i] = (float)std::sin(0.01 * (double)i);
-        std::vector<float> a(8192 * kChannels), b(8192 * kChannels);
+        std::vector<float> a(8192 * kChannels);
 
-        // By the input count: 1000 frames, then 2000 frames of zeros.
+        // By the input count: 1000 frames.
         ma_uint64 inCount = 1000;
         check(ma_resampler_process_pcm_frames(&seeked, in.data(), &inCount, NULL, NULL) == MA_SUCCESS &&
                   inCount == 1000,
               "a seek by the input count takes all of it");
         ma_uint64 playedIn = 1000, playedOut = 8192;
         ma_resampler_process_pcm_frames(&played, in.data(), &playedIn, a.data(), &playedOut);
+        checkGoOnAlike(seeked, played, in.data() + 1000 * kChannels, 100,
+                       "after a seek by the input count the resampler goes on from the frames it was given");
+
+        // By the input count with no input: 2000 frames of zeros.
         inCount = 2000;
         check(ma_resampler_process_pcm_frames(&seeked, NULL, &inCount, NULL, NULL) == MA_SUCCESS && inCount == 2000,
               "a seek by the input count with no input takes all of it");
         playedIn = 2000;
         playedOut = 8192;
         ma_resampler_process_pcm_frames(&played, zeros.data(), &playedIn, a.data(), &playedOut);
+        checkGoOnAlike(seeked, played, in.data() + 1100 * kChannels, 100,
+                       "after a seek by the input count with no input the resampler goes on as from zeros");
+
         // By the output count with no input and no input count: 300 outputs
         // of zeros.
         ma_uint64 outCount = 300;
@@ -363,17 +391,9 @@ namespace
               "a seek by the output count with no input gives all of it");
         playedIn = 8192;
         playedOut = 300;
-        ma_resampler_process_pcm_frames(&played, zeros.data(), &playedIn, NULL, &playedOut);
-
-        // Both go on alike.
-        ma_uint64 seekedIn = 4000, seekedOut = 3000;
-        playedIn = 4000;
-        playedOut = 3000;
-        ma_resampler_process_pcm_frames(&seeked, in.data() + 3000 * kChannels, &seekedIn, a.data(), &seekedOut);
-        ma_resampler_process_pcm_frames(&played, in.data() + 3000 * kChannels, &playedIn, b.data(), &playedOut);
-        check(seekedIn == playedIn && seekedOut == playedOut &&
-                  std::memcmp(a.data(), b.data(), sizeof(float) * kChannels * (size_t)seekedOut) == 0,
-              "after the seeks the resampler goes on as having processed the same frames");
+        ma_resampler_process_pcm_frames(&played, zeros.data(), &playedIn, a.data(), &playedOut);
+        checkGoOnAlike(seeked, played, in.data() + 1200 * kChannels, 4000,
+                       "after a seek by the output count with no input the resampler goes on as from zeros");
 
         inCount = 100;
         check(ma_resampler_process_pcm_frames(&seeked, in.data(), &inCount, a.data(), NULL) == MA_INVALID_ARGS,
