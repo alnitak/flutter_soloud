@@ -457,7 +457,7 @@ bool BufferStreamInstance::hasEnded() {
   if (mRepeat.isRepeating()) {
     return mRepeat.hasEnded();
   }
-  if (!mParent->dataIsEnded) {
+  if (!mParent->dataIsEnded || mParent->mDecodePending) {
     return false;
   }
   if (mParent->mBuffer.bufferingType == BufferingType::PRESERVED) {
@@ -600,6 +600,7 @@ void BufferStream::resetBuffer() {
     mUncompressedBytesReceived = 0;
     mBytesConsumed = 0;
     dataIsEnded = false;
+    mDecodePending = false;
     mIsBuffering = true;
     autoTypeChannels = 0;
     autoTypeSamplerate = 0.f;
@@ -617,6 +618,7 @@ void BufferStream::resetBuffer() {
 }
 
 void BufferStream::setDataIsEnded() {
+  if (dataIsEnded) return;
   // Signal the decoder that no more data will be added.
   // This must happen BEFORE the final addData call so the decoder
   // knows to flush all remaining audio from its internal buffers.
@@ -628,6 +630,9 @@ void BufferStream::setDataIsEnded() {
   addData(nullptr, 0, true);
 
   buffer.clear();
+  // Wake buffering voices on end of input, but do not let the mixer
+  // mistake the first bounded decode for the entire stream.
+  mDecodePending = streamDecoder && streamDecoder->hasPendingData();
   dataIsEnded = true;
   checkBuffering(0);
 
@@ -656,13 +661,14 @@ void BufferStream::setDataIsEnded() {
       break;
     }
   }
+  mDecodePending = false;
 #else
   // If the decoder has remaining buffered data (e.g. Android MediaCodec with
   // unthrottled incoming chunks), decode them in a background worker thread
   // so Flutter's main UI thread is NEVER blocked!
-  if (streamDecoder && streamDecoder->hasPendingData()) {
+  if (mDecodePending) {
     stopBackgroundDecode();
-    mBackgroundDecodeThread = std::thread([this]() {
+    auto drain = [this]() {
       while (!mIsDestroyed.load() && !mStopBackgroundDecode.load() &&
              streamDecoder && streamDecoder->hasPendingData()) {
         int sampleRate = (mThePlayer != nullptr) ? mThePlayer->mSampleRate : 44100;
@@ -697,7 +703,14 @@ void BufferStream::setDataIsEnded() {
           std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
       }
-    });
+      mDecodePending = false;
+    };
+    try {
+      mBackgroundDecodeThread = std::thread(drain);
+    } catch (...) {
+      mDecodePending = false;
+      throw;
+    }
   }
 #endif
 }

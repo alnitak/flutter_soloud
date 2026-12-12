@@ -380,6 +380,39 @@ void advanceDuringCheck() {
     disposeSound(pullHash);
 }
 
+/// The final MP3 delivery decodes more than one chunk. Its last samples
+/// are already buffered while the decode thread finishes its bookkeeping.
+void playThroughFinalDecode() {
+    const auto mp3 = readFile("example/assets/audio/explosion.mp3", 4096);
+    unsigned int hash = 0;
+    EXPECT(setBufferStream(&hash, 10u << 20, kPreserved, 10, kSampleRate,
+                           kChannels, kAuto, onBuffering, nullptr) == noError,
+           "stream setup");
+    EXPECT(addAudioDataStream(hash, mp3.data(), mp3.size()) == noError,
+           "MP3 delivery");
+    const auto voice = playVoice(hash);
+    EXPECT(voice && getPause(voice), "voice should wait for decoded audio");
+    gLastEnded.store(0);
+    const auto barrier = DeviceBarrier::bufferStreamBackgroundDecoded;
+    soloud_test::armBarrier(barrier);
+    EXPECT(setDataIsEnded(hash) == noError, "ending the input");
+    if (!barrierReached(barrier, 3000)) deadlocked("no background chunk");
+    const auto initialLength = getLength(hash);
+    // About 186 ms in the initial chunk and 288 ms in the whole file.
+    // The voice must not stop as soon as it reaches the initial count.
+    for (int i = 0; i < 200 && gLastEnded.load() != voice &&
+                        getPosition(voice) < 0.24; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    EXPECT(getPosition(voice) >= 0.24, "lost the end of the MP3 at %.4f s",
+           initialLength);
+    soloud_test::releaseBarrier(barrier);
+    for (int i = 0; i < 400 && gLastEnded.load() != voice; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    EXPECT(getLength(hash) > 0.27 && gLastEnded.load() == voice,
+           "the complete stream should play and end");
+    disposeSound(hash);
+}
+
 /// The decode thread parks right before a buffering check that will unpause
 /// a voice, while a reset of the stream holds sounds_mutex and waits for the
 /// thread to stop. The check pauses and unpauses voices through the Player,
@@ -688,6 +721,7 @@ int main(int argc, char **argv) {
     setDartEventCallback(onVoiceEnded, onFileLoaded, onStateChanged, kEngineId);
 
     if (want("decode-reset")) decodeThreadAgainstReset();
+    if (want("decode-tail")) playThroughFinalDecode();
     if (want("group-unpause")) groupUnpause();
     if (want("group-pause")) groupPause();
     if (want("full")) fullWhileBuffering();

@@ -107,6 +107,8 @@ public:
   uint64_t mBytesReceived;
   std::atomic<uint64_t> mUncompressedBytesReceived{0};
   std::atomic<bool> dataIsEnded{false};
+  // End of input can precede the decoder's last block of output.
+  std::atomic<bool> mDecodePending{false};
   std::atomic<bool> mIsBuffering{true};
   int mIcyMetaInt;
   
