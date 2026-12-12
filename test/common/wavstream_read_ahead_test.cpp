@@ -1352,9 +1352,17 @@ void testVoiceEnds(const std::string &path) {
         // It plays to its end in the mix.
         MixRig rig(path, true);
         rig.voice = rig.engine.play(rig.stream);
-        // Its reader starts again from there, with a slow read.
+        // Past its ring: its reader starts again from there, with a slow
+        // read. The mixes are timed once it is inside that read: an idle
+        // reader ends at once when woken, so a voice's end that waited for
+        // it would pass.
         SoLoud::gWavStreamReadAheadTestDelayUs.store(slowUs);
         rig.engine.seek(rig.voice, rig.stream.getLength() - 0.3);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (SoLoud::gWavStreamReadAheadTestDelaying.load() < 1 && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        CHECK(SoLoud::gWavStreamReadAheadTestDelaying.load() == 1, "end in the mix: %d of 1 reader in a slow read",
+              SoLoud::gWavStreamReadAheadTestDelaying.load());
         std::vector<float> out;
         double worst = 0;
         for (int b = 0; b < 100 && rig.engine.isValidVoiceHandle(rig.voice); ++b) {
