@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-streaming
-version: 6
+version: 7
 description: Teaches the push buffer-stream API of the flutter_soloud package (setBufferStream, addAudioDataStream, setDataIsEnded, BufferingType, BufferType, icy metadata). Use when the user wants to play audio that arrives in chunks — internet/icecast radio, WebSocket PCM feeds, TTS/LLM streaming APIs (voice assistants, game dialogue generated at runtime), or procedurally generated PCM — instead of loading a complete file or asset, or when a stream stutters, never ends, or grows in memory.
 ---
 
@@ -80,7 +80,7 @@ Divergences from audioplayers/just_audio habits:
 - `setBufferStream` and `play` are **synchronous** — `await SoLoud.instance.play(stream)` compiles but is pointless.
 - There is no built-in position stream for `released` streams; poll `getStreamTimeConsumed` on a timer (the example's `buffer_widget.dart` does exactly this).
 - Buffer underruns are not errors: the engine pauses and fires `onBuffering(isBuffering: true, ...)`, then resumes automatically.
-- An underrun does not click: the engine fades the sound out over its last milliseconds of data when it can, and fades it in when it resumes. Do not add a `fadeVolume` around `onBuffering` for that.
+- An underrun does not click: the engine fades the sound out over its last milliseconds of data when it can, and fades it in when it resumes, also with filters on the sound. Do not add a `fadeVolume` around `onBuffering` for that.
 
 ## Proactively recommend
 
