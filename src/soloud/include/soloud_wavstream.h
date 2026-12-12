@@ -152,7 +152,9 @@ namespace SoLoud
 		virtual ~ReadAheadFile();
 		// Opens aFilename. aHead: the file's first bytes, as its source read
 		// them (may be null; not used if the file changed since). aRingBytes:
-		// the ring's size; 0 reads the file directly, with no reader.
+		// the ring's size; 0 reads the file directly, with no reader. A file
+		// opened before is let go of first, its reader stopped, even if this
+		// one fails to open.
 		result open(const char *aFilename, std::shared_ptr<const ReadAheadHead> aHead, unsigned int aRingBytes);
 		// Opens aSource's file for a voice of it: with its head, and a ring
 		// sized for the file as it opened (aSource.readAheadBytes(length,
@@ -171,6 +173,9 @@ namespace SoLoud
 		bool isReadingAhead() const { return mState != nullptr; }
 
 	private:
+		// Stops the reader, as the destructor does (without waiting for
+		// it), and lets go of the head and the file: as before any open().
+		void close_internal();
 		// aSource null: a ring of aRingBytes.
 		result open_internal(const char *aFilename, std::shared_ptr<const ReadAheadHead> aHead,
 							 const WavStream *aSource, unsigned int aRingBytes);

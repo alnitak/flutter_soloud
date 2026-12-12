@@ -16,7 +16,9 @@
 // - read at a pace, nothing is read on the reading thread once the reader
 //   has started, through the whole file and back round a loop, and a file
 //   that fits the ring loops without the disk at all;
-// - every reader ends once its voice is gone, however soon;
+// - every reader ends once its voice is gone, however soon, or once its
+//   ReadAheadFile opens another file, which it then reads, not the first's
+//   head;
 // - a WavStream voice (MP3, WAV, FLAC, Ogg Vorbis, Opus) decodes exactly the
 //   same samples, through seeks and rewinds, with read-ahead on, off, and
 //   from memory;
@@ -647,6 +649,61 @@ void testFileGoneUnderHead() {
         std::vector<unsigned char> got(bytes.size());
         file.seek(0);
         CHECK(file.read(got.data(), (unsigned int)got.size()) == bytes.size() && got == bytes, "gone: loop %d", loop);
+    }
+}
+
+// A ReadAheadFile opened again, on another file: its first reader stops,
+// and it reads the second file, not the first one's head. Opened again
+// on a file it can't open, it reads nothing of the first. The readers end
+// once it is destroyed.
+void testReopen() {
+    std::printf("a ReadAheadFile opened again lets go of its first file, head and reader\n");
+    const std::string first = gDir + "/reopen_first.bin";
+    const std::string second = gDir + "/reopen_second.bin";
+    const std::vector<unsigned char> firstBytes = randomBytes(300 * 1024, 41);
+    const std::vector<unsigned char> secondBytes = randomBytes(300 * 1024, 42);
+    writeFile(first, firstBytes);
+    writeFile(second, secondBytes);
+    const int baseline = SoLoud::gWavStreamReadAheadReaders.load();
+    const int shapes[][2] = {{1, 0}, {1, 1}, {0, 1}}; // the second open with a head, a ring
+    for (const auto &shape : shapes) {
+        {
+            SoLoud::ReadAheadFile file;
+            CHECK(file.open(first.c_str(), headOf(first, 64 * 1024), 64 * 1024) == SoLoud::SO_NO_ERROR &&
+                      file.isReadingAhead(),
+                  "reopen: the first open, with a reader");
+            std::vector<unsigned char> got(4096);
+            file.read(got.data(), (unsigned int)got.size());
+            CHECK(file.open(second.c_str(), shape[0] ? headOf(second, 64 * 1024) : nullptr,
+                            shape[1] ? 64 * 1024 : 0) == SoLoud::SO_NO_ERROR,
+                  "reopen: the second open");
+            CHECK(file.isReadingAhead() == (shape[1] != 0), "reopen (head %d, ring %d): reader %d", shape[0],
+                  shape[1], file.isReadingAhead());
+            // Its first reader stops at once: only the second's runs.
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (SoLoud::gWavStreamReadAheadReaders.load() != baseline + shape[1] &&
+                   std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            CHECK(SoLoud::gWavStreamReadAheadReaders.load() == baseline + shape[1],
+                  "reopen (head %d, ring %d): %d readers, %d before", shape[0], shape[1],
+                  SoLoud::gWavStreamReadAheadReaders.load(), baseline);
+            got.assign(secondBytes.size(), 0);
+            const unsigned int n = file.read(got.data(), (unsigned int)got.size());
+            CHECK(n == secondBytes.size() && got == secondBytes && file.length() == secondBytes.size(),
+                  "reopen (head %d, ring %d): read %u bytes of the second file, %s", shape[0], shape[1], n,
+                  std::memcmp(got.data(), firstBytes.data(), 4096) == 0 ? "the first one's head" : "not its own");
+            // A third open fails: nothing of the second is left to read.
+            CHECK(file.open((gDir + "/reopen_missing.bin").c_str(), nullptr, 64 * 1024) != SoLoud::SO_NO_ERROR,
+                  "reopen: a missing file opens");
+            file.seek(0);
+            CHECK(file.read(got.data(), 4096) == 0 && file.length() == 0, "reopen: a failed open reads %s",
+                  "what was open before");
+        }
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (SoLoud::gWavStreamReadAheadReaders.load() != baseline && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        CHECK(SoLoud::gWavStreamReadAheadReaders.load() == baseline, "reopen: %d readers once destroyed, %d before",
+              SoLoud::gWavStreamReadAheadReaders.load(), baseline);
     }
 }
 
@@ -1667,6 +1724,7 @@ int main(int argc, char **argv) {
     testGrowingFileReadAhead();
     testGrowingFileSeek();
     testFileGoneUnderHead();
+    testReopen();
     testSteadyState();
     testSeekWakesReader();
     testDecoderBursts();

@@ -588,12 +588,34 @@ namespace SoLoud
 
 	ReadAheadFile::~ReadAheadFile()
 	{
+		close_internal();
+	}
+
+	void ReadAheadFile::close_internal()
+	{
 		if (mState)
 		{
 			mState->stop.store(true, std::memory_order_release);
 			mState->wake.post();
 			// The reader waits for this before it frees the ring.
 			mState.reset();
+		}
+		mHead.reset();
+		mHeadStart = 0;
+		mHeadEnd = 0;
+		mDirect = true;
+		mLength = 0;
+		mSeenLength = 0;
+		mPos = 0;
+		mEof = false;
+		mGeneration = 0;
+		mBase = 0;
+		mReadPos = 0;
+		mDiskAtPos = false;
+		if (mDisk.mFileHandle)
+		{
+			fclose(mDisk.mFileHandle);
+			mDisk.mFileHandle = 0;
 		}
 	}
 
@@ -610,6 +632,9 @@ namespace SoLoud
 	result ReadAheadFile::open_internal(const char *aFilename, std::shared_ptr<const ReadAheadHead> aHead,
 										const WavStream *aSource, unsigned int aRingBytes)
 	{
+		// Opened before: its reader stops, and nothing of that file stays
+		// (its head would serve this one's start).
+		close_internal();
 		result res = openSharedFile(mDisk, aFilename);
 		if (res != SO_NO_ERROR)
 			return res;
