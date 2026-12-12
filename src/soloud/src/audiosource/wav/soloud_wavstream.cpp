@@ -1502,7 +1502,11 @@ namespace SoLoud
 		// or holds less than its header says, and mOffset would never reach
 		// mSampleCount. A short read before the end of the file, at a frame
 		// that does not decode, is not the end: the next read goes on after it.
-		if (mParent->mFiletype == WAVSTREAM_OGG || mStreamEnded)
+		// ###### flutter_soloud local patch (unknown FLAC length) ######
+		// A native FLAC can omit the count too. Only a short read at EOF
+		// ends such a voice, including after a rewind.
+		if (mParent->mFiletype == WAVSTREAM_OGG || mStreamEnded ||
+			(mParent->mFiletype == WAVSTREAM_FLAC && mParent->mSampleCount == 0))
 		{
 			return mStreamEnded;
 		}

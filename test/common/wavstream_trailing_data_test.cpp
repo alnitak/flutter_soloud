@@ -161,6 +161,38 @@ Played playTheEnd(SoLoud::WavStream &source, CountingFile *counting) {
     return played;
 }
 
+void testUnknownFlacLength() {
+    auto bytes = readAll("example/assets/audio/sample-FLAC.flac");
+    EXPECT(bytes.size() >= 42, "FLAC STREAMINFO is missing");
+    if (bytes.size() < 42)
+        return;
+    // Clear only STREAMINFO's 36-bit total_samples. Zero means unknown.
+    unsigned int expected = 0;
+    bytes[21] &= 0xf0;
+    for (int i = 22; i <= 25; ++i) {
+        expected = (expected << 8) | bytes[i];
+        bytes[i] = 0;
+    }
+    SoLoud::WavStream source;
+    EXPECT(source.loadMem(bytes.data(), (unsigned int)bytes.size(), true, true) == SoLoud::SO_NO_ERROR,
+           "FLAC without a count loads");
+    std::unique_ptr<SoLoud::AudioSourceInstance> voice(source.createInstance());
+    voice->init(source, 0);
+    std::vector<float> block(kBlock * MAX_CHANNELS);
+    unsigned int frames = 0;
+    while (!voice->hasEnded() && frames <= expected) {
+        const auto got = voice->getAudio(block.data(), kBlock, kBlock);
+        if (!got)
+            break;
+        frames += got;
+    }
+    EXPECT(expected && frames == expected && voice->hasEnded(),
+           "unknown-length FLAC played %u of %u frames, ended %d", frames, expected, voice->hasEnded());
+    voice->rewind();
+    EXPECT(!voice->hasEnded() && voice->getAudio(block.data(), kBlock, kBlock) == kBlock,
+           "unknown-length FLAC did not restart");
+}
+
 void testFile(const std::string &asset, Tail tail) {
     const std::vector<unsigned char> audio = readAll(asset);
     EXPECT(!audio.empty(), "%s can be read", asset.c_str());
@@ -226,6 +258,7 @@ void testFile(const std::string &asset, Tail tail) {
 
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
+    testUnknownFlacLength();
     // An MP3 without a Xing or Info frame: its count comes from its frames,
     // so the zeros after it are not counted. (Counted from such a frame, an
     // MP3 followed by zeros decodes a frame short of its count, and its
