@@ -945,12 +945,18 @@ void testGlobalVolumeReplacedMidBlock()
     stall.armed.store(true);
     mixer.request(1);
     EXPECT(waitFor([&] { return stall.inside.load(); }, 5000), "the mix never reached the stalled source");
+    // The wait below starts once the thread is at the call: a thread that
+    // started late would otherwise make the call after it, and pass the
+    // check with a fade that read the volume before it took the mutex.
+    std::atomic<bool> calling{false};
     std::atomic<bool> replaced{false};
     std::thread replacing([&]
                           {
+                              calling.store(true);
                               soloud.fadeGlobalVolume(1.0f, 10.0);
                               replaced.store(true);
                           });
+    EXPECT(waitFor([&] { return calling.load(); }, 5000), "setup: the replacing thread never started");
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
     EXPECT(stall.inside.load() && !replaced.load(),
            "setup: the replacing fade must be made while the block is under way, and wait for it");
