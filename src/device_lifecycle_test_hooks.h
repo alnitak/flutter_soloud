@@ -138,6 +138,9 @@ namespace soloud_test
     /// is about to create the voice's instance of that filter. The sound's
     /// filters must not change meanwhile.
     voiceFilterInstancing,
+    /// A voice has left the engine but the callback has yet to remove
+    /// its handle from the Player.
+    voiceEndedBeforeRemoval,
     barrierCount
   };
 

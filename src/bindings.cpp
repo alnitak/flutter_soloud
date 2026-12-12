@@ -698,6 +698,7 @@ extern "C"
   /// runs on the audio thread or inside a pinned export (see PlayerPin).
   static void voiceEndedBody(unsigned int *handle, unsigned int generation)
   {
+    SOLOUD_TEST_BARRIER(voiceEndedBeforeRemoval);
     if (player != nullptr)
     {
       player->removeHandle(*handle);

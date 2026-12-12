@@ -2738,7 +2738,11 @@ unsigned int Player::getActiveVoiceCount_internal()
     unsigned int count = 0;
     for (auto &s : sounds)
     {
-        count += static_cast<unsigned int>(s->handle.size());
+        // The engine releases the voice before dispatching its end. Until
+        // removeHandle runs, that handle must not consume a playback slot.
+        for (const auto &voice : s->handle)
+            if (soloud.isValidVoiceHandle(voice.handle))
+                ++count;
     }
     return count;
 }

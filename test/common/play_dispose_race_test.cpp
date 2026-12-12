@@ -633,6 +633,35 @@ void raceLookupsAgainstDisposals()
     }
 }
 
+void countDuringDispatch()
+{
+    const auto limit = getMaxActiveVoiceCount();
+    setMaxActiveVoiceCount(1);
+    const auto first = loadTestWaveform();
+    const auto second = loadTestWaveform();
+    unsigned int voice = 0;
+    if (play(first, 0, 1, 0, true, false, 0, 0, -1, -1, 1, &voice) != noError)
+        endRun("failed to start the paused voice");
+    EXPECT(getActiveVoiceCount() == 1, "a paused voice counts");
+
+    soloud_test::armBarrier(DeviceBarrier::voiceEndedBeforeRemoval);
+    BackgroundCall stopping([&] { stop(voice); });
+    if (!waitBarrierReachedFor(DeviceBarrier::voiceEndedBeforeRemoval, kProgressMs))
+        endRun("stop did not reach voice-ended dispatch");
+    EXPECT(!soloudTestVoiceIsValid(voice) && soloudTestSoundHandleCount() == 1,
+           "the ended handle must still be pending removal");
+    EXPECT(getActiveVoiceCount() == 0, "the ended voice still counts");
+    unsigned int next = 0;
+    EXPECT(play(second, 0, 1, 0, true, false, 0, 0, -1, -1, 1, &next) == noError,
+           "an ended voice blocked another sound at the limit");
+    soloud_test::releaseBarrier(DeviceBarrier::voiceEndedBeforeRemoval);
+    stopping.join();
+    EXPECT(next && soloudTestVoiceIsValid(next), "lost the new voice");
+    disposeAllSound();
+    setMaxActiveVoiceCount(limit);
+    expectNothingLeft("count during dispatch");
+}
+
 void racePausesAgainstDisposals()
 {
     for (const Disposal disposal : {Disposal::oneSound, Disposal::allSounds})
@@ -667,6 +696,7 @@ int main(int argc, char **argv)
         {"play", racePlaysAgainstDisposals},
         {"lookup", raceLookupsAgainstDisposals},
         {"pause", racePausesAgainstDisposals},
+        {"count", countDuringDispatch},
     };
 
     const char *only = argc > 1 ? argv[1] : nullptr;
