@@ -180,6 +180,13 @@ namespace SoLoud
 	unsigned int Soloud::readSourceSamples_internal(AudioSourceInstance *aVoice,
 		float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize)
 	{
+		// ###### flutter_soloud local patch (starved voice) ######
+		// A voice that plays what its filters hold on the way to its pause
+		// does not read, as once it is paused: data that arrives meanwhile
+		// waits for the voice to be resumed.
+		if (aVoice->mDeclickAction == AudioSourceInstance::DECLICK_STARVED)
+			return 0;
+
 		unsigned int readCount = 0;
 		bool restartedWithoutProgress = false;
 

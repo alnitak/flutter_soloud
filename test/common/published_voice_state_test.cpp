@@ -433,7 +433,7 @@ Reads lockedReads(SoLoud::Soloud &aSoloud, SoLoud::handle aHandle)
         r.pan = voice->mPan;
         r.position = voice->mStreamPosition;
         r.paused = (voice->mFlags & SoLoud::AudioSourceInstance::PAUSED) != 0 ||
-                   voice->mDeclickAction == SoLoud::AudioSourceInstance::DECLICK_PAUSE;
+                   voice->goesToPause();
     }
     const bool groupMask = (aHandle & 0xfffff000) == 0xfffff000;
     r.valid = !groupMask && ch != -1;
@@ -449,15 +449,9 @@ Reads lockedReads(SoLoud::Soloud &aSoloud, SoLoud::handle aHandle)
         if (v == -1)
             continue;
         const SoLoud::AudioSourceInstance *voice = aSoloud.mVoice[v];
-        if (voice->mDeclickAction == SoLoud::AudioSourceInstance::DECLICK_HOLD ||
-            voice->mDeclickAction == SoLoud::AudioSourceInstance::DECLICK_PAUSE)
-        {
-            double samples = (double)voice->mDeclickDelaySamples + (double)voice->mDeclickSamplesLeft;
-            if (samples < 1)
-                samples = 1;
-            if (aSoloud.mSamplerate > 0 && samples / aSoloud.mSamplerate > r.fadeOutTimeLeft)
-                r.fadeOutTimeLeft = samples / aSoloud.mSamplerate;
-        }
+        const double samples = voice->fadeOutSamplesLeft();
+        if (aSoloud.mSamplerate > 0 && samples / aSoloud.mSamplerate > r.fadeOutTimeLeft)
+            r.fadeOutTimeLeft = samples / aSoloud.mSamplerate;
     }
     aSoloud.unlockAudioMutex_internal();
     return r;

@@ -109,6 +109,19 @@ namespace SoLoud
 		mOffset = (startOffset + aSamples) % len;
 	}
 
+	// ###### flutter_soloud local patch (seek drops the delay) ######
+	void FlangerFilterInstance::dropDelayedAudio()
+	{
+		if (mBuffer)
+			memset(mBuffer, 0, sizeof(float) * (size_t)mBufferLength * (size_t)mBufferChannels);
+	}
+
+	// ###### flutter_soloud local patch (filter tail) ######
+	unsigned int FlangerFilterInstance::heldFrames() const
+	{
+		return mBuffer ? mBufferLength : 0;
+	}
+
 	struct FlangerFilterSnapshot : public FilterStateSnapshot
 	{
 		float *mBuffer;

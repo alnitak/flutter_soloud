@@ -46,6 +46,8 @@ namespace SoLoud
 	public:
 		virtual void fftFilterChannel(float *aFFTBuffer, unsigned int aSamples, float aSamplerate, time aTime, unsigned int aChannel, unsigned int aChannels);
 		virtual void filterChannel(float *aBuffer, unsigned int aSamples, float aSamplerate, time aTime, unsigned int aChannel, unsigned int aChannels);
+		virtual void dropDelayedAudio();
+		virtual unsigned int heldFrames() const;
 		virtual ~FFTFilterInstance();
 		FFTFilterInstance(FFTFilter *aParent);
 		FFTFilterInstance();

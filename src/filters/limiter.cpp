@@ -220,6 +220,19 @@ void LimiterInstance::filter(
     mSmoothedGain = smoothedGain;
 }
 
+void LimiterInstance::dropDelayedAudio()
+{
+    // Silence needs no gain reduction. The smoothed gain stays and releases
+    // from where it is, so the level does not jump.
+    std::fill(mDelayBuffer.begin(), mDelayBuffer.end(), 0.0f);
+    std::fill(mGainEnv.begin(), mGainEnv.end(), 1.0f);
+}
+
+unsigned int LimiterInstance::heldFrames() const
+{
+    return mRingSize > 0 ? (unsigned int)mRingSize : 0;
+}
+
 void LimiterInstance::setFilterParameter(unsigned int aAttributeId, float aValue)
 {
     if (aAttributeId >= mNumParams)

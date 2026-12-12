@@ -622,6 +622,11 @@ namespace SoLoud
 			// The rest of the block the mixer has read is audio from
 			// before the seek.
 			dropResampleBlock_internal(mVoice[ch]);
+			// ###### flutter_soloud local patch (seek drops the delay) ######
+			// So is what the voice's filters hold.
+			for (unsigned int slot = 0; slot < FILTERS_PER_STREAM; slot++)
+				if (mVoice[ch]->mFilter[slot])
+					mVoice[ch]->mFilter[slot]->dropDelayedAudio();
 		}
 		// ###### flutter_soloud local patch (retroactive re-mix) ######
 		// A rollback restores the source position from before the seek.

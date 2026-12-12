@@ -568,6 +568,8 @@ namespace SoLoud
 		cv.mLeftoverSamples = v->mLeftoverSamples;
 		// ###### flutter_soloud local patch (voice tail) ######
 		cv.mSourceDrained = v->mSourceDrained;
+		// ###### flutter_soloud local patch (filter tail) ######
+		cv.mSilentFrames = v->mSilentFrames;
 		cv.mDelaySamples = v->mDelaySamples;
 		cv.mStopSamplesLeft = v->mStopSamplesLeft;
 		// ###### flutter_soloud local patch (declick) ######
@@ -745,6 +747,8 @@ namespace SoLoud
 		v->mLeftoverSamples = cv.mLeftoverSamples;
 		// ###### flutter_soloud local patch (voice tail) ######
 		v->mSourceDrained = cv.mSourceDrained;
+		// ###### flutter_soloud local patch (filter tail) ######
+		v->mSilentFrames = cv.mSilentFrames;
 		v->mDelaySamples = cv.mDelaySamples;
 		if (cv.mStopSamplesLeft >= 0 || v->mStopSamplesLeft < 0)
 			v->mStopSamplesLeft = cv.mStopSamplesLeft;
@@ -1604,6 +1608,8 @@ namespace SoLoud
 				v->mLeftoverSamples = 0;
 				// ###### flutter_soloud local patch (voice tail) ######
 				v->mSourceDrained = false;
+				// ###### flutter_soloud local patch (filter tail) ######
+				v->mSilentFrames = 0;
 				if (e.mBirth.mSourceState != NULL)
 					v->restoreSourceState(e.mBirth.mSourceState);
 				for (k = 0; k < FILTERS_PER_STREAM; k++)

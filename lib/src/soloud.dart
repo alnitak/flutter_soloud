@@ -4473,6 +4473,11 @@ interface class SoLoud {
   /// position all the same, and the sound waits there, silent, until its data
   /// arrives; `onBuffering` reports the wait.
   ///
+  /// The filters of the sound drop the audio from before the seek they still
+  /// hold: a pitch shift plays it about 120 ms late, for example. The tail of
+  /// an echo or a reverb goes on. A custom filter is not told of the seek, and
+  /// the filters of a bus and the global ones are not touched.
+  ///
   /// With [fade]:
   /// - the sound is moved after its fade out: until the future completes,
   ///   [getPosition] returns the position before the seek, still moving on.

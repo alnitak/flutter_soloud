@@ -2843,6 +2843,17 @@ namespace SoLoud
 	// at. The ramp is linear and reaches its target with its last sample.
 	static void applyDeclick(AudioSourceInstance *aVoice, float *aScratch, unsigned int aSamples, unsigned int aBufferSize, unsigned int aSamplerate);
 
+	// ###### flutter_soloud local patch (filter tail) ######
+	// aRead of the aFrames that the filters of the voice process now are audio
+	// of the source, the rest is silence (AudioSourceInstance::mSilentFrames).
+	static void countSilence(AudioSourceInstance *aVoice, unsigned int aRead, unsigned int aFrames)
+	{
+		if (aRead > 0)
+			aVoice->mSilentFrames = aFrames - aRead;
+		else if (aVoice->mSilentFrames < 0x7fffffffu)
+			aVoice->mSilentFrames += aFrames;
+	}
+
 	// ###### flutter_soloud local patch (stop fade) ######
 	// Multiply the first aSamples output samples of a voice by the gain of
 	// the fade before its scheduled stop (AudioSourceInstance::
@@ -3057,6 +3068,8 @@ namespace SoLoud
 					// mResampleData lookahead, so once the source ends everything it
 					// produced is already output in this pass.
 					voice->mSourceDrained = (readcount < directSamples) || voice->hasEnded();
+					// ###### flutter_soloud local patch (filter tail) ######
+					countSilence(voice, readcount, directSamples);
 					firstEmptyRead = false;
 					if (readcount < directSamples)
 					{
@@ -3137,6 +3150,8 @@ namespace SoLoud
 						// been resampled, so the voice may now be auto-stopped.
 						firstEmptyRead = readcount == 0 && !voice->mSourceDrained;
 						voice->mSourceDrained = readcount == 0;
+						// ###### flutter_soloud local patch (filter tail) ######
+						countSilence(voice, readcount, SAMPLE_GRANULARITY);
 
                         // Clear remaining of the resample data if the full scratch wasn't used
 						if (readcount < SAMPLE_GRANULARITY)
@@ -3313,11 +3328,13 @@ namespace SoLoud
 				// of the block before the first empty one comes out at
 				// position 1 of the empty one, so wait until a position at or
 				// after that is output.
-				else if (!(voice->mFlags & (AudioSourceInstance::LOOPING | AudioSourceInstance::DISABLE_AUTOSTOP)) && voice->hasEnded() && voice->mSourceDrained &&
-					!(firstEmptyRead && aResampler == RESAMPLER_CATMULLROM &&
-					  (unsigned long long)voice->mSrcOffset < (unsigned long long)FIXPOINT_FRAC_MUL + step_fixed))
+				// ###### flutter_soloud local patch (filter tail) ######
+				// And after what the filters of the voice still hold.
+				else if (!(voice->mFlags & (AudioSourceInstance::LOOPING | AudioSourceInstance::DISABLE_AUTOSTOP)) && voice->hasEnded())
 				{
-					stopVoice_internal(mActiveVoice[i]);
+					endVoice_internal(mActiveVoice[i], voice->mSourceDrained &&
+						!(firstEmptyRead && aResampler == RESAMPLER_CATMULLROM &&
+						  (unsigned long long)voice->mSrcOffset < (unsigned long long)FIXPOINT_FRAC_MUL + step_fixed));
 				}
 			}
 			else
@@ -3822,7 +3839,11 @@ namespace SoLoud
 				}
 
 				mVoice[i]->mStreamTime += buffertime;
-				positionStep[i] = (double)buffertime * (double)mVoice[i]->mOverallRelativePlaySpeed;
+				// ###### flutter_soloud local patch (starved voice) ######
+				// The position of a starved voice is at the end of its
+				// source's audio already.
+				if (mVoice[i]->mDeclickAction != AudioSourceInstance::DECLICK_STARVED)
+					positionStep[i] = (double)buffertime * (double)mVoice[i]->mOverallRelativePlaySpeed;
 
 				// TODO: this is actually unstable, because mStreamTime depends on the relative
 				// play speed.
@@ -4001,7 +4022,8 @@ namespace SoLoud
 			// ###### flutter_soloud local patch (declick) ######
 			// What follows a ramp of the declick gain is done here, at the
 			// first mix after the ramp reached its end: the voice is stopped
-			// (DECLICK_STOP) or paused (DECLICK_PAUSE). The ramp advances
+			// (DECLICK_STOP) or paused (DECLICK_PAUSE, DECLICK_STARVED).
+			// The ramp advances
 			// only while the voice is mixed, so one that is not (paused,
 			// inaudible, beyond the active voice count, or with a bus up its
 			// chain that is not mixed) would never finish it: it cannot be
@@ -4031,6 +4053,19 @@ namespace SoLoud
 				{
 				case AudioSourceInstance::DECLICK_STOP:
 					stopVoice_internal(i);
+					break;
+				// ###### flutter_soloud local patch (starved voice) ######
+				case AudioSourceInstance::DECLICK_STARVED:
+					// The tail of an echo or a reverb, faded out here, goes
+					// on when the voice is resumed: arm its way back in.
+					voice->mDeclickGain = 0.0f;
+					voice->mDeclickTarget = 1.0f;
+					voice->mDeclickDelaySamples = 0;
+					voice->mDeclickSamplesLeft = (unsigned int)(AudioSourceInstance::GAP_FADE_TIME * (double)mSamplerate);
+					if (voice->mDeclickSamplesLeft == 0)
+						voice->mDeclickSamplesLeft = 1;
+					voice->mDeclickAction = AudioSourceInstance::DECLICK_NONE;
+					setVoicePause_internal(i, 1);
 					break;
 				case AudioSourceInstance::DECLICK_PAUSE:
 					// The gain stays at silence: resuming sets it.

@@ -210,7 +210,7 @@ namespace SoLoud
 		std::atomic<float> mPan;
 		std::atomic<double> mPosition;
 		// What getPause() answers: paused, or fading to a pause
-		// (DECLICK_PAUSE).
+		// (DECLICK_PAUSE, DECLICK_STARVED).
 		std::atomic<unsigned int> mPaused;
 		// What getFadeOutTimeLeft() answers for the voice alone, in seconds.
 		std::atomic<double> mFadeOutTimeLeft;
@@ -1104,6 +1104,17 @@ namespace SoLoud
 		void stopVoiceWithFade_internal(unsigned int aVoice, time aFadeTime);
 		// The voice is silent and waits there: arm its way back.
 		void declickHold_internal(unsigned int aVoice);
+		// ###### flutter_soloud local patch (starved voice) ######
+		// For a source that waits for its data, from its getAudio() in the
+		// mixer, when it has none left: pause its voice, once it has played
+		// what its filters still hold. The source is not read meanwhile.
+		// False when there is nothing to do: the voice is paused, or ending.
+		bool pauseStarvedVoice_internal(AudioSourceInstance *aVoice);
+		// ###### flutter_soloud local patch (filter tail) ######
+		// For the mixer, after each pass of a voice whose source has ended:
+		// stop it, once the last block of the source has been output
+		// (aPlayed) and its filters have given what they hold.
+		void endVoice_internal(unsigned int aVoice, bool aPlayed);
 		// ###### flutter_soloud local patch (fade in) ######
 		// Make a voice that has just been created, is still paused and whose
 		// birth is not journaled yet start from silence and reach its gain

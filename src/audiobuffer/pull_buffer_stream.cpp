@@ -540,27 +540,19 @@ void PullBufferStreamInstance::pauseForBuffering() {
         static_cast<double>(mParent->mDecodedSamplesRead.load()) /
         (static_cast<double>(mBaseSamplerate) * mChannels);
   }
-  // As BufferStreamInstance::getAudio() does, with the audio mutex the mixer
-  // holds. A pause scheduled for later would only add a second one. The
-  // buffering check of a delivery resumes the voice
-  // (PullBufferStream::checkBuffering()).
-  mFlags |= AudioSourceInstance::PAUSED;
-  mPauseScheduler.mActive = 0;
-  if (mParent->mThePlayer != nullptr) {
-    mParent->mThePlayer->soloud.mActiveVoiceDirty = true;
-    mParent->mThePlayer->soloud.mVoiceInactiveCallbackPending = true;
-    // getPause() reads the voice as it was when the audio mutex was last
-    // released, before this block: publish the pause now, before the report
-    // below tells Dart about it. (A buffering check reads the pause under
-    // the mutex, once this block has ended: see checkBuffering().)
-    mParent->mThePlayer->soloud.publishVoiceStateOf_internal(this);
-  }
   // A pause the user asked for with a fade may still be fading
-  // (DECLICK_PAUSE): the mixer ends it now (the voice leaves the mix), and
-  // the pause stays the user's, so data that arrives must not resume the
-  // voice.
-  if (mDeclickAction != AudioSourceInstance::DECLICK_PAUSE)
-    mParent->mPausedForBuffering.store(true);
+  // (DECLICK_PAUSE): it stays the user's, so data that arrives must not
+  // resume the voice.
+  const bool pausing = mDeclickAction == AudioSourceInstance::DECLICK_PAUSE;
+  // As BufferStreamInstance::getAudio() does, with the audio mutex the mixer
+  // holds. The buffering check of a delivery resumes the voice
+  // (PullBufferStream::checkBuffering()); it reads the pause under the mutex,
+  // once this block has ended.
+  if (mParent->mThePlayer != nullptr)
+    mParent->mThePlayer->soloud.pauseStarvedVoice_internal(this);
+  else
+    mFlags |= AudioSourceInstance::PAUSED;
+  if (!pausing) mParent->mPausedForBuffering.store(true);
   // Reported once per wait, as by the buffering check, with the time it
   // reports: the audio buffered, none.
   if (!mParent->mIsBuffering.exchange(true))

@@ -184,6 +184,8 @@ namespace SoLoud
 		// ###### flutter_soloud local patch (voice tail) ######
 		// Decides when the mixer auto-stops the voice.
 		bool mSourceDrained;
+		// ###### flutter_soloud local patch (filter tail) ######
+		unsigned int mSilentFrames;
 		unsigned int mDelaySamples;
 		long long mStopSamplesLeft;
 		// ###### flutter_soloud local patch (declick) ######

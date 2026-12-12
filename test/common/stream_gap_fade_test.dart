@@ -9,6 +9,8 @@
 //   out, pauses to buffer, and fades in when it resumes;
 // - a pull stream that runs out of data fades out, pauses to buffer, and
 //   fades in when data arrives;
+// - so does one with a filter on it that plays its input late, once the filter
+//   has played what it holds;
 // - a pull stream that pauses to buffer while it still plays fades out
 //   first, and fades in when it resumes;
 // - a seek with a fade to a part that is not buffered fades in when the
@@ -20,6 +22,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:logging/logging.dart';
@@ -192,8 +195,7 @@ void main() {
       );
     }
 
-    test('that runs out of data fades out, pauses to buffer, and fades in '
-        'when data comes', () async {
+    Future<void> runOutOfData({required bool filtered}) async {
       late final AudioSource stream;
       final buffering = <bool>[];
       // Only the first request is answered: the data ends 300 frames into a
@@ -203,7 +205,15 @@ void main() {
       stream = pullStream((offset) {
         if (requests++ == 0) feed(stream, 0, first);
       }, onBuffering: buffering.add);
-      final handle = soloud.play(stream);
+      // A parametric EQ with flat bands leaves the level as it is, up to a
+      // window (4096 frames, 93 ms) late.
+      final equalizer = stream.filters.parametricEqFilter;
+      if (filtered) equalizer.activate();
+      final handle = soloud.play(stream, paused: filtered);
+      if (filtered) {
+        equalizer.stftWindowSize(soundHandle: handle).value = 4096;
+        soloud.setPause(handle, false);
+      }
       final recorder = await recordWhenHeard(handle);
 
       final dry = await waitUntil(
@@ -225,7 +235,19 @@ void main() {
       expectFadesAroundTheGap(await recorder.finish());
       expect(buffering, containsAllInOrder([true, false]));
       await soloud.disposeSource(stream);
-    });
+    }
+
+    test(
+      'that runs out of data fades out, pauses to buffer, and fades in when '
+      'data comes',
+      () => runOutOfData(filtered: false),
+    );
+
+    test(
+      'that runs out of data with a filter that plays late does the same',
+      () => runOutOfData(filtered: true),
+      skip: kIsWeb ? 'no filters on a single sound on the web' : null,
+    );
 
     test('that pauses to buffer while it plays fades out, and in when it '
         'resumes', () async {

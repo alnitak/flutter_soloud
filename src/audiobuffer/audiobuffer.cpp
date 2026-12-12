@@ -322,20 +322,22 @@ unsigned int BufferStreamInstance::getAudio(float *aBuffer,
     }
 
     if (!mParent->dataIsEnded && mParent->mBufferingTimeNeeds > 0) {
-      const bool wasPaused = (mFlags & AudioSourceInstance::PAUSED) != 0;
-      mFlags |= AudioSourceInstance::PAUSED;
-      mPauseScheduler.mActive = 0;
+      // A pause the user asked for with a fade may still be fading
+      // (DECLICK_PAUSE): it stays the user's, and data that arrives must not
+      // resume the voice.
+      const bool pausing =
+          mDeclickAction == SoLoud::AudioSourceInstance::DECLICK_PAUSE;
+      // False when the voice is paused already, or fades out to be stopped.
+      bool startsToWait = false;
+      if (mParent->mThePlayer != nullptr) {
+        startsToWait =
+            mParent->mThePlayer->soloud.pauseStarvedVoice_internal(this);
+      } else {
+        startsToWait = (mFlags & AudioSourceInstance::PAUSED) == 0;
+        mFlags |= AudioSourceInstance::PAUSED;
+      }
 
-      if (!wasPaused) {
-        if (mParent->mThePlayer != nullptr) {
-          mParent->mThePlayer->soloud.mActiveVoiceDirty = true;
-          mParent->mThePlayer->soloud.mVoiceInactiveCallbackPending = true;
-          // getPause() reads the voice as it was when the audio mutex was
-          // last released, before this block: publish the pause now, before
-          // the report below tells Dart about it.
-          mParent->mThePlayer->soloud.publishVoiceStateOf_internal(this);
-        }
-
+      if (startsToWait) {
         mParent->mIsBuffering = true;
 
         // The mixer leaves the sound's handle list alone: sounds_mutex
@@ -344,10 +346,7 @@ unsigned int BufferStreamInstance::getAudio(float *aBuffer,
         // the list's user-paused flag, which a user pause can leave set on a
         // voice unpaused through its group, is cleared by the next buffering
         // check (BufferStream::takeBufferingPause()).
-        // A pause the user asked for with a fade may still be fading
-        // (DECLICK_PAUSE): the pause is the user's then, and data that
-        // arrives must not resume the voice.
-        if (mDeclickAction != SoLoud::AudioSourceInstance::DECLICK_PAUSE)
+        if (!pausing)
           mPausedForBuffering.store(true);
         mParent->callOnBufferingCallback(true, findOwnHandleLocked(),
                                          mStreamPosition);

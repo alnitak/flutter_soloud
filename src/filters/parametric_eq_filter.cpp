@@ -204,6 +204,19 @@ ParametricEqInstance::~ParametricEqInstance() {
   }
 }
 
+void ParametricEqInstance::dropDelayedAudio() {
+  for (int i = 0; i < MAX_CHANNELS; i++) {
+    if (mInputBuffer[i] != nullptr)
+      std::fill_n(mInputBuffer[i], mWinTwice, 0.0f);
+    if (mMixBuffer[i] != nullptr)
+      std::fill_n(mMixBuffer[i], mWinTwice, 0.0f);
+  }
+}
+
+unsigned int ParametricEqInstance::heldFrames() const {
+  return mWinSize > 0 ? static_cast<unsigned int>(mWinSize) : 0;
+}
+
 void ParametricEqInstance::setFilterParameter(unsigned int aAttributeId,
                                               float aValue) {
   if (aAttributeId >= mNumParams)

@@ -78,12 +78,12 @@ namespace SoLoud
 				// A pause with a fade left the declick gain at silence, or
 				// is still fading to it: this resume has no fade, so the
 				// voice is back at full gain at once. A fade in that waits
-				// for the resume (set after a seek, or by
-				// setPauseWithFade()) is kept, and so is the fade of a
-				// voice that is being stopped.
+				// for the resume (set after a seek, by setPauseWithFade(),
+				// or when the voice ran out of data) is kept, and so is the
+				// fade of a voice that is being stopped.
 				AudioSourceInstance *v = mVoice[aVoice];
 				const bool fadeInWaits = v->mDeclickSamplesLeft > 0 && v->mDeclickTarget == 1.0f;
-				if (v->mDeclickAction == AudioSourceInstance::DECLICK_PAUSE ||
+				if (v->goesToPause() ||
 					(wasPaused && v->mDeclickAction != AudioSourceInstance::DECLICK_STOP && !fadeInWaits))
 				{
 					v->mDeclickGain = 1.0f;

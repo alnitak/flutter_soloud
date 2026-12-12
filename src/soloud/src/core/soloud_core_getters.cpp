@@ -393,7 +393,7 @@ namespace SoLoud
 		// ###### flutter_soloud local patch (declick) ######
 		// A voice that is fading to its pause (setPauseWithFade) is paused
 		// for the caller already: the state is the one that was asked for.
-		if (mVoice[ch]->mDeclickAction == AudioSourceInstance::DECLICK_PAUSE)
+		if (mVoice[ch]->goesToPause())
 			v = 1;
 		unlockAudioMutex_internal();
 		return v != 0;
@@ -580,17 +580,10 @@ namespace SoLoud
 			// As the locked getPause(): a voice fading to its pause is paused
 			// for the caller already.
 			paused = ((voice->mFlags & AudioSourceInstance::PAUSED) ||
-				voice->mDeclickAction == AudioSourceInstance::DECLICK_PAUSE) ? 1 : 0;
+				voice->goesToPause()) ? 1 : 0;
 			// As the locked getFadeOutTimeLeft() for one voice.
-			if (voice->mDeclickAction == AudioSourceInstance::DECLICK_HOLD ||
-				voice->mDeclickAction == AudioSourceInstance::DECLICK_PAUSE)
-			{
-				time samples = (time)voice->mDeclickDelaySamples + (time)voice->mDeclickSamplesLeft;
-				if (samples < 1)
-					samples = 1;
-				if (mSamplerate > 0)
-					fadeOutTimeLeft = samples / (time)mSamplerate;
-			}
+			if (mSamplerate > 0)
+				fadeOutTimeLeft = voice->fadeOutSamplesLeft() / (time)mSamplerate;
 		}
 		// Unchanged since the last write (the common case, and every empty
 		// slot): no write, so the readers of this slot never retry for it.
