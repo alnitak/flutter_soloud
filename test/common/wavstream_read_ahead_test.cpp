@@ -660,7 +660,8 @@ void changeWhileOpening(const char *path) {
 // A file still being written (a download) grows while a voice opens it,
 // after the open asked its length and before it asked which file it is
 // (the hook appends then): the voice holds it at one size, with its ring
-// and its reader, not as a file it can't read ahead. Its source's head is
+// and its reader, and reads it through them, not as a file it can't read
+// ahead. Its source's head is
 // of the file before it grew, so not used. A file put in its place at that
 // point is another file than the one the voice opened: no reader of it
 // runs, and the voice reads the file it opened.
@@ -689,8 +690,12 @@ void testChangedWhileOpening() {
               ring);
         CHECK(file.length() == bytes.size(), "grows while opening: length %u of %zu", file.length(), bytes.size());
         std::vector<unsigned char> got(bytes.size());
+        const unsigned long long directBefore = SoLoud::gWavStreamReadAheadDirectReads.load();
         const unsigned int n = file.read(got.data(), (unsigned int)got.size());
+        const unsigned long long directReads = SoLoud::gWavStreamReadAheadDirectReads.load() - directBefore;
         CHECK(n == bytes.size() && got == bytes, "grows while opening: read %u of %zu bytes", n, bytes.size());
+        // The reads go through the ring and the head, not around them.
+        CHECK(directReads == 0, "grows while opening: the file was read directly %llu times", directReads);
     }
     waitForReaders("grows while opening");
 
