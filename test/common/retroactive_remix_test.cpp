@@ -2657,6 +2657,38 @@ void testShortSoundSurvivesADeviceReadDuringTheRemix()
     EXPECT(gRemixCount == 3, "%d re-mixes, expected 3", gRemixCount);
 }
 
+// A start placed again after a device read can land past the next quantum
+// boundary. The re-mix that was copied re-captured the checkpoint there, with
+// the voice in it partly played: the replay puts the voice back to its birth,
+// so it is still heard from its first frame.
+void testAStartPlacedAgainPastAQuantumBoundary()
+{
+    long long onset = -1;
+    const unsigned int playhead = 2048 + kQuantum - 100;
+    auto play = [&](int deviceReads) {
+        Rig rig;
+        PulseSource a(128, 1.0f);
+        rig.topUp();
+        rig.discard(playhead);
+        resetRemixHook(deviceReads);
+        rig.engine.mRemixTestHook = deviceReadsDuringRemix;
+        const SoLoud::handle h = rig.engine.play(a);
+        rig.engine.mRemixTestHook = nullptr;
+        EXPECT(h != 0, "play failed");
+        std::vector<float> buf = rig.readAll();
+        onset = firstAudibleFrame(buf, 0.02f);
+        return energy(buf);
+    };
+    const double whole = play(0);
+    const double heard = play(1);
+    EXPECT(gRemixCount == 2, "%d re-mixes, expected 2", gRemixCount);
+    EXPECT(onset >= kFadeFrames && onset <= kFadeFrames + 4,
+           "onset at %lld, expected ~%ld", onset, kFadeFrames);
+    EXPECT(std::fabs(heard - whole) < 0.01,
+           "heard %f of a sound placed again past a quantum boundary, "
+           "undisturbed %f", heard, whole);
+}
+
 // A rewrite that starts inside a quantum fades in from the old ring content
 // over RETRO_REWRITE_CROSSFADE_FRAMES. A voice started there begins right
 // after the fade, so it is heard whole instead of being faded in.
@@ -2828,6 +2860,7 @@ void runAll()
 #if defined(SOLOUD_RETRO_TEST_HOOKS)
     testRetroactivePlayWhileTheDeviceReads();
     testShortSoundSurvivesADeviceReadDuringTheRemix();
+    testAStartPlacedAgainPastAQuantumBoundary();
     testAVoiceStartsAfterTheCrossfade();
     testScheduledStartsAndTheCrossfade();
     testAStartThatKeepsMissingEndsTheVoiceOnce();

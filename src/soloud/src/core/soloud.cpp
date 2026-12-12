@@ -35,6 +35,8 @@ freely, subject to the following restrictions:
 #include "soloud_fft.h"
 #include "../../../simd/soloud_simd.h"
 #include "../../../simd/simd_pcm.h"
+// ###### flutter_soloud local patch (render-ahead worker) ######
+#include "../../../device_lifecycle_test_hooks.h"
 
 #if !defined(__EMSCRIPTEN__)
 #include <chrono>
@@ -142,7 +144,8 @@ namespace SoLoud
 		mSamplerate = 0;
 		mBufferSize = 0;
 		mFlags = 0;
-		mGlobalVolume = 0;
+		// ###### flutter_soloud local patch (worklet global volume) ######
+		storeGlobalVolume_internal(0);
 		mPlayIndex = 0;
 		mBackendData = NULL;
 		mAudioThreadMutex = NULL;
@@ -156,6 +159,8 @@ namespace SoLoud
 		mRenderAheadFrames = 0;
 		mCheckpointWriteIndex = 0;
 		mCheckpointCounter = 0;
+		// ###### flutter_soloud local patch (held voice replay) ######
+		mCheckpointCaptures = 0;
 		mMixingToRenderRing = false;
 		mRenderWorkerWanted = false;
 		mRenderWorker.store(NULL, std::memory_order_relaxed);
@@ -203,6 +208,21 @@ namespace SoLoud
 		}
 		mVoiceGroup = 0;
 		mVoiceGroupCount = 0;
+		// ###### flutter_soloud local patch (published voice state) ######
+		for (i = 0; i < VOICE_COUNT; i++)
+		{
+			PublishedVoiceState &p = mPublishedVoice[i];
+			p.mSeq.store(0, std::memory_order_relaxed);
+			p.mHandle.store(0, std::memory_order_relaxed);
+			p.mVolume.store(0, std::memory_order_relaxed);
+			p.mPan.store(0, std::memory_order_relaxed);
+			p.mPosition.store(0, std::memory_order_relaxed);
+			p.mPaused.store(0, std::memory_order_relaxed);
+			p.mFadeOutTimeLeft.store(0, std::memory_order_relaxed);
+		}
+		mPublishedVoiceCount = 0;
+		mPublishedEngineTime.store(0, std::memory_order_relaxed);
+		mPublishedGlobalVolume.store(0, std::memory_order_relaxed);
 
 		m3dPosition[0] = 0;
 		m3dPosition[1] = 0;
@@ -218,6 +238,8 @@ namespace SoLoud
 		m3dVelocity[2] = 0;		
 		m3dSoundSpeed = 343.3f;
 		mMaxActiveVoices = 16;
+		// ###### flutter_soloud local patch (voice limit reads) ######
+		mPublishedMaxActiveVoices.store(16, std::memory_order_relaxed);
 		mHighestVoice = 0;
 		mResampleData = NULL;
 		mResampleDataOwner = NULL;
@@ -723,7 +745,10 @@ namespace SoLoud
 		// ###### flutter_soloud local patch (render-ahead worker) ######
 		// The ring is reallocated below; nothing may be mixing into it.
 		stopRenderWorker_internal();
-		mGlobalVolume = 1;
+		// ###### flutter_soloud local patch (worklet global volume) ######
+		storeGlobalVolume_internal(1);
+		// ###### flutter_soloud local patch (published voice state) ######
+		mPublishedGlobalVolume.store(1, std::memory_order_release);
 		mChannels = aChannels;
 		mSamplerate = aSamplerate;
 		mBufferSize = aBufferSize;
@@ -948,7 +973,8 @@ namespace SoLoud
 		globalVolume[0] = mGlobalVolume;
 		if (mGlobalVolumeFader.mActive)
 		{
-			mGlobalVolume = mGlobalVolumeFader.get(mStreamTime);
+			// ###### flutter_soloud local patch (worklet global volume) ######
+			storeGlobalVolume_internal(mGlobalVolumeFader.get(mStreamTime));
 		}
 		globalVolume[1] = mGlobalVolume;
 
@@ -1013,10 +1039,7 @@ namespace SoLoud
 			const bool notifyVoiceInactive = renderRingMixQuantumLocked_internal();
 			unlockAudioMutex_internal();
 
-			auto voiceInactiveCallback =
-				_voiceInactiveCallback.load(std::memory_order_acquire);
-			if (notifyVoiceInactive && voiceInactiveCallback != nullptr)
-				voiceInactiveCallback();
+			reportVoiceInactive_internal(notifyVoiceInactive);
 		}
 	}
 
@@ -1037,11 +1060,21 @@ namespace SoLoud
 		bool deferred = false;
 		auto unlockLeavingCallbacks = [&]()
 		{
-			if (mVoiceInactiveCallbackPending || mEndedVoiceCount != 0)
+			// ###### flutter_soloud local patch (non-blocking idle request) ######
+			// A voice-inactive callback that could not act is left to the
+			// worker too, to make again: while this callback mixes the quanta
+			// and the ring stays deep enough, the worker mixes none of its
+			// own after which it would.
+			if (mVoiceInactiveCallbackPending || mEndedVoiceCount != 0 ||
+				mVoiceInactiveCallbackRetry.load(std::memory_order_acquire))
 			{
 				deferred = true;
 				mRenderRingCallbacksDeferred.store(true, std::memory_order_release);
 			}
+			// ###### flutter_soloud local patch (published voice state) ######
+			// Released without unlockAudioMutex_internal(): publish here.
+			// Seqlock stores, which never wait.
+			publishVoiceStates_internal();
 			mInsideAudioThreadMutex = false;
 			if (mAudioThreadMutex)
 			{
@@ -1070,17 +1103,36 @@ namespace SoLoud
 	void Soloud::renderRingDeliverDeferred_internal()
 	{
 		if (!mRenderRingCallbacksDeferred.exchange(false, std::memory_order_acq_rel))
+		{
+			// ###### flutter_soloud local patch (non-blocking idle request) ######
+			// Nothing left behind, but a voice-inactive callback that could
+			// not act is made again (only a load if none waits).
+			reportVoiceInactive_internal(false);
 			return;
+		}
 		lockAudioMutex_internal();
 		const bool notifyVoiceInactive = mVoiceInactiveCallbackPending;
 		mVoiceInactiveCallbackPending = false;
 		// Dispatches the ended voices.
 		unlockAudioMutex_internal();
 
+		reportVoiceInactive_internal(notifyVoiceInactive);
+	}
+
+	// ###### flutter_soloud local patch (non-blocking idle request) ######
+	void Soloud::reportVoiceInactive_internal(bool aDue)
+	{
+		// A notification the callback could not act on after an earlier mix
+		// is made again now.
+		const bool retry =
+			mVoiceInactiveCallbackRetry.load(std::memory_order_relaxed) &&
+			mVoiceInactiveCallbackRetry.exchange(false, std::memory_order_acq_rel);
+		if (!aDue && !retry)
+			return;
 		auto voiceInactiveCallback =
 			_voiceInactiveCallback.load(std::memory_order_acquire);
-		if (notifyVoiceInactive && voiceInactiveCallback != nullptr)
-			voiceInactiveCallback();
+		if (voiceInactiveCallback != nullptr && !voiceInactiveCallback())
+			mVoiceInactiveCallbackRetry.store(true, std::memory_order_release);
 	}
 
 	// ###### flutter_soloud local patch (render-ahead worker) ######
@@ -1093,6 +1145,7 @@ namespace SoLoud
 			(aSoloud->mFlags & Soloud::NO_FPU_REGISTER_CHANGE) == 0);
 		while (!aWorker->mStop.load(std::memory_order_acquire))
 		{
+			SOLOUD_TEST_BARRIER(renderWorkerPass);
 			aSoloud->renderRingTopUp_internal();
 			// ###### flutter_soloud local patch (device-thread callbacks) ######
 			aSoloud->renderRingDeliverDeferred_internal();
@@ -3590,7 +3643,8 @@ namespace SoLoud
 		}
 	}
 
-	void Soloud::calcActiveVoices_internal()
+	// ###### flutter_soloud local patch (voice limit carry) ######
+	void Soloud::calcActiveVoices_internal(bool aMapBuffers)
 	{
 		// TODO: consider whether we need to re-evaluate the active voices all the time.
 		// It is a must when new voices are started, but otherwise we could get away
@@ -3623,7 +3677,9 @@ namespace SoLoud
 		{
 			// everything is audible, early out
 			mActiveVoiceCount = candidates;
-			mapResampleBuffers_internal();
+			// ###### flutter_soloud local patch (voice limit carry) ######
+			if (aMapBuffers)
+				mapResampleBuffers_internal();
 			return;
 		}
 
@@ -3631,10 +3687,11 @@ namespace SoLoud
 
 		if (mustlive >= mMaxActiveVoices)
 		{
-			// Oopsie. Well, nothing to sort, since the "must live" voices already
-			// ate all our active voice slots.
-			// This is a potentially an error situation, but we have no way to report
-			// error from here. And asserting could be bad, too.
+			// ###### flutter_soloud local patch (must-tick voice buffers) ######
+			// No sorting is needed, but the selected voices still need
+			// buffers before the mixer can read them.
+			if (aMapBuffers)
+				mapResampleBuffers_internal();
 			return;
 		}
 
@@ -3705,7 +3762,9 @@ namespace SoLoud
 			mActiveVoice[k] &= 0xffffu;
 		}
 		// TODO: should the rest of the voices be flagged INAUDIBLE?
-		mapResampleBuffers_internal();
+		// ###### flutter_soloud local patch (voice limit carry) ######
+		if (aMapBuffers)
+			mapResampleBuffers_internal();
 	}
 
 	// ###### flutter_soloud local patch (paused bus position) ######
@@ -3889,6 +3948,19 @@ namespace SoLoud
 				// resumes.
 				if (mVoice[i] && mixed[i] && !isHeldByBus_internal(i))
 					mVoice[i]->mStreamPosition += positionStep[i];
+				// ###### flutter_soloud local patch (unmixed voice replay) ######
+				// replayJournal_internal winds the clocks back and adds delay
+				// for whole quanta before a voice was inserted. Even when a
+				// virtual voice or a paused bus prevents mixBus from running,
+				// undo that shift up to clock zero. Any requested start delay
+				// after insertion still waits until the voice can play.
+				else if (mRemixing && mVoice[i] && positionStep[i] > 0 &&
+				         mVoice[i]->mStreamTime < 0.5 / mSamplerate)
+				{
+					mVoice[i]->mStreamPosition += positionStep[i];
+					unsigned int &delay = mVoice[i]->mDelaySamples;
+					delay = delay > aSamples ? delay - aSamples : 0;
+				}
 			}
 			for (i = 0; i < (signed)mHighestVoice; i++)
 			{
@@ -4042,7 +4114,8 @@ namespace SoLoud
 		globalVolume[0] = mGlobalVolume;
 		if (mGlobalVolumeFader.mActive)
 		{
-			mGlobalVolume = mGlobalVolumeFader.get(mStreamTime);
+			// ###### flutter_soloud local patch (worklet global volume) ######
+			storeGlobalVolume_internal(mGlobalVolumeFader.get(mStreamTime));
 		}
 		globalVolume[1] = mGlobalVolume;
 
@@ -4052,10 +4125,7 @@ namespace SoLoud
 		mVoiceInactiveCallbackPending = false;
 		unlockAudioMutex_internal();
 
-		auto voiceInactiveCallback =
-			_voiceInactiveCallback.load(std::memory_order_acquire);
-		if (notifyVoiceInactive && voiceInactiveCallback != nullptr)
-			voiceInactiveCallback();
+		reportVoiceInactive_internal(notifyVoiceInactive);
 		
 		// Note: clipping channels*aStride, not channels*aSamples, so we're possibly clipping some unused data.
 		// The buffers should be large enough for it, we just may do a few bytes of unneccessary work.
@@ -4157,7 +4227,8 @@ namespace SoLoud
 		globalVolume[0] = mGlobalVolume;
 		if (mGlobalVolumeFader.mActive)
 		{
-			mGlobalVolume = mGlobalVolumeFader.get(mStreamTime);
+			// ###### flutter_soloud local patch (worklet global volume) ######
+			storeGlobalVolume_internal(mGlobalVolumeFader.get(mStreamTime));
 		}
 		globalVolume[1] = mGlobalVolume;
 
@@ -4378,6 +4449,12 @@ namespace SoLoud
 	void Soloud::unlockAudioMutex_internal()
 	{
 		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+
+		// ###### flutter_soloud local patch (published voice state) ######
+		// Before the release, and before the voice-ended dispatch below
+		// releases it: a callback, or any thread that takes the mutex after
+		// this, reads what this hold left.
+		publishVoiceStates_internal();
 
 		if (mEndedVoiceCount != 0 && !mDispatchingEndedVoices)
 		{

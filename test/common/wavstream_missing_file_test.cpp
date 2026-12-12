@@ -276,14 +276,17 @@ void checkTruncatedEnds(SoLoud::WavStream &source, SoLoud::WavStream &background
 	std::error_code truncateError;
 	std::filesystem::resize_file(path, 0, truncateError);
 	check(!truncateError, what + ": the file is truncated");
-	// What the decoder read ahead plays out first: up to 64 KB of an MP3,
-	// 4 s of the sample. The sources are 15 s long.
+	// What was read ahead plays out first: the voice's ring and its source's
+	// head (see soloud_wavstream.h) hold up to the whole of a short file
+	// (these are 15 s long), and its decoder up to 64 KB of an MP3 more.
+	// However much that is, it is no more than the source.
+	const int most = (int)((source.getLength() + 1) * kRate / kBlock);
 	int mixes = 0;
-	for (; mixes < (int)(6 * kRate / kBlock) && rig.soloud.isValidVoiceHandle(voice); ++mixes)
+	for (; mixes < most && rig.soloud.isValidVoiceHandle(voice); ++mixes)
 		rig.mix();
 	std::printf("  ended %.2f s after the truncation\n", (double)mixes * kBlock / kRate);
 	check(!rig.soloud.isValidVoiceHandle(voice),
-		  what + ": the voice ends within 6 s of the file being truncated");
+		  what + ": the voice ends within its source's length of the file being truncated");
 	check(endedReports(voice) == 1, what + ": the voice is reported ended once");
 }
 

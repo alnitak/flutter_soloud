@@ -88,8 +88,10 @@ public:
   void setVoiceEndedCallback(void (*voiceEndedCallback)(unsigned int *));
 
   /// @brief Set a function callback triggered after a voice stops or becomes
-  /// paused and the SoLoud audio mutex has been released.
-  void setVoiceInactiveCallback(void (*voiceInactiveCallback)());
+  /// paused and the SoLoud audio mutex has been released. It runs on the
+  /// mixing thread and returns false when it could not act without waiting;
+  /// the mixer then calls it again after its next mix.
+  void setVoiceInactiveCallback(bool (*voiceInactiveCallback)());
 
   /// @brief Set a function callback triggered when the state of the player
   /// changes.
@@ -104,6 +106,12 @@ public:
 
   /// @brief Return the active sounds.
   int getSoundsCount();
+
+#if defined(SOLOUD_LIFECYCLE_TEST_HOOKS)
+  /// Test-only: how many voices the handle index (mSoundByHandle) maps to a
+  /// sound.
+  int getSoundByHandleCount();
+#endif
 
   /// @brief Returns human readable string of an error.
   /// @param errorCode the error code.
@@ -427,6 +435,13 @@ public:
   /// count check before stopping the device.
   void evaluateAudioDeviceIdle();
 
+  /// @brief evaluateAudioDeviceIdle() for the mixer, after a mix in which a
+  /// voice stopped or paused, without waiting for mInterruptionMutex.
+  /// Returns false, having done nothing, when another thread holds it: an OS
+  /// interruption's handler, or another lifecycle request. The mixer then
+  /// asks again after its next mix.
+  bool requestAudioDeviceIdleFromMixer();
+
   /// @brief Ensure the audio device is started, off the UI thread. Posts an
   /// immediate resume request to the background scheduler so the blocking
   /// native ma_device_start() does not freeze the caller (the UI thread on
@@ -501,6 +516,13 @@ public:
   /// @return true if paused.
   bool getPause(unsigned int handle);
 
+  /// @brief Gets the pause state under SoLoud's audio mutex, once the mix
+  /// block under way has ended (Soloud::getPauseLocked()). getPause() returns
+  /// the state from before that block without waiting, and misses a pause
+  /// the mixer makes in it: for the buffering checks, which must see the
+  /// pause of a stream that ran out of data. Never from the audio thread.
+  bool getPauseLocked(unsigned int handle);
+
   /// @brief Set a sound's relative play speed.
   /// Setting the value to 0 will cause undefined behavior, likely a crash.
   /// Change the relative play speed of a sample. This changes the effective
@@ -545,7 +567,10 @@ public:
 
   /// @brief Record the new voice [handle] of [sound]. If an allocation fails
   /// the voice is stopped and the exception rethrown.
-  void registerVoice(ActiveSound &sound, SoLoud::handle handle,
+  /// @return false, with the voice stopped, if [sound] was disposed after
+  /// the caller looked it up (the caller pins it, see SoundUse): the
+  /// disposal did not see the voice to stop it.
+  bool registerVoice(ActiveSound &sound, SoLoud::handle handle,
                      bool userPaused);
 
   /// @brief Play already loaded sound identified by [soundHash].
@@ -762,10 +787,17 @@ public:
 
   /// @brief Stop all handles of the already loaded sound identified by
   /// [soundHash] and clear it.
+  ///
+  /// Never operates the device and never takes mDeviceLifecycleOperationMutex
+  /// or the backend's device lock, so it does not wait for a device operation
+  /// in flight; the idle policy stops the device later, on the scheduler.
   /// @param soundHash hash of the sound.
   void disposeSound(unsigned int soundHash);
 
   /// @brief Dispose all sounds already loaded.
+  ///
+  /// Like disposeSound(), it never operates the device or waits for a device
+  /// operation: Dart calls both synchronously on the UI thread.
   void disposeAllSound();
 
   /// @brief Clear every native->Dart callback pointer held by the player.
@@ -883,6 +915,14 @@ public:
   /// @return time in seconds.
   double getPosition(SoLoud::handle handle);
 
+  /// @brief Gets the position under SoLoud's audio mutex, once the mix block
+  /// under way has ended (Soloud::getStreamPositionLocked()). getPosition()
+  /// returns the position from before that block without waiting: for the
+  /// buffering check of buffer streams, which reads the pause under the
+  /// mutex too (getPauseLocked()), and must read both of the same voice.
+  /// Never from the audio thread.
+  double getPositionLocked(SoLoud::handle handle);
+
   /// @brief Get current global volume.
   /// @return the volume.
   float getGlobalVolume();
@@ -978,6 +1018,59 @@ public:
   /// need more than 4095 sounds at once, you're probably going to make some
   /// serious changes in any case.
   void setMaxActiveVoiceCount(unsigned int maxVoiceCount);
+
+  /// A sound looked up and pinned (ActiveSound::pin()) under sounds_mutex,
+  /// for a call that goes on using it once that mutex is released: a
+  /// disposal on another thread waits for the pin to go before it destroys
+  /// the sound. It converts to the sound, nullptr when none was found.
+  ///
+  /// A pin holder must not wait for a disposal, and must not hold the pin
+  /// across a call that may dispose sounds.
+  class SoundUse
+  {
+  public:
+    SoundUse() = default;
+    explicit SoundUse(ActiveSound *sound) : mSound(sound)
+    {
+      if (mSound != nullptr)
+        mSound->pin();
+    }
+    SoundUse(SoundUse &&other) noexcept : mSound(other.mSound)
+    {
+      other.mSound = nullptr;
+    }
+    SoundUse &operator=(SoundUse &&other) noexcept
+    {
+      if (this != &other)
+      {
+        release();
+        mSound = other.mSound;
+        other.mSound = nullptr;
+      }
+      return *this;
+    }
+    SoundUse(const SoundUse &) = delete;
+    SoundUse &operator=(const SoundUse &) = delete;
+    ~SoundUse() { release(); }
+
+    operator ActiveSound *() const { return mSound; }
+    ActiveSound *operator->() const { return mSound; }
+
+  private:
+    void release()
+    {
+      if (mSound != nullptr)
+        mSound->unpin();
+      mSound = nullptr;
+    }
+
+    ActiveSound *mSound = nullptr;
+  };
+
+  /// @brief findByHash() and findByHandle(), with the sound pinned for as
+  /// long as the result lives (see SoundUse).
+  SoundUse useSoundByHash(unsigned int hash);
+  SoundUse useSoundByHandle(SoLoud::handle handle);
 
   /// @brief Find a sound by its handle.
   /// @param handle the handle to search.
@@ -1360,8 +1453,9 @@ private:
   /// PullBufferStream::pin()) into [stream]; the caller unpins it.
   PlayerErrors pinPullBufferStream(unsigned int hash,
                                    SoLoud::PullBufferStream *&stream);
-  /// Waits, without sounds_mutex, until no call pins [sound]'s pull stream:
-  /// a disposal, which has removed the sound, calls it before destroying it.
+  /// Waits, without sounds_mutex, until no call pins [sound] (SoundUse) or
+  /// its pull stream: a disposal, which has removed the sound, calls it
+  /// before destroying it.
   void waitForPinnedCalls(ActiveSound *sound);
 
   std::mutex remove_handle_mutex;
@@ -1384,7 +1478,10 @@ private:
   std::thread mPauseThread;
   std::mutex mPauseMutex;
   // Serializes the actual blocking device operations performed by both the
-  // scheduler and the explicit lifecycle APIs.
+  // scheduler and the explicit lifecycle APIs, and teardown's own. It is held
+  // across backend device calls, so the dispose calls (disposeSound(),
+  // disposeAllSound()) must never take it. Lock order: see the changeDevice()
+  // export in bindings.cpp.
   std::mutex mDeviceLifecycleOperationMutex;
   std::condition_variable mPauseCv;
   enum class DeviceLifecycleRequest : uint8_t {
@@ -1482,7 +1579,14 @@ private:
   bool requestDeviceLifecycle(DeviceLifecycleRequest request);
   void startPauseEngineScheduler();
   void stopPauseEngineScheduler();
+  /// Teardown only: stops every voice, pauses the device, destroys the sounds.
   void stopDeviceAndDestroyAllSounds();
+  /// Destroy every loaded sound and clear the global filters. Every voice must
+  /// already have been stopped; the device is not touched.
+  void destroyAllSounds();
+  /// The body of evaluateAudioDeviceIdle(), for a caller that holds
+  /// mInterruptionMutex.
+  void evaluateAudioDeviceIdleLocked();
   void handleAudioInterruption(bool began);
   static void audioInterruptionCallback(void *context, bool began);
 };

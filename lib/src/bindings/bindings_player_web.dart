@@ -69,17 +69,18 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
   bool _ownsMixerCapture = false;
 
   /// Serializes native engine lifecycle calls (initEngine / changeDevice /
-  /// deinit / disposeAllSound).
+  /// deinit).
   ///
   /// In the multi-threaded (AudioWorklet) build, initEngine and changeDevice
   /// run through ASYNCIFY: while the AudioWorklet thread starts up, the WASM
-  /// call is suspended with the native side still holding the non-recursive
-  /// `init_deinit_mutex`/`loadMutex`. A concurrent native call from the main
-  /// thread (e.g. `deinit()` racing `init()`, see the AsynchronousDeinit
-  /// test) would then lock a mutex the same thread already holds, and musl
-  /// aborts with "pthread mutex deadlock detected". Engine ops therefore run
-  /// through this queue, and deinit/disposeAllSound are deferred only while
-  /// an op is actually in flight (otherwise they run synchronously, like on
+  /// call is suspended. initEngine still holds the non-recursive
+  /// `init_deinit_mutex`/`loadMutex`: a teardown from the main thread (e.g.
+  /// `deinit()` racing `init()`, see the AsynchronousDeinit test) would lock
+  /// a mutex the same thread already holds, and musl aborts with "pthread
+  /// mutex deadlock detected". changeDevice holds a device pin, which a
+  /// teardown waits for on the thread that would resume it. Engine ops
+  /// therefore run through this queue, and deinit is deferred only while an
+  /// op is actually in flight (otherwise it runs synchronously, like on
   /// every other platform). On the single-threaded build ops complete
   /// synchronously and the queue is a no-op pass-through.
   Future<void> _engineOpQueue = Future<void>.value();
@@ -91,7 +92,7 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
 
   /// Number of engine ops currently executing (including while suspended in
   /// an ASYNCIFY sleep). When zero, the native lifecycle locks are free and
-  /// deinit/disposeAllSound can run synchronously.
+  /// deinit can run synchronously.
   int _engineOpsInFlight = 0;
 
   /// Runs [op] after every previously queued engine op has completed.
@@ -543,6 +544,7 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     // native-only for now; the web backend keeps direct-to-device mixing.
     return _enqueueEngineOp(() async {
       _deinitQueued = false;
+      _nativeCallSession++;
       final error = await _callEngineAsync('initEngine', [
         deviceId,
         sampleRate,
@@ -562,6 +564,8 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
 
   @override
   Future<void> deinitAsync() async {
+    _nativeCallSession++;
+    _streamIds.clear();
     _deinitQueued = true;
     await _enqueueEngineOp(() async {
       _doDeinit();
@@ -688,9 +692,11 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
 
   @override
   void deinit() {
-    // Synchronous when no engine op is in flight (the native lifecycle locks
-    // are free then). Deferred only while an ASYNCIFY-suspended
-    // initEngine/changeDevice holds them.
+    // Synchronous when no engine op is in flight. Deferred only while an
+    // ASYNCIFY-suspended initEngine holds init_deinit_mutex, or a suspended
+    // changeDevice the pin a teardown waits for (see [_engineOpQueue]).
+    _nativeCallSession++;
+    _streamIds.clear();
     if (_engineOpsInFlight == 0) {
       _doDeinit();
       return;
@@ -834,6 +840,70 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     }
   }
 
+  /// Runs [callback], one of the app's stream or visualization callbacks,
+  /// once the call into the module that raised it has returned.
+  ///
+  /// The module raises them on this thread from inside its own calls: from
+  /// an export adding a stream's data or playing one, which holds the pins
+  /// and locks a teardown waits for, and on the single-threaded build from
+  /// the audio callback. MAIN_THREAD_ASYNC_EM_ASM made on the main thread
+  /// runs at once, so both builds do. A [deinit] made from the callback
+  /// there would wait for its own caller and hang the page. Microtasks run
+  /// in the order they were queued, so a stream's events keep theirs.
+  ///
+  /// Dropped if the engine is torn down or initialized again before it
+  /// runs (see [_nativeCallSession]): a callback queued with others, after
+  /// one of them deinitialized the engine, is of an engine that is gone,
+  /// and a feeder answering its request would only meet an exception.
+  void _afterNativeCall(void Function() callback) {
+    final session = _nativeCallSession;
+    scheduleMicrotask(() {
+      if (session == _nativeCallSession) callback();
+    });
+  }
+
+  /// Bumped as the engine is torn down and as it is initialized: what
+  /// [_afterNativeCall] queued under another value is dropped.
+  int _nativeCallSession = 0;
+
+  /// [_afterNativeCall] for a callback of the stream [hash], registered as
+  /// [streamId] (see [_streamIds]): dropped also if the stream is disposed
+  /// before it runs. Dropped at once if it was posted from the AudioWorklet
+  /// thread by an engine session that has ended since ([generation]; see
+  /// [_isCurrentEngine]).
+  void _afterStreamCall(
+    int hash,
+    int streamId,
+    JSNumber? generation,
+    void Function() callback,
+  ) {
+    if (!_isCurrentEngine(generation)) return;
+    _afterNativeCall(() {
+      if (_streamIds[hash] == streamId) callback();
+    });
+  }
+
+  /// Whether a stream callback posted with [generation] comes from the
+  /// engine session now running. The AudioWorklet thread posts them to this
+  /// one with the session it raised them in (see engineGeneration in
+  /// bindings.cpp): one posted before a teardown and delivered after it is
+  /// of an engine that is gone, and its stream with it. A callback raised on
+  /// this thread comes without one, from the session running.
+  static bool _isCurrentEngine(JSNumber? generation) =>
+      generation == null ||
+      generation.toDartInt.toUnsigned(32) ==
+          wasmGetEngineGeneration().toUnsigned(32);
+
+  /// The streams set up through this binding, by sound hash, each with an
+  /// id of its own: what a stream's callbacks queued is dropped if the
+  /// stream has been disposed by the time it runs, and with it the stream's
+  /// id is gone, or another stream's in its place.
+  final Map<int, int> _streamIds = {};
+  int _nextStreamId = 0;
+
+  /// Registers the stream [hash] in [_streamIds] and returns its id.
+  int _addStream(int hash) => _streamIds[hash] = ++_nextStreamId;
+
   @override
   ({PlayerErrors error, SoundHash soundHash}) setBufferStream(
     int maxBufferSize,
@@ -864,6 +934,8 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     final ret = (error: PlayerErrors.values[result], soundHash: soundHash);
     wasmFree(hashPtr);
 
+    final streamId = _addStream(hash);
+
     if (onBuffering != null) {
       // Create a new JS function named `dartOnBufferingCallback_$hash`.
       // To the function name is added the hash of the sound to make it unique.
@@ -877,8 +949,13 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
       globalThis.setProperty(
         'dartOnBufferingCallback_$hash'.toJS,
         // The handle arrives as a signed 32-bit number; handles are unsigned.
-        ((bool isBuffering, int handle, double time) {
-          onBuffering(isBuffering, handle.toUnsigned(32), time);
+        ((bool isBuffering, int handle, double time, [JSNumber? generation]) {
+          _afterStreamCall(
+            hash,
+            streamId,
+            generation,
+            () => onBuffering(isBuffering, handle.toUnsigned(32), time),
+          );
         }).toJS,
       );
     }
@@ -886,7 +963,13 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     if (onMetadata != null) {
       // For web, create a JS-interop compatible callback wrapper
       @JSExport()
-      void webMetadataCallback(JSNumber metadataPtr) {
+      void webMetadataCallback(JSNumber metadataPtr, [JSNumber? generation]) {
+        // The struct lives only for this call: [onMetadata] reads it now
+        // and runs the app's callback after the call (see
+        // [_afterNativeCall]).
+        if (!_isCurrentEngine(generation) || _streamIds[hash] != streamId) {
+          return;
+        }
         onMetadata(metadataPtr.toDartInt);
       }
 
@@ -932,19 +1015,32 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     final ret = (error: PlayerErrors.values[result], soundHash: soundHash);
     wasmFree(hashPtr);
 
+    final streamId = _addStream(hash);
+
     if (onBuffering != null) {
       globalThis.setProperty(
         'dartOnBufferingCallback_$hash'.toJS,
         // The handle arrives as a signed 32-bit number; handles are unsigned.
-        ((bool isBuffering, int handle, double time) {
-          onBuffering(isBuffering, handle.toUnsigned(32), time);
+        ((bool isBuffering, int handle, double time, [JSNumber? generation]) {
+          _afterStreamCall(
+            hash,
+            streamId,
+            generation,
+            () => onBuffering(isBuffering, handle.toUnsigned(32), time),
+          );
         }).toJS,
       );
     }
 
     if (onMetadata != null) {
       @JSExport()
-      void webMetadataCallback(JSNumber metadataPtr) {
+      void webMetadataCallback(JSNumber metadataPtr, [JSNumber? generation]) {
+        // The struct lives only for this call: [onMetadata] reads it now
+        // and runs the app's callback after the call (see
+        // [_afterNativeCall]).
+        if (!_isCurrentEngine(generation) || _streamIds[hash] != streamId) {
+          return;
+        }
         onMetadata(metadataPtr.toDartInt);
       }
 
@@ -956,16 +1052,18 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
 
     if (onMoreDataIsNeeded != null) {
       @JSExport()
-      void webMoreDataIsNeededCallback(int offset) {
+      void webMoreDataIsNeededCallback(int offset, [JSNumber? generation]) {
         // The C++ side passes the offset as a 64-bit integer, which the
         // web target represents as a JS BigInt. Accepting [int] here lets
         // the runtime convert the BigInt to a Dart integer automatically.
-        _inNativePullCallback++;
-        try {
-          onMoreDataIsNeeded(offset);
-        } finally {
-          _inNativePullCallback--;
-        }
+        // Data the callback adds goes in once the call that asked for it
+        // has returned.
+        _afterStreamCall(
+          hash,
+          streamId,
+          generation,
+          () => onMoreDataIsNeeded(offset),
+        );
       }
 
       globalThis.setProperty(
@@ -976,13 +1074,19 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
       // callback is registered only after the WASM call returns. Fire the
       // initial request after the current call stack so callers can finish
       // assigning the returned [SoundHash] before the callback runs.
-      scheduleMicrotask(() => onMoreDataIsNeeded(0));
+      _afterStreamCall(hash, streamId, null, () => onMoreDataIsNeeded(0));
     }
 
     if (onAudioDuration != null) {
       @JSExport()
-      void webAudioDurationCallback(JSNumber duration) {
-        onAudioDuration(duration.toDartDouble);
+      void webAudioDurationCallback(JSNumber duration, [JSNumber? generation]) {
+        final seconds = duration.toDartDouble;
+        _afterStreamCall(
+          hash,
+          streamId,
+          generation,
+          () => onAudioDuration(seconds),
+        );
       }
 
       globalThis.setProperty(
@@ -1003,7 +1107,7 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
       final bytesPerSecond = sampleRate * channels * bytesPerSample;
       if (ret.error == PlayerErrors.noError && bytesPerSecond > 0) {
         final duration = audioSizeBytes / bytesPerSecond;
-        scheduleMicrotask(() => onAudioDuration(duration));
+        _afterStreamCall(hash, streamId, null, () => onAudioDuration(duration));
       }
     }
 
@@ -1016,15 +1120,12 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     return PlayerErrors.values[result];
   }
 
-  /// Greater than 0 while `onMoreDataIsNeeded` runs from inside a WASM call
-  /// (see [addPullBufferDataStream]).
-  int _inNativePullCallback = 0;
-
-  PlayerErrors _addPullBufferDataStreamNow(
+  @override
+  PlayerErrors addPullBufferDataStream(
     int hash,
-    Uint8List audioChunk,
+    Uint8List audioChunk, {
     int? offset,
-  ) {
+  }) {
     final audioChunkPtr = wasmMalloc(audioChunk.length);
     try {
       wasmHeapU8.toDart.setAll(audioChunkPtr, audioChunk);
@@ -1039,36 +1140,6 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     } finally {
       wasmFree(audioChunkPtr);
     }
-  }
-
-  @override
-  PlayerErrors addPullBufferDataStream(
-    int hash,
-    Uint8List audioChunk, {
-    int? offset,
-  }) {
-    if (_inNativePullCallback == 0) {
-      return _addPullBufferDataStreamNow(hash, audioChunk, offset);
-    }
-
-    // `onMoreDataIsNeeded` can run synchronously from inside the WASM module
-    // (from the audio callback on the single-threaded build). Calling back
-    // into the module from there would re-enter the mixer and the pull
-    // buffer while they are in use. Copy the chunk and defer the native call
-    // until that call has returned; its result can then only be logged.
-    final chunkCopy = Uint8List.fromList(audioChunk);
-    scheduleMicrotask(() {
-      try {
-        final error = _addPullBufferDataStreamNow(hash, chunkCopy, offset);
-        if (error != PlayerErrors.noError) {
-          _log.warning('addPullBufferDataStream failed: $error');
-        }
-      } on Object catch (e, st) {
-        _log.warning('addPullBufferDataStream failed: $e\n$st');
-      }
-    });
-
-    return PlayerErrors.noError;
   }
 
   @override
@@ -1549,6 +1620,7 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
 
   @override
   void disposeSound(SoundHash soundHash) {
+    _streamIds.remove(soundHash.hash);
     try {
       wasmDisposeSound(soundHash.hash);
     } catch (e) {
@@ -1558,20 +1630,14 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
 
   @override
   void disposeAllSound() {
-    // See deinit(): the native call takes the non-recursive init_deinit_mutex,
-    // so it is deferred only while an engine op is in flight.
-    if (_engineOpsInFlight == 0) {
-      _doDisposeAllSound();
-      return;
-    }
-    unawaited(
-      _enqueueEngineOp(() async {
-        _doDisposeAllSound();
-      }),
-    );
-  }
-
-  void _doDisposeAllSound() {
+    // Synchronous, as disposeSound() is, also while an engine op is
+    // suspended (see [_engineOpQueue]): the native call takes neither
+    // init_deinit_mutex nor loadMutex, and waits for no pin. Of the locks a
+    // suspended changeDevice holds it takes only gDeviceOperationMutex, in
+    // the idle check's pause (which leaves the device alone on the web): a
+    // recursive mutex, which this thread holds already. During a suspended
+    // initEngine the engine isn't initialized yet, and it disposes nothing.
+    _streamIds.clear();
     try {
       wasmDisposeAllSound();
     } on Object catch (e) {
@@ -1647,26 +1713,26 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
       final heap = wasmHeapF32.toDart;
       final waveStart = data >> 2;
       final fftStart = waveStart + cCount * wSamples;
-      callback(
-        sourceId.toDartInt,
-        AudioVisualizationData(
-          channelCount: cCount,
-          wave: [
-            for (var c = 0; c < cCount && wSamples > 0; c++)
-              heap.sublist(
-                waveStart + c * wSamples,
-                waveStart + (c + 1) * wSamples,
-              ),
-          ],
-          fft: [
-            for (var c = 0; c < cCount && fSamples > 0; c++)
-              heap.sublist(
-                fftStart + c * fSamples,
-                fftStart + (c + 1) * fSamples,
-              ),
-          ],
-        ),
+      final id = sourceId.toDartInt;
+      // Copied now, delivered after the call (see [_afterNativeCall]).
+      final packet = AudioVisualizationData(
+        channelCount: cCount,
+        wave: [
+          for (var c = 0; c < cCount && wSamples > 0; c++)
+            heap.sublist(
+              waveStart + c * wSamples,
+              waveStart + (c + 1) * wSamples,
+            ),
+        ],
+        fft: [
+          for (var c = 0; c < cCount && fSamples > 0; c++)
+            heap.sublist(
+              fftStart + c * fSamples,
+              fftStart + (c + 1) * fSamples,
+            ),
+        ],
       );
+      _afterNativeCall(() => callback(id, packet));
     }
 
     globalThis.setProperty(

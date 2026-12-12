@@ -17,6 +17,9 @@
 
 namespace soloud_test
 {
+  /// Exercise the AudioWorklet getter on a native test thread under TSan.
+  inline thread_local bool useWebGlobalVolumeGetter = false;
+
   /// Points a test can park production code at. Each names the instant
   /// *after* a decision has been made but *before* it has been acted on --
   /// that is the window every one of these races lives in.
@@ -26,6 +29,11 @@ namespace soloud_test
     /// been read but before Player::changeDevice() runs. Parks a change worker
     /// against a concurrent teardown.
     changeDeviceEntered = 0,
+    /// Inside the native startAudioDevice() and stopAudioDevice() exports,
+    /// after the Player has been pinned and before the Player call runs:
+    /// parks a device operation where it used to hold init_deinit_mutex.
+    startAudioDeviceEntered,
+    stopAudioDeviceEntered,
     /// In Player::changeDevice(), after `shouldStartReplacement` has been
     /// decided from the active-voice count and device state.
     changeDeviceStartDecided,
@@ -89,10 +97,73 @@ namespace soloud_test
     /// samples from the circular buffer and before it counts them as read. A
     /// reset must not land between the two.
     pullSamplesRead,
+    /// In PullBufferStreamInstance::getAudio(), after the mixer has found no
+    /// decoded audio and before it pauses the voice to wait for data
+    /// (pauseForBuffering()), with the audio mutex held. A delivery's
+    /// buffering check made meanwhile must see that pause.
+    pullBufferFoundEmpty,
     /// In a BufferStream's background decode thread, after it has added a
     /// decoded chunk to the buffer and before its buffering check, which reads
     /// and updates the sound's handle list.
     bufferStreamBackgroundDecoded,
+    /// In BufferStream::checkBufferingHoldingSoundsLock(), for a voice the
+    /// check has taken the buffering pause of: right before it reads the
+    /// voice's position, and right after. A mix block under way moves the
+    /// voice on; the check must read where the block leaves it.
+    bufferCheckReadingPosition,
+    bufferCheckPositionRead,
+    /// In Player::handleAudioInterruption(), right after mInterruptionMutex
+    /// has been taken. An OS interruption's notification, or
+    /// debugTriggerAudioInterruption(), parked here holds that lock.
+    audioInterruptionLocked,
+    /// In Player::handleAudioInterruption(), when an interruption has ended
+    /// with a finite idle timeout: before the handler counts the active
+    /// voices (which waits for the audio mutex), and right after it has
+    /// counted some.
+    audioInterruptionCounting,
+    audioInterruptionCounted,
+    /// In bindings.cpp, right after an export has taken an operation pin on
+    /// the Player (PlayerPin) and before it uses the Player. A teardown
+    /// started while a call is parked here must wait for it.
+    playerOperationPinned,
+    /// In Player::useSoundByHash() and useSoundByHandle(), right after a
+    /// sound has been looked up and pinned and sounds_mutex released: a
+    /// play or a filter call parked here goes on to use the sound. A
+    /// disposal started meanwhile must wait for it.
+    soundUseLookedUp,
+    /// At the top of each pass of the render-ahead ring's worker
+    /// (renderWorkerLoop() in soloud.cpp), before it tops the ring up. A
+    /// worker parked here holds no lock and mixes nothing, so every quantum
+    /// mixed meanwhile is the device callback's own.
+    renderWorkerPass,
+    /// In Soloud::insertVoice_internal(), with the audio mutex held: a play
+    /// starting its voice has read one of the sound's filter pointers and
+    /// is about to create the voice's instance of that filter. The sound's
+    /// filters must not change meanwhile.
+    voiceFilterInstancing,
+    /// A voice has left the engine but the callback has yet to remove
+    /// its handle from the Player.
+    voiceEndedBeforeRemoval,
+    /// The engine has started the voice but Player has not registered it.
+    voiceBeforeRegistration,
+    /// A voice group operation has found its group, under the audio mutex,
+    /// and is about to use it. A destroy made meanwhile must wait for it.
+    voiceGroupFound,
+    /// A push stream delivery is about to decode its encoded bytes.
+    bufferStreamDecoding,
+    /// A BufferStream delivery has checked its voices' buffering with the
+    /// data it added and is about to count that data in the stream's
+    /// length. A play() made meanwhile must not read the length without it.
+    bufferStreamChecked,
+    /// In BufferStream::checkBufferingHoldingSoundsLock(), right after it
+    /// has read the stream's length: a play() checking its new voice has
+    /// read there what the deliveries have counted.
+    bufferCheckLengthRead,
+    /// In BufferStream::takeBufferingPause(), with the audio mutex still
+    /// held: a voice that ends meanwhile has its end dispatched on this
+    /// thread as the mutex is released, and that removeHandle() takes the
+    /// voice out of the sound's list.
+    bufferingPauseTaken,
     barrierCount
   };
 

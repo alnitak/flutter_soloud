@@ -45,17 +45,24 @@ private:
 // (ReferenceError: window is not defined). The callers route through
 // emscripten_audio_worklet_post_function_* so these run on the main
 // browser thread.
+//
+// The posts carry the engine session (getEngineGeneration() in bindings.cpp)
+// as the worklet raised them, last, and the web binding drops what an engine
+// torn down since posted: a request of a stream that is gone, which a stream
+// set up later under the same hash would otherwise take for its own.
+extern "C" unsigned int getEngineGeneration();
+
 static void onBufferingMainThread(int isBuffering, int handle, double time,
-                                  int soundHash)
+                                  int soundHash, int generation)
 {
   EM_ASM(
       {
         var functionName = "dartOnBufferingCallback_" + $3;
         if (typeof window[functionName] === "function") {
-          window[functionName]($0 == 1 ? true : false, $1, $2);
+          window[functionName]($0 == 1 ? true : false, $1, $2, $4);
         }
       },
-      isBuffering, handle, time, soundHash);
+      isBuffering, handle, time, soundHash, generation);
 }
 
 // Static slot for the metadata struct: heap-allocating it on the audio
@@ -64,19 +71,21 @@ static void onBufferingMainThread(int isBuffering, int handle, double time,
 // last-wins static slot is fine.
 static AudioMetadataFFI gMetadataSlot;
 
-static void onMetadataMainThread(int metadataPtr, int soundHash)
+static void onMetadataMainThread(int metadataPtr, int soundHash,
+                                 int generation)
 {
   EM_ASM(
       {
         var functionName = "dartOnMetadataCallback_" + $1;
         if (typeof window[functionName] === "function") {
-          window[functionName]($0);
+          window[functionName]($0, $2);
         }
       },
-      metadataPtr, soundHash);
+      metadataPtr, soundHash, generation);
 }
 
-static void onMoreDataIsNeededMainThread(double offset, int soundHash)
+static void onMoreDataIsNeededMainThread(double offset, int soundHash,
+                                         int generation)
 {
   EM_ASM(
       {
@@ -85,22 +94,23 @@ static void onMoreDataIsNeededMainThread(double offset, int soundHash)
           // Pass the offset as a JS Number. On the web Dart `int` is a
           // double-precision float, so large offsets may lose precision, but
           // this avoids BigInt conversion errors from EM_ASM with uint64_t.
-          window[functionName]($0);
+          window[functionName]($0, $2);
         }
       },
-      offset, soundHash);
+      offset, soundHash, generation);
 }
 
-static void onAudioDurationMainThread(double duration, int soundHash)
+static void onAudioDurationMainThread(double duration, int soundHash,
+                                      int generation)
 {
   EM_ASM(
       {
         var functionName = "dartOnAudioDurationCallback_" + $1;
         if (typeof window[functionName] === "function") {
-          window[functionName]($0);
+          window[functionName]($0, $2);
         }
       },
-      duration, soundHash);
+      duration, soundHash, generation);
 }
 #endif // MA_ENABLE_AUDIO_WORKLETS
 
@@ -215,6 +225,7 @@ unsigned int PullBufferStreamInstance::getAudio(float *aBuffer,
     for (unsigned int ch = 0; ch < mChannels; ++ch) {
       std::memset(aBuffer + ch * aBufferSize, 0, sizeof(float) * aSamplesToRead);
     }
+    SOLOUD_TEST_BARRIER(pullBufferFoundEmpty);
     // The data ran out before the end of the stream: the voice waits for
     // more, paused. Left playing, it would play silence while its position
     // ran on past its audio, and only a delivery that found the buffer low
@@ -488,6 +499,11 @@ void PullBufferStreamInstance::pauseForBuffering() {
   if (mParent->mThePlayer != nullptr) {
     mParent->mThePlayer->soloud.mActiveVoiceDirty = true;
     mParent->mThePlayer->soloud.mVoiceInactiveCallbackPending = true;
+    // getPause() reads the voice as it was when the audio mutex was last
+    // released, before this block: publish the pause now, before the report
+    // below tells Dart about it. (A buffering check reads the pause under
+    // the mutex, once this block has ended: see checkBuffering().)
+    mParent->mThePlayer->soloud.publishVoiceStateOf_internal(this);
   }
   // A pause the user asked for with a fade may still be fading
   // (DECLICK_PAUSE): the mixer ends it now (the voice leaves the mix), and
@@ -1606,7 +1622,19 @@ void PullBufferStream::checkBuffering() {
                          mDataIsEnded.load();
 
   SoLoud::handle handle = mParent->handle[0].handle;
-  const bool isPaused = mThePlayer->getPause(handle);
+  // Under the audio mutex, not the state getPause() returns, which is from
+  // before the mix block under way: in that block the mixer may have found
+  // the buffer empty and be about to pause the voice to wait for data
+  // (pauseForBuffering()). Read as playing, the voice would be neither
+  // paused nor resumed here; paused by the mixer after this check, with the
+  // buffer this delivery filled, it would ask for no more data and wait for
+  // ever. Read once the block has ended, the pause is seen and resumed.
+  const bool isPaused = mThePlayer->getPauseLocked(handle);
+  // Releasing the audio mutex can dispatch the voice's end on this thread,
+  // and the removeHandle() of that takes it out of mParent->handle (see
+  // BufferStream::checkBufferingHoldingSoundsLock()). An ended voice needs
+  // nothing more.
+  if (mParent->handle.empty() || mParent->handle[0].handle != handle) return;
 
   if (!mDataIsEnded.load() && availableTime < kBufferingPauseTime &&
       !isPaused &&
@@ -1649,12 +1677,13 @@ void PullBufferStream::callOnBufferingCallback(bool isBuffering,
   // onBufferingMainThread. All arguments are passed by value.
   if (!emscripten_is_main_browser_thread()) {
     emscripten_audio_worklet_post_function_sig(
-        EMSCRIPTEN_AUDIO_MAIN_THREAD, (void *)onBufferingMainThread, "iidi",
-        (int)isBuffering, (int)handle, time, (int)mParent->soundHash);
+        EMSCRIPTEN_AUDIO_MAIN_THREAD, (void *)onBufferingMainThread, "iidii",
+        (int)isBuffering, (int)handle, time, (int)mParent->soundHash,
+        (int)getEngineGeneration());
     return;
   }
   onBufferingMainThread((int)isBuffering, (int)handle, time,
-                        (int)mParent->soundHash);
+                        (int)mParent->soundHash, (int)getEngineGeneration());
 #else
   MAIN_THREAD_ASYNC_EM_ASM(
       {
@@ -1688,11 +1717,13 @@ void PullBufferStream::callOnMetadataCallback(AudioMetadata &metadata) {
     // No heap allocation on the audio thread (see gMetadataSlot).
     gMetadataSlot = ffi;
     emscripten_audio_worklet_post_function_sig(
-        EMSCRIPTEN_AUDIO_MAIN_THREAD, (void *)onMetadataMainThread, "ii",
-        (int)(uintptr_t)&gMetadataSlot, (int)mParent->soundHash);
+        EMSCRIPTEN_AUDIO_MAIN_THREAD, (void *)onMetadataMainThread, "iii",
+        (int)(uintptr_t)&gMetadataSlot, (int)mParent->soundHash,
+        (int)getEngineGeneration());
     return;
   }
-  onMetadataMainThread((int)(uintptr_t)&ffi, (int)mParent->soundHash);
+  onMetadataMainThread((int)(uintptr_t)&ffi, (int)mParent->soundHash,
+                       (int)getEngineGeneration());
 #else
   // Single-threaded build: the audio callback runs on the main browser
   // thread, so MAIN_THREAD_ASYNC_EM_ASM executes synchronously. Keep the
@@ -1730,11 +1761,13 @@ void PullBufferStream::callOnMoreDataIsNeededCallback(uint64_t offset) {
   if (!emscripten_is_main_browser_thread()) {
     emscripten_audio_worklet_post_function_sig(
         EMSCRIPTEN_AUDIO_MAIN_THREAD, (void *)onMoreDataIsNeededMainThread,
-        "di", static_cast<double>(offset), (int)mParent->soundHash);
+        "dii", static_cast<double>(offset), (int)mParent->soundHash,
+        (int)getEngineGeneration());
     return;
   }
   onMoreDataIsNeededMainThread(static_cast<double>(offset),
-                               (int)mParent->soundHash);
+                               (int)mParent->soundHash,
+                               (int)getEngineGeneration());
 #else
   MAIN_THREAD_ASYNC_EM_ASM(
       {
@@ -1768,10 +1801,12 @@ void PullBufferStream::callOnAudioDurationCallback(double duration) {
   if (!emscripten_is_main_browser_thread()) {
     emscripten_audio_worklet_post_function_sig(
         EMSCRIPTEN_AUDIO_MAIN_THREAD, (void *)onAudioDurationMainThread,
-        "di", duration, (int)mParent->soundHash);
+        "dii", duration, (int)mParent->soundHash,
+        (int)getEngineGeneration());
     return;
   }
-  onAudioDurationMainThread(duration, (int)mParent->soundHash);
+  onAudioDurationMainThread(duration, (int)mParent->soundHash,
+                            (int)getEngineGeneration());
 #else
   MAIN_THREAD_ASYNC_EM_ASM(
       {

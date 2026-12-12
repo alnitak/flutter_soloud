@@ -34,6 +34,8 @@ freely, subject to the following restrictions:
 #endif
 #include "dr_flac.h"
 #include "dr_mp3.h"
+// ###### flutter_soloud local patch (MP3 end of audio) ######
+#include "soloud_mp3_length.h"
 #include "dr_wav.h"
 #include "native_audio_decoder.h"
 #include "../../../../simd/simd_pcm.h"
@@ -383,6 +385,8 @@ result Wav::loadmp3(MemoryFile *aReader) {
     return FILE_LOAD_FAILED;
   }
 
+  // ###### flutter_soloud local patch (MP3 end of audio) ######
+  limitMp3ToAudio(decoder);
   drmp3_uint64 samples = drmp3_get_pcm_frame_count(&decoder);
 
   if (!samples || decoder.channels == 0) {

@@ -624,6 +624,10 @@ namespace SoLoud
 		mParam[DAMP] = aParent->mDamp;
 		mParam[WIDTH] = aParent->mWidth;
 		mParam[WET] = 1;
+		// ###### flutter_soloud local patch (initial freeverb parameters) ######
+		// Revmodel starts with its own wet gain and room settings. Apply
+		// the instance's values even if no parameter is set after play.
+		mParamChanged = 1;
 	}
 
 	void FreeverbFilterInstance::filter(float* aBuffer, unsigned int aSamples, unsigned int aBufferSize, unsigned int aChannels, float /*aSamplerate*/, time aTime)

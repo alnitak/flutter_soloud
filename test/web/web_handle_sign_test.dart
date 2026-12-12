@@ -154,7 +154,7 @@ void main() {
     );
   }
 
-  test('a buffer stream buffering event carries the unsigned handle', () {
+  test('a buffer stream buffering event carries the unsigned handle', () async {
     final handles = <int>[];
     final r = FlutterSoLoudWeb().setBufferStream(
       1 << 20,
@@ -168,10 +168,12 @@ void main() {
     );
     expect(r.error, PlayerErrors.noError);
     deliverBuffering();
+    // The binding runs the callback once the call that raised it is done.
+    await Future<void>.delayed(Duration.zero);
     expect(handles, [_handle]);
   });
 
-  test('a pull stream buffering event carries the unsigned handle', () {
+  test('a pull stream buffering event carries the unsigned handle', () async {
     final handles = <int>[];
     final r = FlutterSoLoudWeb().setPullBufferStream(
       1 << 20,
@@ -187,6 +189,8 @@ void main() {
     );
     expect(r.error, PlayerErrors.noError);
     deliverBuffering();
+    // The binding runs the callback once the call that raised it is done.
+    await Future<void>.delayed(Duration.zero);
     expect(handles, [_handle]);
   });
 }

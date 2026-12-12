@@ -35,6 +35,7 @@
 #include "soloud_wav.h"
 #include "dr_mp3.h"
 #include "native_audio_decoder.h"
+#include "../support/mp3_fixtures.h"
 #include "../support/temp_dir.h"
 
 #include <FLAC/metadata.h>
@@ -447,6 +448,19 @@ static void testTruncated(const std::string &assets) {
       }
     }
   }
+  // A stale Xing byte count on zeros inside a frame: the frames after them
+  // still decode.
+  {
+    const Bytes mp3 = readFile(assets + "/explosion.mp3");
+    const Bytes stale = mp3WithZerosInsideAFrame(mp3, true);
+    const Bytes right = mp3WithZerosInsideAFrame(mp3, false);
+    SoLoud::Wav a, b;
+    CHECK(!stale.empty() && loadCut(a, stale, stale.size()) == SoLoud::SO_NO_ERROR &&
+              loadCut(b, right, right.size()) == SoLoud::SO_NO_ERROR &&
+              a.mActualSampleCount == b.mActualSampleCount,
+          "explosion.mp3 with a byte count on zeros inside a frame decodes "
+          "%u frames, not %u", a.mActualSampleCount, b.mActualSampleCount);
+  }
   // MP3 cut in half: the reference is dr_mp3 decoding the same bytes.
   for (const char *name : {"sample-MP3.mp3", "test_mpeg2_24khz_mono.mp3"}) {
     const Bytes mp3 = readFile(assets + "/" + name);
@@ -454,6 +468,28 @@ static void testTruncated(const std::string &assets) {
       CHECK(false, "cannot read %s", name);
       continue;
     }
+    Bytes padded = mp3;
+    padded.resize(mp3.size() + 100000, 0);
+    SoLoud::Wav plain, zeros;
+    CHECK(loadCut(plain, mp3, mp3.size()) == SoLoud::SO_NO_ERROR &&
+              loadCut(zeros, padded, padded.size()) == SoLoud::SO_NO_ERROR &&
+              plain.mActualSampleCount == zeros.mActualSampleCount,
+          "%s: zero padding changed decoded length from %u to %u", name,
+          plain.mActualSampleCount, zeros.mActualSampleCount);
+    // With a byte count and no frame count in its tag, which dr_mp3 accepts
+    // too, the padding is cut at the byte count all the same.
+    const Bytes alone = mp3WithByteCountAlone(mp3);
+    Bytes alonePadded = alone;
+    alonePadded.resize(alone.size() + 100000, 0);
+    SoLoud::Wav plainAlone, zerosAlone;
+    CHECK(!alone.empty() &&
+              loadCut(plainAlone, alone, alone.size()) == SoLoud::SO_NO_ERROR &&
+              loadCut(zerosAlone, alonePadded, alonePadded.size()) ==
+                  SoLoud::SO_NO_ERROR &&
+              plainAlone.mActualSampleCount == zerosAlone.mActualSampleCount,
+          "%s with a byte count alone: zero padding changed decoded length "
+          "from %u to %u", name, plainAlone.mActualSampleCount,
+          zerosAlone.mActualSampleCount);
     for (size_t keep : {mp3.size(), mp3.size() / 2, mp3.size() / 2 + 1}) {
       drmp3_config cfg;
       drmp3_uint64 refFrames = 0;

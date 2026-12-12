@@ -2,7 +2,8 @@
 // findAudioSourceByHandle with live, ended, stopped, made-up handles and a
 // disposed source; playSource (from a file on native, from a data: URL in
 // the browser) with its parameters and auto-dispose; audioDeviceStartFailures
-// republishing the native start-failure notification.
+// republishing the native start-failure notification; audioDeviceNotifications
+// republishing every device notification.
 @Tags(['device'])
 library;
 
@@ -200,6 +201,62 @@ void main() {
         ..add(PlayerStateNotification.stopped);
       await Future<void>.delayed(const Duration(milliseconds: 100));
       expect(failures, isEmpty);
+    });
+  });
+
+  group('audioDeviceNotifications', () {
+    test('republishes every native device notification', () async {
+      expect(soloud.audioDeviceNotifications.isBroadcast, isTrue);
+      // Each native notification and its public one, in the order sent.
+      const republished = {
+        PlayerStateNotification.started: AudioDeviceNotification.started,
+        PlayerStateNotification.stopped: AudioDeviceNotification.stopped,
+        PlayerStateNotification.rerouted: AudioDeviceNotification.rerouted,
+        PlayerStateNotification.interruptionBegan:
+            AudioDeviceNotification.interruptionBegan,
+        PlayerStateNotification.interruptionEnded:
+            AudioDeviceNotification.interruptionEnded,
+        PlayerStateNotification.unlocked: AudioDeviceNotification.unlocked,
+        PlayerStateNotification.audioDeviceStartFailed:
+            AudioDeviceNotification.startFailed,
+      };
+      final native = SoLoudController().soLoudFFI;
+      // The device's own notifications (a reroute while the test runs)
+      // reach the same streams as those sent here: what went in is recorded
+      // too, and each must come out once, in order.
+      final sent = <PlayerStateNotification>[];
+      final notifications = <AudioDeviceNotification>[];
+      final sub = soloud.audioDeviceNotifications.listen(notifications.add);
+      addTearDown(sub.cancel);
+      final sentSub = native.stateChangedEvents.listen(sent.add);
+      addTearDown(sentSub.cancel);
+      // One sent before both listened is through by now: start from none.
+      await Future<void>.delayed(Duration.zero);
+      sent.clear();
+      notifications.clear();
+      for (final notification in republished.keys) {
+        native.stateChangedController.add(notification);
+      }
+      expect(
+        await waitUntil(
+          () =>
+              sent.length >= republished.length &&
+              notifications.length >= sent.length,
+        ),
+        isTrue,
+      );
+      expect(sent, containsAllInOrder(republished.keys));
+      expect(notifications, [for (final s in sent) republished[s]]);
+    });
+
+    test('every PlayerStateNotification has a public notification', () {
+      // The switch in SoLoud's state listener is exhaustive, so a new native
+      // event fails to compile until it is mapped; this keeps the public enum
+      // from growing values nothing sends.
+      expect(
+        AudioDeviceNotification.values,
+        hasLength(PlayerStateNotification.values.length),
+      );
     });
   });
 }
