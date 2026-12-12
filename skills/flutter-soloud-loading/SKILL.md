@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-loading
-version: 9
+version: 10
 description: Teaches how to load audio into flutter_soloud via loadAsset/loadMem/loadFile/loadUrl and joinTwoSources, choose between LoadMode.memory and LoadMode.disk, and manage the AudioSource lifecycle (disposeSource, autoDispose, allInstancesFinished). Use when a user asks to load or play an audio file, asset, URL, or byte buffer, to preload game sound effects (gunshots, footsteps, UI clicks) or background music, to fix load errors, "no sound" bugs or sounds that start late because they are loaded when played, to handle web platform constraints, or to clean up/dispose loaded sounds.
 ---
 
@@ -76,7 +76,7 @@ Supported formats:
 - `source.soundPath` — the parameter (file path, asset key, URL, or buffer identifier) used to load this audio source (`''` for waveforms/speech).
 - `source.tempFilePath` — the path to the temporary file created on disk when loading an asset or URL on native platforms (`''` if none was created).
 - `source.handles` — unmodifiable set of `SoundHandle`s of currently playing instances.
-- `source.soundEvents` — broadcast stream of `({SoundEventType event, AudioSource sound, SoundHandle handle})` records. `SoundEventType` has only `handleIsNoMoreValid` (a handle finished or was stopped) and `soundDisposed`.
+- `source.soundEvents` — broadcast stream of `({SoundEventType event, AudioSource sound, SoundHandle handle, Duration position})` records. `SoundEventType` has only `handleIsNoMoreValid` (a handle finished or was stopped; `position` is where, since 5.5.3) and `soundDisposed` (no valid `handle`, `position` zero).
 - `source.allInstancesFinished` — stream that fires each time the count of playing instances drops to zero; the safe-dispose signal:
 
 ```dart

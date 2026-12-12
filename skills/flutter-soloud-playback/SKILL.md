@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-playback
-version: 12
+version: 13
 description: Teaches everyday playback control in the flutter_soloud package — play()/playSource, pause/stop/seek, looping regions, play speed, per-play pitch/volume variation, voice limit and protection, and voice groups. Use when the user asks to play a sound or sound effect, play the same sound many times (gunshots, footsteps, hits, UI clicks), loop music or an engine hum, pause/resume/stop playback or build a pause menu, seek or show position, loop a region of a track, change playback speed, or manage concurrent voices with flutter_soloud. For repeated sounds on a regular cadence, the lowest latency on a tap, or sample-accurate timing (playClocked, playScheduled), see flutter-soloud-scheduling.
 ---
 
@@ -133,6 +133,7 @@ final t = SoLoud.instance.getStreamTime(handle);      // how long this voice has
 ```
 
 - `getLength` takes the **`AudioSource`**, not a handle. `getPosition`/`getStreamTime` take handles.
+- `getPosition` returns zero once the handle has ended. To leave a seek bar where the sound ended, take `position` from the `handleIsNoMoreValid` event of `source.soundEvents` (since 5.5.3): the length of the sound if it played to its end, otherwise where it was stopped.
 - Negative seek times are clamped to `Duration.zero`.
 - `seek` returns a `Future<void>` (it returned nothing before 5.5.3). Without `fade` the sound is moved before the call returns: the `await` is there only for the `unawaited_futures` lint, `unawaited(...)` does as well.
 - A seek jumps from one point of the sound to another, which is often heard as a click. `fade` (off by default, 10 to 20 ms are enough) fades the sound out, moves it and fades it back in over the same time. The sound is moved after the fade out: until the future completes `getPosition` returns the old position, still moving on.
