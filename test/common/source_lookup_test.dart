@@ -207,27 +207,46 @@ void main() {
   group('audioDeviceNotifications', () {
     test('republishes every native device notification', () async {
       expect(soloud.audioDeviceNotifications.isBroadcast, isTrue);
+      // Each native notification and its public one, in the order sent.
+      const republished = {
+        PlayerStateNotification.started: AudioDeviceNotification.started,
+        PlayerStateNotification.stopped: AudioDeviceNotification.stopped,
+        PlayerStateNotification.rerouted: AudioDeviceNotification.rerouted,
+        PlayerStateNotification.interruptionBegan:
+            AudioDeviceNotification.interruptionBegan,
+        PlayerStateNotification.interruptionEnded:
+            AudioDeviceNotification.interruptionEnded,
+        PlayerStateNotification.unlocked: AudioDeviceNotification.unlocked,
+        PlayerStateNotification.audioDeviceStartFailed:
+            AudioDeviceNotification.startFailed,
+      };
+      final native = SoLoudController().soLoudFFI;
+      // The device's own notifications (a reroute while the test runs)
+      // reach the same streams as those sent here: what went in is recorded
+      // too, and each must come out once, in order.
+      final sent = <PlayerStateNotification>[];
       final notifications = <AudioDeviceNotification>[];
       final sub = soloud.audioDeviceNotifications.listen(notifications.add);
       addTearDown(sub.cancel);
-      SoLoudController().soLoudFFI.stateChangedController
-        ..add(PlayerStateNotification.started)
-        ..add(PlayerStateNotification.stopped)
-        ..add(PlayerStateNotification.rerouted)
-        ..add(PlayerStateNotification.interruptionBegan)
-        ..add(PlayerStateNotification.interruptionEnded)
-        ..add(PlayerStateNotification.unlocked)
-        ..add(PlayerStateNotification.audioDeviceStartFailed);
-      expect(await waitUntil(() => notifications.length >= 7), isTrue);
-      expect(notifications, [
-        AudioDeviceNotification.started,
-        AudioDeviceNotification.stopped,
-        AudioDeviceNotification.rerouted,
-        AudioDeviceNotification.interruptionBegan,
-        AudioDeviceNotification.interruptionEnded,
-        AudioDeviceNotification.unlocked,
-        AudioDeviceNotification.startFailed,
-      ]);
+      final sentSub = native.stateChangedEvents.listen(sent.add);
+      addTearDown(sentSub.cancel);
+      // One sent before both listened is through by now: start from none.
+      await Future<void>.delayed(Duration.zero);
+      sent.clear();
+      notifications.clear();
+      for (final notification in republished.keys) {
+        native.stateChangedController.add(notification);
+      }
+      expect(
+        await waitUntil(
+          () =>
+              sent.length >= republished.length &&
+              notifications.length >= sent.length,
+        ),
+        isTrue,
+      );
+      expect(sent, containsAllInOrder(republished.keys));
+      expect(notifications, [for (final s in sent) republished[s]]);
     });
 
     test('every PlayerStateNotification has a public notification', () {
