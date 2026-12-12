@@ -382,6 +382,51 @@ void scenarioVoicesWithFilter() {
 }
 
 // ---------------------------------------------------------------------------
+// Resizing past the checkpoint pool's initial 128 voices also exercises
+// failures in its block storage, after the new resampler was allocated.
+void scenarioVoiceLimit() {
+  const Bytes data = makeWav(8000);
+  std::vector<float> out(512 * 2);
+  constexpr unsigned target = 129;
+  for (long n = 0; n < kMaxN; ++n) {
+    oom::clearTracked();
+    bool injected;
+    {
+      SoLoud::Soloud engine;
+      engine.init(0, SoLoud::Soloud::NULLDRIVER, 44100, 512, 2);
+      engine.allocateCheckpoints_internal(1);
+      SoLoud::Wav wav;
+      wav.loadMem(data.data(), static_cast<unsigned>(data.size()), true, false);
+      const auto voice = engine.play(wav);
+      engine.mix(out.data(), 512);
+      const auto old = engine.getMaxActiveVoiceCount();
+      SoLoud::result result = SoLoud::SO_NO_ERROR;
+      oom::arm(n);
+      try {
+        result = engine.setMaxActiveVoiceCount(target);
+      } catch (const std::bad_alloc &) {
+        oom::disarm();
+        CHECK(false, "voice limit: bad_alloc escaped at #%ld", n);
+        std::fflush(stdout);
+        _exit(1); // The old pool may already have been freed.
+      }
+      injected = oom::disarm();
+      CHECK(result == (injected ? SoLoud::OUT_OF_MEMORY : SoLoud::SO_NO_ERROR),
+            "voice limit: wrong result at #%ld", n);
+      CHECK(engine.getMaxActiveVoiceCount() == (injected ? old : target),
+            "voice limit: wrong count at #%ld", n);
+      if (!finishesWithin([&] { engine.mix(out.data(), 512); }, 5000))
+        wedged("voice limit", n);
+      CHECK(engine.isValidVoiceHandle(voice), "lost voice at #%ld", n);
+      CHECK(engine.setMaxActiveVoiceCount(target) == SoLoud::SO_NO_ERROR,
+            "voice limit: retry failed at #%ld", n);
+      engine.mix(out.data(), 512);
+    }
+    CHECK(oom::liveTracked() == 0, "voice limit: leak at #%ld", n);
+    if (!injected) break;
+  }
+}
+
 // Soloud::createVoiceGroup / addVoiceToGroup. They allocate the group table
 // and the groups with the audio mutex and the voice groups' mutex held: a
 // failed allocation must return 0 or OUT_OF_MEMORY with both released, not
@@ -833,6 +878,7 @@ const Scenario kScenarios[] = {
     {"voices", scenarioVoices},
     {"voices_filter", scenarioVoicesWithFilter},
     {"voice_groups", scenarioVoiceGroups},
+    {"voice_limit", scenarioVoiceLimit},
     {"stream_decoders", scenarioStreamDecoders},
     {"bindings", scenarioBindings},
 };
