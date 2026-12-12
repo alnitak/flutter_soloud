@@ -975,6 +975,28 @@ void testGlobalVolume()
     soloud.deinit();
 }
 
+// The volume an engine starts with, read before any other call: init
+// publishes it itself. (initEngine() calls setMaxActiveVoiceCount(), which
+// publishes it again, and would hide a missing store.) A second init starts
+// from 1 too, not from the volume the first engine had.
+void testGlobalVolumeAfterInit()
+{
+    std::printf("global-volume: the volume read right after init\n");
+    SoLoud::Soloud soloud;
+    for (int round = 1; round <= 2; round++)
+    {
+        const SoLoud::result result =
+            soloud.init(0, SoLoud::Soloud::NULLDRIVER, kSampleRate, kQuantum, 2);
+        EXPECT(result == SoLoud::SO_NO_ERROR, "init %d failed: %u", round, result);
+        if (result != SoLoud::SO_NO_ERROR)
+            return;
+        const float read = soloud.getGlobalVolume();
+        EXPECT(read == 1.0f, "getGlobalVolume right after init %d: %f", round, read);
+        soloud.setGlobalVolume(0.25f);
+        soloud.deinit();
+    }
+}
+
 // The AudioWorklet's getter (useWebGlobalVolumeGetter on this thread): the
 // worklet's callback outputs a block of silence when it finds the audio
 // mutex held, so a read made while another thread holds it returns at once,
@@ -1759,9 +1781,11 @@ int main(int argc, char **argv)
         testReadAfterSet();
     if (run("global-volume"))
     {
+        testGlobalVolumeAfterInit();
         testGlobalVolume();
         // Run the same reads against the non-published AudioWorklet path.
         soloud_test::useWebGlobalVolumeGetter = true;
+        testGlobalVolumeAfterInit();
         testGlobalVolume();
         testWebGlobalVolumeWhileHeld();
         soloud_test::useWebGlobalVolumeGetter = false;
