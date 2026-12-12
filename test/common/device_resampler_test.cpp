@@ -247,9 +247,12 @@ namespace
     // The device at [rate] behind an engine at [engineRate]: tones up to its
     // passband come out at the gain they went in at with nothing else
     // kResidualDb near them, tones past its Nyquist don't come out, and the
-    // engine is asked for exactly what the device consumed.
+    // engine is asked for exactly what the device consumed. The passband
+    // reaches [passbandFloor] Hz at least: it is derived from the design,
+    // and a design that narrowed it would otherwise leave its tones
+    // unchecked.
     void testRate(ma_uint32 rate, ma_uint32 period, const std::vector<ma_uint32> &tones,
-                  ma_uint32 engineRate = kEngineRate)
+                  ma_uint32 engineRate = kEngineRate, double passbandFloor = 0)
     {
         gEngineRate = engineRate;
         gDeviceRate = rate;
@@ -259,6 +262,10 @@ namespace
         std::printf("device at %u Hz, %u-frame period, engine at %u Hz, passband to %.0f Hz\n", rate, period,
                     engineRate, passband);
         check(passband > 0, "the converter's design is known");
+        char floorWhat[200];
+        std::snprintf(floorWhat, sizeof(floorWhat), "the passband reaches %.0f Hz, not just %.0f Hz", passbandFloor,
+                      passband);
+        check(passband >= passbandFloor, floorWhat);
         for (ma_uint32 hz : tones)
         {
             const Played sinc = play(hz, true, kSkip + kFit);
@@ -439,10 +446,11 @@ int main()
     // Not a ratio of common rates: 5507 phases, so neighbours are interpolated.
     testRate(44056, 512, {1001, 10001, 16001, 20001, 23001});
     // Far under the engine's rate the taps reach their cap: the passband
-    // narrows (to 3399 Hz here, checked at its top too) so the stopband still
-    // starts at the device's Nyquist, and a tone 1 Hz past it doesn't fold
-    // back (to 3999 Hz). A cutoff 5 Hz higher lets it back at -91 dB.
-    testRate(8000, 512, {1001, 3001, 3301, 3391, 4001, 4004, 4101, 6001, 20001, 90001}, 192000);
+    // narrows (to 3399 Hz here, checked at its top too, and to no less than
+    // 3395 Hz) so the stopband still starts at the device's Nyquist, and a
+    // tone 1 Hz past it doesn't fold back (to 3999 Hz). A cutoff 5 Hz higher
+    // lets it back at -91 dB.
+    testRate(8000, 512, {1001, 3001, 3301, 3391, 4001, 4004, 4101, 6001, 20001, 90001}, 192000, 3395);
     for (ma_uint32 rate : {44100u, 22050u, 88200u, 96000u, 44056u})
         testCounts(rate);
     testSeek();
