@@ -25,6 +25,7 @@
 #include "soloud_file.h"
 #include "soloud_wavstream.h"
 
+#include "../support/mp3_fixtures.h"
 #include "../support/temp_dir.h"
 
 #include <cstdint>
@@ -211,6 +212,31 @@ void testStaleXingSize() {
            audio.frames, source.mSampleCount);
 }
 
+// A stale byte count can also land on zeros inside a frame. The frames go
+// on after them, and the voices play to the real end.
+void testZerosInsideAFrame() {
+    const auto bytes = mp3WithZerosInsideAFrame(readAll("example/assets/audio/explosion.mp3"), true);
+    if (bytes.empty()) {
+        EXPECT(false, "missing Xing fixture");
+        return;
+    }
+    const std::string path = testTempPath("zeros-inside-a-frame.mp3");
+    EXPECT(!path.empty() && writeAll(path, bytes), "the MP3 is written");
+    SoLoud::WavStream fromDisk;
+    EXPECT(fromDisk.load(path.c_str()) == SoLoud::SO_NO_ERROR, "the MP3 loads from disk");
+    const Played disk = playTheEnd(fromDisk, nullptr);
+    EXPECT(disk.frames == fromDisk.mSampleCount && disk.ended,
+           "zeros inside a frame, from disk: played %llu of %u frames, ended %d", disk.frames,
+           fromDisk.mSampleCount, disk.ended);
+    SoLoud::WavStream inMemory;
+    EXPECT(inMemory.loadMem(bytes.data(), (unsigned int)bytes.size(), true, true) == SoLoud::SO_NO_ERROR,
+           "the MP3 loads into memory");
+    const Played memory = playTheEnd(inMemory, nullptr);
+    EXPECT(memory.frames == inMemory.mSampleCount && memory.ended,
+           "zeros inside a frame, from memory: played %llu of %u frames, ended %d", memory.frames,
+           inMemory.mSampleCount, memory.ended);
+}
+
 void testFile(const std::string &asset, Tail tail) {
     const std::vector<unsigned char> audio = readAll(asset);
     EXPECT(!audio.empty(), "%s can be read", asset.c_str());
@@ -278,6 +304,7 @@ int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     testUnknownFlacLength();
     testStaleXingSize();
+    testZerosInsideAFrame();
     // Info after ID3v2, and a Xing file shorter than the first refill.
     testFile("example/assets/audio/sample-MP3.mp3", Tail::Zeros);
     testFile("example/assets/audio/explosion.mp3", Tail::Zeros);

@@ -35,6 +35,7 @@
 #include "soloud_wav.h"
 #include "dr_mp3.h"
 #include "native_audio_decoder.h"
+#include "../support/mp3_fixtures.h"
 #include "../support/temp_dir.h"
 
 #include <FLAC/metadata.h>
@@ -446,6 +447,19 @@ static void testTruncated(const std::string &assets) {
               (int)r);
       }
     }
+  }
+  // A stale Xing byte count on zeros inside a frame: the frames after them
+  // still decode.
+  {
+    const Bytes mp3 = readFile(assets + "/explosion.mp3");
+    const Bytes stale = mp3WithZerosInsideAFrame(mp3, true);
+    const Bytes right = mp3WithZerosInsideAFrame(mp3, false);
+    SoLoud::Wav a, b;
+    CHECK(!stale.empty() && loadCut(a, stale, stale.size()) == SoLoud::SO_NO_ERROR &&
+              loadCut(b, right, right.size()) == SoLoud::SO_NO_ERROR &&
+              a.mActualSampleCount == b.mActualSampleCount,
+          "explosion.mp3 with a byte count on zeros inside a frame decodes "
+          "%u frames, not %u", a.mActualSampleCount, b.mActualSampleCount);
   }
   // MP3 cut in half: the reference is dr_mp3 decoding the same bytes.
   for (const char *name : {"sample-MP3.mp3", "test_mpeg2_24khz_mono.mp3"}) {

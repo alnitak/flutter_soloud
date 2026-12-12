@@ -64,14 +64,19 @@ namespace SoLoud
 		if (bytes <= frameSize || end >= mp3.streamLength)
 			return;
 
-		// A stale byte count can point into the audio. Check for actual
-		// padding at that offset, once at open, never inside getAudio().
-		unsigned char probe[16] = {};
-		const size_t n = mp3.streamLength - end < sizeof(probe) ?
-			(size_t)(mp3.streamLength - end) : sizeof(probe);
-		if (memory || end + n <= mp3.streamCursor)
-			std::memcpy(probe, frame + bytes, n);
-		else
+		// A stale byte count can point into the audio, even at zeros inside
+		// a frame. Every frame starts with a sync byte (0xff), and none is
+		// longer than DRMP3_MAX_FREE_FORMAT_FRAME_SIZE: only zeros up to the
+		// end of the stream, or for longer than any frame, are padding.
+		// Checked once at open, never inside getAudio().
+		static constexpr size_t kProbe = 4096;
+		static_assert(kProbe > DRMP3_MAX_FREE_FORMAT_FRAME_SIZE,
+			"zeros inside a frame never fill the probe");
+		unsigned char probe[kProbe];
+		const size_t n = mp3.streamLength - end < kProbe ?
+			(size_t)(mp3.streamLength - end) : kProbe;
+		const unsigned char *after = frame + bytes;
+		if (!memory && end + n > mp3.streamCursor)
 		{
 			if (!file || end > INT_MAX || file->pos() > INT_MAX)
 				return;
@@ -81,9 +86,10 @@ namespace SoLoud
 			file->seek(pos);
 			if (got != n)
 				return;
+			after = probe;
 		}
 		for (size_t i = 0; i < n; ++i)
-			if (probe[i] != 0)
+			if (after[i] != 0)
 				return;
 
 		mp3.streamLength = end;
