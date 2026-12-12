@@ -15,9 +15,11 @@
 // This backend (ma_resample_algorithm_custom) interpolates with a
 // Kaiser-windowed sinc instead: flat to kPassband of the lower rate's Nyquist
 // (20 kHz at 44.1 kHz) and kStopbandDb under from that Nyquist up, so every
-// image and alias lies about that far under its tone. A device far under the
-// engine's rate would take more than kMaxTaps: there the passband narrows
-// instead, and the stopband still starts at the Nyquist. Its phases are the
+// image and alias lies about that far under its tone, a few dB short of it
+// between some near-equal rates (a 23999 Hz tone from 48 to 47.922 kHz folds
+// back 96 dB under). A device far under the engine's rate would take more
+// than kMaxTaps: there the passband narrows instead, and the stopband still
+// starts at the Nyquist. Its phases are the
 // exact output positions for any ratio whose reduced output rate is up to
 // kMaxPhases (every pair of common rates: 48 to 44.1 kHz has 147); past that,
 // the two nearest phases are interpolated. Like the linear resampler it
