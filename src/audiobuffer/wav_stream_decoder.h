@@ -50,6 +50,16 @@ private:
   /// mid-stream chunk.
   std::vector<unsigned char> mHeader;
 
+  /// What the header tells about the data chunk, 0 until it has been read.
+  /// Kept across out-of-buffer seeks, as [mHeader]: between one and its data
+  /// there is no decoder, and the offset of another seek must still be the
+  /// one of a frame. Data that starts between two frames decodes to noise.
+  uint64_t mDataPos = 0;
+  uint32_t mSampleRate = 0;
+  uint32_t mBytesPerFrame = 0;
+  /// The duration in seconds, or -1 when the header does not tell it.
+  double mDuration = -1.0;
+
   /// Target sample (interleaved samples) to seek to after the next decoder
   /// initialization.
   uint64_t mPendingSeekTargetSample = 0;

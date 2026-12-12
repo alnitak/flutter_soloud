@@ -194,6 +194,17 @@ WavDecoderWrapper::decode(std::vector<unsigned char> &buffer, int *sampleRate,
       }
     }
 
+    mDataPos = decoder.dataChunkDataPos;
+    mSampleRate = decoder.sampleRate;
+    const uint32_t bitsPerSample =
+        decoder.bitsPerSample > 0 ? decoder.bitsPerSample : 16;
+    mBytesPerFrame = decoder.channels * (bitsPerSample / 8);
+    mDuration = decoder.sampleRate == 0 || decoder.totalPCMFrameCount == 0 ||
+                        mUnknownLength
+                    ? -1.0
+                    : static_cast<double>(decoder.totalPCMFrameCount) /
+                          static_cast<double>(decoder.sampleRate);
+
     // After an out-of-buffer seek the data fed starts at the byte offset
     // given by timeToByteOffset(), right behind the re-prepended header: the
     // decoder is already at the target frame. Account for the skipped bytes
@@ -319,25 +330,17 @@ bool WavDecoderWrapper::hasPendingData() const {
 }
 
 bool WavDecoderWrapper::canSeekToTime(double seconds) const {
-  return isInitialized && seconds >= 0.0;
+  return mSampleRate > 0 && seconds >= 0.0;
 }
 
 uint64_t WavDecoderWrapper::timeToByteOffset(double seconds) {
-  if (!isInitialized || seconds <= 0.0) return 0;
-  const uint64_t frame = static_cast<uint64_t>(
-      std::floor(seconds * decoder.sampleRate));
-  const uint32_t bitsPerSample =
-      decoder.bitsPerSample > 0 ? decoder.bitsPerSample : 16;
-  return decoder.dataChunkDataPos +
-         frame * decoder.channels * (bitsPerSample / 8);
+  if (mSampleRate == 0 || seconds <= 0.0) return 0;
+  const uint64_t frame =
+      static_cast<uint64_t>(std::floor(seconds * mSampleRate));
+  return mDataPos + frame * mBytesPerFrame;
 }
 
-double WavDecoderWrapper::getDuration() const {
-  if (!isInitialized || decoder.sampleRate == 0) return -1.0;
-  if (decoder.totalPCMFrameCount == 0 || mUnknownLength) return -1.0;
-  return static_cast<double>(decoder.totalPCMFrameCount) /
-         static_cast<double>(decoder.sampleRate);
-}
+double WavDecoderWrapper::getDuration() const { return mDuration; }
 
 void WavDecoderWrapper::prepareForSeek(uint64_t targetSample,
                                        uint64_t byteOffset) {

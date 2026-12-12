@@ -22,6 +22,11 @@
 //                 left to ask for, and the mixer decodes on to the target.
 //   replaced      A second seek replaces one that is still waiting: to a
 //                 nearer target, to the start.
+//   in-a-row      Seeks one right after the other on a voice that plays, as a
+//                 slider makes them: the data of the first ones has not come
+//                 when the last one is made. The offset asked for must be the
+//                 one of the target: a WAV decoded from between two frames is
+//                 noise at full scale.
 //   past-the-end  A target past the end of the file: the voice ends, playing
 //                 nothing, also when the duration is never known.
 //
@@ -34,7 +39,10 @@
 // stopped and render-ahead off, so the test is the only mixer. Needs no audio
 // device and no assets.
 //
-//   ./test/common/pull_stream_early_seek_test.sh [--asan] [scenario]
+//   ./test/common/pull_stream_early_seek_test.sh [--asan] [--strict] [scenario]
+//
+// --strict makes the checks marked KNOWN BUG (see test/KNOWN_BUGS.md) fail the
+// run.
 #include "bindings.h"
 #include "enums.h"
 #include "player.h"
@@ -81,6 +89,21 @@ int gFailures = 0;
         if (!(cond)) {                                                         \
             ++gFailures;                                                       \
             std::printf("  FAIL: ");                                           \
+            std::printf(__VA_ARGS__);                                          \
+            std::printf("\n");                                                 \
+        }                                                                      \
+    } while (0)
+
+// A check that fails because of a bug in test/KNOWN_BUGS.md: reported, but it
+// fails the run only with --strict.
+bool gStrict = false;
+int gKnownBugs = 0;
+#define KNOWN_BUG(id, cond, ...)                                               \
+    do {                                                                       \
+        ++gAssertions;                                                         \
+        if (!(cond)) {                                                         \
+            ++(gStrict ? gFailures : gKnownBugs);                              \
+            std::printf("  %s %s: ", gStrict ? "FAIL" : "KNOWN BUG", id);      \
             std::printf(__VA_ARGS__);                                          \
             std::printf("\n");                                                 \
         }                                                                      \
@@ -221,6 +244,7 @@ struct Heard {
     double middleAt = -1;      ///< the position when the middle part began
     double changeAt = -1;      ///< the position when the last part began
     double firstPosition = -1; ///< the position when the first tone came
+    float peak = 0;            ///< the loudest sample
 };
 
 /// An engine mixed by hand and a pull stream over [file] with its voice.
@@ -298,6 +322,10 @@ struct Session {
                 std::lock_guard<std::mutex> lock(gMutex);
                 ++gNow;
             }
+            // Not std::max(): a NaN must not pass for silence.
+            for (float sample : block)
+                if (!(std::fabs(sample) <= heard.peak))
+                    heard.peak = std::fabs(sample);
             const bool start = levelOf(block, kStartTone) > 0.1;
             const bool middle = levelOf(block, kMiddleTone) > 0.1;
             const bool end = levelOf(block, kEndTone) > 0.1;
@@ -332,16 +360,30 @@ struct Session {
     }
 };
 
-/// Checks what was heard after a seek to kTarget.
+/// Checks what was heard after a seek to kTarget. [resumed]: the decoder went
+/// on from data near the target, not from the start of the file.
 void expectPlayedFromTheTarget(const std::string &what, const File &file,
-                               const Heard &heard) {
+                               const Heard &heard, bool resumed = false) {
     EXPECT(heard.startBlocks == 0,
            "%s: %.0f ms of the start of the file were heard", what.c_str(),
            heard.startBlocks * kBlockTime * 1000);
-    EXPECT(heard.blocks > 0 &&
-               std::fabs(heard.firstPosition - kTarget) < 3 * kBlockTime,
-           "%s: the audio should start at %.2f s, started at %.3f s",
-           what.c_str(), kTarget, heard.firstPosition);
+    const bool onTime =
+        heard.blocks > 0 &&
+        std::fabs(heard.firstPosition - kTarget) < 3 * kBlockTime;
+    if (resumed && file.name == "Opus") {
+        EXPECT(heard.blocks > 0 &&
+                   std::fabs(heard.firstPosition - kTarget) < 0.1,
+               "%s: the audio should start at %.2f s, started at %.3f s",
+               what.c_str(), kTarget, heard.firstPosition);
+        KNOWN_BUG("P14", onTime,
+                  "%s: the audio fades in after the seek, it is heard from "
+                  "%.3f s",
+                  what.c_str(), heard.firstPosition);
+    } else {
+        EXPECT(onTime,
+               "%s: the audio should start at %.2f s, started at %.3f s",
+               what.c_str(), kTarget, heard.firstPosition);
+    }
     EXPECT(heard.changeAt > 0 &&
                std::fabs(heard.changeAt - kEndStart) < file.tolerance,
            "%s: the tone of the last part starts at %.2f s in the file, was "
@@ -509,6 +551,44 @@ void replaced() {
     }
 }
 
+void inARow() {
+    std::printf("in-a-row: seeks one right after the other\n");
+    for (const File &file : files()) {
+        for (const std::vector<float> &before :
+             {std::vector<float>{},
+              {16.0f},
+              {16.0f, 5.3f},
+              {5.3f, 16.0f, 17.7f}}) {
+            const std::string what = file.name + ", after " +
+                                     std::to_string(before.size()) +
+                                     " other seek(s)";
+            // A buffer of 1.5 s, so that the targets are not in it.
+            Session session(file, 128 * 1024, 512 * 1024);
+            session.play(false);
+            Heard heard = session.listen(1.5);
+            EXPECT(heard.startBlocks > 20, "%s: the start should play",
+                   what.c_str());
+            for (float target : before) seek(session.voice, target);
+            seek(session.voice, static_cast<float>(kTarget));
+            EXPECT(std::fabs(getPosition(session.voice) - kTarget) < 1e-3,
+                   "%s: the position should be the target, is %.3f s",
+                   what.c_str(), getPosition(session.voice));
+            heard = session.listen(8);
+            expectPlayedFromTheTarget(what, file, heard, true);
+            // The tones and their noise reach 0.44; a lossy file a bit more.
+            EXPECT(heard.peak < 0.6f, "%s: the audio peaks at %.3f",
+                   what.c_str(), heard.peak);
+            if (file.name == "WAV") {
+                const uint64_t offset =
+                    44 + static_cast<uint64_t>(kTarget * kRate) * 8;
+                EXPECT(session.askedFor(offset),
+                       "%s: the data should be asked for from %llu",
+                       what.c_str(), static_cast<unsigned long long>(offset));
+            }
+        }
+    }
+}
+
 void pastTheEnd() {
     std::printf("past-the-end: a target past the end of the file\n");
     std::vector<File> all = files();
@@ -530,7 +610,11 @@ void pastTheEnd() {
 } // namespace
 
 int main(int argc, char **argv) {
-    const std::string only = argc > 1 ? argv[1] : "";
+    std::string only;
+    for (int i = 1; i < argc; ++i) {
+        if (std::string(argv[i]) == "--strict") gStrict = true;
+        else only = argv[i];
+    }
     const auto want = [&](const char *name) {
         return only.empty() || only == name;
     };
@@ -541,7 +625,9 @@ int main(int argc, char **argv) {
     if (want("no-duration")) noDuration();
     if (want("all-delivered")) allDelivered();
     if (want("replaced")) replaced();
+    if (want("in-a-row")) inARow();
     if (want("past-the-end")) pastTheEnd();
-    std::printf("\n%d assertions, %d failures\n", gAssertions, gFailures);
+    std::printf("\n%d assertions, %d failures, %d known bugs\n", gAssertions,
+                gFailures, gKnownBugs);
     return gFailures ? 1 : 0;
 }

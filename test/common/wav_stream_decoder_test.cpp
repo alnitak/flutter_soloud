@@ -22,7 +22,9 @@
 //   bounded      maxOutputSamples gives the same samples as unbounded calls
 //   seek         prepareForSeek(target interleaved sample, timeToByteOffset)
 //                then the data from that offset: the output starts at the
-//                target
+//                target; also when another seek comes before any data
+//   adpcm-seek   the same on an IMA ADPCM file, whose frames are in blocks of
+//                4-bit samples (KNOWN BUG P15)
 //
 // Needs no audio device and no assets. The script builds it with the whole
 // stream decoder set (so it needs the Xiph libraries too, and skips without).
@@ -429,6 +431,15 @@ static void testSeek() {
     const size_t frame = (size_t)(t * s.rate);
     CHECK(off == w.dataPos + frame * w.bytesPerFrame, "offset %llu, want %zu",
           (unsigned long long)off, w.dataPos + frame * w.bytesPerFrame);
+    // Another seek first, whose data never comes: the offset of the next one
+    // is still the one of its frame.
+    wr.prepareForSeek(3 * s.rate * s.channels, wr.timeToByteOffset(3));
+    CHECK(wr.canSeekToTime(t) && wr.timeToByteOffset(t) == off &&
+              wr.getDuration() == (double)s.frames / s.rate,
+          "before the data of another seek: offset %llu, want %llu, "
+          "duration %f",
+          (unsigned long long)wr.timeToByteOffset(t), (unsigned long long)off,
+          wr.getDuration());
     // PullBufferStream passes seconds * rate * channels.
     wr.prepareForSeek((uint64_t)frame * s.channels, off);
     Out o;
@@ -457,6 +468,59 @@ static void testSeek() {
   }
 }
 
+static void testAdpcmSeek() {
+  std::printf("case: adpcm-seek\n");
+  // Each block holds one value: its header has it as the first sample, and
+  // codes of 0 at the smallest step do not move from it.
+  const int rate = 8000, blockBytes = 256, blockFrames = (256 - 4) * 2 + 1;
+  const int blocks = 4 * rate / blockFrames;
+  const auto valueOf = [](int block) { return (int16_t)(1000 + block * 100); };
+  Bytes body;
+  tag(body, "WAVE");
+  tag(body, "fmt ");
+  le32(body, 20);
+  le16(body, 0x11); // IMA (DVI) ADPCM
+  le16(body, 1);
+  le32(body, rate);
+  le32(body, rate * blockBytes / blockFrames);
+  le16(body, blockBytes);
+  le16(body, 4);
+  le16(body, 2);
+  le16(body, blockFrames);
+  tag(body, "fact");
+  le32(body, 4);
+  le32(body, blocks * blockFrames);
+  tag(body, "data");
+  le32(body, blocks * blockBytes);
+  for (int b = 0; b < blocks; ++b) {
+    le16(body, (uint16_t)valueOf(b));
+    le16(body, 0);
+    body.insert(body.end(), blockBytes - 4, 0);
+  }
+  Bytes file;
+  tag(file, "RIFF");
+  le32(file, (uint32_t)body.size());
+  file.insert(file.end(), body.begin(), body.end());
+
+  WavDecoderWrapper wr;
+  Out first = decodeWrapper(wr, file, 4096);
+  CHECK(first.pcm.size() >= (size_t)blockFrames &&
+            first.pcm[0] == valueOf(0) / 32768.0f,
+        "%zu samples from the start", first.pcm.size());
+  const int frame = 2 * rate;
+  const uint64_t off = wr.timeToByteOffset(2.0);
+  wr.prepareForSeek(frame, off);
+  Bytes in(file.begin() + off, file.end());
+  int sr = 0, ch = 0;
+  auto r = wr.decode(in, &sr, &ch);
+  const float want = valueOf(frame / blockFrames) / 32768.0f;
+  KNOWN_BUG("P15", !r.first.empty() && r.first[0] == want,
+            "an ADPCM file plays from offset %llu after a seek to 2 s: "
+            "the first sample is %f, want %f",
+            (unsigned long long)off, r.first.empty() ? 0.0f : r.first[0],
+            want);
+}
+
 int main(int argc, char **argv) {
   parseArgs(argc, argv);
   testFormats();
@@ -466,5 +530,6 @@ int main(int argc, char **argv) {
   testTruncated();
   testBounded();
   testSeek();
+  testAdpcmSeek();
   return finish("wav_stream_decoder_test");
 }
