@@ -384,7 +384,11 @@ namespace
     // output, by the outputs that follow it at once: those of a seek with
     // input are made of the frames it was given (a seek that loaded zeros in
     // their place would be caught there, and nowhere later, once the
-    // history has moved past them).
+    // history has moved past them). Seeks with no input are made both
+    // longer and shorter than the history (156 frames here): only after a
+    // short one is any frame from before it still mixed in, so only there
+    // would a seek that cleared the history, rather than load its zeros, be
+    // caught.
     void testSeek()
     {
         ma_resampler_config config =
@@ -408,6 +412,27 @@ namespace
         ma_resampler_process_pcm_frames(&played, in.data(), &playedIn, a.data(), &playedOut);
         checkGoOnAlike(seeked, played, in.data() + 1000 * kChannels, 100,
                        "after a seek by the input count the resampler goes on from the frames it was given");
+
+        // The same with no input, and fewer frames than the history holds:
+        // 50 frames of zeros, then 20 outputs' worth.
+        inCount = 50;
+        check(ma_resampler_process_pcm_frames(&seeked, NULL, &inCount, NULL, NULL) == MA_SUCCESS && inCount == 50,
+              "a short seek by the input count with no input takes all of it");
+        playedIn = 50;
+        playedOut = 8192;
+        ma_resampler_process_pcm_frames(&played, zeros.data(), &playedIn, a.data(), &playedOut);
+        checkGoOnAlike(seeked, played, in.data() + 5000 * kChannels, 100,
+                       "after a short seek by the input count with no input the resampler goes on as from zeros "
+                       "after the frames before them");
+        ma_uint64 shortOut = 20;
+        check(ma_resampler_process_pcm_frames(&seeked, NULL, NULL, NULL, &shortOut) == MA_SUCCESS && shortOut == 20,
+              "a short seek by the output count with no input gives all of it");
+        playedIn = 8192;
+        playedOut = 20;
+        ma_resampler_process_pcm_frames(&played, zeros.data(), &playedIn, a.data(), &playedOut);
+        checkGoOnAlike(seeked, played, in.data() + 5100 * kChannels, 100,
+                       "after a short seek by the output count with no input the resampler goes on as from zeros "
+                       "after the frames before them");
 
         // By the input count with no input: 2000 frames of zeros.
         inCount = 2000;
