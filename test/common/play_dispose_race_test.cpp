@@ -50,6 +50,8 @@
 extern "C"
 {
     // Test-only exports, compiled in with SOLOUD_LIFECYCLE_TEST_HOOKS.
+    unsigned int soloudTestEngineGeneration();
+    void soloudTestForwardVoiceEnd(unsigned int handle, unsigned int generation);
     int soloudTestSoundCount();
     int soloudTestSoundHandleCount();
     int soloudTestVoiceIsValid(unsigned int handle);
@@ -633,6 +635,32 @@ void raceLookupsAgainstDisposals()
     }
 }
 
+/// The main browser thread can process a voice end posted by an
+/// AudioWorklet only after a new engine has reused the same handle.
+void staleVoiceEnd()
+{
+    tearDownEngine();
+    if (!bringUpEngine())
+        endRun("failed to start the old session");
+    Target old;
+    if (!prepareTarget("old session", old))
+        endRun("failed to play in the old session");
+    const auto generation = soloudTestEngineGeneration();
+    tearDownEngine();
+    if (!bringUpEngine())
+        endRun("failed to start the new session");
+    Target current;
+    if (!prepareTarget("new session", current))
+        endRun("failed to play in the new session");
+    EXPECT(generation != soloudTestEngineGeneration(), "same generation");
+    EXPECT(old.voice == current.voice, "handle was not reused");
+    soloudTestForwardVoiceEnd(old.voice, generation);
+    EXPECT(soloudTestSoundHandleCount() == 1 && getActiveVoiceCount() == 1,
+           "stale callback removed the new voice");
+    disposeAllSound();
+    expectNothingLeft("new session");
+}
+
 void countDuringDispatch()
 {
     const auto limit = getMaxActiveVoiceCount();
@@ -697,6 +725,7 @@ int main(int argc, char **argv)
         {"lookup", raceLookupsAgainstDisposals},
         {"pause", racePausesAgainstDisposals},
         {"count", countDuringDispatch},
+        {"stale", staleVoiceEnd},
     };
 
     const char *only = argc > 1 ? argv[1] : nullptr;

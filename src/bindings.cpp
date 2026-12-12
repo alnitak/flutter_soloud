@@ -724,13 +724,29 @@ extern "C"
     voiceEndedCb(n);
   }
 
-#if defined(__EMSCRIPTEN__) && defined(MA_ENABLE_AUDIO_WORKLETS)
+#if (defined(__EMSCRIPTEN__) && defined(MA_ENABLE_AUDIO_WORKLETS)) || defined(SOLOUD_LIFECYCLE_TEST_HOOKS)
   /// Entry point posted from the AudioWorklet rendering thread to the main
   /// browser thread (see voiceEndedCallback).
   static void voiceEndedForwardToMain(int handle, int generation)
   {
+    // The handle may already belong to a new Player. Dart's generation
+    // check comes too late to protect removeHandle() in voiceEndedBody.
+    if ((unsigned int)generation != engineGeneration.load(std::memory_order_acquire))
+      return;
     unsigned int h = (unsigned int)handle;
     voiceEndedBody(&h, (unsigned int)generation);
+  }
+#endif
+
+#ifdef SOLOUD_LIFECYCLE_TEST_HOOKS
+  unsigned int soloudTestEngineGeneration()
+  {
+    return engineGeneration.load(std::memory_order_acquire);
+  }
+
+  void soloudTestForwardVoiceEnd(unsigned int handle, unsigned int generation)
+  {
+    voiceEndedForwardToMain((int)handle, (int)generation);
   }
 #endif
 
