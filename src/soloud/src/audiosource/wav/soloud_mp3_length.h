@@ -13,6 +13,8 @@ namespace SoLoud
 	// EOF can be discarded, with the decoder scanning all the padding for
 	// another frame. Limit both the initial refill and subsequent reads.
 	// Call immediately after init, while the first frame is still present.
+	// The byte count alone does: a tag may carry it without a frame count,
+	// as dr_mp3 accepts.
 	inline void limitMp3ToAudio(drmp3 &mp3, File *file = nullptr)
 	{
 		if (!mp3.isVBR && !mp3.isCBR)
@@ -52,14 +54,19 @@ namespace SoLoud
 		const bool mpeg1 = (frame[1] & 0x18) == 0x18;
 		const unsigned int offset = 4 + ((frame[1] & 1) ? 0 : 2) +
 			(mpeg1 ? (mono ? 17 : 32) : (mono ? 9 : 17));
-		if (offset + 16 > frameSize)
+		if (offset + 8 > frameSize)
 			return;
 		const auto *tag = frame + offset;
 		if ((std::memcmp(tag, "Xing", 4) && std::memcmp(tag, "Info", 4)) ||
-			(tag[7] & 3) != 3)
+			(tag[7] & 2) == 0)
 			return;
-		const drmp3_uint64 bytes = ((drmp3_uint64)tag[12] << 24) |
-			(tag[13] << 16) | (tag[14] << 8) | tag[15];
+		// ###### flutter_soloud local patch (MP3 byte count alone) ######
+		// After the frame count, when the tag has one.
+		const unsigned int bytesAt = (tag[7] & 1) ? 12 : 8;
+		if (offset + bytesAt + 4 > frameSize)
+			return;
+		const drmp3_uint64 bytes = ((drmp3_uint64)tag[bytesAt] << 24) |
+			(tag[bytesAt + 1] << 16) | (tag[bytesAt + 2] << 8) | tag[bytesAt + 3];
 		const drmp3_uint64 end = start + bytes;
 		if (bytes <= frameSize || end >= mp3.streamLength)
 			return;
