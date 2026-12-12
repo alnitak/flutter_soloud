@@ -177,6 +177,9 @@ namespace SoLoud
 				continue;
 			RetroJournalEntry moved = e;
 			moved.mTime = aTime;
+			// ###### flutter_soloud local patch (held voice replay) ######
+			// No checkpoint captured so far has the voice start there.
+			moved.mStamp = aSoloud.mCheckpointCaptures;
 			aSoloud.mRetroJournal.erase(aSoloud.mRetroJournal.begin() + i);
 			insertJournalEntry(aSoloud, moved);
 			return true;
@@ -847,6 +850,8 @@ namespace SoLoud
 			}
 		}
 		cp.mSerial = mCheckpointCounter;
+		// ###### flutter_soloud local patch (held voice replay) ######
+		cp.mCaptureStamp = ++mCheckpointCaptures;
 		cp.mTime = mStreamTime;
 		if (mMixingToRenderRing)
 		{
@@ -1230,6 +1235,9 @@ namespace SoLoud
 	// releases any snapshots that were completed before the failure.
 	static void captureBirthSnapshot(Soloud &aSoloud, RetroJournalEntry &e)
 	{
+		// ###### flutter_soloud local patch (held voice replay) ######
+		// No checkpoint captured so far holds the voice as this record has it.
+		e.mStamp = aSoloud.mCheckpointCaptures;
 		try
 		{
 			fillCheckpointVoice(aSoloud, e.mBirth, e.mSlot);
@@ -1509,12 +1517,31 @@ namespace SoLoud
 		}
 	}
 
-	void Soloud::replayJournal_internal(time aFromTime)
+	void Soloud::replayJournal_internal(const MixCheckpoint &aCheckpoint)
 	{
 		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+		const time aFromTime = aCheckpoint.mTime;
 		mRemixSuppressEndedCount = 0;
 		size_t i;
 		unsigned int k;
+		// ###### flutter_soloud local patch (held voice replay) ######
+		// A voice journaled before the checkpoint was captured, to start
+		// after it (with a start delay), is in the checkpoint as its birth
+		// made it, and the restore put it back there. Born again, it would
+		// take its clocks and delay from the time since its birth, as if it
+		// had played it, which a voice under a paused bus or beyond the
+		// active voice count has not: it would start early once it plays. A
+		// birth written or moved since the capture is replayed, as is that of
+		// a voice the checkpoint does not hold.
+		unsigned char held[VOICE_COUNT];
+		memset(held, 0, sizeof(held));
+		for (i = 0; i < aCheckpoint.mVoices.size(); i++)
+		{
+			const CheckpointVoice &cv = aCheckpoint.mVoices[i];
+			if (cv.mSlot < VOICE_COUNT && mVoice[cv.mSlot] != NULL &&
+				mVoice[cv.mSlot]->mPlayIndex == cv.mPlayIndex)
+				held[cv.mSlot] = 1;
+		}
 		for (i = 0; i < mRetroJournal.size(); i++)
 		{
 			const RetroJournalEntry &e = mRetroJournal[i];
@@ -1536,6 +1563,9 @@ namespace SoLoud
 
 			if (e.mType == RetroJournalEntry::BIRTH)
 			{
+				// ###### flutter_soloud local patch (held voice replay) ######
+				if (held[e.mSlot] && e.mStamp < aCheckpoint.mCaptureStamp)
+					continue;
 				const long long stopSamplesLeft = v->mStopSamplesLeft;
 				// Reset the live instance to its birth state, with the start
 				// delay recomputed relative to the restore point.
@@ -1891,7 +1921,7 @@ namespace SoLoud
 				unresurrectRetiredVoice_internal(rv);
 			return -1;
 		}
-		replayJournal_internal(cp.mTime);
+		replayJournal_internal(cp);
 		// ###### flutter_soloud local patch (retired voices) ######
 		// A voice that a stop cut inside a quantum is cut there again. The
 		// checkpoint holds the countdown of that stop when it was scheduled

@@ -1121,6 +1121,49 @@ void testUnmixedBirth(bool onBus)
     soloud.deinit();
 }
 
+// A voice under a paused bus or beyond the active voice count, scheduled two
+// quanta past the write head, is in the checkpoint a re-mix inside the second
+// quantum starts from. Its birth is not replayed over it: the voice has not
+// played, and keeps the whole of its start delay for when it can.
+void testHeldBirth(bool onBus)
+{
+    SoLoud::Soloud soloud;
+    Tone source, silent(0);
+    SoLoud::Bus bus;
+    if (!initEngine(soloud, true))
+        return;
+    if (!onBus)
+        soloud.setMaxActiveVoiceCount(1);
+    const auto parent = onBus ? soloud.play(bus, 1, 0, true) : soloud.play(silent);
+    soloud.renderRingTopUp_internal();
+    mixBlock(soloud, true);
+    const double quantum = double(kQuantum) / kSampleRate;
+    const double head = soloud.getEngineTime();
+    const auto child = onBus ? bus.playScheduled(head + 2 * quantum, source, 0.25f)
+                             : soloud.playScheduled(head + 2 * quantum, source, 0.25f);
+    mixBlock(soloud, true);
+    mixBlock(soloud, true);
+    const auto other = soloud.playScheduled(head + quantum + 16.0 / kSampleRate, silent);
+    EXPECT(child && soloud.getStreamTime(other) > 0, "expected a re-mix");
+    EXPECT(std::fabs(soloud.getStreamPosition(child)) < 1e-9, "%s voice moved to %.9f",
+           onBus ? "a paused bus's" : "a virtual", soloud.getStreamPosition(child));
+    std::vector<float> output(kRenderAhead * 2);
+    soloud.mRenderRing.read(output.data(), kRenderAhead);
+    if (onBus)
+        soloud.setPause(parent, false);
+    else
+    {
+        soloud.stop(parent);
+        soloud.stop(other);
+    }
+    soloud.renderRingTopUp_internal();
+    soloud.mRenderRing.read(output.data(), kRenderAhead);
+    EXPECT(output[(2 * kQuantum - 1) * 2] == 0 && output[(2 * kQuantum + 16) * 2] > 0.001f,
+           "%s voice started %s its two quanta of delay", onBus ? "a paused bus's" : "a virtual",
+           output[(2 * kQuantum - 1) * 2] != 0 ? "before" : "after");
+    soloud.deinit();
+}
+
 // A concurrent play checks the limit when deciding whether to make room.
 void testVoiceLimitReads()
 {
@@ -1681,6 +1724,8 @@ int main(int argc, char **argv)
         testPausedBirth();
         testUnmixedBirth(false);
         testUnmixedBirth(true);
+        testHeldBirth(true);
+        testHeldBirth(false);
     }
     if (run("bus-replay"))
         testBusReplay();

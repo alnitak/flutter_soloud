@@ -158,6 +158,8 @@ namespace SoLoud
 		mRenderAheadFrames = 0;
 		mCheckpointWriteIndex = 0;
 		mCheckpointCounter = 0;
+		// ###### flutter_soloud local patch (held voice replay) ######
+		mCheckpointCaptures = 0;
 		mMixingToRenderRing = false;
 		mRenderWorkerWanted = false;
 		mRenderWorker.store(NULL, std::memory_order_relaxed);

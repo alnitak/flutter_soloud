@@ -1067,9 +1067,11 @@ namespace SoLoud
 		// keep the live values: re-applies what update3dAudio() derived for
 		// each 3d voice after a restore put older values back.
 		void reapply3dVoices_internal();
-		// Re-apply journal entries with time > aFromTime onto freshly
-		// restored checkpoint state.
-		void replayJournal_internal(time aFromTime);
+		// Re-apply journal entries with time >= that of aCheckpoint onto its
+		// freshly restored state.
+		// ###### flutter_soloud local patch (held voice replay) ######
+		// A voice the checkpoint holds as a birth made it is not born again.
+		void replayJournal_internal(const MixCheckpoint &aCheckpoint);
 		// One full mix quantum for the re-mix loop: like mix(), but the
 		// caller holds the audio mutex for the whole re-mix (the native audio
 		// mutex is not recursive, so mix()/mix_internal() cannot be called
@@ -1285,6 +1287,10 @@ namespace SoLoud
 		// Monotonic capture counter; together with MixCheckpoint::mSerial it
 		// decides which pool slots still hold valid data.
 		unsigned long long mCheckpointCounter;
+		// ###### flutter_soloud local patch (held voice replay) ######
+		// Every capture, re-captures in a re-mix included (see
+		// MixCheckpoint::mCaptureStamp). Never reset.
+		unsigned long long mCheckpointCaptures;
 		// ###### flutter_soloud local patch (retroactive re-mix) ######
 		// In-window event journal (see soloud_checkpoint.h): births and deaths
 		// that landed after the oldest retained checkpoint, kept sorted by
