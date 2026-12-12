@@ -691,11 +691,19 @@ void testChangedWhileOpening() {
         CHECK(file.length() == bytes.size(), "grows while opening: length %u of %zu", file.length(), bytes.size());
         std::vector<unsigned char> got(bytes.size());
         const unsigned long long directBefore = SoLoud::gWavStreamReadAheadDirectReads.load();
-        const unsigned int n = file.read(got.data(), (unsigned int)got.size());
+        // The head, of the file before it grew, isn't used. Once the
+        // reader has filled its ring, the ring holds the start: read without
+        // a read from the file. The rest is read from the file, past it.
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        const unsigned long long missesBefore = SoLoud::gWavStreamReadAheadMisses.load();
+        unsigned int n = file.read(got.data(), 64 * 1024);
+        const unsigned long long misses = SoLoud::gWavStreamReadAheadMisses.load() - missesBefore;
+        n += file.read(got.data() + n, (unsigned int)got.size() - n);
         const unsigned long long directReads = SoLoud::gWavStreamReadAheadDirectReads.load() - directBefore;
         CHECK(n == bytes.size() && got == bytes, "grows while opening: read %u of %zu bytes", n, bytes.size());
         // The reads go through the ring and the head, not around them.
         CHECK(directReads == 0, "grows while opening: the file was read directly %llu times", directReads);
+        CHECK(misses == 0, "grows while opening: %llu reads of the start missed the ring", misses);
     }
     waitForReaders("grows while opening");
 
