@@ -3215,6 +3215,7 @@ set_tests_properties(player_concurrency_test PROPERTIES LABELS "common" SKIP_REG
 # ---- test/common/published_voice_state_test.sh
 add_executable(published_voice_state_test
   ${REPO_ROOT}/test/common/published_voice_state_test.cpp
+  ${REPO_ROOT}/src/device_lifecycle_test_hooks.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_audiosource.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_bus.cpp
@@ -3238,8 +3239,8 @@ add_executable(published_voice_state_test
   ${REPO_ROOT}/src/soloud/src/core/soloud_thread.cpp
   ${REPO_ROOT}/src/soloud/src/backend/null/soloud_null.cpp
 )
-target_compile_definitions(published_voice_state_test PRIVATE WITH_NULL)
-target_include_directories(published_voice_state_test PRIVATE ${REPO_ROOT}/src/soloud/include)
+target_compile_definitions(published_voice_state_test PRIVATE WITH_NULL SOLOUD_LIFECYCLE_TEST_HOOKS)
+target_include_directories(published_voice_state_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include)
 target_link_libraries(published_voice_state_test PRIVATE Threads::Threads ${SOLOUD_PLATFORM_LIBS})
 add_test(NAME published_voice_state_test COMMAND published_voice_state_test WORKING_DIRECTORY ${REPO_ROOT})
 set_tests_properties(published_voice_state_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)

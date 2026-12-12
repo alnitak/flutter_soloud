@@ -128,6 +128,11 @@ namespace soloud_test
     /// play or a filter call parked here goes on to use the sound. A
     /// disposal started meanwhile must wait for it.
     soundUseLookedUp,
+    /// At the top of each pass of the render-ahead ring's worker
+    /// (renderWorkerLoop() in soloud.cpp), before it tops the ring up. A
+    /// worker parked here holds no lock and mixes nothing, so every quantum
+    /// mixed meanwhile is the device callback's own.
+    renderWorkerPass,
     /// In Soloud::insertVoice_internal(), with the audio mutex held: a play
     /// starting its voice has read one of the sound's filter pointers and
     /// is about to create the voice's instance of that filter. The sound's

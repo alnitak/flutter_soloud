@@ -25,8 +25,9 @@
 //                    of a step is made before the first locked one, whose
 //                    release publishes again. Direct mix and render-ahead
 //                    ring.
-//   no-wait-top-up   With the render worker running, the device's read
-//                    finds the ring short and mixes a quantum itself
+//   no-wait-top-up   With the render worker running but parked, so that it
+//                    mixes nothing, the device's read finds the ring short
+//                    and mixes a quantum itself
 //                    (renderRingTopUpNoWait_internal()), which releases the
 //                    mutex on its own. Every read made right after it
 //                    returns what the locked read returns.
@@ -54,11 +55,13 @@
 //                    ThreadSanitizer.
 //
 // Null backend, no audio device, no assets: the tests mix by hand, from a
-// mixer thread where they need one. Build and run from the flutter_soloud
-// repository root with:
+// mixer thread where they need one. The render worker is held with a test
+// barrier (device_lifecycle_test_hooks.h). Build and run from the
+// flutter_soloud repository root with:
 //
 //   ./test/common/published_voice_state_test.sh [--asan|--tsan] [case]
 
+#include "device_lifecycle_test_hooks.h"
 #include "soloud.h"
 #include "soloud_audiosource.h"
 
@@ -69,6 +72,7 @@
 #include <cstdio>
 #include <cstring>
 #include <iterator>
+#include <memory>
 #include <random>
 #include <string>
 #include <thread>
@@ -678,6 +682,11 @@ void testLockedAnswers(bool aRing, unsigned int aSeed, int aSteps)
 // quantum and then stays out of the mutex while the ring holds more than
 // that depth. Each device read asks for 100 frames more than the ring
 // holds, and the device path mixes the next quantum; 412 frames are left.
+// Each read empties the ring first, though, and a worker that came round
+// its loop just then would mix that quantum, and publish it with its own
+// unlock: the reads would pass without the device's publication. So the
+// worker is parked at the top of its loop for the reads, and every quantum
+// mixed during them is the device's.
 void testNoWaitTopUp()
 {
     std::printf("no-wait-top-up: reads after the device mixed a quantum itself\n");
@@ -692,6 +701,21 @@ void testNoWaitTopUp()
     EXPECT(soloud.isRenderWorkerRunning_internal(), "the render worker did not start");
     EXPECT(waitFor([&] { return soloud.mRenderRing.availableToRead() >= kQuantum; }, 5000),
            "the render worker did not mix its quantum");
+    // Woken, the worker comes round its loop to the barrier and parks there.
+    soloud_test::armBarrier(soloud_test::DeviceBarrier::renderWorkerPass);
+    auto parked = std::make_shared<std::atomic<bool>>(false);
+    std::thread([parked] {
+        soloud_test::waitBarrierReached(soloud_test::DeviceBarrier::renderWorkerPass);
+        parked->store(true);
+    }).detach();
+    soloud.wakeRenderWorker_internal();
+    if (!waitFor([&] { return parked->load(); }, 5000))
+    {
+        EXPECT(false, "the render worker did not park");
+        soloud_test::releaseBarrier(soloud_test::DeviceBarrier::renderWorkerPass);
+        soloud.deinit();
+        return;
+    }
     Tone tone(0.25f);
     const SoLoud::handle handles[] = {soloud.play(tone, 0.5f, -0.25f), soloud.play(tone, 0.25f, 0.5f),
                                       soloud.play(tone, 0.75f)};
@@ -745,6 +769,8 @@ void testNoWaitTopUp()
     const Reads pausing = lockedReads(soloud, handles[2]);
     EXPECT(pausing.paused && pausing.fadeOutTimeLeft > 4.0,
            "setup: the third voice must still be fading to its pause (%s)", describe(pausing).c_str());
+    // deinit() joins the worker.
+    soloud_test::releaseBarrier(soloud_test::DeviceBarrier::renderWorkerPass);
     soloud.deinit();
 }
 

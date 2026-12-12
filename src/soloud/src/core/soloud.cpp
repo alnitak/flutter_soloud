@@ -35,6 +35,8 @@ freely, subject to the following restrictions:
 #include "soloud_fft.h"
 #include "../../../simd/soloud_simd.h"
 #include "../../../simd/simd_pcm.h"
+// ###### flutter_soloud local patch (render-ahead worker) ######
+#include "../../../device_lifecycle_test_hooks.h"
 
 #if !defined(__EMSCRIPTEN__)
 #include <chrono>
@@ -1124,6 +1126,7 @@ namespace SoLoud
 			(aSoloud->mFlags & Soloud::NO_FPU_REGISTER_CHANGE) == 0);
 		while (!aWorker->mStop.load(std::memory_order_acquire))
 		{
+			SOLOUD_TEST_BARRIER(renderWorkerPass);
 			aSoloud->renderRingTopUp_internal();
 			// ###### flutter_soloud local patch (device-thread callbacks) ######
 			aSoloud->renderRingDeliverDeferred_internal();

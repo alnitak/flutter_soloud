@@ -8,6 +8,8 @@
 # seeks, voice groups, ended and reused voices and the render-ahead ring.
 #
 # Device: none (null backend, mix() called by the test). Assets: none.
+# Built with the test barriers (SOLOUD_LIFECYCLE_TEST_HOOKS), which park
+# the render worker.
 #
 #   ./test/common/published_voice_state_test.sh [--asan|--tsan] [case]
 #
@@ -39,9 +41,12 @@ fi
 
 c++ -std=c++17 -Wall -Wextra -pthread "${SANITIZER[@]}" \
     -DWITH_NULL \
+    -DSOLOUD_LIFECYCLE_TEST_HOOKS \
+    -I src \
     -I src/soloud/include \
     -o "$OUT" \
     test/common/published_voice_state_test.cpp \
+    src/device_lifecycle_test_hooks.cpp \
     src/soloud/src/core/*.cpp \
     src/soloud/src/backend/null/soloud_null.cpp \
     "${EXTRA_LIBS[@]}"
