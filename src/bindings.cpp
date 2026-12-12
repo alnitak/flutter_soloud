@@ -927,9 +927,9 @@ extern "C"
   /// This is hygiene too, and it is *not* what makes those callbacks inert —
   /// retiring the gate generation already did that, everywhere, without
   /// touching a single source. That matters because reaching them takes
-  /// `sounds_mutex`, which addAudioDataStream() holds across decoding, so this
-  /// can block for as long as a decode: it must never run on a thread that
-  /// cannot wait, and in particular never on Android's platform thread.
+  /// `sounds_mutex`, which may be contended during disposal. This must
+  /// never run on a thread that cannot wait, in particular Android's
+  /// platform thread.
   ///
   /// The caller must hold init_deinit_mutex, which owns the `player`
   /// unique_ptr that dispose() resets, and must *not* hold the gate.

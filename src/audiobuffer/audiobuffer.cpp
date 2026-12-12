@@ -753,6 +753,7 @@ PlayerErrors BufferStream::addData(const void *aData, unsigned int aDataLen,
     // AudioSource will impose the mp3 settings (the engine will convert to its
     // settings).
     const size_t maxSamples = dontAdd ? (4096 * 4) : 0;
+    SOLOUD_TEST_BARRIER(bufferStreamDecoding);
     auto [decoded, error] = streamDecoder->decode(
         buffer, &sampleRate, &channels, [&](AudioMetadata meta) {
           //   meta.debug();
@@ -783,8 +784,11 @@ PlayerErrors BufferStream::addData(const void *aData, unsigned int aDataLen,
 
     if (!decoded.empty()) {
       if (autoTypeSamplerate == 0.f) {
-        // Under the buffer mutex, which the mixer holds while it reads them
-        // (BufferStreamInstance::getAudio()).
+        // Publish the format only after decoding. Buffering checks read
+        // it under sounds_mutex, voice initialization under the audio
+        // mutex and stream readers under the buffer mutex.
+        std::lock_guard<std::recursive_mutex> sounds(mThePlayer->sounds_mutex);
+        AudioMutexLock audioLock(mThePlayer->soloud);
         std::lock_guard<std::recursive_mutex> lock(mBuffer.bufferMutex);
         if (sampleRate != -1) {
           mPCMformat.sampleRate = sampleRate;
@@ -1091,6 +1095,7 @@ void BufferStream::clearDartCallbacks() {
 BufferingType BufferStream::getBufferingType() { return mBuffer.bufferingType; }
 
 SoLoud::time BufferStream::getLength() {
+  std::lock_guard<std::recursive_mutex> lock(mBuffer.bufferMutex);
   if (mBaseSamplerate == 0 || mUncompressedBytesReceived == 0)
     return 0;
   // the internal buffer always stores float samples

@@ -1610,13 +1610,9 @@ PlayerErrors Player::addAudioDataStream(
     const unsigned char *data,
     unsigned int aDataLen)
 {
-    // Hold sounds_mutex for the whole call: disposeSound()/disposeAllSound()
-    // destroy the ActiveSound (and its Buffer's mutex) only after acquiring
-    // it, so this guarantees the BufferStream outlives the addData() call.
-    // Otherwise a feeder thread can lock a destroyed std::mutex, which
-    // aborts on Android (HandleUsingDestroyedMutex).
-    std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
-    auto const s = findByHash(hash);
+    // Pin instead of holding sounds_mutex through a decode. A voice
+    // ending on the mixer needs that mutex to remove its handle.
+    const SoundUse s = useSoundByHash(hash);
 
     if (s == nullptr)
         return PlayerErrors::soundHashNotFound;
@@ -1624,42 +1620,45 @@ PlayerErrors Player::addAudioDataStream(
     if (s->soundType != SoundType::TYPE_BUFFER_STREAM)
         return hashIsNotABufferStream;
 
-    return static_cast<SoLoud::BufferStream *>(s->sound.get())->addData(data, aDataLen, false);
+    auto *stream = static_cast<SoLoud::BufferStream *>(s->sound.get());
+    std::lock_guard<std::recursive_mutex> delivery(stream->mDeliveryMutex);
+    return stream->addData(data, aDataLen, false);
 }
 
 PlayerErrors Player::resetBufferStream(unsigned int hash)
 {
-    // See addAudioDataStream() for why the lock must span the whole call.
-    std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
-    auto const s = findByHash(hash);
+    const SoundUse s = useSoundByHash(hash);
 
     if (s == nullptr || s->soundType != SoundType::TYPE_BUFFER_STREAM)
     {
         return PlayerErrors::soundHashNotFound;
     }
 
-    static_cast<SoLoud::BufferStream *>(s->sound.get())->resetBuffer();
+    auto *stream = static_cast<SoLoud::BufferStream *>(s->sound.get());
+    std::lock_guard<std::recursive_mutex> delivery(stream->mDeliveryMutex);
+    // Reset seeks every voice in the sound's handle list.
+    std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
+    stream->resetBuffer();
     return PlayerErrors::noError;
 }
 
 PlayerErrors Player::setBufferIcyMetaInt(unsigned int hash, int icyMetaInt)
 {
-    // See addAudioDataStream() for why the lock must span the whole call.
-    std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
-    auto const s = findByHash(hash);
+    const SoundUse s = useSoundByHash(hash);
 
     if (s == nullptr || s->soundType != SoundType::TYPE_BUFFER_STREAM)
     {
         return PlayerErrors::soundHashNotFound;
     }
 
-    static_cast<SoLoud::BufferStream *>(s->sound.get())->setBufferIcyMetaInt(icyMetaInt);
+    auto *stream = static_cast<SoLoud::BufferStream *>(s->sound.get());
+    std::lock_guard<std::recursive_mutex> delivery(stream->mDeliveryMutex);
+    stream->setBufferIcyMetaInt(icyMetaInt);
     return PlayerErrors::noError;
 }
 
 PlayerErrors Player::getStreamTimeConsumed(unsigned int hash, float *timeConsumed)
 {
-    // See addAudioDataStream() for why the lock must span the whole call.
     std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
     auto const s = findByHash(hash);
 
@@ -1675,14 +1674,14 @@ PlayerErrors Player::getStreamTimeConsumed(unsigned int hash, float *timeConsume
 
 PlayerErrors Player::setDataIsEnded(unsigned int hash)
 {
-    // See addAudioDataStream() for why the lock must span the whole call.
-    std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
-    auto const s = findByHash(hash);
+    const SoundUse s = useSoundByHash(hash);
 
     if (s == nullptr || s->soundType != SoundType::TYPE_BUFFER_STREAM)
         return PlayerErrors::soundHashNotFound;
 
-    static_cast<SoLoud::BufferStream *>(s->sound.get())->setDataIsEnded();
+    auto *stream = static_cast<SoLoud::BufferStream *>(s->sound.get());
+    std::lock_guard<std::recursive_mutex> delivery(stream->mDeliveryMutex);
+    stream->setDataIsEnded();
     return PlayerErrors::noError;
 }
 
@@ -1718,14 +1717,13 @@ bool Player::runWithSoundsLock(const std::function<void()> &work,
 
 PlayerErrors Player::getBufferSize(unsigned int hash, unsigned int *sizeInBytes)
 {
-    // See addAudioDataStream() for why the lock must span the whole call.
-    std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
-    auto const s = findByHash(hash);
+    const SoundUse s = useSoundByHash(hash);
 
     if (s == nullptr || s->soundType != SoundType::TYPE_BUFFER_STREAM)
         return PlayerErrors::soundHashNotFound;
 
     auto *bufferStream = static_cast<SoLoud::BufferStream *>(s->sound.get());
+    std::lock_guard<std::recursive_mutex> delivery(bufferStream->mDeliveryMutex);
     std::lock_guard<std::recursive_mutex> bufferLock(bufferStream->mBuffer.bufferMutex);
     *sizeInBytes = static_cast<unsigned int>(
         bufferStream->mBuffer.getActiveSizeInBytes() +

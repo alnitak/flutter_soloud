@@ -145,6 +145,8 @@ namespace soloud_test
     voiceBeforeRegistration,
     /// A voice group operation is about to take the audio mutex.
     voiceGroupBeforeLock,
+    /// A push stream delivery is about to decode its encoded bytes.
+    bufferStreamDecoding,
     barrierCount
   };
 

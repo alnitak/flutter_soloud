@@ -1,6 +1,6 @@
 // The threads that share a BufferStream:
 //
-//   * a feeder delivering data (addAudioDataStream()), under sounds_mutex;
+//   * a feeder delivering data (addAudioDataStream()), under mDeliveryMutex;
 //   * the stream's background decode thread, which decodes what a compressed
 //     stream still holds once its data has ended (setDataIsEnded()) and then
 //     checks the buffering: it unpauses the voices that can play again;
@@ -107,7 +107,11 @@ void clearBufferingEvents() {
     gBuffering.clear();
 }
 
-void onVoiceEnded(unsigned int *h) { std::free(h); }
+std::atomic<unsigned int> gLastEnded{0};
+void onVoiceEnded(unsigned int *h) {
+    gLastEnded.store(*h);
+    std::free(h);
+}
 void onFileLoaded(enum PlayerErrors *e, char *n, unsigned int *h,
                   uint64_t *t) {
     (void)e; (void)n; (void)h; (void)t;
@@ -612,6 +616,35 @@ void stressFirstDecode() {
     disposeSound(hash);
 }
 
+/// The mixer's voice-ended callback removes the voice under sounds_mutex.
+/// A feeder stalled decoding a different stream must not delay it.
+void endDuringDecode() {
+    const auto mp3 = readFile("example/assets/audio/explosion.mp3", 128 * 1024);
+    unsigned int hash = 0, tone = 0;
+    EXPECT(setBufferStream(&hash, 32u << 20, kPreserved, 0, kSampleRate,
+                           kChannels, kAuto, onBuffering, nullptr) == noError,
+           "setup for decode");
+    EXPECT(loadWaveform(0, false, 1, 1, &tone) == noError, "load waveform");
+    const auto voice = playVoice(tone);
+    EXPECT(voice != 0, "waveform must play");
+    const auto barrier = DeviceBarrier::bufferStreamDecoding;
+    soloud_test::armBarrier(barrier);
+    PlayerErrors result = noError;
+    std::thread feeder([&] {
+        result = addAudioDataStream(hash, mp3.data(), static_cast<unsigned int>(mp3.size()));
+    });
+    if (!barrierReached(barrier, 5000)) deadlocked("decode never reached");
+    scheduleStop(voice, 0.05);
+    for (int i = 0; i < 200 && gLastEnded.load() != voice; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    EXPECT(gLastEnded.load() == voice, "voice-ended callback waited for a stream decode");
+    soloud_test::releaseBarrier(barrier);
+    feeder.join();
+    EXPECT(result == noError && getLength(hash) > 0, "MP3 should decode");
+    disposeSound(tone);
+    disposeSound(hash);
+}
+
 void stress() {
     stressPreserved();
     stressReleased();
@@ -636,6 +669,7 @@ int main(int argc, char **argv) {
     if (want("group-unpause")) groupUnpause();
     if (want("group-pause")) groupPause();
     if (want("advance-check")) advanceDuringCheck();
+    if (want("end-during-decode")) endDuringDecode();
     if (want("stress")) stress();
 
     dispose();

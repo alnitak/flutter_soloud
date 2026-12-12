@@ -93,8 +93,11 @@ public:
   /// before it relies on that format.
   uint64_t mFormatGeneration{0};
   unsigned int mMaxBufferSize;
-  // The counters and the end flag are updated by a delivery (under
-  // sounds_mutex), by the background decode thread and, for a RELEASED
+  // Serialize access to the incoming bytes and decoder independently of
+  // the sound list. Only producers take this lock, before sounds_mutex.
+  std::recursive_mutex mDeliveryMutex;
+  // The counters and the end flag are updated by a delivery,
+  // by the background decode thread and, for a RELEASED
   // stream, by the mixer, and read by all of them: atomic.
   std::atomic<int64_t> mSampleCount{0};
   std::atomic<uint64_t> mBytesConsumed{0};
