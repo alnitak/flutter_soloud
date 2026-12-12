@@ -365,12 +365,13 @@ namespace SoLoud
 	{
 		// Whether an identity tells which file it is: not with a file index
 		// of all ones, Windows' index for a file the file system has none of
-		// 64 bits for (ReFS, whose file IDs are 128 bits). Two files of the
+		// 64 bits for (ReFS, whose file IDs are 128 bits), nor with 0, which
+		// some file systems give when they have no ID. Two files of the
 		// same size and time written on the volume would have the same
 		// identity.
 		bool identityKnown(unsigned long long aInode)
 		{
-			return aInode != ~0ULL;
+			return aInode != ~0ULL && aInode != 0;
 		}
 	}
 

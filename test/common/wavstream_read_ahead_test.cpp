@@ -12,7 +12,8 @@
 //   every shape (tiny and odd, holding the whole file, none), with no reader,
 //   with the knob off, and with a head the file no longer matches (a file
 //   replaced since its source loaded), and an identity whose file index
-//   can't tell one file from another (ReFS) matches no file;
+//   can't tell one file from another (ReFS's all ones, or 0) matches no
+//   file;
 // - a file that grows while it opens, between the length the open asks
 //   and the identity it reads, still gets its ring and its reader, and one
 //   put in its place then gets no reader;
@@ -472,13 +473,14 @@ void testRewrittenSameSecond() {
 }
 
 // Windows gives a file the file system has no 64-bit index for (ReFS, whose
-// file IDs are 128 bits) an index of all ones: every such file of one size
-// and time written on the volume would have the same identity. A voice uses
-// no head by an identity with that index, nor takes its reader's handle to
-// be its own file by it; by any other index it does. Only ReFS gives one,
-// so the comparisons are tested here, on identities made for them.
+// file IDs are 128 bits) an index of all ones, and some file systems give
+// it 0: every such file of one size and time written on the volume would
+// have the same identity. A voice uses no head by an identity with such an
+// index, nor takes its reader's handle to be its own file by it; by any
+// other index it does. Only those file systems give one, so the comparisons
+// are tested here, on identities made for them.
 void testUnknownFileIndex() {
-    std::printf("an identity whose file index is all ones (ReFS) is no file's\n");
+    std::printf("an identity whose file index is all ones (ReFS) or 0 is no file's\n");
     SoLoud::ReadAheadFileIdentity id = {};
     id.size = 300 * 1024;
     id.modified = 1700000000;
@@ -490,10 +492,10 @@ void testUnknownFileIndex() {
     head.fileModified = id.modified;
     head.fileModifiedNs = id.modifiedNs;
     head.fileDevice = id.device;
-    for (const unsigned long long index : {0x0001000000004321ULL, ~0ULL}) {
+    for (const unsigned long long index : {0x0001000000004321ULL, ~0ULL, 0ULL}) {
         id.inode = index;
         head.fileInode = index;
-        const bool known = index != ~0ULL;
+        const bool known = index != ~0ULL && index != 0;
         CHECK(SoLoud::readAheadHeadIsOf(head, id) == known, "file index %llx: the head %s", index,
               known ? "isn't of its file" : "is of a file it can't tell");
         CHECK(SoLoud::readAheadSameFile(id, id) == known, "file index %llx: the same file %s", index,
