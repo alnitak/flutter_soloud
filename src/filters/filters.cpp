@@ -280,6 +280,7 @@ PlayerErrors Filters::addFilter(FilterType filterType, int customFilterId,
   filters.reserve(filtersSize + 1);
   auto nfo = std::make_unique<FilterObject>(filterType, nullptr, assignedCustomId);
   SoLoud::Filter *newFilter = nullptr;
+  bool pending = false;
   switch (filterType) {
   case BiquadResonantFilter:
     newFilter = new SoLoud::BiquadResonantFilter();
@@ -323,7 +324,8 @@ PlayerErrors Filters::addFilter(FilterType filterType, int customFilterId,
   case CustomFilter:
     if (assignedCustomId >= 0 && assignedCustomId < FILTERS_PER_STREAM &&
         mPendingCustomFilters[assignedCustomId]) {
-      newFilter = mPendingCustomFilters[assignedCustomId].release();
+      pending = true;
+      newFilter = mPendingCustomFilters[assignedCustomId].get();
     } else {
       newFilter = new SoLoud::CustomFilter();
     }
@@ -332,6 +334,9 @@ PlayerErrors Filters::addFilter(FilterType filterType, int customFilterId,
     return filterNotFound;
   }
 
+  // If instancing fails, destroy the new filter or leave an already
+  // configured custom filter in its pending slot for a retry.
+  if (!pending) nfo->filter.reset(newFilter);
   if (position == filtersSize) {
     if (mSound == nullptr && mBusData == nullptr) {
       mSoloud->setGlobalFilter(filtersSize, newFilter, fadeTime);
@@ -362,7 +367,7 @@ PlayerErrors Filters::addFilter(FilterType filterType, int customFilterId,
     }
   }
 
-  nfo->filter.reset(newFilter);
+  if (pending) nfo->filter = std::move(mPendingCustomFilters[assignedCustomId]);
   filters.insert(filters.begin() + position, std::move(nfo));
 
   return noError;

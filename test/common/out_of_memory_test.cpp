@@ -683,6 +683,62 @@ void scenarioFilterOwner() {
   }
 }
 
+// Creating the second instance on a sound can fail after the first one
+// succeeded. No chain, including the source used for later plays, may change.
+enum class FilterTarget { global, sound, bus };
+void liveFilter(FilterTarget target, bool insert) {
+  const Bytes data = makeWav(4096);
+  for (long n = 0; n < kMaxN; ++n) {
+    oom::clearTracked();
+    bool injected;
+    {
+      SoLoud::Soloud engine;
+      engine.init(0, SoLoud::Soloud::NULLDRIVER, 44100, 512, 2);
+      ActiveSound sound;
+      BusData bus(1, &engine);
+      Filters chain(&engine, target == FilterTarget::sound ? &sound : nullptr,
+                    target == FilterTarget::bus ? &bus : nullptr);
+      SoLoud::Filter **source = engine.mFilter;
+      if (target == FilterTarget::sound) {
+        auto wav = std::make_unique<SoLoud::Wav>();
+        wav->loadMem(data.data(), static_cast<unsigned>(data.size()), true, false);
+        sound.sound = std::move(wav);
+        source = sound.sound->mFilter;
+        engine.play(*sound.sound);
+        engine.play(*sound.sound);
+      } else if (target == FilterTarget::bus) {
+        source = bus.bus.mFilter;
+        bus.handle = engine.play(bus.bus);
+      }
+      CHECK(chain.addFilter(LofiFilter) == noError, "first filter");
+      auto *original = source[0];
+      auto *first = engine.mVoice[0] ? engine.mVoice[0]->mFilter[0] : engine.mFilterInstance[0];
+      const auto r = callExport(n, [&] {
+        return chain.addFilter(EchoFilter, -1, insert ? 0 : -1);
+      });
+      injected = r.injected;
+      if (!finishesWithin([&] { engine.getVoiceCount(); }, 1000))
+        wedged("live filter", n);
+      if (injected) {
+        CHECK(source[0] == original && !source[1], "changed filter chain at #%ld", n);
+        CHECK(chain.isFilterActive(EchoFilter) < 0, "published failed filter at #%ld", n);
+        auto *current = engine.mVoice[0] ? engine.mVoice[0]->mFilter[0] : engine.mFilterInstance[0];
+        CHECK(current == first, "displaced first instance at #%ld", n);
+        for (unsigned i = 0; i < engine.mHighestVoice; ++i)
+          CHECK(!engine.mVoice[i]->mFilter[1], "partial voice update at #%ld", n);
+        CHECK(chain.addFilter(EchoFilter, -1, insert ? 0 : -1) == noError,
+              "retry failed at #%ld", n);
+      }
+      CHECK(chain.isFilterActive(EchoFilter) == (insert ? 0 : 1), "wrong order");
+      chain.removeFilter(EchoFilter);
+      chain.removeFilter(LofiFilter);
+      engine.deinit();
+    }
+    CHECK(oom::liveTracked() == 0, "live filter leaked at #%ld", n);
+    if (!injected) break;
+  }
+}
+
 void scenarioBindings() {
   std::printf("bindings exports (miniaudio null backend)\n");
   if (initEngine(-1, 44100, 1024, 2, 0, 0, 0) != noError) {
@@ -904,6 +960,12 @@ const Scenario kScenarios[] = {
     {"voices_filter", scenarioVoicesWithFilter},
     {"voice_groups", scenarioVoiceGroups},
     {"voice_limit", scenarioVoiceLimit},
+    {"filter_global_add", [] { liveFilter(FilterTarget::global, false); }},
+    {"filter_global_insert", [] { liveFilter(FilterTarget::global, true); }},
+    {"filter_sound_add", [] { liveFilter(FilterTarget::sound, false); }},
+    {"filter_sound_insert", [] { liveFilter(FilterTarget::sound, true); }},
+    {"filter_bus_add", [] { liveFilter(FilterTarget::bus, false); }},
+    {"filter_bus_insert", [] { liveFilter(FilterTarget::bus, true); }},
     {"filter_owner", scenarioFilterOwner},
     {"stream_decoders", scenarioStreamDecoders},
     {"bindings", scenarioBindings},

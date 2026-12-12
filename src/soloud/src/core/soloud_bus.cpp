@@ -361,6 +361,21 @@ namespace SoLoud
 		}
 	}
 
+	// ###### flutter_soloud local patch (live filter allocation) ######
+	// Called with the audio mutex held, before changing either chain.
+	static FilterInstance *prepareBusFilter(Soloud *aSoloud, BusInstance *aBus, Filter *aFilter)
+	{
+		try
+		{
+			return aBus && aFilter ? aFilter->createInstance() : NULL;
+		}
+		catch (...)
+		{
+			aSoloud->unlockAudioMutex_internal();
+			throw;
+		}
+	}
+
 	void Bus::setFilter(unsigned int aFilterId, Filter *aFilter)
 	{
 		setFilter(aFilterId, aFilter, 0);
@@ -372,22 +387,27 @@ namespace SoLoud
 		if (aFilterId >= FILTERS_PER_STREAM)
 			return;
 
-		mFilter[aFilterId] = aFilter;
-
+		// ###### flutter_soloud local patch (live filter allocation) ######
+		if (!mSoloud)
+		{
+			mFilter[aFilterId] = aFilter;
+			return;
+		}
 		// ###### flutter_soloud local patch (per-bus visualization) ######
 		// mInstance is cleared under the audio mutex when the engine deletes
 		// the bus voice, so only check it while holding the lock.
-		if (mSoloud)
 		{
 			mSoloud->lockAudioMutex_internal();
+			// ###### flutter_soloud local patch (live filter allocation) ######
+			FilterInstance *instance = prepareBusFilter(mSoloud, mInstance, aFilter);
+			mFilter[aFilterId] = aFilter;
 			if (mInstance)
 			{
 				delete mInstance->mFilter[aFilterId];
-				mInstance->mFilter[aFilterId] = 0;
+				mInstance->mFilter[aFilterId] = instance;
 
 				if (aFilter)
 				{
-					mInstance->mFilter[aFilterId] = mFilter[aFilterId]->createInstance();
 					// ###### flutter_soloud local patch (filter fade) ######
 					if (aFadeTime > 0 && mInstance->mFilter[aFilterId])
 					{
@@ -442,12 +462,15 @@ namespace SoLoud
 		// The filter pointers change under the lock too, so a bus voice
 		// created meanwhile takes them all in the new order.
 		mSoloud->lockAudioMutex_internal();
+		// ###### flutter_soloud local patch (live filter allocation) ######
+		FilterInstance *instance = prepareBusFilter(mSoloud, mInstance, aFilter);
 		mFilter[last] = aFilter;
 		rotateSlots_internal(mFilter, last, aSlot);
 		if (mInstance)
 		{
 			delete mInstance->mFilter[last];
-			mInstance->mFilter[last] = aFilter->createInstance();
+			// ###### flutter_soloud local patch (live filter allocation) ######
+			mInstance->mFilter[last] = instance;
 			// ###### flutter_soloud local patch (filter fade) ######
 			if (aFadeTime > 0 && mInstance->mFilter[last])
 			{
