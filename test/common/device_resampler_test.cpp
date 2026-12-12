@@ -447,10 +447,10 @@ int main()
     testRate(44056, 512, {1001, 10001, 16001, 20001, 23001});
     // Far under the engine's rate the taps reach their cap: the passband
     // narrows (to 3399 Hz here, checked at its top too, and to no less than
-    // 3395 Hz) so the stopband still starts at the device's Nyquist, and a
-    // tone 1 Hz past it doesn't fold back (to 3999 Hz). A cutoff 5 Hz higher
-    // lets it back at -91 dB.
-    testRate(8000, 512, {1001, 3001, 3301, 3391, 4001, 4004, 4101, 6001, 20001, 90001}, 192000, 3395);
+    // 3395 Hz, where a tone checks it) so the stopband still starts at the
+    // device's Nyquist, and a tone 1 Hz past it doesn't fold back (to
+    // 3999 Hz). A cutoff 5 Hz higher lets it back at -91 dB.
+    testRate(8000, 512, {1001, 3001, 3301, 3391, 3395, 4001, 4004, 4101, 6001, 20001, 90001}, 192000, 3395);
     for (ma_uint32 rate : {44100u, 22050u, 88200u, 96000u, 44056u})
         testCounts(rate);
     testSeek();
