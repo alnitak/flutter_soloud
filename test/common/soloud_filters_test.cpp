@@ -324,6 +324,18 @@ void echoSemantic(SoLoud::Filter &f) {
         CHECK(std::fabs(out.at(c, 100 + d / 2)) < 1e-6f, "echo ch%u: silence between echoes %f",
               c, out.at(c, 100 + d / 2));
     }
+
+    // Shortening a stereo delay must not turn left-channel history into
+    // the right channel's delay line. Shorten after one full revolution.
+    std::unique_ptr<SoLoud::FilterInstance> echo(f.createInstance());
+    echo->setFilterParameter(E::DELAY, 0.0625f);
+    Signal first(2, 512);
+    first.at(0, 300) = 1;
+    echo->filter(first.data.data(), 512, 512, 2, 8192, 0);
+    echo->setFilterParameter(E::DELAY, 0.03125f);
+    Signal next(2, 256);
+    echo->filter(next.data.data(), 256, 256, 2, 8192, 0.0625);
+    CHECK(rms(next, 1) == 0, "left echo leaked into right at frame 44: %f", next.at(1, 44));
 }
 
 void lofiSemantic(SoLoud::Filter &f) {
