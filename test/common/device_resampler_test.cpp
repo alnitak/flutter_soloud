@@ -248,11 +248,11 @@ namespace
     // passband come out at the gain they went in at with nothing else
     // kResidualDb near them, tones past its Nyquist don't come out, and the
     // engine is asked for exactly what the device consumed. The passband
-    // reaches [passbandFloor] Hz at least: it is derived from the design,
-    // and a design that narrowed it would otherwise leave its tones
-    // unchecked.
-    void testRate(ma_uint32 rate, ma_uint32 period, const std::vector<ma_uint32> &tones,
-                  ma_uint32 engineRate = kEngineRate, double passbandFloor = 0)
+    // reaches [passbandEdge] Hz at least, given here rather than derived
+    // from the design, so that a design that narrowed it fails: the tones up
+    // to it are checked whatever the design says.
+    void testRate(ma_uint32 rate, ma_uint32 period, const std::vector<ma_uint32> &tones, double passbandEdge,
+                  ma_uint32 engineRate = kEngineRate)
     {
         gEngineRate = engineRate;
         gDeviceRate = rate;
@@ -262,10 +262,11 @@ namespace
         std::printf("device at %u Hz, %u-frame period, engine at %u Hz, passband to %.0f Hz\n", rate, period,
                     engineRate, passband);
         check(passband > 0, "the converter's design is known");
-        char floorWhat[200];
-        std::snprintf(floorWhat, sizeof(floorWhat), "the passband reaches %.0f Hz, not just %.0f Hz", passbandFloor,
+        char edgeWhat[200];
+        std::snprintf(edgeWhat, sizeof(edgeWhat), "the passband reaches %.0f Hz, not just %.0f Hz", passbandEdge,
                       passband);
-        check(passband >= passbandFloor, floorWhat);
+        check(passband >= passbandEdge, edgeWhat);
+        const double checkedTo = passband > passbandEdge ? passband : passbandEdge;
         for (ma_uint32 hz : tones)
         {
             const Played sinc = play(hz, true, kSkip + kFit);
@@ -285,7 +286,7 @@ namespace
                           hz, (unsigned long long)sinc.engineFrames, (unsigned long long)n,
                           (unsigned long long)expected);
             check(sinc.engineFrames == expected, what);
-            if (hz <= passband)
+            if (hz <= checkedTo)
             {
                 double gain, phase, residual, linearGain, linearPhase, linearResidual;
                 fit(sinc.left, kSkip, kFit, hz, rate, &gain, &phase, &residual);
@@ -436,21 +437,22 @@ namespace
 int main()
 {
     const std::vector<ma_uint32> tones = {1001, 5001, 10001, 12001, 14001, 16001, 18001, 20001, 22001, 23001, 23901};
-    testRate(44100, 512, tones);
-    testRate(44100, 471, {10001, 20001, 23001});
-    testRate(44100, 2048, {10001, 20001, 23001});
-    testRate(22050, 512, {1001, 5001, 10001, 12001, 16001, 20001});
-    testRate(32000, 512, {1001, 10001, 14001, 18001, 22001});
-    testRate(88200, 512, {1001, 10001, 20001, 21001});
-    testRate(96000, 512, {1001, 10001, 20001, 21001});
+    // The passband edges: 0.91 of the lower rate's Nyquist, rounded down.
+    testRate(44100, 512, tones, 20065);
+    testRate(44100, 471, {10001, 20001, 23001}, 20065);
+    testRate(44100, 2048, {10001, 20001, 23001}, 20065);
+    testRate(22050, 512, {1001, 5001, 10001, 12001, 16001, 20001}, 10032);
+    testRate(32000, 512, {1001, 10001, 14001, 18001, 22001}, 14559);
+    testRate(88200, 512, {1001, 10001, 20001, 21001}, 21839);
+    testRate(96000, 512, {1001, 10001, 20001, 21001}, 21839);
     // Not a ratio of common rates: 5507 phases, so neighbours are interpolated.
-    testRate(44056, 512, {1001, 10001, 16001, 20001, 23001});
+    testRate(44056, 512, {1001, 10001, 16001, 20001, 23001}, 20045);
     // Far under the engine's rate the taps reach their cap: the passband
     // narrows (to 3399 Hz here, checked at its top too, and to no less than
     // 3395 Hz, where a tone checks it) so the stopband still starts at the
     // device's Nyquist, and a tone 1 Hz past it doesn't fold back (to
     // 3999 Hz). A cutoff 5 Hz higher lets it back at -91 dB.
-    testRate(8000, 512, {1001, 3001, 3301, 3391, 3395, 4001, 4004, 4101, 6001, 20001, 90001}, 192000, 3395);
+    testRate(8000, 512, {1001, 3001, 3301, 3391, 3395, 4001, 4004, 4101, 6001, 20001, 90001}, 3395, 192000);
     for (ma_uint32 rate : {44100u, 22050u, 88200u, 96000u, 44056u})
         testCounts(rate);
     testSeek();
