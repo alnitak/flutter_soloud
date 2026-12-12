@@ -403,12 +403,17 @@ public:
   /// @param isUserAction true if this pause/unpause comes from the user
   /// (Dart setPause/pauseSwitch). Automatic buffering pauses pass false so
   /// they do not flip the user-paused flag.
+  /// @param fadeTime if greater than 0, a voice that is being heard fades to
+  /// silence over that many seconds before it is paused, and a paused one
+  /// fades in from silence when it resumes (see
+  /// SoLoud::Soloud::setPauseWithFade). Without a running audio device a
+  /// fade out could not advance: the pause is immediate.
   /// @return [noError] if success, [backendNotInited] if the engine is not
   /// initialized, [soundHandleNotFound] if [handle] is not valid. Unpausing
   /// posts an asynchronous device start, so this never reports
   /// [audioDeviceFailedToStart].
   PlayerErrors setPause(unsigned int handle, bool pause,
-                        bool isUserAction = true);
+                        bool isUserAction = true, double fadeTime = 0);
 
   /// @brief Schedule a deferred pause of the audio device. If no voices
   /// remain active after a short delay, the engine is paused. Requests are
@@ -560,7 +565,8 @@ public:
                     float volume = 1.0f, float pan = 0.0f, bool paused = false,
                     bool looping = false, double loopingStartAt = 0.0,
                     double loopingEndAt = 0.0, long long loopingStartOffsetAt = -1,
-                    long long loopingEndOffsetAt = -1, float scale = 1.0f);
+                    long long loopingEndOffsetAt = -1, float scale = 1.0f,
+                    double fadeIn = 0.0);
 
   /// @brief Whether [sound] can repeat every [repeatEvery] seconds when
   /// played at speed [scale]: the check behind the `repeatEvery` argument of
@@ -687,7 +693,7 @@ public:
                              double loopingEndAt = 0.0,
                              long long loopingStartOffsetAt = -1,
                              long long loopingEndOffsetAt = -1,
-                             double repeatEvery = 0.0);
+                             double repeatEvery = 0.0, double fadeIn = 0.0);
 
   /// @brief Make a repeating voice (see the `repeatEvery` argument of
   /// [playClocked]) start no further pass: the passes that sound play to
@@ -702,7 +708,10 @@ public:
   /// @param handle handle of the sound.
   /// @param atTime the absolute engine time, in seconds, at which the sound
   /// should stop.
-  void stopScheduled(unsigned int handle, double atTime);
+  /// @param fadeTime if greater than 0, the sound fades to silence over
+  /// that many seconds before the stop: the fade ends at [atTime], and takes
+  /// the time there is when [atTime] is nearer.
+  void stopScheduled(unsigned int handle, double atTime, double fadeTime = 0);
 
   /// @brief Fade the volume of a sound starting at an absolute engine time
   /// (see [getEngineTime]).
@@ -721,21 +730,31 @@ public:
 
   /// @brief Stop already loaded sound identified by [handle] and clear it.
   /// @param handle handle of the sound.
+  /// @param fadeTime if greater than 0, the voices that are being heard fade
+  /// to silence over that many seconds and stop at the end of the fade,
+  /// instead of being cut (see SoLoud::Soloud::stopWithFade). Without a
+  /// running audio device the fade could not advance: the stop is immediate.
   /// @return [noError] if success, [backendNotInited] if the engine is not
   /// initialized, [soundHandleNotFound] if [handle] is not valid.
-  PlayerErrors stop(unsigned int handle);
+  PlayerErrors stop(unsigned int handle, double fadeTime = 0);
 
   /// @brief Stop all playing voices without disposing the loaded sounds.
   /// Each stopped voice triggers the voice-ended callback, which removes
   /// the handle from the internal sounds list and notifies Dart.
-  void stopAll();
+  /// @param fadeTime if greater than 0, the voices that are being heard fade
+  /// to silence over that many seconds and stop at the end of the fade (see
+  /// [stop]). Without a running audio device the stop is immediate.
+  void stopAll(double fadeTime = 0);
 
   /// @brief Stop all voices playing the sound identified by [soundHash]
   /// without disposing the sound. Each stopped voice triggers the
   /// voice-ended callback, which removes the handle from the internal
   /// sounds list and notifies Dart.
   /// @param soundHash hash of the sound.
-  void stopAudioSource(unsigned int soundHash);
+  /// @param fadeTime if greater than 0, the voices that are being heard fade
+  /// to silence over that many seconds and stop at the end of the fade (see
+  /// [stop]). Without a running audio device the stop is immediate.
+  void stopAudioSource(unsigned int soundHash, double fadeTime = 0);
 
   /// @brief Remove the unique [handle] form the list of internal sounds.
   /// @param handle handle of the sound.
@@ -830,6 +849,35 @@ public:
   /// the seek operation is not performed due to the problem explained
   /// in souloud_wavstream.cpp in `WavStreamInstance::seek` function.
   PlayerErrors seek(SoLoud::handle handle, float time);
+
+  /// @brief Whether [handle] can be seeked, without seeking it: the checks
+  /// seek() makes before it moves the voice.
+  /// @return [noError] if it can, else the error seek() would return.
+  PlayerErrors canSeek(SoLoud::handle handle);
+
+  /// @brief The first half of a seek with a fade: fade the voices of
+  /// [handle] that are being heard to silence and keep them there (see
+  /// SoLoud::Soloud::fadeOutAndHold). The caller waits for
+  /// getFadeOutTimeLeft() to be 0, seeks and calls seekFadeIn().
+  /// @param handle the sound handle.
+  /// @param fadeTime the fade in seconds. With 0, or while the audio device
+  /// is not running, nothing fades.
+  /// @return the error seek() would return for [handle], [noError] if it
+  /// can be seeked.
+  PlayerErrors seekFadeOut(SoLoud::handle handle, double fadeTime);
+
+  /// @brief Seconds of mixed audio until the voices of [handle] that are
+  /// fading to a hold (seekFadeOut) or to a pause are silent. 0 when none
+  /// is.
+  double getFadeOutTimeLeft(SoLoud::handle handle);
+
+  /// @brief The second half of a seek with a fade: bring the voices of
+  /// [handle] back to full gain (see SoLoud::Soloud::fadeIn).
+  /// @param handle the sound handle.
+  /// @param fadeTime the fade in seconds.
+  /// @return [noError] if success, [backendNotInited] if the engine is not
+  /// initialized.
+  PlayerErrors seekFadeIn(SoLoud::handle handle, double fadeTime);
 
   /// @brief Get current sound position in seconds.
   /// @return time in seconds.
@@ -1016,10 +1064,14 @@ public:
   /// @param time the time in seconds to pause.
   void schedulePause(SoLoud::handle handle, float time);
 
-  /// @brief After specified time, pause the channel.
+  /// @brief After specified time, stop the channel.
   /// @param handle the sound handle.
-  /// @param time the time in seconds to pause.
-  void scheduleStop(SoLoud::handle handle, float time);
+  /// @param time the time in seconds to stop.
+  /// @param fadeTime if greater than 0, the sound fades to silence over
+  /// that many seconds before the stop: the fade ends when [time] has
+  /// passed, on that sample, and takes the time there is when [time] is
+  /// shorter.
+  void scheduleStop(SoLoud::handle handle, double time, double fadeTime = 0);
 
   /// @brief Set fader to oscillate the volume at specified frequency.
   /// @param handle the sound handle.
@@ -1085,7 +1137,8 @@ public:
                       float volume = 1.0f, bool paused = 0,
                       bool looping = false, double loopingStartAt = 0.0,
                       double loopingEndAt = 0.0, long long loopingStartOffsetAt = -1,
-                      long long loopingEndOffsetAt = -1, float scale = 1.0f);
+                      long long loopingEndOffsetAt = -1, float scale = 1.0f,
+                      double fadeIn = 0.0);
 
   /// @brief play3dClocked() is the 3d version of the playClocked() call.
   ///
@@ -1157,7 +1210,7 @@ public:
                                double loopingEndAt = 0.0,
                                long long loopingStartOffsetAt = -1,
                                long long loopingEndOffsetAt = -1,
-                               double repeatEvery = 0.0);
+                               double repeatEvery = 0.0, double fadeIn = 0.0);
 
   /// You can set and get the current value of the speed of
   /// sound width the get3dSoundSpeed() and set3dSoundSpeed() functions.
@@ -1386,7 +1439,8 @@ private:
   /// Apply a pause/unpause to [handle] and post the matching device
   /// lifecycle request. [isUserAction] is false for automatic buffering
   /// pauses, which must not flip the user-paused flag.
-  void applyPauseState(unsigned int handle, bool pause, bool isUserAction);
+  void applyPauseState(unsigned int handle, bool pause, bool isUserAction,
+                       double fadeTime = 0);
   PlayerErrors performAudioDeviceStart();
   PlayerErrors performAudioDeviceStop(bool explicitRequest);
 

@@ -23,6 +23,8 @@ final handle = bus.playOnEngine(volume: 0.8, paused: false); // SoundHandle
 bus.isActive;      // true once playOnEngine succeeded
 bus.soundHandle;   // the bus's own voice handle (null before playOnEngine)
 bus.dispose();     // stops ALL sounds routed through the bus
+// or, without a click: fade the bus out, then destroy it
+await bus.dispose(fadeOut: const Duration(milliseconds: 20));
 ```
 
 `playOnEngine` again on the same bus stops the earlier bus voice — a bus can
@@ -36,6 +38,7 @@ final h = bus.soundHandle!;
 SoLoud.instance.setVolume(h, 0.5);                                  // slider
 SoLoud.instance.fadeVolume(h, 0.3, const Duration(milliseconds: 300)); // duck
 SoLoud.instance.setPause(h, true);                                  // freeze the group
+SoLoud.instance.setPause(h, true, fade: const Duration(milliseconds: 20)); // the same, without a click
 ```
 
 Nesting:
@@ -54,6 +57,7 @@ SoundHandle play(AudioSource sound, {
   bool looping = false, Duration loopingStartAt = Duration.zero,
   Duration? loopingEndAt, int? loopingStartOffsetAt,
   int? loopingEndOffsetAt, double scale = 1,
+  Duration fadeIn = Duration.zero, // fade in from silence
 });
 
 SoundHandle playClocked(AudioSource sound, Duration soundTime, {
@@ -63,7 +67,9 @@ SoundHandle playClocked(AudioSource sound, Duration soundTime, {
 });
 
 SoundHandle playScheduled(AudioSource sound, Duration atTime, {
-  Duration? duration, double volume = 1, double pan = 0, double scale = 1,
+  Duration? duration, // stops the sound at atTime + duration
+  Duration fadeOut = Duration.zero, // fade out over the end of duration
+  double volume = 1, double pan = 0, double scale = 1,
   bool looping = false, ... // absolute engine time, sample-accurate
   Duration? repeatEvery,
 });
@@ -71,7 +77,7 @@ SoundHandle playScheduled(AudioSource sound, Duration atTime, {
 SoundHandle play3d(AudioSource sound, double posX, double posY, double posZ, {
   double velX = 0, double velY = 0, double velZ = 0,
   double volume = 1, bool paused = false, bool looping = false, ...,
-  double scale = 1,
+  double scale = 1, Duration fadeIn = Duration.zero,
 });
 
 SoundHandle play3dClocked(AudioSource sound, Duration soundTime,
@@ -79,7 +85,8 @@ SoundHandle play3dClocked(AudioSource sound, Duration soundTime,
 
 SoundHandle play3dScheduled(AudioSource sound, Duration atTime,
     double posX, double posY, double posZ,
-    {Duration? duration, ..., Duration? repeatEvery});
+    {Duration? duration, Duration fadeOut = Duration.zero, ...,
+    Duration? repeatEvery});
 ```
 
 A voice started with `repeatEvery` is ended with
@@ -110,11 +117,8 @@ No-op when `sfxBus` isn't playing or the handle is no longer valid.
 final lowPass = musicBus.filters.biquadResonantFilter..activate();
 // Parameters: methods without arguments; the bus must be playing.
 lowPass.frequency().value = 400;
-lowPass.wet().fadeFilterParameter(
-  to: 0,
-  time: const Duration(milliseconds: 300),
-);
-lowPass.deactivate();
+// Fades back to the unfiltered sound, then removes the filter.
+await lowPass.deactivate(fade: const Duration(milliseconds: 300));
 ```
 
 At most 8 filters per bus. Details in **flutter-soloud-filters**.

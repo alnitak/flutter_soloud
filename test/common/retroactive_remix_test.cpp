@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <string>
 #include <vector>
 
 namespace {
@@ -753,6 +754,777 @@ void testScheduledFadeInWindow()
     EXPECT(mid < start * 0.7, "fade not started in window (%f vs %f)", mid,
            start);
     EXPECT(allSilent(buf, 2100, 0.02f), "fade not finished in window");
+}
+
+// A fade shorter than 8 ms followed by a stop (scheduleFadeAt with
+// aThenStop), asked for a time at or behind the playhead, is placed
+// retroactively. When the re-mix is refused, here by a voice that cannot be
+// restored, the fade goes forward from the write head, and its stop must come
+// at its end. It was left at the playhead plus the fade time, already behind
+// the write head: the voice was cut at once, at full level.
+void testShortFadeThenStopWhenTheRemixIsRefused()
+{
+    Rig rig;
+    NonRestorableDcSource dc;
+    const SoLoud::handle h = rig.engine.play(dc);
+    rig.topUp();
+    rig.discard(2048);
+
+    const unsigned int fadeFrames = 200;  // 4.5 ms
+    rig.engine.scheduleFadeAt(h, 0, 0.0f,
+                              static_cast<double>(fadeFrames) / kSampleRate,
+                              true);
+
+    // What the device plays from here on: the rest of the window, already
+    // mixed at full level, then the fade, then nothing.
+    std::vector<float> out = rig.readAll();
+    for (int i = 0; i < 3; ++i) {
+        rig.topUp();
+        const std::vector<float> more = rig.readAll();
+        out.insert(out.end(), more.begin(), more.end());
+    }
+    const unsigned int frames = (unsigned int)(out.size() / 2);
+    const float level = std::fabs(out[0]);
+    EXPECT(level > 0.05f, "the voice is not heard before its fade (%f)",
+           level);
+
+    float maxStep = 0.0f;
+    unsigned int fading = 0;
+    for (unsigned int i = 1; i < frames; ++i) {
+        maxStep = std::max(maxStep,
+                           std::fabs(out[i * 2] - out[(i - 1) * 2]));
+        const float a = std::fabs(out[i * 2]);
+        if (a > level * 0.01f && a < level * 0.99f)
+            ++fading;
+    }
+    EXPECT(maxStep < level * 0.05f,
+           "the voice was cut instead of faded: largest step %f at level %f",
+           maxStep, level);
+    EXPECT(fading > fadeFrames / 2 && fading <= fadeFrames,
+           "%u frames of fade, expected about %u", fading, fadeFrames);
+    EXPECT(allSilent(out, frames - 64, 1e-6f), "the voice still sounds");
+    EXPECT(!rig.engine.isValidVoiceHandle(h),
+           "the voice did not stop after its fade");
+}
+
+// What a fade out looks like in one channel of the output, from a frame on.
+struct FadeShape {
+    float level = 0.0f;         // of that frame
+    float maxStep = 0.0f;       // largest change between two frames
+    unsigned int fading = 0;    // frames between 1% and 99% of the level
+    long long firstFading = -1; // the first of them
+};
+
+FadeShape fadeShape(const std::vector<float>& out, unsigned int channel,
+                    unsigned int from = 0) {
+    FadeShape shape;
+    const unsigned int frames = (unsigned int)(out.size() / 2);
+    if (frames <= from)
+        return shape;
+    shape.level = std::fabs(out[from * 2 + channel]);
+    for (unsigned int i = from + 1; i < frames; ++i) {
+        shape.maxStep = std::max(
+            shape.maxStep,
+            std::fabs(out[i * 2 + channel] - out[(i - 1) * 2 + channel]));
+        const float a = std::fabs(out[i * 2 + channel]);
+        if (a > shape.level * 0.01f && a < shape.level * 0.99f) {
+            ++shape.fading;
+            if (shape.firstFading < 0)
+                shape.firstFading = i;
+        }
+    }
+    return shape;
+}
+
+// Whether [shape] is a linear fade to silence of `fadeFrames` frames that
+// starts at frame `start`: 98% of it is between 1% and 99% of the level,
+// from 1% of its length on.
+bool isLinearFade(const FadeShape& shape, unsigned int start,
+                  unsigned int fadeFrames) {
+    const long long fading = (long long)(fadeFrames * 0.98);
+    const long long first = (long long)start + (long long)(fadeFrames * 0.01);
+    return shape.maxStep < shape.level * 2.0f / fadeFrames &&
+           (long long)shape.fading >= fading - 3 &&
+           (long long)shape.fading <= fading + 3 &&
+           shape.firstFading >= first - 3 && shape.firstFading <= first + 3;
+}
+
+// stopWithFade with the ring. The fade is a ramp of the voice's declick gain
+// that goes forward from the write head, whatever its length: the window
+// already mixed plays at full level, then the fade, exactly as long as
+// asked, and the voice ends. Nothing is re-mixed and nothing steps.
+void testStopWithFade()
+{
+    for (const unsigned int fadeFrames : {882u, 176u}) {  // 20 ms, 4 ms
+        Rig rig;
+        PulseSource dc(1u << 24, 0.5f);
+        const SoLoud::handle h = rig.engine.play(dc);
+        rig.topUp();
+        rig.discard(2048);
+        const unsigned int window = rig.available();
+
+        rig.engine.stopWithFade(
+            h, static_cast<double>(fadeFrames) / kSampleRate);
+        EXPECT(rig.engine.isValidVoiceHandle(h),
+               "fade of %u: the voice ended before its fade", fadeFrames);
+        EXPECT(rig.engine.getVolume(h) == 1.0f,
+               "fade of %u: the fade moved the volume of the voice to %f",
+               fadeFrames, rig.engine.getVolume(h));
+
+        std::vector<float> out = rig.readAll();
+        for (int i = 0; i < 3; ++i) {
+            rig.topUp();
+            const std::vector<float> more = rig.readAll();
+            out.insert(out.end(), more.begin(), more.end());
+        }
+        const unsigned int frames = (unsigned int)(out.size() / 2);
+        const FadeShape shape = fadeShape(out, 0);
+        EXPECT(shape.level > 0.05f, "fade of %u: the voice is not heard (%f)",
+               fadeFrames, shape.level);
+        EXPECT(isLinearFade(shape, window, fadeFrames),
+               "fade of %u from the write head (%u): %u frames of fade from "
+               "frame %lld, largest step %f at level %f", fadeFrames, window,
+               shape.fading, shape.firstFading, shape.maxStep, shape.level);
+        EXPECT(allSilent(out, frames - 64, 1e-6f),
+               "fade of %u: the voice still sounds", fadeFrames);
+        EXPECT(!rig.engine.isValidVoiceHandle(h),
+               "fade of %u: the voice did not stop after its fade",
+               fadeFrames);
+    }
+}
+
+// A fade out and a rollback of the window. The ramp is not in the voice's
+// volume, which the journal and the checkpoints already carry: a sound
+// played at the playhead while a voice fades out (or right after it ended)
+// restores a checkpoint and mixes the window again, and the fade must come
+// out the same, once, at the same place.
+//
+// `what` is what the fade is for, and so what follows it: "stop" (the voice
+// ends), "pause" (it is paused) or "hold" (the first half of a seek with a
+// fade: it plays on in silence). "scheduled stop" is the fade before a stop
+// of scheduleStopAt(), asked for the same place: its gain is not a ramp the
+// voice holds but comes from the samples left before the stop, which a
+// rollback counts again.
+//
+// The voice that fades is on the left channel, the sound that rolls the
+// window back on the right one.
+//
+//   before   nothing of the fade is mixed yet: the checkpoint predates the
+//            command, and the journal puts the ramp back at its time;
+//   during   the playhead is inside the fade: the checkpoint holds the ramp;
+//   after    the voice has ended inside the window. An instance the engine
+//            kept plays its fade and its end again; for one it did not
+//            keep, the new sound waits for the write head instead.
+void fadeOutAndARollback(const std::string& what)
+{
+    struct Case {
+        const char* name;
+        unsigned int fadeFrames;
+        bool mixOn;             // mix on after the command
+        unsigned int readOn;    // then let the device read this much
+    };
+    const Case cases[] = {
+        {"before", 882, false, 0},
+        {"during", 6000, true, 3072},
+        {"after", 500, true, 0},
+    };
+    for (const Case& c : cases) {
+        Rig rig;
+        PulseSource dc(1u << 24, 0.5f);
+        PulseSource click(64, 0.5f);
+        const SoLoud::handle h = rig.engine.play(dc, 1.0f, -1.0f);
+        rig.topUp();
+
+        // Everything the device reads, from the start of the voice.
+        std::vector<float> out(2048 * 2);
+        rig.engine.mRenderRing.read(out.data(), 2048);
+        const unsigned int fadeStart = 2048 + rig.available();
+
+        const double fade = static_cast<double>(c.fadeFrames) / kSampleRate;
+        const std::string name = what + ", " + c.name;
+        if (what == "stop")
+            rig.engine.stopWithFade(h, fade);
+        else if (what == "scheduled stop")
+            rig.engine.scheduleStopAt(
+                h,
+                rig.engine.getPlayheadTime() +
+                    static_cast<double>(rig.available() + c.fadeFrames) /
+                        kSampleRate,
+                fade);
+        else if (what == "pause")
+            rig.engine.setPauseWithFade(h, true, fade);
+        else
+            rig.engine.fadeOutAndHold(h, fade);
+        if (c.mixOn) {
+            rig.topUp();
+            if (c.readOn > 0) {
+                std::vector<float> more(c.readOn * 2);
+                rig.engine.mRenderRing.read(more.data(), c.readOn);
+                out.insert(out.end(), more.begin(), more.end());
+                rig.topUp();
+            }
+        }
+        const bool stops = what == "stop" || what == "scheduled stop";
+        const bool endedInTheWindow = !rig.engine.isValidVoiceHandle(h);
+        const bool fadedInTheWindow = stops
+            ? endedInTheWindow
+            : rig.engine.getFadeOutTimeLeft(h) == 0;
+        EXPECT(fadedInTheWindow == (std::string(c.name) == "after"),
+               "%s: the fade %s over before the rollback", name.c_str(),
+               fadedInTheWindow ? "was" : "was not");
+
+        const unsigned int playhead = (unsigned int)(out.size() / 2);
+        rig.engine.play(click, 1.0f, 1.0f);
+
+        for (int i = 0; i < 5; ++i) {
+            const std::vector<float> more = rig.readAll();
+            out.insert(out.end(), more.begin(), more.end());
+            rig.topUp();
+        }
+        const unsigned int frames = (unsigned int)(out.size() / 2);
+
+        // The click is heard at the playhead: the window was mixed again.
+        // A rewrite that starts inside a quantum crossfades first, and the
+        // new voice starts after that.
+        long long clickAt = -1;
+        for (unsigned int i = 0; i < frames && clickAt < 0; ++i) {
+            if (std::fabs(out[i * 2 + 1]) > 0.02f)
+                clickAt = i;
+        }
+        if (!endedInTheWindow || gRetirablePulses) {
+            EXPECT(clickAt >= (long long)playhead &&
+                       clickAt <= (long long)playhead +
+                                      RETRO_REWRITE_CROSSFADE_FRAMES + 4,
+                   "%s: the click is at frame %lld, the playhead at %u: the "
+                   "window was not mixed again", name.c_str(), clickAt, playhead);
+        } else {
+            EXPECT(clickAt >= 0, "%s: the click is not heard", name.c_str());
+        }
+
+        // The first frames of a voice are its start, not its level.
+        const FadeShape shape = fadeShape(out, 0, 1024);
+        EXPECT(shape.level > 0.05f, "%s: the voice is not heard (%f)", name.c_str(),
+               shape.level);
+        EXPECT(isLinearFade(shape, fadeStart, c.fadeFrames),
+               "%s: a fade of %u from frame %u came out as %u frames of fade "
+               "from frame %lld, largest step %f at level %f", name.c_str(),
+               c.fadeFrames, fadeStart, shape.fading, shape.firstFading,
+               shape.maxStep, shape.level);
+        // A voice held in silence comes back by itself later on.
+        const unsigned int silentUntil = std::min(
+            frames, fadeStart + c.fadeFrames + kSampleRate / 2);
+        bool silentAfter = true;
+        for (unsigned int i = fadeStart + c.fadeFrames + 1; i < silentUntil;
+             ++i) {
+            if (std::fabs(out[i * 2]) > 1e-6f)
+                silentAfter = false;
+        }
+        EXPECT(silentAfter, "%s: the voice sounds after its fade",
+               name.c_str());
+        if (stops) {
+            EXPECT(!rig.engine.isValidVoiceHandle(h),
+                   "%s: the voice did not stop after its fade", name.c_str());
+        } else {
+            EXPECT(rig.engine.isValidVoiceHandle(h), "%s: the voice ended",
+                   name.c_str());
+            EXPECT(rig.engine.getFadeOutTimeLeft(h) == 0,
+                   "%s: the fade is still running", name.c_str());
+            EXPECT(rig.engine.getPause(h) == (what == "pause"),
+                   "%s: the voice is %s", name.c_str(),
+                   rig.engine.getPause(h) ? "paused" : "not paused");
+        }
+    }
+}
+
+void testStopWithFadeAndARollback() { fadeOutAndARollback("stop"); }
+void testPauseWithFadeAndARollback() { fadeOutAndARollback("pause"); }
+void testHoldAndARollback() { fadeOutAndARollback("hold"); }
+void testScheduledStopWithFadeAndARollback()
+{
+    fadeOutAndARollback("scheduled stop");
+}
+
+// The largest distance of one channel of [out] from a voice of level
+// `level` that a scheduled stop ends `stopFrames` frames after the first of
+// [out], with its fade over the last `fadeFrames` of them: linear, silent
+// on the last frame before the stop. The first `skip` frames are only
+// checked to lie between that and the level (the crossfade of a rewrite
+// that starts inside a quantum).
+double stopFadeError(const std::vector<float>& out, unsigned int channel,
+                     float level, long long stopFrames, long long fadeFrames,
+                     unsigned int skip = 0) {
+    const unsigned int frames = (unsigned int)(out.size() / 2);
+    double err = 0;
+    for (unsigned int i = 0; i < frames; ++i) {
+        const long long r = stopFrames - 1 - (long long)i;
+        double want = level;
+        if (r < 0)
+            want = 0;
+        else if (r < fadeFrames)
+            want = level * (double)r / (double)fadeFrames;
+        const double got = out[i * 2 + channel];
+        if (i < skip) {
+            if (got < want)
+                err = std::max(err, want - got);
+            if (got > level)
+                err = std::max(err, got - (double)level);
+        } else {
+            err = std::max(err, std::fabs(got - want));
+        }
+    }
+    return err;
+}
+
+// Reads `frames` frames from the ring and returns the left level of the
+// last one.
+float readLevel(Rig& rig, unsigned int frames) {
+    std::vector<float> buf(frames * 2);
+    rig.engine.mRenderRing.read(buf.data(), frames);
+    return buf[(frames - 1) * 2];
+}
+
+// Everything the device reads from here on: at least `frames` frames.
+std::vector<float> readOn(Rig& rig, unsigned int frames) {
+    std::vector<float> out = rig.readAll();
+    while (out.size() / 2 < frames) {
+        rig.topUp();
+        const std::vector<float> more = rig.readAll();
+        out.insert(out.end(), more.begin(), more.end());
+    }
+    return out;
+}
+
+// scheduleStopAt with a fade, and the ring. The fade ends on the stop and
+// the stop is on its sample, wherever they are: inside the window already
+// mixed (which is mixed again from where the fade starts), across the write
+// head, or past it. A fade that should have started before the playhead
+// starts there, at full level, and takes the time there is.
+void testScheduledStopWithFade()
+{
+    struct Case {
+        const char* name;
+        unsigned int playhead;  // frames the device has read
+        unsigned int stop;      // frames from the playhead to the stop
+        unsigned int fade;      // asked
+        unsigned int wantFade;  // heard
+    };
+    const Case cases[] = {
+        {"inside the window", 2048, 1500, 500, 500},
+        {"inside a quantum of the window", 2348, 1100, 300, 300},
+        {"from the playhead", 2048, 400, 2000, 400},
+        {"from a playhead inside a quantum", 2348, 400, 2000, 400},
+        {"a stop past the write head, the fade from the window", 2048, 3000,
+         2000, 2000},
+        {"a stop past the write head, the fade from the playhead", 2048, 3000,
+         5000, 3000},
+        {"the fade from the write head", 2048, 3048, 1000, 1000},
+        {"past the write head", 2048, 6000, 1000, 1000},
+    };
+    static std::atomic<int> endedCount{0};
+    // scheduleStop() with a fade is the same stop, its time counted from
+    // what is heard: from the playhead.
+    for (const bool fromNow : {false, true})
+    for (const Case& c : cases) {
+        Rig rig;
+        endedCount = 0;
+        rig.engine.setVoiceEndedCallback([](unsigned int*) { endedCount++; });
+        PulseSource dc(1u << 24, 0.5f);
+        const SoLoud::handle h = rig.engine.play(dc, 1.0f, -1.0f);
+        rig.topUp();
+        const float level = readLevel(rig, c.playhead);
+        EXPECT(level > 0.05f, "%s: the voice is not heard (%f)", c.name,
+               level);
+
+        if (fromNow) {
+            rig.engine.scheduleStop(
+                h, static_cast<double>(c.stop) / kSampleRate,
+                static_cast<double>(c.fade) / kSampleRate);
+        } else {
+            rig.engine.scheduleStopAt(
+                h,
+                rig.engine.getPlayheadTime() +
+                    static_cast<double>(c.stop) / kSampleRate,
+                static_cast<double>(c.fade) / kSampleRate);
+        }
+        EXPECT(rig.engine.getVolume(h) == 1.0f ||
+                   !rig.engine.isValidVoiceHandle(h),
+               "%s: the fade moved the volume of the voice", c.name);
+
+        const std::vector<float> out = readOn(rig, c.stop + 2 * kQuantum);
+        // A rewrite that starts inside a quantum crossfades from what the
+        // window held.
+        const unsigned int skip = c.playhead % kQuantum != 0
+            ? RETRO_REWRITE_CROSSFADE_FRAMES : 0;
+        const double err =
+            stopFadeError(out, 0, level, c.stop, c.wantFade, skip);
+        EXPECT(err <= 1e-5,
+               "%s, %s: a stop %u frames from the playhead with a fade of %u "
+               "is off a fade of %u by %g", c.name,
+               fromNow ? "scheduleStop" : "scheduleStopAt", c.stop, c.fade,
+               c.wantFade, err);
+        EXPECT(!rig.engine.isValidVoiceHandle(h), "%s: the voice did not end",
+               c.name);
+        EXPECT(endedCount == 1, "%s: the voice ended %d times", c.name,
+               endedCount.load());
+        rig.engine.setVoiceEndedCallback(nullptr);
+    }
+}
+
+// The same when the window cannot be mixed again, here for a voice that
+// cannot be restored. Nothing changes before the write head: a stop past it
+// keeps its sample, and its fade starts at the write head at the earliest.
+// A stop inside the window comes late, at the write head, as it does
+// without a fade, and the fade comes with it, as long as it would have been
+// heard, instead of a cut at full level.
+void testScheduledStopWithFadeWhenTheRemixIsRefused()
+{
+    struct Case {
+        const char* name;
+        unsigned int stop;      // frames from the playhead, asked
+        unsigned int fade;
+        unsigned int wantStop;  // heard
+        unsigned int wantFade;
+    };
+    // The playhead is at 2048 and the write head 2048 frames further on.
+    const Case cases[] = {
+        {"past the write head", 4000, 500, 4000, 500},
+        {"a fade across the write head", 2500, 1000, 2500, 452},
+        {"inside the window", 1000, 500, 2548, 500},
+        {"inside the window, a fade from the playhead", 300, 1000, 2348, 300},
+    };
+    for (const Case& c : cases) {
+        Rig rig;
+        NonRestorableDcSource dc;
+        const SoLoud::handle h = rig.engine.play(dc);
+        rig.topUp();
+        const float level = readLevel(rig, 2048);
+        EXPECT(level > 0.05f, "%s: the voice is not heard (%f)", c.name,
+               level);
+        EXPECT(rig.available() == 2048, "%s: a window of %u frames", c.name,
+               rig.available());
+
+        rig.engine.scheduleStopAt(
+            h,
+            rig.engine.getPlayheadTime() +
+                static_cast<double>(c.stop) / kSampleRate,
+            static_cast<double>(c.fade) / kSampleRate);
+
+        const std::vector<float> out = readOn(rig, c.wantStop + 2 * kQuantum);
+        const double err =
+            stopFadeError(out, 0, level, c.wantStop, c.wantFade);
+        EXPECT(err <= 1e-5,
+               "%s: a stop %u frames from the playhead with a fade of %u is "
+               "off a stop at %u with a fade of %u by %g", c.name, c.stop,
+               c.fade, c.wantStop, c.wantFade, err);
+        EXPECT(!rig.engine.isValidVoiceHandle(h), "%s: the voice did not end",
+               c.name);
+    }
+    // Without a fade the stop is the one it was: at once, at the write head.
+    {
+        Rig rig;
+        NonRestorableDcSource dc;
+        const SoLoud::handle h = rig.engine.play(dc);
+        rig.topUp();
+        const float level = readLevel(rig, 2048);
+        rig.engine.scheduleStopAt(
+            h, rig.engine.getPlayheadTime() + 1000.0 / kSampleRate);
+        EXPECT(!rig.engine.isValidVoiceHandle(h),
+               "a stop without a fade waited");
+        const std::vector<float> out = readOn(rig, 2048 + 2 * kQuantum);
+        EXPECT(stopFadeError(out, 0, level, 2048, 0) <= 1e-6,
+               "a stop without a fade is off by %g",
+               stopFadeError(out, 0, level, 2048, 0));
+    }
+}
+
+// A stop scheduled again while the fade of the one before is in the window
+// and at the write head. Mixing the window again for the new stop would
+// start it at full level, a step under the playhead: the new stop goes
+// forward from the write head instead, where the sound comes back to full
+// level by itself, and the new fade starts from there.
+void testAStopScheduledAgainDuringItsFade()
+{
+    Rig rig;
+    PulseSource dc(1u << 24, 0.5f);
+    const SoLoud::handle h = rig.engine.play(dc, 1.0f, -1.0f);
+    rig.topUp();
+    const float level = readLevel(rig, 2048);
+
+    // A fade of 8000 frames that starts 1000 frames from the playhead.
+    const SoLoud::time first = rig.engine.getPlayheadTime();
+    rig.engine.scheduleStopAt(h, first + 9000.0 / kSampleRate,
+                              8000.0 / kSampleRate);
+    // The device reads into the fade, and the mixer goes on.
+    std::vector<float> out(1600 * 2);
+    rig.engine.mRenderRing.read(out.data(), 1600);
+    rig.topUp();
+    const unsigned int writeHead = 1600 + rig.available();
+    // The first fade is still running there, and the new one would start
+    // between the playhead and the write head.
+    EXPECT(writeHead > 1600 + 2000 && writeHead + 1000 < 9000,
+           "the write head is %u frames on", writeHead);
+    EXPECT(rig.engine.isValidVoiceHandle(h), "the voice ended in its fade");
+
+    // The new stop is 1000 frames past the write head, and its fade would
+    // start inside the window.
+    rig.engine.scheduleStopAt(
+        h, first + static_cast<double>(writeHead + 1000) / kSampleRate,
+        3000.0 / kSampleRate);
+    const std::vector<float> more = readOn(rig, writeHead + 2 * kQuantum);
+    out.insert(out.end(), more.begin(), more.end());
+
+    float maxStep = 0.0f;
+    for (unsigned int i = 1; i < out.size() / 2; ++i)
+        maxStep = std::max(maxStep,
+                           std::fabs(out[i * 2] - out[(i - 1) * 2]));
+    // The way back to full level takes DECLICK_RELEASE_TIME for a whole
+    // gain, under a fade of the 1000 frames there are.
+    const double back =
+        SoLoud::AudioSourceInstance::DECLICK_RELEASE_TIME * kSampleRate;
+    EXPECT(maxStep <= level * (1.0 / back + 1.0 / 1000.0) * 1.05,
+           "a stop scheduled again during its fade: a step of %f at level "
+           "%f", maxStep, level);
+    // The first fade is heard up to the write head.
+    const double atWriteHead = level * (9000.0 - writeHead) / 8000.0;
+    EXPECT(std::fabs(out[(writeHead - 1) * 2] - atWriteHead) <= level * 0.001,
+           "the first fade is at %f before the write head, expected %f",
+           out[(writeHead - 1) * 2], atWriteHead);
+    // The new stop is on its sample.
+    const unsigned int stop = writeHead + 1000;
+    EXPECT(out[(stop - 100) * 2] > level * 0.05f,
+           "the voice is silent before its new stop (%f)",
+           out[(stop - 100) * 2]);
+    EXPECT(allSilent(out, stop - 1, 1e-6f),
+           "the voice sounds after its new stop");
+    EXPECT(!rig.engine.isValidVoiceHandle(h),
+           "the voice did not end at its new stop");
+}
+
+// The way back: the fade in after a pause, after the hold and the seek of a
+// seek with a fade, or of a fade to a pause that is turned back half way. It
+// replaces a ramp the journal holds, and the journal keeps one for each
+// voice, so the voice is pinned instead: no rollback goes back past it.
+//
+// Each case is mixed twice, the second time with a sound played at the
+// playhead after the way back has begun. That sound is on the right channel;
+// the left one, where the voice fades, must come out the same.
+std::vector<float> fadeBackIn(const std::string& what, bool withClick,
+                              unsigned int* fadeFramesOut)
+{
+    Rig rig;
+    PulseSource dc(1u << 24, 0.5f);
+    PulseSource click(64, 0.5f);
+    const SoLoud::handle h = rig.engine.play(dc, 1.0f, -1.0f);
+    rig.topUp();
+    std::vector<float> out = rig.readAll();
+    rig.topUp();
+    const auto readOn = [&](int times) {
+        for (int i = 0; i < times; ++i) {
+            const std::vector<float> more = rig.readAll();
+            out.insert(out.end(), more.begin(), more.end());
+            rig.topUp();
+        }
+    };
+    const auto readPart = [&](unsigned int frames) {
+        std::vector<float> part(frames * 2);
+        rig.engine.mRenderRing.read(part.data(), frames);
+        out.insert(out.end(), part.begin(), part.end());
+    };
+
+    // A fade turned back must be longer than the window, or it would be
+    // over, and the voice paused, at the write head.
+    const unsigned int fadeFrames =
+        what == "turned back" ? rig.available() * 4 : 882;
+    *fadeFramesOut = fadeFrames;
+    const double fade = static_cast<double>(fadeFrames) / kSampleRate;
+
+    if (what == "pause") {
+        rig.engine.setPauseWithFade(h, true, fade);
+        readOn(6);
+        EXPECT(rig.engine.getFadeOutTimeLeft(h) == 0 && rig.engine.getPause(h),
+               "%s: the voice is not paused", what.c_str());
+        rig.engine.setPauseWithFade(h, false, fade);
+    } else if (what == "seek") {
+        rig.engine.fadeOutAndHold(h, fade);
+        readOn(6);
+        EXPECT(rig.engine.getFadeOutTimeLeft(h) == 0,
+               "%s: the fade out is not over", what.c_str());
+        const SoLoud::result result =
+            rig.engine.seek(h, rig.engine.getStreamPosition(h) + 1.0);
+        EXPECT(result == SoLoud::SO_NO_ERROR, "%s: seek failed (%d)",
+               what.c_str(), (int)result);
+        rig.engine.fadeIn(h, fade);
+    } else {
+        rig.engine.setPauseWithFade(h, true, fade);
+        readOn(1);
+        EXPECT(rig.engine.getFadeOutTimeLeft(h) > 0,
+               "%s: the fade to the pause is over already", what.c_str());
+        rig.engine.setPauseWithFade(h, false, fade);
+        EXPECT(!rig.engine.getPause(h), "%s: still paused", what.c_str());
+    }
+    rig.topUp();
+    // The device is inside the window when the other sound is played.
+    readPart(512);
+    if (withClick)
+        rig.engine.play(click, 1.0f, 1.0f);
+    readOn(8);
+    return out;
+}
+
+// The largest distance of the left channel of `buf` from a voice of level
+// `level` that fades in over `fadeSamples` samples, and the frame of its
+// first sample in `first`. That one is the frame before the first sound:
+// the resampler gives a voice that enters the mix an empty history, so its
+// first sample is a zero whatever the gain, and it is not compared.
+double fadeInError(const std::vector<float>& buf, float level,
+                   unsigned int fadeSamples, long long* first)
+{
+    const size_t frames = buf.size() / 2;
+    size_t sound = frames;
+    for (size_t i = 0; i < frames; ++i) {
+        if (buf[i * 2] != 0.0f) {
+            sound = i;
+            break;
+        }
+    }
+    *first = sound == frames ? -1 : (long long)sound - 1;
+    if (sound == frames || sound == 0)
+        return 1e9;
+    const size_t start = sound - 1;
+    double err = 0;
+    for (size_t i = sound; i < frames; ++i) {
+        const double k = (double)(i - start) + 1.0;
+        const double want = k >= fadeSamples ? level : level * k / fadeSamples;
+        err = std::max(err, std::fabs((double)buf[i * 2] - want));
+    }
+    return err;
+}
+
+// A voice that starts with a fade in (playScheduled with aFadeIn), and the
+// ring. The fade in starts with the first sample of the voice and lasts its
+// time, wherever the start is: at the playhead ("now": the window is mixed
+// again, and the voice starts after the crossfade of the rewrite), further
+// inside the window, or past the write head. The voice waits for its start
+// in silence, for less than a mix quantum when the window is mixed again:
+// the fade in must not be spent there.
+void testFadeInOfAStart()
+{
+    constexpr unsigned int kFadeSamples = 882;
+    for (const long ahead : {0L, 700L, 1000L, 5000L}) {
+        Rig rig;
+        PulseSource a(10000000, 1.0f);
+        rig.topUp();
+        rig.discard(2304);
+        const SoLoud::time playhead = rig.engine.getPlayheadTime();
+        const SoLoud::handle h = rig.engine.playScheduled(
+            ahead == 0 ? 0.0 : playhead + (double)ahead / kSampleRate, a,
+            -1.0f, 0.0f, 0, 1.0f, false, 0.0, 0.0, -1, -1, 0.0,
+            (double)kFadeSamples / kSampleRate);
+        EXPECT(h != 0, "%ld ahead: play failed", ahead);
+        EXPECT(rig.engine.getVolume(h) == 1.0f, "%ld ahead: the volume is %f",
+               ahead, rig.engine.getVolume(h));
+        const std::vector<float> buf =
+            readOn(rig, (unsigned int)ahead + kFadeSamples + 2048);
+        const float level = buf[buf.size() - 2];
+        EXPECT(level > 0.5f, "%ld ahead: the voice is not heard (%f)", ahead,
+               level);
+        long long first = -1;
+        const double err = fadeInError(buf, level, kFadeSamples, &first);
+        const long want = ahead < RETRO_REWRITE_CROSSFADE_FRAMES
+                              ? RETRO_REWRITE_CROSSFADE_FRAMES
+                              : ahead;
+        EXPECT(first >= want && first <= want + 4,
+               "%ld ahead: the voice starts at %lld, expected ~%ld", ahead,
+               first, want);
+        EXPECT(err < 1e-4, "%ld ahead: the fade in is off by %g", ahead, err);
+    }
+
+    // A rollback during the fade in (another voice starts) mixes it again
+    // as it was: the birth of the voice is replayed with its fade in.
+    {
+        constexpr unsigned int kLong = 6000;
+        Rig rig;
+        PulseSource a(10000000, 1.0f);
+        PulseSource silent(64, 0.0f);
+        rig.topUp();
+        rig.discard(2304);
+        const SoLoud::time playhead = rig.engine.getPlayheadTime();
+        rig.engine.playScheduled(playhead + 500.0 / kSampleRate, a, -1.0f, 0.0f,
+                                 0, 1.0f, false, 0.0, 0.0, -1, -1, 0.0,
+                                 (double)kLong / kSampleRate);
+        std::vector<float> buf(1000 * 2);
+        rig.engine.mRenderRing.read(buf.data(), 1000);
+        rig.engine.play(silent);
+        const std::vector<float> rest = readOn(rig, kLong + 2048);
+        buf.insert(buf.end(), rest.begin(), rest.end());
+        const float level = buf[buf.size() - 2];
+        long long first = -1;
+        const double err = fadeInError(buf, level, kLong, &first);
+        EXPECT(first >= 500 && first <= 504,
+               "the voice starts at %lld, expected ~500", first);
+        EXPECT(err < 1e-4,
+               "the fade in after a rollback during it is off by %g", err);
+    }
+}
+
+void testFadeBackInAndARollback()
+{
+    for (const std::string what : {"pause", "seek", "turned back"}) {
+        unsigned int fadeFrames = 0;
+        const std::vector<float> alone = fadeBackIn(what, false, &fadeFrames);
+        const std::vector<float> out = fadeBackIn(what, true, &fadeFrames);
+        const unsigned int frames = (unsigned int)(out.size() / 2);
+        EXPECT(out.size() == alone.size(), "%s: %zu frames and %zu",
+               what.c_str(), out.size() / 2, alone.size() / 2);
+
+        bool clickHeard = false;
+        float difference = 0.0f;
+        long long differsAt = -1;
+        for (unsigned int i = 0; i < frames && i * 2 < alone.size(); ++i) {
+            if (std::fabs(out[i * 2 + 1]) > 0.02f)
+                clickHeard = true;
+            const float d = std::fabs(out[i * 2] - alone[i * 2]);
+            if (d > difference) {
+                difference = d;
+                differsAt = i;
+            }
+        }
+        EXPECT(clickHeard, "%s: the other sound is not heard", what.c_str());
+        EXPECT(difference < 1e-5f,
+               "%s: the sound played at the playhead changed the fades of "
+               "the voice by %f, at frame %lld", what.c_str(), difference,
+               differsAt);
+
+        const FadeShape shape = fadeShape(out, 0, 1024);
+        EXPECT(shape.level > 0.05f, "%s: the voice is not heard (%f)",
+               what.c_str(), shape.level);
+        EXPECT(shape.maxStep < shape.level * 2.0f / fadeFrames,
+               "%s: the largest step is %f at level %f: more than a ramp of "
+               "%u frames makes", what.c_str(), shape.maxStep, shape.level,
+               fadeFrames);
+        EXPECT(std::fabs(std::fabs(out[(frames - 1) * 2]) - shape.level) <
+                   shape.level * 0.01f,
+               "%s: the voice did not come back to its level: %f of %f",
+               what.c_str(), std::fabs(out[(frames - 1) * 2]), shape.level);
+        if (what != "turned back") {
+            // 98% of each of the two ramps is between 1% and 99% of the
+            // level.
+            const long long fading = (long long)(2 * fadeFrames * 0.98);
+            EXPECT((long long)shape.fading >= fading - 6 &&
+                       (long long)shape.fading <= fading + 6,
+                   "%s: %u frames of fade, expected %lld (out and back in)",
+                   what.c_str(), shape.fading, fading);
+        } else {
+            // Down for one window, to three quarters, and back up.
+            float lowest = shape.level;
+            for (unsigned int i = 1024; i < frames; ++i)
+                lowest = std::min(lowest, std::fabs(out[i * 2]));
+            EXPECT(std::fabs(lowest - shape.level * 0.75f) <
+                       shape.level * 0.01f,
+                   "%s: the fade turned back at %f of the level",
+                   what.c_str(), lowest / shape.level);
+        }
+    }
 }
 
 // Regression test for Bug 1 (Moonlight.mid Channel 2 release fade erasure):
@@ -2032,6 +2804,17 @@ void runAll()
     testRetroactivePause();
     testScheduledStopInWindow();
     testScheduledFadeInWindow();
+    testShortFadeThenStopWhenTheRemixIsRefused();
+    testStopWithFade();
+    testStopWithFadeAndARollback();
+    testPauseWithFadeAndARollback();
+    testHoldAndARollback();
+    testScheduledStopWithFadeAndARollback();
+    testScheduledStopWithFade();
+    testScheduledStopWithFadeWhenTheRemixIsRefused();
+    testAStopScheduledAgainDuringItsFade();
+    testFadeInOfAStart();
+    testFadeBackInAndARollback();
     testWriteHeadScheduledFadeSurvivesRetroactivePlay();
     testPitchShiftedResamplerBlockBoundaryContinuity();
     testSubSampleMicrosecondRoundingNoSpuriousRollback();

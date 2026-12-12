@@ -76,7 +76,7 @@ Future<OutputBuffer> testEqualizerFilterSingle() async {
   await delay(500);
 
   // Deactivate the filter
-  filter.deactivate();
+  await filter.deactivate();
   assert(!filter.isActive, 'Parametric EQ filter should be inactive');
   strBuf.writeln('Parametric EQ single filter deactivated');
 
@@ -153,7 +153,7 @@ Future<OutputBuffer> testEqualizerFilterGlobal() async {
   await delay(500);
 
   // Deactivate the filter
-  filter.deactivate();
+  await filter.deactivate();
   assert(!filter.isActive, 'Global parametric EQ filter should be inactive');
   strBuf.writeln('Parametric EQ global filter deactivated');
 

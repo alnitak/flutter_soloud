@@ -186,6 +186,18 @@ namespace SoLoud
 		bool mSourceDrained;
 		unsigned int mDelaySamples;
 		long long mStopSamplesLeft;
+		// ###### flutter_soloud local patch (declick) ######
+		float mDeclickGain;
+		float mDeclickTarget;
+		unsigned int mDeclickSamplesLeft;
+		unsigned int mDeclickDelaySamples;
+		int mDeclickAction;
+		// ###### flutter_soloud local patch (virtual voice fade in) ######
+		bool mLeftMix;
+		// ###### flutter_soloud local patch (gap fade) ######
+		bool mGapHadAudio;
+		unsigned int mGapFadeInFrames;
+		unsigned int mGapFadeInLeft;
 		time mLoopPoint;
 		time mLoopEndPoint;
 		long long mLoopStartFrame;
@@ -210,6 +222,12 @@ namespace SoLoud
 		// voice; a snapshot is only ever restored into the instance it came
 		// from.
 		unsigned long long mFilterId[FILTERS_PER_STREAM];
+		// ###### flutter_soloud local patch (filter fade) ######
+		// The fade of mFilter[i] (FilterInstance::mFadeGain and the two
+		// fields after it), which the mixer moves on with the voice.
+		float mFilterFadeGain[FILTERS_PER_STREAM];
+		float mFilterFadeTarget[FILTERS_PER_STREAM];
+		time mFilterFadeTime[FILTERS_PER_STREAM];
 		// Owned heap snapshots of the voice's filter instances; nullptr where
 		// the slot is empty or the filter cannot be re-mixed.
 		FilterStateSnapshot *mFilterState[FILTERS_PER_STREAM];
@@ -363,7 +381,13 @@ namespace SoLoud
 			PARAM_PAN = 1,
 			PARAM_SPEED = 2,
 			PARAM_PAUSE = 3,
-			PARAM_STOP = 4
+			PARAM_STOP = 4,
+			// ###### flutter_soloud local patch (declick) ######
+			// A ramp of the declick gain (AudioSourceInstance::mDeclickGain)
+			// to mValue over mDuration, followed by mDeclickAction. It is
+			// never applied retroactively: it starts at the write head, and
+			// replay puts it back at that time.
+			PARAM_DECLICK = 5
 		};
 		int mType;
 		// Engine time of the event: for births the first sounding sample,
@@ -389,6 +413,10 @@ namespace SoLoud
 		// PARAM only: fade duration in seconds (0 = step change; replay uses
 		// the zero-duration RETRO_FADE_TIME step for it).
 		time mDuration;
+		// ###### flutter_soloud local patch (declick) ######
+		// PARAM_DECLICK only: what follows the ramp
+		// (AudioSourceInstance::DECLICK_ACTION).
+		int mDeclickAction = 0;
 		// Births only: full POD snapshot of the instance right after
 		// creation, including owned heap snapshots of source/filter state.
 		CheckpointVoice mBirth;

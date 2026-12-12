@@ -588,7 +588,7 @@ void main() {
       bus.setVisualizationEnabled(true);
       final done = Completer<void>();
       bus.audioVisualizationEvents.listen(null, onDone: done.complete);
-      bus.dispose();
+      await bus.dispose();
       await done.future.timeout(const Duration(seconds: 2));
       expect(
         () => bus.setVisualizationEnabled(true),

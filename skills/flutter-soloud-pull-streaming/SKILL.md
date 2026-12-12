@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-pull-streaming
-version: 3
+version: 5
 description: Teaches the pull-buffer streaming API of the flutter_soloud audio plugin — setPullBufferStream with its onMoreDataIsNeeded callback, addPullBufferDataStream with byte offsets, seek via engine re-requests, and bounded-memory playback of huge seekable sources (HTTP range requests, large files). Use when the user asks to stream a large remote/local audio file with seeking (podcast, audiobook, long music track or game soundtrack, encrypted audio), play multi-GB audio without loading it into memory, cut the memory or start-up delay of a big `loadUrl`/`loadMem`, or is deciding between push (setBufferStream) and pull streaming.
 ---
 
@@ -46,7 +46,7 @@ Future<void> playHugeFile(
   final handle = SoLoud.instance.play(source);
 
   // Seeking is free: the engine re-requests data at the new offset.
-  SoLoud.instance.seek(handle, const Duration(minutes: 2));
+  await SoLoud.instance.seek(handle, const Duration(minutes: 2));
 
   // No end-of-stream call exists: when sequential data reaches
   // audioSizeBytes the engine ends the stream itself. A seek to or past the
@@ -130,6 +130,7 @@ rewrite working code, and do not propose it when the simpler call is enough.
 - **One voice per stream.** A pull `AudioSource` is tied to a single playing instance; create a new stream for a new voice. `SoLoudInvalidPullBufferStateCppException` / `SoLoudHashIsNotAPullBufferStreamCppException` mean you called a pull method on the wrong source or at the wrong time.
 - **Web: replacing a stream.** Disposing the old pull source while the audio thread still processes it can crash/deadlock. The example works around this by leaving the old source in the engine and letting callbacks capture their own `currentSource`, dropping callbacks whose source is stale (`currentSource != _source`). Web also requires the server to send CORS headers for Range requests.
 - **Chunk size is yours to choose.** The engine only tells you *where*, not *how much*. ~64 KB keeps HTTP overhead reasonable and the trigger firing; chunks larger than the whole file defeat the pull model (everything decodes in the first callback).
+- **Running out of data does not click.** When the decoded audio runs out, or the stream pauses to buffer (`onBuffering`), the engine fades the sound out and fades it in when it goes on, also after a seek to a part that is not decoded yet. No `fadeVolume` around `onBuffering` or `seek` is needed; for the cut of the seek itself use `seek(handle, pos, fade: ...)` (**flutter-soloud-playback**).
 - **Playhead lives at the buffer's edge.** The decoded window slides forward; the playhead stays near `startTime`, not centered in a large pre-buffered region. Don't design UX around a just_audio-style bufferedPosition far ahead of playback.
 - **Errors from `addPullBufferDataStream` throw.** It returns `PlayerErrors` but throws `SoLoudCppException` on any non-`noError` result (on Web, a call made synchronously inside `onMoreDataIsNeeded` only logs the error) — wrap feeds in try/catch and stop feeding a broken stream.
 - **Ogg Opus with 3 to 8 channels is downmixed to stereo.**

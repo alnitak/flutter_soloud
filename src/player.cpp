@@ -1818,9 +1818,18 @@ void Player::setWaveformSuperwave(unsigned int soundHash, bool superwave)
     static_cast<Basicwave *>(s->sound.get())->setSuperWave(superwave);
 }
 
-void Player::applyPauseState(unsigned int handle, bool pause, bool isUserAction)
+void Player::applyPauseState(unsigned int handle, bool pause, bool isUserAction,
+                             double fadeTime)
 {
-    soloud.setPause(handle, pause);
+    // A fade out is the work of the mixer: while the audio device is not
+    // running it would not advance, and the pause at its end would wait for
+    // the device. Nothing is heard then, so the voice can be paused at once.
+    // A fade in waits for the mixer by itself.
+    if (fadeTime > 0 &&
+        (!pause || getAudioDeviceState() == audioDeviceStarted))
+        soloud.setPauseWithFade(handle, pause, fadeTime);
+    else
+        soloud.setPause(handle, pause);
 
     // Track whether this handle was paused by the user, so the BufferStream
     // buffering logic does not automatically unpause it when data becomes
@@ -1862,10 +1871,13 @@ void Player::applyPauseState(unsigned int handle, bool pause, bool isUserAction)
 
     // When pausing, let the idle policy decide whether the device should be
     // stopped. The scheduler performs the authoritative active-voice check.
+    // A voice that is fading to its pause is still active: the mixer asks
+    // for the check again when it pauses the voice.
     evaluateAudioDeviceIdle();
 }
 
-PlayerErrors Player::setPause(unsigned int handle, bool pause, bool isUserAction)
+PlayerErrors Player::setPause(unsigned int handle, bool pause, bool isUserAction,
+                              double fadeTime)
 {
     if (!mInited.load(std::memory_order_acquire) ||
         !mLifecycleRequestsAccepted.load(std::memory_order_acquire))
@@ -1876,7 +1888,7 @@ PlayerErrors Player::setPause(unsigned int handle, bool pause, bool isUserAction
     if (!isValidHandle(handle))
         return PlayerErrors::soundHandleNotFound;
 
-    applyPauseState(handle, pause, isUserAction);
+    applyPauseState(handle, pause, isUserAction, fadeTime);
     return PlayerErrors::noError;
 }
 
@@ -2745,7 +2757,8 @@ PlayerErrors Player::play(
     double loopingEndAt,
     long long loopingStartOffsetAt,
     long long loopingEndOffsetAt,
-    float scale)
+    float scale,
+    double fadeIn)
 {
     handle = 0;
 
@@ -2759,7 +2772,8 @@ PlayerErrors Player::play(
     if (!paused && soloud.isRenderAheadEnabled())
         return playScheduled(soundHash, handle, 0.0, 0.0, busId, volume, pan,
                              scale, looping, loopingStartAt, loopingEndAt,
-                             loopingStartOffsetAt, loopingEndOffsetAt);
+                             loopingStartOffsetAt, loopingEndOffsetAt, 0.0,
+                             fadeIn);
 
     ActiveSound *sound = findByHash(soundHash);
 
@@ -2849,6 +2863,12 @@ PlayerErrors Player::play(
         }
         setLooping(newHandle, true);
     }
+
+    // The voice is still paused: it starts from silence and fades in when
+    // it is mixed, now or when a voice asked to start paused is resumed (see
+    // SoLoud::Soloud::fadeIn). The fade is not its volume.
+    if (fadeIn > 0)
+        soloud.fadeIn(newHandle, fadeIn);
 
     if (!paused)
     {
@@ -3032,7 +3052,8 @@ PlayerErrors Player::playScheduled(
     double loopingEndAt,
     long long loopingStartOffsetAt,
     long long loopingEndOffsetAt,
-    double repeatEvery)
+    double repeatEvery,
+    double fadeIn)
 {
     handle = 0;
 
@@ -3074,7 +3095,8 @@ PlayerErrors Player::playScheduled(
     {
         newHandle = soloud.playScheduled(
             atTime, *sound->sound.get(), volume, pan, 0, scale, looping,
-            loopingStartAt, loopingEndAt, loopingStartOffsetAt, loopingEndOffsetAt, repeatEvery);
+            loopingStartAt, loopingEndAt, loopingStartOffsetAt, loopingEndOffsetAt, repeatEvery,
+                fadeIn);
     }
     else
     {
@@ -3082,7 +3104,8 @@ PlayerErrors Player::playScheduled(
         if (it != busMap.end())
             newHandle = it->second.bus.playScheduled(
                 atTime, *sound->sound.get(), volume, pan, scale, looping,
-                loopingStartAt, loopingEndAt, loopingStartOffsetAt, loopingEndOffsetAt, repeatEvery);
+                loopingStartAt, loopingEndAt, loopingStartOffsetAt, loopingEndOffsetAt, repeatEvery,
+                fadeIn);
         else
             return PlayerErrors::busIdNotFound;
     }
@@ -3123,9 +3146,9 @@ void Player::stopRepeating(unsigned int handle)
     soloud.stopRepeating(handle);
 }
 
-void Player::stopScheduled(unsigned int handle, double atTime)
+void Player::stopScheduled(unsigned int handle, double atTime, double fadeTime)
 {
-    soloud.scheduleStopAt(handle, atTime);
+    soloud.scheduleStopAt(handle, atTime, fadeTime);
 }
 
 void Player::fadeScheduled(unsigned int handle, double atTime, float to,
@@ -3134,7 +3157,7 @@ void Player::fadeScheduled(unsigned int handle, double atTime, float to,
     soloud.scheduleFadeAt(handle, atTime, to, fadeTime, thenStop);
 }
 
-PlayerErrors Player::stop(unsigned int handle)
+PlayerErrors Player::stop(unsigned int handle, double fadeTime)
 {
     if (!mInited.load(std::memory_order_acquire) ||
         !mLifecycleRequestsAccepted.load(std::memory_order_acquire))
@@ -3153,19 +3176,35 @@ PlayerErrors Player::stop(unsigned int handle)
         return soundHandleNotFound;
     }
 
-    soloud.stop(handle);
+    // A fade is the work of the mixer: while the audio device is not running
+    // the volume does not move, and the stop at the end of the fade would
+    // wait for the device. Nothing is heard then, so the voice can be cut.
+    if (fadeTime > 0 && getAudioDeviceState() == audioDeviceStarted)
+        soloud.stopWithFade(handle, fadeTime);
+    else
+        soloud.stop(handle);
     // After stopping, check if there are any remaining active voices. If no
     // voices are active, let the idle policy stop the audio device so the OS
-    // can properly manage the audio session.
+    // can properly manage the audio session. A voice that is fading out is
+    // still active: the check runs again when it ends.
     evaluateAudioDeviceIdle();
 
     return noError;
 }
 
-void Player::stopAll()
+void Player::stopAll(double fadeTime)
 {
     if (!mInited)
         return;
+
+    // A fade is the work of the mixer (see stop()). The voices that fade
+    // are still active: the idle policy runs again when they end.
+    if (fadeTime > 0 && getAudioDeviceState() == audioDeviceStarted)
+    {
+        soloud.stopAllWithFade(fadeTime);
+        evaluateAudioDeviceIdle();
+        return;
+    }
 
     // Stop every active voice. SoLoud dispatches the voice-ended callback
     // for each stopped voice (see Soloud::stopVoice_internal), which removes
@@ -3178,10 +3217,25 @@ void Player::stopAll()
     pauseEngine();
 }
 
-void Player::stopAudioSource(unsigned int soundHash)
+void Player::stopAudioSource(unsigned int soundHash, double fadeTime)
 {
     if (!mInited)
         return;
+
+    // A fade is the work of the mixer (see stop()). The voices that fade
+    // are still active: the idle policy runs again when they end.
+    if (fadeTime > 0 && getAudioDeviceState() == audioDeviceStarted)
+    {
+        {
+            std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
+            ActiveSound *sound = findByHashUnlocked(soundHash);
+            if (sound == nullptr || sound->sound == nullptr)
+                return;
+            soloud.stopAudioSourceWithFade(*sound->sound, fadeTime);
+        }
+        evaluateAudioDeviceIdle();
+        return;
+    }
 
     {
         std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
@@ -3591,7 +3645,7 @@ double Player::getLength(unsigned int soundHash)
 }
 
 // time in seconds
-PlayerErrors Player::seek(SoLoud::handle handle, float time)
+PlayerErrors Player::canSeek(SoLoud::handle handle)
 {
     if (!mInited.load(std::memory_order_acquire))
         return backendNotInited;
@@ -3608,9 +3662,45 @@ PlayerErrors Player::seek(SoLoud::handle handle, float time)
     {
         return bufferStreamWithReleasedBufferTypeCannotBeSeeked;
     }
+    return noError;
+}
+
+PlayerErrors Player::seek(SoLoud::handle handle, float time)
+{
+    const PlayerErrors error = canSeek(handle);
+    if (error != noError)
+        return error;
 
     SoLoud::result result = soloud.seek(handle, time);
     return fromSoLoudError(result);
+}
+
+PlayerErrors Player::seekFadeOut(SoLoud::handle handle, double fadeTime)
+{
+    const PlayerErrors error = canSeek(handle);
+    if (error != noError)
+        return error;
+
+    // The fade is the work of the mixer: while the audio device is not
+    // running it would not advance, and nothing is heard anyway.
+    if (fadeTime > 0 && getAudioDeviceState() == audioDeviceStarted)
+        soloud.fadeOutAndHold(handle, fadeTime);
+    return noError;
+}
+
+double Player::getFadeOutTimeLeft(SoLoud::handle handle)
+{
+    if (!mInited.load(std::memory_order_acquire))
+        return 0;
+    return soloud.getFadeOutTimeLeft(handle);
+}
+
+PlayerErrors Player::seekFadeIn(SoLoud::handle handle, double fadeTime)
+{
+    if (!mInited.load(std::memory_order_acquire))
+        return backendNotInited;
+    soloud.fadeIn(handle, fadeTime);
+    return noError;
 }
 
 // returns time in seconds
@@ -3830,9 +3920,9 @@ void Player::schedulePause(SoLoud::handle handle, float time)
     soloud.schedulePause(handle, time);
 }
 
-void Player::scheduleStop(SoLoud::handle handle, float time)
+void Player::scheduleStop(SoLoud::handle handle, double time, double fadeTime)
 {
-    soloud.scheduleStop(handle, time);
+    soloud.scheduleStop(handle, time, fadeTime);
 }
 
 void Player::oscillateVolume(SoLoud::handle handle, float from, float to, float time)
@@ -3902,7 +3992,8 @@ PlayerErrors Player::play3d(
     double loopingEndAt,
     long long loopingStartOffsetAt,
     long long loopingEndOffsetAt,
-    float scale)
+    float scale,
+    double fadeIn)
 {
     handle = 0;
 
@@ -3912,7 +4003,8 @@ PlayerErrors Player::play3d(
         return play3dScheduled(soundHash, handle, 0.0, 0.0, busId, posX, posY,
                                posZ, velX, velY, velZ, volume, scale, looping,
                                loopingStartAt, loopingEndAt,
-                               loopingStartOffsetAt, loopingEndOffsetAt);
+                               loopingStartOffsetAt, loopingEndOffsetAt, 0.0,
+                               fadeIn);
 
     ActiveSound *sound = findByHash(soundHash);
     if (sound == 0)
@@ -4009,6 +4101,12 @@ PlayerErrors Player::play3d(
         }
         setLooping(newHandle, true);
     }
+
+    // The voice is still paused: it starts from silence and fades in when
+    // it is mixed, now or when a voice asked to start paused is resumed (see
+    // SoLoud::Soloud::fadeIn). The fade is not its volume.
+    if (fadeIn > 0)
+        soloud.fadeIn(newHandle, fadeIn);
 
     if (!paused)
     {
@@ -4164,7 +4262,8 @@ PlayerErrors Player::play3dScheduled(
     double loopingEndAt,
     long long loopingStartOffsetAt,
     long long loopingEndOffsetAt,
-    double repeatEvery)
+    double repeatEvery,
+    double fadeIn)
 {
     handle = 0;
 
@@ -4215,7 +4314,7 @@ PlayerErrors Player::play3dScheduled(
             loopingStartAt,
             loopingEndAt,
             loopingStartOffsetAt,
-            loopingEndOffsetAt, repeatEvery);
+            loopingEndOffsetAt, repeatEvery, fadeIn);
     }
     else
     {
@@ -4232,7 +4331,7 @@ PlayerErrors Player::play3dScheduled(
                 loopingStartAt,
                 loopingEndAt,
                 loopingStartOffsetAt,
-                loopingEndOffsetAt, repeatEvery);
+                loopingEndOffsetAt, repeatEvery, fadeIn);
         else
             return PlayerErrors::busIdNotFound;
     }

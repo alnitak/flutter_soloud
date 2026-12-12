@@ -97,6 +97,9 @@ BufferStreamInstance::BufferStreamInstance(BufferStream *aParent) {
   mParent = aParent;
   mOffset = 0;
   samplerateAlreadySet = false;
+  // The data of a stream can run out before its end: the mixer fades the
+  // sound out and back in around the gap instead of cutting it.
+  mFadesGaps = true;
   if (mParent == nullptr) return;
   // The first decode and a reset change these under the buffer mutex.
   std::lock_guard<std::recursive_mutex> lock(mParent->mBuffer.bufferMutex);
@@ -330,7 +333,11 @@ unsigned int BufferStreamInstance::getAudio(float *aBuffer,
         // the list's user-paused flag, which a user pause can leave set on a
         // voice unpaused through its group, is cleared by the next buffering
         // check (BufferStream::takeBufferingPause()).
-        mPausedForBuffering.store(true);
+        // A pause the user asked for with a fade may still be fading
+        // (DECLICK_PAUSE): the pause is the user's then, and data that
+        // arrives must not resume the voice.
+        if (mDeclickAction != SoLoud::AudioSourceInstance::DECLICK_PAUSE)
+          mPausedForBuffering.store(true);
         mParent->callOnBufferingCallback(true, findOwnHandleLocked(),
                                          mStreamPosition);
       }

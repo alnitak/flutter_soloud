@@ -651,6 +651,27 @@ extern "C"
   FFI_PLUGIN_EXPORT enum PlayerErrors setPause(unsigned int handle,
                                                bool pause);
 
+  /// Pause or unpause the sound identified by [handle] with a fade, so that
+  /// neither the pause nor the resume cuts the waveform (a click).
+  ///
+  /// [handle] a voice or a voice group.
+  /// [pause] not 0 to pause, 0 to resume.
+  /// [fadeTime] the duration of the fade, in seconds. 0 is [setPause].
+  ///
+  /// Pausing: a voice that is being heard fades to silence and is paused at
+  /// the end of the fade; [getPause] is true from the call on. A voice that
+  /// is not heard, and every voice while the audio device is not running,
+  /// is paused at once.
+  /// Resuming: a paused voice fades in from silence, and one that is still
+  /// fading to its pause turns back from where it is.
+  /// Returns [PlayerErrors.noError] if success, [PlayerErrors.backendNotInited]
+  /// if the engine is not initialized, [PlayerErrors.invalidParameter] if
+  /// [fadeTime] is negative or not finite,
+  /// [PlayerErrors.soundHandleNotFound] if [handle] is not valid.
+  FFI_PLUGIN_EXPORT enum PlayerErrors setPauseWithFade(unsigned int handle,
+                                                       int pause,
+                                                       double fadeTime);
+
   /// Gets the pause state
   ///
   /// [handle] the sound handle
@@ -709,6 +730,22 @@ extern "C"
       bool paused, bool looping, double loopingStartAt, double loopingEndAt,
       int loopingStartOffsetAt, int loopingEndOffsetAt, float scale,
       unsigned int *handle);
+
+  /// [play] with a fade in.
+  ///
+  /// This additive entry point preserves the ABI of [play].
+  /// [fadeIn] seconds over which the sound goes from silence to its volume,
+  /// counted from its first sample. The fade is not the volume of the
+  /// sound: [getVolume] reads the same during it. A sound that starts
+  /// [paused] fades in when it is resumed. 0 starts the sound at its volume,
+  /// as [play].
+  /// Returns [PlayerErrors.invalidParameter] when [fadeIn] is negative or
+  /// not finite, else what [play] returns.
+  FFI_PLUGIN_EXPORT enum PlayerErrors playWithFadeIn(
+      unsigned int soundHash, unsigned int busId, float volume, float pan,
+      bool paused, bool looping, double loopingStartAt, double loopingEndAt,
+      int loopingStartOffsetAt, int loopingEndOffsetAt, float scale,
+      double fadeIn, unsigned int *handle);
 
   /// Variant of [play] that takes an additional parameter, the time offset
   /// for the sound.
@@ -880,6 +917,19 @@ extern "C"
   /// should stop
   FFI_PLUGIN_EXPORT void stopScheduled(unsigned int handle, double atTime);
 
+  /// [stopScheduled] with a fade: the sound fades to silence over the
+  /// [fadeTime] seconds before [atTime], where the fade ends and the sound
+  /// stops. When [atTime] is nearer than [fadeTime] the fade starts now and
+  /// takes the time there is; a time in the past stops the sound
+  /// immediately. 0 is [stopScheduled]. A [handle] that is not valid is
+  /// ignored.
+  ///
+  /// Returns [PlayerErrors.noError] if success, [PlayerErrors.backendNotInited]
+  /// if the engine is not initialized, [PlayerErrors.invalidParameter] if
+  /// [atTime] or [fadeTime] is not finite or [fadeTime] is negative.
+  FFI_PLUGIN_EXPORT enum PlayerErrors stopScheduledWithFade(
+      unsigned int handle, double atTime, double fadeTime);
+
   /// Fade the volume of a sound starting at an absolute engine time
   /// (see [getEngineTime]).
   ///
@@ -905,6 +955,24 @@ extern "C"
   /// [handle] is not valid (for example the voice has already ended).
   FFI_PLUGIN_EXPORT enum PlayerErrors stop(unsigned int handle);
 
+  /// Stop the sound identified by [handle] at the end of a fade to silence,
+  /// instead of cutting it as [stop] does (a cut waveform is a click).
+  ///
+  /// [handle] a voice or a voice group.
+  /// [fadeTime] the duration of the fade, in seconds. 0 stops at once, as
+  /// [stop].
+  ///
+  /// A voice that is not being heard (paused, under a paused bus, not started
+  /// yet, silent) is stopped at once, and so is every voice while the audio
+  /// device is not running. A voice with a stop already scheduled keeps the
+  /// nearest end.
+  /// Returns [PlayerErrors.noError] if success, [PlayerErrors.backendNotInited]
+  /// if the engine is not initialized, [PlayerErrors.invalidParameter] if
+  /// [fadeTime] is negative or not finite,
+  /// [PlayerErrors.soundHandleNotFound] if [handle] is not valid.
+  FFI_PLUGIN_EXPORT enum PlayerErrors stopWithFade(unsigned int handle,
+                                                   double fadeTime);
+
   /// Stop all playing voices without disposing the loaded sounds.
   ///
   /// Each stopped voice triggers the voice-ended callback (dispatched by
@@ -917,6 +985,26 @@ extern "C"
   /// Each stopped voice triggers the voice-ended callback (dispatched by
   /// SoLoud itself), so Dart is notified for every handle like with [stop].
   FFI_PLUGIN_EXPORT void stopAudioSource(unsigned int soundHash);
+
+  /// [stopAll] with a fade: the voices that are being heard fade to silence
+  /// over [fadeTime] seconds and stop at the end of the fade, as with
+  /// [stopWithFade]. 0 stops at once, as [stopAll].
+  ///
+  /// Returns [PlayerErrors.noError] if success, [PlayerErrors.backendNotInited]
+  /// if the engine is not initialized, [PlayerErrors.invalidParameter] if
+  /// [fadeTime] is negative or not finite.
+  FFI_PLUGIN_EXPORT enum PlayerErrors stopAllWithFade(double fadeTime);
+
+  /// [stopAudioSource] with a fade: the voices of the sound that are being
+  /// heard fade to silence over [fadeTime] seconds and stop at the end of
+  /// the fade, as with [stopWithFade]. 0 stops at once, as [stopAudioSource].
+  /// A [soundHash] that is not loaded is ignored.
+  ///
+  /// Returns [PlayerErrors.noError] if success, [PlayerErrors.backendNotInited]
+  /// if the engine is not initialized, [PlayerErrors.invalidParameter] if
+  /// [fadeTime] is negative or not finite.
+  FFI_PLUGIN_EXPORT enum PlayerErrors stopAudioSourceWithFade(
+      unsigned int soundHash, double fadeTime);
 
   /// Stop all handles of the already loaded sound identified by [hash] and
   /// dispose it
@@ -1021,6 +1109,40 @@ extern "C"
   /// [handle] the sound handle
   /// Returns [PlayerErrors.noError] if success
   FFI_PLUGIN_EXPORT enum PlayerErrors seek(unsigned int handle, float time);
+
+  /// The first half of a seek with a fade: the voices of [handle] that are
+  /// being heard fade to silence over [fadeTime] seconds and play on there,
+  /// so that the [seek] that follows cuts nothing that is heard. The caller
+  /// waits until [getFadeOutTimeLeft] is 0, calls [seek] and then
+  /// [seekFadeIn].
+  ///
+  /// A voice left silent comes back by itself about a second later if
+  /// [seekFadeIn] is never called.
+  /// With [fadeTime] 0, or while the audio device is not running, nothing
+  /// fades: the checks are made all the same.
+  /// Returns what [seek] would return for [handle] before seeking it:
+  /// [PlayerErrors.noError] if it can be seeked,
+  /// [PlayerErrors.backendNotInited], [PlayerErrors.invalidParameter] (also
+  /// for a [fadeTime] that is negative or not finite),
+  /// [PlayerErrors.bufferStreamWithReleasedBufferTypeCannotBeSeeked].
+  FFI_PLUGIN_EXPORT enum PlayerErrors seekFadeOut(unsigned int handle,
+                                                  double fadeTime);
+
+  /// The seconds of audio still to be mixed before the voices of [handle]
+  /// that are fading to silence for a seek ([seekFadeOut]) or for a pause
+  /// ([setPauseWithFade]) are silent. 0 when none is, also for a handle that
+  /// is not valid.
+  FFI_PLUGIN_EXPORT double getFadeOutTimeLeft(unsigned int handle);
+
+  /// The second half of a seek with a fade: the voices of [handle] that
+  /// [seekFadeOut] silenced go back to full gain over [fadeTime] seconds. A
+  /// paused voice (also one waiting for the data of its stream) starts from
+  /// silence when it resumes.
+  /// Returns [PlayerErrors.noError] if success, [PlayerErrors.backendNotInited]
+  /// if the engine is not initialized, [PlayerErrors.invalidParameter] if
+  /// [fadeTime] is negative or not finite.
+  FFI_PLUGIN_EXPORT enum PlayerErrors seekFadeIn(unsigned int handle,
+                                                 double fadeTime);
 
   /// Get current sound position  in seconds
   ///
@@ -1185,6 +1307,18 @@ extern "C"
   FFI_PLUGIN_EXPORT enum PlayerErrors scheduleStop(unsigned int handle,
                                                    float time);
 
+  /// [scheduleStop] with a fade: the sound fades to silence over the
+  /// [fadeTime] seconds before the stop, which comes [time] seconds from
+  /// now, on that sample. When [time] is shorter than [fadeTime] the fade
+  /// starts now and takes the time there is. 0 is [scheduleStop].
+  ///
+  /// Returns [PlayerErrors.noError] if success, [PlayerErrors.backendNotInited]
+  /// if the engine is not initialized, [PlayerErrors.soundHandleNotFound] if
+  /// [handle] is not valid, [PlayerErrors.invalidParameter] if [time] or
+  /// [fadeTime] is not finite or [fadeTime] is negative.
+  FFI_PLUGIN_EXPORT enum PlayerErrors scheduleStopWithFade(
+      unsigned int handle, double time, double fadeTime);
+
   /// Set fader to oscillate the volume at specified frequency.
   FFI_PLUGIN_EXPORT enum PlayerErrors
   oscillateVolume(unsigned int handle, float from, float to, float time);
@@ -1287,6 +1421,54 @@ extern "C"
   FFI_PLUGIN_EXPORT enum PlayerErrors removeFilter(unsigned int soundHash,
                                                    unsigned int busId,
                                                    enum FilterType filterType);
+
+  /// [addFilter], or [addCustomFilter] when [filterType] is the custom
+  /// filter, with a fade in.
+  ///
+  /// [customFilterId] the slot of the custom filter, ignored for the other
+  /// filter types.
+  /// [fadeTime] seconds over which the filter fades in on what is playing:
+  /// the unfiltered sound crossfades with the filtered one, without touching
+  /// the parameters of the filter. 0 adds it at once.
+  ///
+  /// A filter that is fading out ([fadeOutFilter]) is not added again: it
+  /// stays where it is in the stack and fades back in from where its fade
+  /// is. The same happens, at once, with [addFilter] and [addCustomFilter].
+  ///
+  /// Returns [PlayerErrors.invalidParameter] when [fadeTime] is negative or
+  /// not finite, else what [addFilter] returns.
+  FFI_PLUGIN_EXPORT enum PlayerErrors addFilterWithFade(
+      unsigned int soundHash, unsigned int busId, enum FilterType filterType,
+      int customFilterId, int position, double fadeTime);
+
+  /// Start the fade out of the active filter [filterType] of [soundHash],
+  /// [busId] or the global filters, before it is removed: what is playing
+  /// crossfades to the unfiltered sound over [fadeTime] seconds, and a sound
+  /// that starts meanwhile does not have the filter. The filter stays
+  /// active: remove it with [removeFilter] or [removeCustomFilter] when
+  /// [getFilterFadeOutState] no longer reports that it is fading out.
+  ///
+  /// With 0, or while the audio device is not running (the fade could not
+  /// advance and nothing is heard), the filter is silenced at once.
+  ///
+  /// [customFilterId] the slot of the custom filter, ignored for the other
+  /// filter types.
+  /// Returns [PlayerErrors.filterNotFound] when the filter is not active
+  /// and [PlayerErrors.invalidParameter] when [fadeTime] is negative or not
+  /// finite.
+  FFI_PLUGIN_EXPORT enum PlayerErrors fadeOutFilter(
+      unsigned int soundHash, unsigned int busId, enum FilterType filterType,
+      int customFilterId, double fadeTime);
+
+  /// Where the fade out started by [fadeOutFilter] is. [state] receives:
+  /// 0 when the filter is not fading out (it is not active, or it was added
+  /// again meanwhile), 1 while the fade is being mixed, 2 when it is over:
+  /// removing the filter then changes nothing in what is heard. The fade of
+  /// a sound that is not being mixed (paused, not started yet) is not
+  /// waited for.
+  FFI_PLUGIN_EXPORT enum PlayerErrors getFilterFadeOutState(
+      unsigned int soundHash, unsigned int busId, enum FilterType filterType,
+      int customFilterId, int *state);
 
   /// Set the effect parameter with id [attributeId]
   /// of [filterType] with [value] value.
@@ -1478,6 +1660,18 @@ extern "C"
       bool paused, bool looping, double loopingStartAt, double loopingEndAt,
       int loopingStartOffsetAt, int loopingEndOffsetAt, float scale,
       unsigned int *handle);
+
+  /// [play3dWithLoopPoints] with a fade in, see [playWithFadeIn].
+  ///
+  /// This additive entry point preserves the ABI of [play3dWithLoopPoints].
+  /// Returns [PlayerErrors.invalidParameter] when [fadeIn] is negative or
+  /// not finite, else what [play3dWithLoopPoints] returns.
+  FFI_PLUGIN_EXPORT enum PlayerErrors play3dWithFadeIn(
+      unsigned int soundHash, unsigned int busId, float posX, float posY,
+      float posZ, float velX, float velY, float velZ, float volume,
+      bool paused, bool looping, double loopingStartAt, double loopingEndAt,
+      int loopingStartOffsetAt, int loopingEndOffsetAt, float scale,
+      double fadeIn, unsigned int *handle);
 
   /// play3dClocked() is the 3d version of the playClocked() call.
   ///

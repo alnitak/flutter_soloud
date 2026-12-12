@@ -19,6 +19,8 @@ struct FilterObject {
   FilterType type;
   std::unique_ptr<SoLoud::Filter> filter;
   int customFilterId;
+  /// The filter is fading out to be removed (Filters::fadeOutFilter).
+  bool fadingOut = false;
 
   FilterObject(FilterType t, SoLoud::Filter *f, int cid = -1)
       : type(t), filter(f), customFilterId(cid) {}
@@ -40,8 +42,45 @@ public:
   /// Adds [filterType] at [position] in the stack, `0` first: the filters
   /// from there move up by one. `-1` adds it last. A position past the
   /// number of active filters is invalidParameter.
+  ///
+  /// With [fadeTime] greater than 0 the filter fades in over that many
+  /// seconds on what is playing: the unfiltered sound crossfades with the
+  /// filtered one sample by sample (SoLoud::Soloud::fadeFilter), without
+  /// touching the filter's parameters. A voice that starts later has the
+  /// filter from its first sample.
+  ///
+  /// A filter that is fading out (fadeOutFilter) is not added again: it
+  /// stays where it is in the stack and fades back in from where its fade
+  /// is, at the pace of [fadeTime] for a whole fade, or at once with 0.
   PlayerErrors addFilter(FilterType filterType, int customFilterId = -1,
-                         int position = -1);
+                         int position = -1, double fadeTime = 0);
+
+  /// What getFilterFadeOutState() returns.
+  enum FadeOutState {
+    /// The filter is not active, or it is and is not fading out.
+    notFadingOut = 0,
+    /// The fade started by fadeOutFilter() is still being mixed.
+    fadingOut = 1,
+    /// The fade is over: removing the filter now changes nothing in what is
+    /// heard.
+    fadedOut = 2,
+  };
+
+  /// Starts the fade out of the active [filterType] over [fadeTime]
+  /// seconds: what is playing crossfades to the unfiltered sound, and the
+  /// voices that start meanwhile do not have the filter. The filter stays
+  /// active, where it is in the stack: the caller removes it with
+  /// removeFilter() when getFilterFadeOutState() is no longer fadingOut.
+  /// With 0 the filter is silenced at once. Returns filterNotFound when the
+  /// filter is not active.
+  PlayerErrors fadeOutFilter(FilterType filterType, int customFilterId,
+                             double fadeTime);
+
+  /// Where the fade out of [filterType] is, see FadeOutState. The fade of a
+  /// voice that is not being mixed (paused, inaudible, not started yet) does
+  /// not advance and is not waited for.
+  FadeOutState getFilterFadeOutState(FilterType filterType,
+                                     int customFilterId = 0);
 
   /// Moves the active [filterType] to [position] in the stack, and the
   /// filters between by one. The live instances move as they are, so the
@@ -98,6 +137,15 @@ private:
   /// On a bus, [handle] becomes the bus's voice.
   PlayerErrors findParam(SoLoud::handle &handle, FilterType filterType,
                          int attributeId, int customFilterId, int &index);
+
+  /// Fades the live instances of the filter at [index] in ([on]) or out.
+  void fadeInstances(int index, bool on, double fadeTime);
+
+  /// Whether no live instance of the filter at [index] is still fading.
+  bool fadeDone(int index);
+
+  /// Marks the filter at [index] as fading out, or no longer.
+  void setFadingOut(int index, bool value);
 
   /// main SoLoud engine, the one used by player.cpp
   SoLoud::Soloud *mSoloud;

@@ -65,6 +65,63 @@ void main() {
     expect(watch.elapsedMilliseconds, greaterThanOrEqualTo(200));
   });
 
+  // stop() gives up waiting for the voice to end after 300 ms, with a severe
+  // log: a future that completes that late was left without its event.
+  const withoutEvent = 250;
+
+  test('two stops of the same handle in a row both complete', () async {
+    final handle = SoLoud.instance.play(sound);
+    final watch = Stopwatch()..start();
+    final first = SoLoud.instance.stop(handle);
+    final second = SoLoud.instance.stop(handle);
+    await Future.wait([first, second]).timeout(timeout);
+    expect(watch.elapsedMilliseconds, lessThan(withoutEvent));
+    expect(SoLoud.instance.getIsValidVoiceHandle(handle), isFalse);
+    expect(sound.handles, isEmpty);
+  });
+
+  test('stop of a voice group completes when its voices have ended', () async {
+    final voices = [
+      SoLoud.instance.play(sound),
+      SoLoud.instance.play(sound),
+      SoLoud.instance.play(sound),
+    ];
+    final other = SoLoud.instance.play(sound);
+    final group = SoLoud.instance.createVoiceGroup();
+    SoLoud.instance.addVoicesToGroup(group, voices);
+
+    final watch = Stopwatch()..start();
+    await SoLoud.instance.stop(group).timeout(timeout);
+    expect(watch.elapsedMilliseconds, lessThan(withoutEvent));
+    for (final voice in voices) {
+      expect(SoLoud.instance.getIsValidVoiceHandle(voice), isFalse);
+    }
+    // The voices it stopped are cleared from the sound, as after the stop
+    // of a single voice; the one outside the group plays on.
+    expect(sound.handles, {other});
+    expect(SoLoud.instance.getIsValidVoiceHandle(other), isTrue);
+
+    // An empty group has nothing to wait for.
+    watch.reset();
+    await SoLoud.instance.stop(group).timeout(timeout);
+    expect(watch.elapsedMilliseconds, lessThan(withoutEvent));
+    SoLoud.instance.destroyVoiceGroup(group);
+  });
+
+  test('stop of the handle of a mixing bus completes', () async {
+    final bus = SoLoud.instance.createMixingBus();
+    final busHandle = bus.playOnEngine();
+    final voice = bus.play(sound);
+    expect(SoLoud.instance.getIsValidVoiceHandle(busHandle), isTrue);
+
+    final watch = Stopwatch()..start();
+    await SoLoud.instance.stop(busHandle).timeout(timeout);
+    expect(watch.elapsedMilliseconds, lessThan(withoutEvent));
+    expect(SoLoud.instance.getIsValidVoiceHandle(busHandle), isFalse);
+    await SoLoud.instance.stop(voice).timeout(timeout);
+    await bus.dispose();
+  });
+
   test('a manual stop before a scheduled stop wins', () async {
     final handle = SoLoud.instance.play(sound);
     SoLoud.instance.scheduleStop(handle, const Duration(seconds: 5));

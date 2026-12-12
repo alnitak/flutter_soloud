@@ -103,7 +103,7 @@ Future<OutputBuffer> testBusVisualization() async {
     'A low-pass on the bus should take the treble out of its FFT data '
     '(treble $open without it, $filtered with it)',
   );
-  lowPass.deactivate();
+  await lowPass.deactivate();
   strBuf
     ..writeln('Treble without and with a low-pass: $open, $filtered')
     // ======================================================================
@@ -247,9 +247,9 @@ Future<OutputBuffer> testBusVisualization() async {
   strBuf.writeln('=== Disposing closes the stream ===');
   final closed = Completer<void>();
   emptyBus.audioVisualizationEvents.listen(null, onDone: closed.complete);
-  emptyBus.dispose();
+  await emptyBus.dispose();
   await closed.future.timeout(const Duration(seconds: 1));
-  bus.dispose();
+  await bus.dispose();
 
   deinit();
 

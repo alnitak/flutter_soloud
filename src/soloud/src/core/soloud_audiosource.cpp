@@ -117,6 +117,22 @@ namespace SoLoud
 		mStopSamplesLeft = -1;
 		// ###### flutter_soloud local patch (retired voices) ######
 		mStopEngineTime = -1;
+		// ###### flutter_soloud local patch (stop fade) ######
+		mStopFadeSamples = 0;
+		// ###### flutter_soloud local patch (declick) ######
+		mDeclickGain = 1.0f;
+		mDeclickTarget = 1.0f;
+		mDeclickSamplesLeft = 0;
+		mDeclickDelaySamples = 0;
+		mDeclickAction = DECLICK_NONE;
+		// ###### flutter_soloud local patch (virtual voice fade in) ######
+		mLeftMix = false;
+		// ###### flutter_soloud local patch (gap fade) ######
+		mFadesGaps = false;
+		mGapHadAudio = false;
+		mGapFadeInFrames = 0;
+		mGapFadeInLeft = 0;
+		mGapSilence = false;
 		mOverallVolume = 0;
 		mOverallRelativePlaySpeed = 1;
 	}

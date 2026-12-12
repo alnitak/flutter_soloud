@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_soloud/src/audio_source.dart';
 import 'package:flutter_soloud/src/bindings/bindings_player.dart';
 import 'package:flutter_soloud/src/bindings/soloud_controller.dart';
@@ -26,6 +28,153 @@ import 'package:meta/meta.dart';
 
 const bool _kIsWeb = bool.fromEnvironment('dart.library.js_interop');
 
+/// A filter that is fading out before it is removed.
+class _FilterFadeOut {
+  _FilterFadeOut(Duration fade)
+    : fadeEnd = fade,
+      limit = fade + _fadeOutTimeout;
+
+  final Completer<void> completer = Completer<void>();
+
+  /// Counts from the first request to fade the filter out.
+  final Stopwatch watch = Stopwatch()..start();
+
+  /// When, on [watch], the fade should be over.
+  Duration fadeEnd;
+
+  /// When, on [watch], the filter is removed even if its fade is not over.
+  Duration limit;
+}
+
+/// The filters that are fading out before they are removed, by scope (sound
+/// hash and bus id, both 0 for the global filters), type and custom slot.
+final Map<(int, int, FilterType, int), _FilterFadeOut> _filterFadeOuts = {};
+
+/// How long past its time a fade out is waited for. The fade advances with
+/// the mixer: one that stopped (the audio device was stopped or interrupted)
+/// must not keep the filter active.
+const _fadeOutTimeout = Duration(milliseconds: 300);
+
+/// How often a fade out is asked for: often when it should be over, less
+/// often before that (a later request may have made it shorter).
+const _fadeOutPollShort = Duration(milliseconds: 2);
+const _fadeOutPollLong = Duration(milliseconds: 20);
+
+/// Deactivates the filter [filterType] (the custom filter slot
+/// [customFilterId] for [FilterType.customFilter]) of the scope [soundHash]
+/// and [busId]: [remove] removes it, here when [fade] is zero or nothing
+/// plays through the filter, otherwise at the end of its fade out.
+///
+/// The returned future completes when the filter has been removed, or when
+/// its fade out has been turned back (see [FilterBase.deactivate]).
+@internal
+Future<void> deactivateFilter(
+  FilterType filterType,
+  SoundHash? soundHash,
+  int? busId, {
+  required Duration fade,
+  required void Function() remove,
+  int customFilterId = 0,
+}) {
+  if (_kIsWeb && soundHash != null) {
+    throw const SoLoudFilterForSingleSoundOnWebDartException();
+  }
+  if (fade.isNegative) {
+    throw ArgumentError.value(fade, 'fade', 'must not be negative');
+  }
+  // Also of a filter that is fading out: the wait for its fade then finds
+  // that it is no longer there.
+  if (fade == Duration.zero) {
+    remove();
+    return Future<void>.value();
+  }
+
+  final ffi = SoLoudController().soLoudFFI;
+  ({PlayerErrors error, int state}) fadeOutState() => ffi.getFilterFadeOutState(
+    filterType,
+    soundHash: soundHash,
+    busId: busId,
+    customFilterId: customFilterId,
+  );
+
+  final error = ffi.fadeOutFilter(
+    filterType,
+    fade,
+    soundHash: soundHash,
+    busId: busId,
+    customFilterId: customFilterId,
+  );
+  if (error != PlayerErrors.noError) {
+    Logger.root.severe(() => '${filterType.name} deactivate(): $error');
+    throw SoLoudCppException.fromPlayerError(error);
+  }
+  // Nothing plays through the filter: there is no fade to wait for.
+  if (fadeOutState().state != _filterFadingOut) {
+    remove();
+    return Future<void>.value();
+  }
+
+  final key = (soundHash?.hash ?? 0, busId ?? 0, filterType, customFilterId);
+  final pending = _filterFadeOuts[key];
+  if (pending != null) {
+    // The fade that was running goes on with the new time.
+    pending
+      ..fadeEnd = pending.watch.elapsed + fade
+      ..limit = pending.watch.elapsed + fade + _fadeOutTimeout;
+    return pending.completer.future;
+  }
+
+  final fadeOut = _FilterFadeOut(fade);
+  _filterFadeOuts[key] = fadeOut;
+  // A caller that does not wait for the removal must not get an unhandled
+  // error from it: one that awaits the future still receives it.
+  fadeOut.completer.future.ignore();
+  unawaited(() async {
+    Object? failure;
+    StackTrace? stack;
+    try {
+      while (true) {
+        final toEnd = fadeOut.fadeEnd - fadeOut.watch.elapsed;
+        await Future<void>.delayed(
+          toEnd < _fadeOutPollShort
+              ? _fadeOutPollShort
+              : (toEnd > _fadeOutPollLong ? _fadeOutPollLong : toEnd),
+        );
+        final state = fadeOutState();
+        // No longer fading out: removed or activated again meanwhile, or
+        // its sound, its bus or the engine is gone.
+        if (state.error != PlayerErrors.noError ||
+            state.state == _filterNotFadingOut) {
+          break;
+        }
+        if (state.state == _filterFadedOut ||
+            fadeOut.watch.elapsed >= fadeOut.limit) {
+          remove();
+          break;
+        }
+      }
+    } on Object catch (e, s) {
+      failure = e;
+      stack = s;
+    } finally {
+      if (identical(_filterFadeOuts[key], fadeOut)) {
+        _filterFadeOuts.remove(key);
+      }
+      if (failure == null) {
+        fadeOut.completer.complete();
+      } else {
+        fadeOut.completer.completeError(failure, stack);
+      }
+    }
+  }());
+  return fadeOut.completer.future;
+}
+
+/// The states [FlutterSoLoud.getFilterFadeOutState] reports.
+const _filterNotFadingOut = 0;
+const _filterFadingOut = 1;
+const _filterFadedOut = 2;
+
 /// This class serves as a base for all audio filter methods.
 abstract class FilterBase {
   /// The base class common to all filters. It can be used to [activate],
@@ -50,14 +199,35 @@ abstract class FilterBase {
   /// first, and the filters from there move up by one: for example a limiter
   /// stays last when an equalizer is activated with `index: 0`.
   ///
+  /// What is playing changes from the unfiltered to the filtered sound at
+  /// once, which is often heard as a click. With [fade] greater than zero
+  /// the filter fades in over that time instead:
+  ///
+  /// ```dart
+  /// sound.filters.echoFilter.activate(
+  ///   fade: const Duration(milliseconds: 20),
+  /// );
+  /// ```
+  ///
+  /// The fade is a crossfade from the unfiltered to the filtered sound. It
+  /// does not use the `wet` parameter of the filter, which keeps its value
+  /// and can be set or faded at the same time. The sounds that start during
+  /// the fade have the filter from their first sample.
+  ///
+  /// A filter that is fading out (see [deactivate]) is not removed: it
+  /// fades back in over [fade], or is back at once without it, and keeps
+  /// its place and its parameter values. [index] is not used then.
+  ///
   /// Throws [SoLoudFilterForSingleSoundOnWebDartException] if trying to use
   /// a filter for a single sound on the Web platform.
   ///
   /// Throws [SoLoudCppException] if the filter is already active, if 8
   /// filters are already active, or if [index] is negative or greater than
   /// the number of active filters.
-  void activate({int? index}) =>
-      filterType.activate(soundHash, busId, index: index);
+  ///
+  /// Throws [ArgumentError] if [fade] is negative.
+  void activate({int? index, Duration fade = Duration.zero}) =>
+      filterType.activate(soundHash, busId, index: index, fade: fade);
 
   /// Moves this active filter to [index], `0` first, and the filters between
   /// its old and new position by one. It keeps its parameter values and its
@@ -76,9 +246,40 @@ abstract class FilterBase {
 
   /// Deactivate this filter.
   ///
+  /// What is playing changes from the filtered to the unfiltered sound at
+  /// once, which is often heard as a click. With [fade] greater than zero
+  /// the filter fades out over that time first, and is removed at the end
+  /// of the fade:
+  ///
+  /// ```dart
+  /// await sound.filters.echoFilter.deactivate(
+  ///   fade: const Duration(milliseconds: 20),
+  /// );
+  /// ```
+  ///
+  /// The fade is a crossfade from the filtered to the unfiltered sound, and
+  /// does not use the `wet` parameter of the filter. During the fade the
+  /// filter is still active ([isActive] is true and it keeps its [index]),
+  /// and the sounds that start do not have it. [activate] during the fade
+  /// keeps the filter and fades it back in.
+  ///
+  /// The fade advances with the audio that is mixed. When nothing plays
+  /// through the filter, or the audio device is not running, there is
+  /// nothing to fade and the filter is removed at once; a fade that cannot
+  /// end (the device stops meanwhile) is given up shortly after its time.
+  ///
+  /// The returned future completes when the filter has been removed, or
+  /// when it has been activated again. Without [fade] that happens before
+  /// this method returns, so the future does not need to be awaited.
+  ///
   /// Throws [SoLoudFilterForSingleSoundOnWebDartException] if trying to use
   /// a filter for a single sound on the Web platform.
-  void deactivate() => filterType.deactivate(soundHash, busId);
+  ///
+  /// Throws [SoLoudCppException] if the filter is not active.
+  ///
+  /// Throws [ArgumentError] if [fade] is negative.
+  Future<void> deactivate({Duration fade = Duration.zero}) =>
+      filterType.deactivate(soundHash, busId, fade: fade);
 
   /// Returns `-1` if the filter is not active. Otherwise, returns
   /// the index of this filter: its position in the order the active filters
@@ -728,20 +929,32 @@ enum FilterType {
 
   /// Activate this filter. If [soundHash] is null this filter is applied
   /// globally, else to the given [soundHash]. [index] is its position in the
-  /// stack (see [FilterBase.activate]); null adds it last.
+  /// stack (see [FilterBase.activate]); null adds it last. [fade] is the
+  /// time of its fade in.
   ///
   /// Throws [SoLoudFilterForSingleSoundOnWebDartException] if trying to use
   /// a filter for a single sound on the Web platform.
+  ///
+  /// Throws [ArgumentError] if [fade] is negative.
   @internal
-  void activate(SoundHash? soundHash, int? busId, {int? index}) {
+  void activate(
+    SoundHash? soundHash,
+    int? busId, {
+    int? index,
+    Duration fade = Duration.zero,
+  }) {
     if (_kIsWeb && soundHash != null) {
       throw const SoLoudFilterForSingleSoundOnWebDartException();
+    }
+    if (fade.isNegative) {
+      throw ArgumentError.value(fade, 'fade', 'must not be negative');
     }
     final error = SoLoudController().soLoudFFI.addFilter(
       this,
       soundHash: soundHash ?? const SoundHash.invalid(),
       busId: busId,
       index: index ?? -1,
+      fade: fade,
     );
     if (error != PlayerErrors.noError) {
       Logger.root.severe(
@@ -791,27 +1004,39 @@ enum FilterType {
       .index;
 
   /// Deactivate this filter. If [soundHash] is null this filter is removed
-  /// globally, else from the given [soundHash].
+  /// globally, else from the given [soundHash]. With [fade] greater than
+  /// zero it fades out first (see [FilterBase.deactivate]).
   ///
   /// Throws [SoLoudFilterForSingleSoundOnWebDartException] if trying to use
   /// a filter for a single sound on the Web platform.
+  ///
+  /// Throws [ArgumentError] if [fade] is negative.
   @internal
-  void deactivate(SoundHash? soundHash, int? busId) {
-    if (_kIsWeb && soundHash != null) {
-      throw const SoLoudFilterForSingleSoundOnWebDartException();
-    }
-    final error = SoLoudController().soLoudFFI.removeFilter(
+  Future<void> deactivate(
+    SoundHash? soundHash,
+    int? busId, {
+    Duration fade = Duration.zero,
+  }) {
+    return deactivateFilter(
       this,
-      soundHash: soundHash ?? const SoundHash.invalid(),
-      busId: busId ?? 0,
+      soundHash,
+      busId,
+      fade: fade,
+      remove: () {
+        final error = SoLoudController().soLoudFFI.removeFilter(
+          this,
+          soundHash: soundHash ?? const SoundHash.invalid(),
+          busId: busId ?? 0,
+        );
+        if (error != PlayerErrors.noError) {
+          final scope = soundHash == null
+              ? (busId == null ? 'global ' : 'bus ')
+              : 'single ';
+          Logger.root.severe(() => '$name deactivate() $scope filter: $error');
+          throw SoLoudCppException.fromPlayerError(error);
+        }
+      },
     );
-    if (error != PlayerErrors.noError) {
-      final scope = soundHash == null
-          ? (busId == null ? 'global ' : 'bus ')
-          : 'single ';
-      Logger.root.severe(() => '$name deactivate() $scope filter: $error');
-      throw SoLoudCppException.fromPlayerError(error);
-    }
   }
 
   /// Fade a parameter with index [attributeId], to a value [to] in [time] time.

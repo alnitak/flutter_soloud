@@ -25,6 +25,7 @@ freely, subject to the following restrictions:
 #ifndef SOLOUD_FILTER_H
 #define SOLOUD_FILTER_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include "soloud.h"
 
@@ -62,9 +63,29 @@ namespace SoLoud
 		// address), so a checkpoint can tell whether a voice's filter slot
 		// still holds the instance it captured.
 		unsigned long long mInstanceId;
+		// ###### flutter_soloud local patch (filter fade) ######
+		// How much of the filter is heard: 1 is its output, 0 its input (the
+		// filter is then not run at all). While mFadeGain is not mFadeTarget
+		// the mixer runs the filter and crossfades its input with its output
+		// sample by sample (filterFaded()), and mFadeGain moves by 1 every
+		// mFadeTime seconds of the audio the filter processes. mFadeTarget
+		// is 0 or 1. This is not the "wet" parameter, which a filter reads
+		// once for each buffer.
+		float mFadeGain;
+		float mFadeTarget;
+		time mFadeTime;
 
 
 		FilterInstance();
+		// ###### flutter_soloud local patch (filter fade) ######
+		// Fade to the filter's output (aOn) or to its input, from where
+		// mFadeGain is, at the pace of aTime seconds for the whole way. With
+		// 0 it is there at once.
+		void fade(bool aOn, time aTime);
+		// filter(), with the fade. aDry is room for aDrySize floats, where
+		// the input is kept during a fade: a fade it is too small for ends
+		// at once.
+		void filterFaded(float *aBuffer, unsigned int aSamples, unsigned int aBufferSize, unsigned int aChannels, float aSamplerate, time aTime, float *aDry, size_t aDrySize);
 		// ###### flutter_soloud local patch (mix checkpoints) ######
 		// Returns a heap snapshot of the instance's mutable state, or nullptr
 		// if this filter cannot be re-mixed; retroactive events affecting a
@@ -104,6 +125,11 @@ namespace SoLoud
 			BOOL_PARAM
 		};
 		Filter();
+		// ###### flutter_soloud local patch (filter fade) ######
+		// Set while the live instances of the filter fade out before it is
+		// removed: the instance of a voice that starts meanwhile is not
+		// heard (its mFadeGain is 0). Changed under the audio mutex.
+		bool mFadedOut;
 		virtual int getParamCount();
 		virtual const char* getParamName(unsigned int aParamIndex);
 		virtual unsigned int getParamType(unsigned int aParamIndex);

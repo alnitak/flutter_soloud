@@ -2,9 +2,10 @@
 # Build and run the voice virtualization tests
 # (test/common/voice_virtualization_test.cpp): with more voices than the
 # active limit, which are mixed (loudest, protected, tick-when-inaudible),
-# re-evaluation on volume changes, where a virtualized voice resumes, and
+# re-evaluation on volume changes, where a virtualized voice resumes,
 # setInaudibleBehavior (freeze, tick, kill) for 3D voices below the
-# audibility threshold.
+# audibility threshold, and that a scheduled stop ends a voice that is not
+# mixed.
 #
 # Device: none (null backend, mix() called directly). Assets: none.
 #

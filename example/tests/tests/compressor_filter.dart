@@ -64,7 +64,7 @@ Future<OutputBuffer> testCompressorFilterSingle() async {
 
   await delay(600);
 
-  filter.deactivate();
+  await filter.deactivate();
   assert(!filter.isActive, 'Compressor filter should be inactive');
   strBuf.writeln('Compressor single filter deactivated');
 
@@ -127,7 +127,7 @@ Future<OutputBuffer> testCompressorFilterGlobal() async {
 
   await delay(600);
 
-  filter.deactivate();
+  await filter.deactivate();
   assert(!filter.isActive, 'Global compressor filter should be inactive');
   strBuf.writeln('Compressor global filter deactivated');
 

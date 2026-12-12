@@ -60,7 +60,7 @@ Future<OutputBuffer> testPitchShifterFilterSingle() async {
 
   await delay(800);
 
-  filter.deactivate();
+  await filter.deactivate();
   assert(!filter.isActive, 'Pitch shift filter should be inactive');
   strBuf.writeln('Pitch shift single filter deactivated');
 
@@ -119,7 +119,7 @@ Future<OutputBuffer> testPitchShifterFilterGlobal() async {
 
   await delay(800);
 
-  filter.deactivate();
+  await filter.deactivate();
   assert(!filter.isActive, 'Global pitch shift filter should be inactive');
   strBuf.writeln('Pitch shift global filter deactivated');
 

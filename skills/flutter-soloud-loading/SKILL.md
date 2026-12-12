@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-loading
-version: 7
+version: 8
 description: Teaches how to load audio into flutter_soloud via loadAsset/loadMem/loadFile/loadUrl and joinTwoSources, choose between LoadMode.memory and LoadMode.disk, and manage the AudioSource lifecycle (disposeSource, autoDispose, allInstancesFinished). Use when a user asks to load or play an audio file, asset, URL, or byte buffer, to preload game sound effects (gunshots, footsteps, UI clicks) or background music, to fix load errors, "no sound" bugs or sounds that start late because they are loaded when played, to handle web platform constraints, or to clean up/dispose loaded sounds.
 ---
 
@@ -68,6 +68,7 @@ Supported formats:
 
 - `await SoLoud.instance.disposeSource(source)` — stops all handles of the source and reclaims memory. Never `play()` a disposed source.
 - `await SoLoud.instance.disposeAllSources()` — disposes everything loaded (not needed at engine shutdown).
+- Both cut the voices that are playing, which can click. `fadeOut` (off by default, 10 to 20 ms are enough) fades them to silence first, and the future completes after the dispose: `await SoLoud.instance.disposeSource(source, fadeOut: const Duration(milliseconds: 20))`. During the fade the source is still loaded but `play()` already throws as for a disposed one (with `disposeAllSources`, every source).
 - `SoLoud.instance.isValidAudioSource(source)` — true while the source is loaded.
 - `source.autoDispose` (settable property or loader parameter) — when true, the source is disposed automatically once all its handles finish. Ideal for one-shot SFX; don't use for sources you replay.
 - `source.soundPath` — the parameter (file path, asset key, URL, or buffer identifier) used to load this audio source (`''` for waveforms/speech).

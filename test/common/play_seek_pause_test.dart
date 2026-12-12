@@ -20,7 +20,7 @@ void main() {
 
     SoLoud.instance.pauseSwitch(handle);
     expect(SoLoud.instance.getPause(handle), isTrue);
-    SoLoud.instance.seek(handle, const Duration(seconds: 2));
+    await SoLoud.instance.seek(handle, const Duration(seconds: 2));
     expect(
       SoLoud.instance.getPosition(handle).inMicroseconds,
       closeTo(2000000, 1000),
@@ -51,7 +51,7 @@ void main() {
   test('a voice seeked near its end ends and its handle goes', () async {
     final sound = await loadSine(duration: const Duration(seconds: 3));
     final handle = SoLoud.instance.play(sound);
-    SoLoud.instance.seek(
+    await SoLoud.instance.seek(
       handle,
       SoLoud.instance.getLength(sound) - const Duration(milliseconds: 100),
     );

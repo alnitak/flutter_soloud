@@ -371,6 +371,9 @@ external int wasmPauseSwitch(int handle);
 @JS('Module_soloud._setPause')
 external int wasmSetPause(int handle, int pause);
 
+@JS('Module_soloud._setPauseWithFade')
+external int wasmSetPauseWithFade(int handle, int pause, double fadeTime);
+
 @JS('Module_soloud._getPause')
 external int wasmGetPause(int handle);
 
@@ -398,6 +401,25 @@ external int wasmPlay(
   int loopingStartOffsetAt,
   int loopingEndOffsetAt,
   double scale,
+  int handlePtr,
+);
+
+@JS('Module_soloud._playWithFadeIn')
+external int wasmPlayWithFadeIn(
+  int soundHash,
+  int busId,
+  double volume,
+  double pan,
+  // ignore: avoid_positional_boolean_parameters
+  bool paused,
+  // ignore: avoid_positional_boolean_parameters
+  bool looping,
+  double loopingStartAt,
+  double loopingEndAt,
+  int loopingStartOffsetAt,
+  int loopingEndOffsetAt,
+  double scale,
+  double fadeIn,
   int handlePtr,
 );
 
@@ -472,6 +494,13 @@ external void wasmStopRepeating(int handle);
 @JS('Module_soloud._stopScheduled')
 external void wasmStopScheduled(int handle, double atTime);
 
+@JS('Module_soloud._stopScheduledWithFade')
+external int wasmStopScheduledWithFade(
+  int handle,
+  double atTime,
+  double fadeTime,
+);
+
 @JS('Module_soloud._fadeScheduled')
 external void wasmFadeScheduled(
   int handle,
@@ -484,11 +513,20 @@ external void wasmFadeScheduled(
 @JS('Module_soloud._stop')
 external int wasmStop(int handle);
 
+@JS('Module_soloud._stopWithFade')
+external int wasmStopWithFade(int handle, double fadeTime);
+
 @JS('Module_soloud._stopAll')
 external void wasmStopAll();
 
 @JS('Module_soloud._stopAudioSource')
 external void wasmStopAudioSource(int soundHash);
+
+@JS('Module_soloud._stopAllWithFade')
+external int wasmStopAllWithFade(double fadeTime);
+
+@JS('Module_soloud._stopAudioSourceWithFade')
+external int wasmStopAudioSourceWithFade(int soundHash, double fadeTime);
 
 @JS('Module_soloud._disposeSound')
 external void wasmDisposeSound(int soundHash);
@@ -542,6 +580,15 @@ external double wasmGetLength(int soundHash);
 
 @JS('Module_soloud._seek')
 external int wasmSeek(int handle, double time);
+
+@JS('Module_soloud._seekFadeOut')
+external int wasmSeekFadeOut(int handle, double fadeTime);
+
+@JS('Module_soloud._getFadeOutTimeLeft')
+external double wasmGetFadeOutTimeLeft(int handle);
+
+@JS('Module_soloud._seekFadeIn')
+external int wasmSeekFadeIn(int handle, double fadeTime);
 
 @JS('Module_soloud._getPosition')
 external double wasmGetPosition(int handle);
@@ -636,6 +683,13 @@ external int wasmSchedulePause(int handle, double duration);
 @JS('Module_soloud._scheduleStop')
 external int wasmScheduleStop(int handle, double duration);
 
+@JS('Module_soloud._scheduleStopWithFade')
+external int wasmScheduleStopWithFade(
+  int handle,
+  double duration,
+  double fadeTime,
+);
+
 @JS('Module_soloud._oscillateVolume')
 external int wasmOscillateVolume(
   int handle,
@@ -718,6 +772,34 @@ external int wasmMoveFilter(
 @JS('Module_soloud._removeFilter')
 external int wasmRemoveFilter(int soundHash, int busId, int filterType);
 
+@JS('Module_soloud._addFilterWithFade')
+external int wasmAddFilterWithFade(
+  int soundHash,
+  int busId,
+  int filterType,
+  int customFilterId,
+  int position,
+  double fadeTime,
+);
+
+@JS('Module_soloud._fadeOutFilter')
+external int wasmFadeOutFilter(
+  int soundHash,
+  int busId,
+  int filterType,
+  int customFilterId,
+  double fadeTime,
+);
+
+@JS('Module_soloud._getFilterFadeOutState')
+external int wasmGetFilterFadeOutState(
+  int soundHash,
+  int busId,
+  int filterType,
+  int customFilterId,
+  int statePtr,
+);
+
 @JS('Module_soloud._setFilterParams')
 external int wasmSetFilterParams(
   int handle,
@@ -754,6 +836,28 @@ external int wasmPlay3d(
   int loopingStartOffsetAt,
   int loopingEndOffsetAt,
   double scale,
+  int handlePtr,
+);
+
+@JS('Module_soloud._play3dWithFadeIn')
+external int wasmPlay3dWithFadeIn(
+  int soundHash,
+  int busId,
+  double posX,
+  double posY,
+  double posZ,
+  double velX,
+  double velY,
+  double velZ,
+  double volume,
+  int paused,
+  int looping,
+  double loopingStartAt,
+  double loopingEndAt,
+  int loopingStartOffsetAt,
+  int loopingEndOffsetAt,
+  double scale,
+  double fadeIn,
   int handlePtr,
 );
 

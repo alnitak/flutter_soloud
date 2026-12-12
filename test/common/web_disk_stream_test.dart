@@ -76,7 +76,7 @@ void main() {
 
         final handle = soloud.play(disk);
         // Past a possible quiet start of the fixture.
-        soloud.seek(handle, const Duration(seconds: 1));
+        await soloud.seek(handle, const Duration(seconds: 1));
         final heard = await captureOutput();
         expect(heard.rms(0) + heard.rms(1), greaterThan(1e-4));
         expect(soloud.getIsValidVoiceHandle(handle), isTrue);
@@ -104,7 +104,7 @@ void main() {
         final disk = await load(name, LoadMode.disk);
         final handle = soloud.play(disk);
         const target = Duration(seconds: 3);
-        soloud.seek(handle, target);
+        await soloud.seek(handle, target);
         await Future<void>.delayed(const Duration(milliseconds: 500));
         final position = soloud.getPosition(handle);
         expect(position, greaterThan(target));

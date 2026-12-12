@@ -350,6 +350,12 @@ namespace SoLoud
 		// scheduled since (see restoreMixCheckpoint_internal()), and the
 		// resample blocks belong to other voices by then.
 		aVoice->mStopSamplesLeft = -1;
+		// ###### flutter_soloud local patch (stop fade) ######
+		// A voice cut inside a quantum by its scheduled stop is cut there
+		// again when a rollback plays it once more (aExactEnd), with the
+		// fade that stop had. Any other end has none.
+		if (!aExactEnd)
+			aVoice->mStopFadeSamples = 0;
 		aVoice->mResampleData[0] = NULL;
 		aVoice->mResampleData[1] = NULL;
 		return true;
@@ -559,6 +565,18 @@ namespace SoLoud
 		cv.mSourceDrained = v->mSourceDrained;
 		cv.mDelaySamples = v->mDelaySamples;
 		cv.mStopSamplesLeft = v->mStopSamplesLeft;
+		// ###### flutter_soloud local patch (declick) ######
+		cv.mDeclickGain = v->mDeclickGain;
+		cv.mDeclickTarget = v->mDeclickTarget;
+		cv.mDeclickSamplesLeft = v->mDeclickSamplesLeft;
+		cv.mDeclickDelaySamples = v->mDeclickDelaySamples;
+		cv.mDeclickAction = v->mDeclickAction;
+		// ###### flutter_soloud local patch (virtual voice fade in) ######
+		cv.mLeftMix = v->mLeftMix;
+		// ###### flutter_soloud local patch (gap fade) ######
+		cv.mGapHadAudio = v->mGapHadAudio;
+		cv.mGapFadeInFrames = v->mGapFadeInFrames;
+		cv.mGapFadeInLeft = v->mGapFadeInLeft;
 		cv.mLoopPoint = v->mLoopPoint;
 		cv.mLoopEndPoint = v->mLoopEndPoint;
 		cv.mLoopStartFrame = v->mLoopStartFrame;
@@ -586,6 +604,10 @@ namespace SoLoud
 		{
 			cv.mFilterLive[i] = v->mFilter[i] != NULL;
 			cv.mFilterId[i] = v->mFilter[i] != NULL ? v->mFilter[i]->mInstanceId : 0;
+			// ###### flutter_soloud local patch (filter fade) ######
+			cv.mFilterFadeGain[i] = v->mFilter[i] != NULL ? v->mFilter[i]->mFadeGain : 1.0f;
+			cv.mFilterFadeTarget[i] = v->mFilter[i] != NULL ? v->mFilter[i]->mFadeTarget : 1.0f;
+			cv.mFilterFadeTime[i] = v->mFilter[i] != NULL ? v->mFilter[i]->mFadeTime : 0;
 			// Refill, in order of preference, the snapshot this same filter
 			// produced last time, a spare of the same type, or allocate.
 			FilterStateSnapshot *reuse = takeRecycledFilterState(aRecycle, aRecycleIdxBySlot, aSlot, v->mPlayIndex, i);
@@ -669,6 +691,19 @@ namespace SoLoud
 		return true;
 	}
 
+	// ###### flutter_soloud local patch (filter fade) ######
+	// Put the fade of the filter in slot aSlot back where the snapshot has
+	// it, when the slot still holds the instance the snapshot was taken of.
+	static void restoreFilterFade(const CheckpointVoice &aVoiceState, AudioSourceInstance *aVoice, unsigned int aSlot)
+	{
+		FilterInstance *filter = aVoice->mFilter[aSlot];
+		if (filter == NULL || filter->mInstanceId != aVoiceState.mFilterId[aSlot])
+			return;
+		filter->mFadeGain = aVoiceState.mFilterFadeGain[aSlot];
+		filter->mFadeTarget = aVoiceState.mFilterFadeTarget[aSlot];
+		filter->mFadeTime = aVoiceState.mFilterFadeTime[aSlot];
+	}
+
 	// Copy the POD fields of a voice snapshot back onto a live instance.
 	// Handles, resample pointers, filter instance pointers and source/filter
 	// heap snapshots are NOT touched here (the callers handle them).
@@ -708,6 +743,18 @@ namespace SoLoud
 		v->mDelaySamples = cv.mDelaySamples;
 		if (cv.mStopSamplesLeft >= 0 || v->mStopSamplesLeft < 0)
 			v->mStopSamplesLeft = cv.mStopSamplesLeft;
+		// ###### flutter_soloud local patch (declick) ######
+		v->mDeclickGain = cv.mDeclickGain;
+		v->mDeclickTarget = cv.mDeclickTarget;
+		v->mDeclickSamplesLeft = cv.mDeclickSamplesLeft;
+		v->mDeclickDelaySamples = cv.mDeclickDelaySamples;
+		v->mDeclickAction = cv.mDeclickAction;
+		// ###### flutter_soloud local patch (virtual voice fade in) ######
+		v->mLeftMix = cv.mLeftMix;
+		// ###### flutter_soloud local patch (gap fade) ######
+		v->mGapHadAudio = cv.mGapHadAudio;
+		v->mGapFadeInFrames = cv.mGapFadeInFrames;
+		v->mGapFadeInLeft = cv.mGapFadeInLeft;
 		v->mLoopPoint = cv.mLoopPoint;
 		v->mLoopEndPoint = cv.mLoopEndPoint;
 		v->mLoopStartFrame = cv.mLoopStartFrame;
@@ -1064,6 +1111,8 @@ namespace SoLoud
 				if (cv.mFilterState[i] != NULL && voice->mFilter[i] != NULL &&
 					voice->mFilter[i]->mInstanceId == cv.mFilterId[i])
 					voice->mFilter[i]->restoreState(cv.mFilterState[i]);
+				// ###### flutter_soloud local patch (filter fade) ######
+				restoreFilterFade(cv, voice, i);
 			}
 		}
 
@@ -1229,7 +1278,7 @@ namespace SoLoud
 	}
 
 	// ###### flutter_soloud local patch (retroactive re-mix) ######
-	void Soloud::journalParam_internal(unsigned int aSlot, unsigned int aPlayIndex, int aParam, float aValue, time aTime, time aDuration)
+	void Soloud::journalParam_internal(unsigned int aSlot, unsigned int aPlayIndex, int aParam, float aValue, time aTime, time aDuration, int aDeclickAction)
 	{
 		SOLOUD_ASSERT(mInsideAudioThreadMutex);
 		if (!mRenderRing.isInited())
@@ -1293,6 +1342,8 @@ namespace SoLoud
 		e.mFrom = fromVal;
 		e.mValue = aValue;
 		e.mDuration = aDuration;
+		// ###### flutter_soloud local patch (declick) ######
+		e.mDeclickAction = aDeclickAction;
 		e.mBirth = CheckpointVoice();
 		e.mBirth.mSourceState = NULL;
 		insertJournalEntry(*this, e);
@@ -1507,6 +1558,8 @@ namespace SoLoud
 					if (e.mBirth.mFilterState[k] != NULL && v->mFilter[k] != NULL &&
 						v->mFilter[k]->mInstanceId == e.mBirth.mFilterId[k])
 						v->mFilter[k]->restoreState(e.mBirth.mFilterState[k]);
+					// ###### flutter_soloud local patch (filter fade) ######
+					restoreFilterFade(e.mBirth, v, k);
 				}
 				mActiveVoiceDirty = true;
 			}
@@ -1539,6 +1592,20 @@ namespace SoLoud
 				case RetroJournalEntry::PARAM_STOP:
 					v->mStopScheduler.setScheduled(1, 0, dur, voiceTime);
 					break;
+				// ###### flutter_soloud local patch (declick) ######
+				// The ramp starts where it did, counted in the output
+				// samples the re-mix produces from the restore point. Until
+				// then the gain holds the value the checkpoint had.
+				case RetroJournalEntry::PARAM_DECLICK:
+					v->mDeclickTarget = e.mValue;
+					v->mDeclickAction = e.mDeclickAction;
+					v->mDeclickSamplesLeft = (unsigned int)floor(
+						e.mDuration * (time)mSamplerate + 0.5);
+					v->mDeclickDelaySamples = (unsigned int)floor(
+						(e.mTime - aFromTime) * (time)mSamplerate + 0.5);
+					if (v->mDeclickSamplesLeft == 0)
+						v->mDeclickGain = v->mDeclickTarget;
+					break;
 				}
 			}
 			else if (findRetiredVoice_internal(e.mSlot, e.mPlayIndex) >= 0)
@@ -1559,6 +1626,8 @@ namespace SoLoud
 				long long samples = (long long)floor(
 					(e.mTime - aFromTime) * (time)mSamplerate + 0.5);
 				v->mStopSamplesLeft = samples;
+				// ###### flutter_soloud local patch (stop fade) ######
+				v->mStopFadeSamples = 0;
 				// The original stop already queued or dispatched its ended
 				// event; the re-mix's reproduction must not fire it again.
 				if (mRemixSuppressEndedCount < RETRO_JOURNAL_CAPACITY)
@@ -2046,7 +2115,7 @@ namespace SoLoud
 		return true;
 	}
 
-	bool Soloud::retroactiveStopVoiceAt_internal(unsigned int aSlot, time aEngineTime)
+	bool Soloud::retroactiveStopVoiceAt_internal(unsigned int aSlot, time aEngineTime, time aFadeTime)
 	{
 		SOLOUD_ASSERT(mInsideAudioThreadMutex);
 		if (!mRenderRing.isInited() || aSlot >= VOICE_COUNT || mVoice[aSlot] == NULL)
@@ -2057,10 +2126,24 @@ namespace SoLoud
 			return false;
 		// A scheduled stop behind the playhead clamps to the playhead (the
 		// as-soon-as-possible behavior of a plain stop()).
-		time t = playheadTimeLocked_internal();
+		const time playhead = playheadTimeLocked_internal();
+		time t = playhead;
 		if (aEngineTime > t)
 			t = aEngineTime;
-		const int ci = retroactiveBegin_internal(t);
+		// ###### flutter_soloud local patch (stop fade) ######
+		// With a fade the sound changes from where the fade starts, so the
+		// re-mix starts there: at the playhead when the fade should have
+		// started before it, which leaves the fade the time there is. The
+		// stop itself may be past the write head: the countdown goes on
+		// after the re-mix.
+		time from = t;
+		if (aFadeTime > 0)
+		{
+			from = t - aFadeTime;
+			if (from < playhead)
+				from = playhead;
+		}
+		const int ci = retroactiveBegin_internal(from);
 		if (ci < 0)
 			return false;
 		AudioSourceInstance *v = mVoice[aSlot];
@@ -2077,12 +2160,21 @@ namespace SoLoud
 		// rollback that crosses this point either finds the instance
 		// retired, with the time of this stop, and cuts it here again, or
 		// takes the legacy path.
-		long long samples = (long long)floor(
-			(t - mRemixCheckpointTime) * (time)mSamplerate + 0.5);
+		// ###### flutter_soloud local patch (stop fade) ######
+		// With a fade the stop may be far past the window: more samples
+		// than a long long counts are a stop that never comes.
+		const time left = (t - mRemixCheckpointTime) * (time)mSamplerate;
+		long long samples = left >= 4.0e18 ? 4000000000000000000LL : (long long)floor(left + 0.5);
 		if (samples < 0)
 			samples = 0;
 		v->mStopSamplesLeft = samples;
 		v->mStopEngineTime = t;
+		// ###### flutter_soloud local patch (stop fade) ######
+		// None for a plain stop, which also clears the one of a stop
+		// scheduled before. The checkpoint is not after the start of the
+		// fade, so the fade is not longer than the countdown.
+		const time fade = floor((t - from) * (time)mSamplerate + 0.5);
+		v->mStopFadeSamples = fade >= 4294967295.0 ? 4294967295u : fade > 0 ? (unsigned int)fade : 0;
 		retroactiveEnd_internal(ci);
 		return true;
 	}

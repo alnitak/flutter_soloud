@@ -115,6 +115,68 @@ namespace SoLoud
 			aVoice->mLoopFadeInFrames = 0;
 	}
 
+	// ###### flutter_soloud local patch (gap fade) ######
+	// [aBuffer] holds the [aRead] frames that [aVoice], which fades its gaps
+	// (AudioSourceInstance::mFadesGaps), gave of the [aAsked] it was asked.
+	//
+	// When it gave less and has not ended, silence follows these frames in
+	// the output: the last of them fade to it, and the fade in of the first
+	// frames after the gap is set. A fade in that an earlier gap set goes on
+	// over the frames of this read first; another gap before its end makes
+	// it start again from silence, so data that arrives a little at a time
+	// goes up and down without a step.
+	//
+	// A source that gives silence and counts it as read says so with
+	// mGapSilence: what follows fades in as well.
+	static void applyGapFade(AudioSourceInstance *aVoice, float *aBuffer,
+		unsigned int aRead, unsigned int aAsked, unsigned int aBufferSize)
+	{
+		// Silence that the source counted as read is no audio: a gap as
+		// long as the read.
+		if (aVoice->mGapSilence)
+		{
+			aVoice->mGapSilence = false;
+			aRead = 0;
+			if (aAsked == 0)
+				aAsked = 1;
+		}
+		if (aVoice->mGapFadeInLeft > 0 && aRead > 0)
+		{
+			const unsigned int total = aVoice->mGapFadeInFrames;
+			const unsigned int done = total - aVoice->mGapFadeInLeft;
+			const unsigned int count =
+				aRead < aVoice->mGapFadeInLeft ? aRead : aVoice->mGapFadeInLeft;
+			for (unsigned int i = 0; i < count; i++)
+			{
+				const float gain = (float)(done + i + 1) / (float)(total + 1);
+				for (unsigned int ch = 0; ch < aVoice->mChannels; ch++)
+					aBuffer[ch * aBufferSize + i] *= gain;
+			}
+			aVoice->mGapFadeInLeft -= count;
+		}
+
+		if (aRead < aAsked && !aVoice->hasEnded() &&
+			(aRead > 0 || aVoice->mGapHadAudio))
+		{
+			unsigned int frames = (unsigned int)(
+				AudioSourceInstance::GAP_FADE_TIME * aVoice->mBaseSamplerate + 0.5);
+			if (frames < 1)
+				frames = 1;
+			const unsigned int count = aRead < frames ? aRead : frames;
+			const unsigned int first = aRead - count;
+			for (unsigned int i = 0; i < count; i++)
+			{
+				const float gain = (float)(count - i) / (float)(count + 1);
+				for (unsigned int ch = 0; ch < aVoice->mChannels; ch++)
+					aBuffer[ch * aBufferSize + first + i] *= gain;
+			}
+			aVoice->mGapFadeInFrames = frames;
+			aVoice->mGapFadeInLeft = frames;
+		}
+		if (aRead > 0)
+			aVoice->mGapHadAudio = true;
+	}
+
 	unsigned int Soloud::readSourceSamples_internal(AudioSourceInstance *aVoice,
 		float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize)
 	{
@@ -217,6 +279,10 @@ namespace SoLoud
 			aVoice->mLoopFadeInFrames = 0;
 			restartedWithoutProgress = decoded == 0;
 		}
+
+		// ###### flutter_soloud local patch (gap fade) ######
+		if (aVoice->mFadesGaps)
+			applyGapFade(aVoice, aBuffer, readCount, aSamplesToRead, aBufferSize);
 
 		return readCount;
 	}

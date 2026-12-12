@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-scheduling
-version: 5
+version: 6
 description: Teaches sample-accurate audio scheduling and ultra-low-latency playback in flutter_soloud with playScheduled (absolute engine-time scheduling, sample-accurate auto-stop, and retroactive render-ahead remixing for lowest possible latency) and playClocked (sounds anchored to a running "physics time" clock without buffer-clumping), their repeatEvery argument (one voice that repeats a sound at a fixed period, placed by the engine on the exact sample, ended with stop or stopRepeating), plus clock helpers getEngineTime/getPlayheadTime/getOutputLatency/getHardwareOutputLatency/resetStreamTime and stopScheduled/fadeScheduled. Use when the user asks for the same sound repeated on a cadence in a game (automatic gunfire, gunshots, footsteps, engine ticks) or plays sounds from Timer.periodic or the game loop, for lowest possible latency on click/tap/button press, a metronome, step sequencer, rhythm game, pre-computed music timeline/score, visuals synced to audio, or complains that sounds have latency or periodic play() calls clump or drift.
 ---
 
@@ -147,7 +147,14 @@ final anchor = SoLoud.instance.getEngineTime() +
     const Duration(milliseconds: 200); // small lead
 for (final note in score) {
   final atTime = anchor + note.offset;
-  SoLoud.instance.playScheduled(note.source, atTime, duration: note.length);
+  SoLoud.instance.playScheduled(
+    note.source,
+    atTime,
+    duration: note.length,
+    // A release: the note fades out over its last 20 ms instead of being
+    // cut, which clicks.
+    fadeOut: const Duration(milliseconds: 20),
+  );
 }
 ```
 
@@ -184,6 +191,7 @@ SoundHandle playScheduled(
   AudioSource sound,
   Duration atTime, {
   Duration? duration,
+  Duration fadeOut = Duration.zero,
   int busId = 0,
   double volume = 1,
   double pan = 0,
@@ -199,6 +207,7 @@ SoundHandle playScheduled(
 
 - `atTime` is an absolute **engine time** (the `getEngineTime()` clock), not a delay and not your physics clock. No anchor, no ~2 s window — schedule as far ahead as you like. Past times play as soon as possible.
 - `duration`: if provided, the sound auto-stops at `atTime + duration`, atomically and sample-accurately (even durations shorter than one buffer). Keep the returned handle to cancel a still-pending sound with `stop(handle)`.
+- `fadeOut`: the sound fades to silence over the last `fadeOut` of its `duration` instead of being cut there, so the stop does not click. The fade **ends** at `atTime + duration`: the length of the sound does not change. It is never longer than `duration`, does nothing without one, and is not in the volume of the handle. Also on `play3dScheduled` and on the same methods of `Bus`. Negative throws `ArgumentError`.
 
 `repeatEvery` (on `playClocked`, `playScheduled`, `play3dClocked`, `play3dScheduled` and the same methods of `Bus`):
 
@@ -234,10 +243,14 @@ Duration getHardwareOutputLatency(); // external OS/HAL/DAC presentation delay (
 void resetStreamTime();              // reset the playClocked/play3dClocked anchor; the next clocked call re-anchors. Call when (re)starting a session.
 ```
 
-Scheduled stop/fade (sample-accurate, pinned to the engine clock — unlike `scheduleStop`, which measures from call time and is buffer-quantized):
+Scheduled stop/fade (sample-accurate, pinned to the engine clock — unlike `scheduleStop`, which measures from call time and is buffer-quantized unless it has a `fadeOut`):
 
 ```dart
-void stopScheduled(SoundHandle handle, Duration atTime);
+void stopScheduled(
+  SoundHandle handle,
+  Duration atTime, {
+  Duration fadeOut = Duration.zero, // fade to silence, ending at atTime
+});
 void fadeScheduled(
   SoundHandle handle,
   Duration atTime,
@@ -248,6 +261,13 @@ void fadeScheduled(
 ```
 
 Both ignore a handle that is no longer valid; a past `atTime` acts at once. `fadeScheduled` fades from the volume the voice has at call time and throws `ArgumentError` if `to` is NaN or infinite.
+
+`fadeOut` on `stopScheduled` (and on `scheduleStop(handle, time, fadeOut: ...)`, which then also stops on its exact sample):
+
+- The fade **ends at the stop**: it starts `fadeOut` before `atTime`, and the sound is silent on time. `fadeScheduled(..., thenStop: true)` is the opposite: its fade _starts_ at `atTime`.
+- When `atTime` is nearer than `fadeOut`, the fade starts now, from full level, and takes the time there is. A past `atTime` leaves none: the sound is cut. To stop now without a click use `stop(handle, fadeOut: ...)`.
+- It is not in the volume of the handle: `getVolume` does not change, and `setVolume` and the volume faders still work during it. Like the stop, it waits while the sound is paused.
+- Another `stopScheduled`, or a `scheduleStop` with a `fadeOut`, replaces the stop and its fade. Negative throws `ArgumentError`.
 
 Positional variant — same scheduling semantics as `playClocked`, 3D position/velocity instead of `pan`:
 
@@ -311,6 +331,7 @@ rewrite working code, and do not propose it when the simpler call is enough.
 | "Lowest latency" on a tap, key, drum pad or single shot, or the sound arriving late after the touch | `init(renderAheadFrames: ..., devicePeriodFrames: ...)` + `playScheduled(sound, Duration.zero)` | The voice is mixed into already rendered audio at the device playhead: about one device period of latency instead of up to one `bufferSize`. Native only; on web the parameters are ignored. |
 | `bufferSize` lowered (256, 512) only to get tighter timing or lower latency | Keep the default `bufferSize` and use `playClocked` / `playScheduled`, or the render-ahead ring for reactive sounds | Scheduled starts are sample-accurate whatever the buffer size; very small buffers risk underruns (crackles), above all on mobile. |
 | `Future.delayed` + `stop()`, or notes that must end on the beat | `playScheduled(..., duration: ...)`, `stopScheduled(handle, atTime)`, or `fadeScheduled(handle, atTime, 0, fadeTime, thenStop: true)` | The stop is placed on the engine clock, sample-accurate, even for lengths shorter than one buffer; `scheduleStop` and Dart timers are measured from the call and quantized to buffers. |
+| Notes or SFX that click when their `duration` or a `stopScheduled` ends them, or a `fadeVolume`/`fadeScheduled` timed by hand to finish at the stop | `fadeOut:` on the same call: `playScheduled(..., duration: d, fadeOut: const Duration(milliseconds: 20))`, `stopScheduled(handle, atTime, fadeOut: ...)` | A sound cut while it plays clicks. The fade ends exactly at the stop, so the note keeps its length, and it does not touch the volume of the handle. 10 to 30 ms are a release; longer is a fade-out. |
 | Visuals timed with `Stopwatch`/`DateTime` against the music (rhythm-game notes, beat pulses, muzzle flash) | Compare the scheduled engine time with `getPlayheadTime()`, and add `getHardwareOutputLatency()` for the device route | It is the clock of what the listener hears; wall clocks drift from the audio clock, and Bluetooth routes add a delay only the hardware latency reports. |
 | Repeated positional SFX (an enemy machine gun, NPC footsteps) played with `play3d` from a timer | `play3dScheduled(sound, Duration.zero, x, y, z, repeatEvery: interval)` for a fixed period, moved with the 3D setters; `play3dClocked(sound, idealTime, x, y, z)` per sound when they differ. **flutter-soloud-3d-audio** | Same sample-accurate spacing with 3D position; all clocked calls share one clock, so use the same game time as the 2D ones. |
 

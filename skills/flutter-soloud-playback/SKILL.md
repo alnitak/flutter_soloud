@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-playback
-version: 7
+version: 12
 description: Teaches everyday playback control in the flutter_soloud package — play()/playSource, pause/stop/seek, looping regions, play speed, per-play pitch/volume variation, voice limit and protection, and voice groups. Use when the user asks to play a sound or sound effect, play the same sound many times (gunshots, footsteps, hits, UI clicks), loop music or an engine hum, pause/resume/stop playback or build a pause menu, seek or show position, loop a region of a track, change playback speed, or manage concurrent voices with flutter_soloud. For repeated sounds on a regular cadence, the lowest latency on a tap, or sample-accurate timing (playClocked, playScheduled), see flutter-soloud-scheduling.
 ---
 
@@ -23,7 +23,7 @@ Future<void> main() async {
     pan: 0.0, // -1.0 left .. 0.0 center .. 1.0 right
   );
 
-  SoLoud.instance.seek(handle, const Duration(seconds: 10));
+  await SoLoud.instance.seek(handle, const Duration(seconds: 10));
   SoLoud.instance.setPause(handle, true);   // pause
   SoLoud.instance.setPause(handle, false);  // resume
   await SoLoud.instance.stop(handle);       // completes when the voice really ends
@@ -51,6 +51,7 @@ SoundHandle play(
   int? loopingStartOffsetAt,
   int? loopingEndOffsetAt,
   double scale = 1,
+  Duration fadeIn = Duration.zero,
 })
 ```
 
@@ -58,6 +59,7 @@ SoundHandle play(
 - The sound starts at the beginning of the next output buffer (~0–46 ms at the default 2048-frame buffer / 44.1 kHz). The `AudioSource` stays loaded and replayable until `disposeSource()`.
 - `scale` is the initial speed multiplier (1.0 = normal); available on all `play*` variants.
 - `volume`, `pan` or `scale` that is NaN or infinite throws `ArgumentError`.
+- `fadeIn` (since 5.5.3, off by default) fades the sound in from silence over that time. A sound starts at full `volume` from its first sample, which clicks when that sample is not silence: a loop region that starts in the middle (`loopingStartAt`), a sound started `paused`, moved with `seek` and resumed. 10 to 20 ms are enough. It is not a volume fade: `getVolume` gives `volume` all along and `fadeVolume` can run at the same time. It is made once, not at every loop, and a sound started `paused` fades in when it is resumed. Also on `play3d`, `Bus.play` and `Bus.play3d`; a negative value throws `ArgumentError`.
 - For the same sound repeated on a cadence (gunfire, footsteps), use `playClocked` / `playScheduled` from **flutter-soloud-scheduling**: they take the same parameters except `paused`, plus `repeatEvery`, which makes one voice repeat the sound at a fixed period until `stopRepeating(handle)` or `stop(handle)`.
 - Max concurrent voices defaults to 16 (`setMaxActiveVoiceCount`).
 
@@ -82,24 +84,49 @@ SoLoud.instance.pauseSwitch(handle);        // toggle
 SoLoud.instance.setPause(handle, true);     // pause
 SoLoud.instance.setPause(handle, false);    // resume
 final isPaused = SoLoud.instance.getPause(handle);
+
+// No click: fade to silence, then pause; fade back in on resume.
+const fade = Duration(milliseconds: 20);
+SoLoud.instance.setPause(handle, true, fade: fade);
+SoLoud.instance.setPause(handle, false, fade: fade);
+SoLoud.instance.pauseSwitch(handle, fade: fade);
 ```
+
+- Pausing cuts the sound where it is, and resuming starts it there at full level: both are heard as a click when the sound is loud at that point. `fade` (off by default, 10 to 20 ms are enough) fades the sound out before the pause, and in at the resume.
+- The calls return at once. `getPause` reports the state that was asked for: `true` as soon as a pause with a fade is requested, while the sound still fades. During that fade the position still moves on and filters still run.
+- A sound that is not heard (not started yet, at volume 0, or while the audio device is not running) is paused at once. Resuming during the fade out turns the fade back from where it is, so a quick pause and resume is not a gap.
+- A resume without `fade` puts the sound back at full level at once, also during a fade out.
+- The fade is not the volume of the handle: `getVolume` and `setVolume` are not affected. It works on a voice group and on the handle of a mixing bus too.
 
 ### Stopping
 
 ```dart
 await SoLoud.instance.stop(handle);   // Future completes when the voice has actually ended
+// No click: fade to silence, then stop. Completes after the fade.
+await SoLoud.instance.stop(handle, fadeOut: const Duration(milliseconds: 20));
 SoLoud.instance.stopAll();            // every voice, synchronous
 SoLoud.instance.stopAudioSource(source);  // every voice playing that source
+// No click for these too. They return at once; the voices end after the fade.
+SoLoud.instance.stopAll(fadeOut: const Duration(milliseconds: 20));
+SoLoud.instance.stopAudioSource(source, fadeOut: const Duration(milliseconds: 20));
 ```
 
 - `stop()` awaits the native voice-ended event (with an internal ~300 ms fallback). Stopping an already-ended handle is a no-op, not an error.
-- None of these dispose the source — it stays loaded and replayable. Use `disposeSource(source)` to free memory.
+- `stop()` cuts the sound where it is, which is heard as a click when the sound is loud at that moment. `fadeOut` (off by default, 10 to 20 ms are enough) fades it to silence first. A sound that is not heard (paused, not started yet, at volume 0) is stopped at once anyway, and a second `stop` during the fade never makes the sound last longer. It works on a voice group too. For a long, audible fade-out use `fadeVolume(handle, 0, d, thenStop: true)` (**flutter-soloud-volume-pan**).
+- `stopAll` and `stopAudioSource` take the same `fadeOut`. They stay synchronous and do not wait for the fade: each voice ends, and emits `handleIsNoMoreValid`, when its fade is over. A sound played during the fade is not stopped.
+- None of these dispose the source — it stays loaded and replayable. Use `disposeSource(source)` to free memory; it takes `fadeOut` too (**flutter-soloud-loading**).
 - Do not confuse with `stopAudioDevice()`, which suspends the output device but leaves voices untouched.
 
 ### Position and seek
 
 ```dart
-SoLoud.instance.seek(handle, const Duration(seconds: 30));
+await SoLoud.instance.seek(handle, const Duration(seconds: 30));
+// No click: fade to silence, move, fade back in. Completes when moved.
+await SoLoud.instance.seek(
+  handle,
+  const Duration(seconds: 30),
+  fade: const Duration(milliseconds: 20),
+);
 final pos = SoLoud.instance.getPosition(handle);      // play head of this voice
 final len = SoLoud.instance.getLength(source);        // total length of the source
 final t = SoLoud.instance.getStreamTime(handle);      // how long this voice has been playing
@@ -107,6 +134,10 @@ final t = SoLoud.instance.getStreamTime(handle);      // how long this voice has
 
 - `getLength` takes the **`AudioSource`**, not a handle. `getPosition`/`getStreamTime` take handles.
 - Negative seek times are clamped to `Duration.zero`.
+- `seek` returns a `Future<void>` (it returned nothing before 5.5.3). Without `fade` the sound is moved before the call returns: the `await` is there only for the `unawaited_futures` lint, `unawaited(...)` does as well.
+- A seek jumps from one point of the sound to another, which is often heard as a click. `fade` (off by default, 10 to 20 ms are enough) fades the sound out, moves it and fades it back in over the same time. The sound is moved after the fade out: until the future completes `getPosition` returns the old position, still moving on.
+- Seeking again before the sound has been moved, as a slider does while it is dragged, only replaces the target: the sound is moved once, to the last position, and all the futures complete then. No debounce is needed.
+- A sound that is not heard (paused, not started yet, at volume 0, or while the audio device is not running) is moved at once; a paused one fades in when it resumes. A sound that ends or is stopped during the fade out is not moved and the future completes normally.
 - For `BufferingType.released` streams, `getPosition` is meaningless — use `getStreamTimeConsumed(source)` instead.
 
 ### Looping
@@ -203,14 +234,18 @@ rewrite working code, and do not propose it when the simpler call is enough.
 | A loop restarted from Dart (replay on `allInstancesFinished`, a `Timer` as long as the file) for engine hum, ambience or music | `play(sound, looping: true)`, with `loopingStartAt` / `loopingEndAt` for a region; `setRelativePlaySpeed` to follow engine RPM | The engine wraps the loop while mixing: no gap from the Dart round trip, no drift. |
 | Intro + loop music as two files chained on a completion event | One file and `play(music, looping: true, loopingStartAt: introLength)` | The first pass plays the intro, later passes restart at `loopingStartAt`; one voice, no gap. |
 | Music or ambience that stops when many SFX play, or SFX that do not play in dense scenes | `setProtectVoice(musicHandle, true)` on long-running voices and `setMaxActiveVoiceCount(n)`; `setInaudibleBehavior(handle, false, true)` for far 3D one-shots | The default limit is 16 voices and the oldest voice of the same sound is stopped first; a protected voice is never stopped. More voices cost more CPU. |
+| A click or pop when a sound starts (a loop region, a resume after a seek), or a hand-made cure for it (`play(volume: 0)` or `play(paused: true)` + `setVolume(handle, 0)`, then `fadeVolume`) | `play(sound, fadeIn: const Duration(milliseconds: 20))`, also `play3d` and the `Bus` versions | The engine ramps the first samples of the voice and leaves its volume alone: the volume is right from the start, and `fadeVolume` stays free for the mix. |
+| A click or pop at a seek or at a pause/resume, or a hand-made cure for it (`setVolume(handle, 0)` or `fadeVolume` to 0, a `Timer` or `Future.delayed`, then `seek`/`setPause`, then the volume back) | `seek(handle, pos, fade: const Duration(milliseconds: 20))`, `setPause(handle, pause, fade: ...)`, `pauseSwitch(handle, fade: ...)`; `stop(handle, fadeOut: ...)` for a stop | The engine times the fade on the audio it mixes and leaves the volume of the handle alone: nothing to restore, no timer jitter, and repeated seeks from a slider collapse into one. |
 | A pause menu or "mute these sounds" done with a loop over stored handles | `createVoiceGroup()` + `addVoicesToGroup(group, handles)`, then `setPause(group, true)` (also `setVolume`, `fadeVolume`, `stop` on the group); for a whole category use a bus, **flutter-soloud-mixing-bus** | One call reaches every member in the same audio buffer; ended voices leave the group by themselves. |
 
 ## Traps
 
 - **Handles die silently.** A `SoundHandle` becomes invalid when the voice ends, is stopped, or is killed to make room at the voice limit. Most control calls on a dead handle do nothing (setters, fades, `scheduleStop`, `stop`); `setPause` and `pauseSwitch` throw `SoLoudSoundHandleNotFoundCppException`. Guard with `getIsValidVoiceHandle()` when in doubt.
+- **A sound left out of the mix is cut.** When more sounds play than the max active voice count (after lowering it with `setMaxActiveVoiceCount`, for example), the quietest unprotected ones are not mixed and stay where they are. One that gets a place again fades in over 10 ms, but the moment it is left out is a cut: lower the limit while little plays, and protect what must not drop out.
 - **Voice limit kills quietly.** At the max active voice count (default 16), playing a sound whose source already has voices stops its oldest unprotected voice; if that source has no voice, or all its voices are protected, the new sound simply does not play — no exception, and the returned handle addresses nothing. Protect music with `setProtectVoice` and/or raise `setMaxActiveVoiceCount` (values of 0 or >1023 are silently ignored).
 - **`setRelativePlaySpeed(handle, 0)` is undefined behavior, likely a crash.** The lower clamp is 0.05, applied silently.
 - **Mixing Duration-based and frame-offset looping params** (`loopingStartAt`/`loopingEndAt` vs `loopingStartOffsetAt`/`loopingEndOffsetAt`) is mutually exclusive and fails an assert in debug builds; invalid offsets throw `ArgumentError`.
+- **A seek with `fade` is not done when the call returns.** The sound is moved after its fade out: read `getPosition`, or start something that depends on the new position, after awaiting the future. An error of the seek itself then completes the future instead of being thrown by the call.
 - **Released buffer streams can't seek.** `seek()` on a stream created with `BufferingType.released` throws `SoLoudBufferStreamWithReleasedBufferTypeCannotBeSeekedCppException`; an unseekable handle throws `SoLoudInvalidParameterException`.
 - **`stopAll()`/`stopAudioSource()` do not free memory.** Sources stay loaded; forgetting `disposeSource()` is the common leak.
 - **`play()` latency is up to one output buffer (~46 ms at 2048 samples).** Fine for ordinary reactive sounds; if the user asks for the lowest possible latency on click/press or complains about latency, use the render-ahead ring with `playScheduled(sound, Duration.zero)` from **flutter-soloud-scheduling** (configured via `renderAheadFrames` + `devicePeriodFrames: 512`), which achieves ~11 ms hardware latency via retroactive remixing. For rhythmic/scheduled playback, also use **flutter-soloud-scheduling**.

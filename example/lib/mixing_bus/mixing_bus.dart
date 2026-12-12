@@ -368,7 +368,7 @@ class _BusControlsState extends State<BusControls> {
               // Activating a filter on the bus will automatically apply
               // the effect to all audio sources routed through it.
               if (widget.bus.filters.pitchShiftFilter.isActive) {
-                widget.bus.filters.pitchShiftFilter.deactivate();
+                await widget.bus.filters.pitchShiftFilter.deactivate();
               } else {
                 widget.bus.filters.pitchShiftFilter.activate();
                 _applyPitchShift();

@@ -253,16 +253,25 @@ abstract class CustomFilterSlot extends FilterBase {
   ///
   /// The chain position and [slotIndex] are unrelated: [slotIndex] names the
   /// slot, [index] is where it runs among the active filters.
+  ///
+  /// With [fade] greater than zero the filter fades in over that time. The
+  /// fade starts when the slot is added, so a callback bound later with
+  /// [setNativeCallback] may miss it: without a callback the slot passes the
+  /// sound through.
   @override
-  void activate({int? index}) {
+  void activate({int? index, Duration fade = Duration.zero}) {
     if (_kIsWeb && soundHash != null) {
       throw const SoLoudFilterForSingleSoundOnWebDartException();
+    }
+    if (fade.isNegative) {
+      throw ArgumentError.value(fade, 'fade', 'must not be negative');
     }
     final error = SoLoudController().soLoudFFI.addCustomFilter(
       slotIndex,
       soundHash: soundHash ?? const SoundHash.invalid(),
       busId: busId,
       index: index ?? -1,
+      fade: fade,
     );
     if (error != PlayerErrors.noError) {
       Logger.root.severe(
@@ -276,22 +285,32 @@ abstract class CustomFilterSlot extends FilterBase {
   ///
   /// The slot's parameter definitions are kept, but its native/JS callback is
   /// cleared: after a later [activate], call [setNativeCallback] again.
+  ///
+  /// With [fade] greater than zero the filter fades out over that time
+  /// first, with its callback still bound, and is removed at the end of the
+  /// fade (see [FilterBase.deactivate]).
   @override
-  void deactivate() {
-    if (_kIsWeb && soundHash != null) {
-      throw const SoLoudFilterForSingleSoundOnWebDartException();
-    }
-    final error = SoLoudController().soLoudFFI.removeCustomFilter(
-      slotIndex,
-      soundHash: soundHash ?? const SoundHash.invalid(),
-      busId: busId ?? 0,
+  Future<void> deactivate({Duration fade = Duration.zero}) {
+    return deactivateFilter(
+      FilterType.customFilter,
+      soundHash,
+      busId,
+      customFilterId: slotIndex,
+      fade: fade,
+      remove: () {
+        final error = SoLoudController().soLoudFFI.removeCustomFilter(
+          slotIndex,
+          soundHash: soundHash ?? const SoundHash.invalid(),
+          busId: busId ?? 0,
+        );
+        if (error != PlayerErrors.noError) {
+          Logger.root.severe(
+            () => 'CustomFilter[$slotIndex] deactivate() error: $error',
+          );
+          throw SoLoudCppException.fromPlayerError(error);
+        }
+      },
     );
-    if (error != PlayerErrors.noError) {
-      Logger.root.severe(
-        () => 'CustomFilter[$slotIndex] deactivate() error: $error',
-      );
-      throw SoLoudCppException.fromPlayerError(error);
-    }
   }
 
   @override

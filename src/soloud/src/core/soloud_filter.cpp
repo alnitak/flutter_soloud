@@ -26,6 +26,7 @@ freely, subject to the following restrictions:
 
 #include "soloud.h"
 #include <cstdio>
+#include <cstring>
 
 namespace SoLoud
 {
@@ -57,6 +58,8 @@ namespace SoLoud
 
 	Filter::Filter()
 	{
+		// ###### flutter_soloud local patch (filter fade) ######
+		mFadedOut = false;
 	}
 
 	Filter::~Filter()
@@ -72,6 +75,81 @@ namespace SoLoud
 		mParamChanged = 0;
 		mParam = 0;
 		mParamFader = 0;
+		// ###### flutter_soloud local patch (filter fade) ######
+		mFadeGain = 1.0f;
+		mFadeTarget = 1.0f;
+		mFadeTime = 0;
+	}
+
+	// ###### flutter_soloud local patch (filter fade) ######
+	void FilterInstance::fade(bool aOn, time aTime)
+	{
+		mFadeTarget = aOn ? 1.0f : 0.0f;
+		// Written so that a NaN is a jump too.
+		if (aTime > 0)
+		{
+			mFadeTime = aTime;
+		}
+		else
+		{
+			mFadeTime = 0;
+			mFadeGain = mFadeTarget;
+		}
+	}
+
+	// ###### flutter_soloud local patch (filter fade) ######
+	void FilterInstance::filterFaded(float *aBuffer, unsigned int aSamples, unsigned int aBufferSize, unsigned int aChannels, float aSamplerate, time aTime, float *aDry, size_t aDrySize)
+	{
+		if (mFadeGain == mFadeTarget)
+		{
+			// At rest: the filter, or nothing.
+			if (mFadeGain > 0)
+				filter(aBuffer, aSamples, aBufferSize, aChannels, aSamplerate, aTime);
+			return;
+		}
+
+		// The part of the way each sample covers.
+		const double step = (mFadeTime > 0 && aSamplerate > 0)
+			? 1.0 / (mFadeTime * (double)aSamplerate)
+			: 1.0;
+		if (aDry == NULL || (size_t)aSamples * aChannels > aDrySize || !(step < 1.0))
+		{
+			mFadeGain = mFadeTarget;
+			if (mFadeGain > 0)
+				filter(aBuffer, aSamples, aBufferSize, aChannels, aSamplerate, aTime);
+			return;
+		}
+
+		unsigned int c, k;
+		for (c = 0; c < aChannels; c++)
+			memcpy(aDry + (size_t)c * aSamples, aBuffer + (size_t)c * aBufferSize, sizeof(float) * aSamples);
+
+		filter(aBuffer, aSamples, aBufferSize, aChannels, aSamplerate, aTime);
+
+		// Sample k gets the gain after k + 1 steps, counted from the gain
+		// this call started with: the sum of the steps one by one would
+		// round differently from one buffer size to another.
+		const double from = mFadeGain;
+		const bool up = mFadeTarget > mFadeGain;
+		for (c = 0; c < aChannels; c++)
+		{
+			float *wet = aBuffer + (size_t)c * aBufferSize;
+			const float *dry = aDry + (size_t)c * aSamples;
+			for (k = 0; k < aSamples; k++)
+			{
+				double g = up ? from + step * (double)(k + 1) : from - step * (double)(k + 1);
+				if (g > 1.0)
+					g = 1.0;
+				else if (g < 0.0)
+					g = 0.0;
+				wet[k] = dry[k] + (wet[k] - dry[k]) * (float)g;
+			}
+		}
+		const double end = up ? from + step * (double)aSamples : from - step * (double)aSamples;
+		if (up ? end >= 1.0 : end <= 0.0)
+			mFadeGain = mFadeTarget;
+		else
+			mFadeGain = (float)end;
 	}
 
 	result FilterInstance::initParams(int aNumParams)

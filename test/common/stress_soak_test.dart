@@ -156,7 +156,7 @@ class _Soak {
       case 6:
         if (valid) {
           try {
-            soloud.seek(h, Duration(milliseconds: rng.nextInt(1000)));
+            await soloud.seek(h, Duration(milliseconds: rng.nextInt(1000)));
           } on SoLoudInvalidParameterException {
             // A waveform (not seekable), or a voice that ended since the
             // validity check: documented.
@@ -199,7 +199,7 @@ class _Soak {
   Future<void> cleanUp() async {
     soloud.stopAll();
     for (final b in buses) {
-      b.dispose();
+      await b.dispose();
     }
     buses.clear();
     await soloud.disposeAllSources();
@@ -207,7 +207,7 @@ class _Soak {
     handles.clear();
     for (final f in _filters) {
       try {
-        f.deactivate(null, null);
+        await f.deactivate(null, null);
       } on SoLoudCppException {
         // Not active.
       }

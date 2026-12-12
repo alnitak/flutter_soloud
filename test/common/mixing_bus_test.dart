@@ -334,7 +334,7 @@ void main() {
       expect(level(await captureOutput()) / unfiltered, closeTo(1, 0.1));
       await soloud.stop(direct);
 
-      biquad.deactivate();
+      await biquad.deactivate();
       bus.play(high);
       expect(level(await captureOutput()) / unfiltered, closeTo(1, 0.1));
     });

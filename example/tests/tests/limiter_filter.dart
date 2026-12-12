@@ -61,7 +61,7 @@ Future<OutputBuffer> testLimiterFilterSingle() async {
 
   await delay(600);
 
-  filter.deactivate();
+  await filter.deactivate();
   assert(!filter.isActive, 'Limiter filter should be inactive');
   strBuf.writeln('Limiter single filter deactivated');
 
@@ -119,7 +119,7 @@ Future<OutputBuffer> testLimiterFilterGlobal() async {
 
   await delay(600);
 
-  filter.deactivate();
+  await filter.deactivate();
   assert(!filter.isActive, 'Global limiter filter should be inactive');
   strBuf.writeln('Limiter global filter deactivated');
 

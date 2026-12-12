@@ -590,6 +590,10 @@ CASE("pauseAndSpeed") {
   FOR_HANDLES {
     ERR(pauseSwitch(h));
     ERR(setPause(h, true));
+    for (double fade : {0.0, 0.02, -1.0, (double)kNaN, (double)kInf}) {
+      ERR(setPauseWithFade(h, 1, fade));
+      ERR(setPauseWithFade(h, 0, fade));
+    }
     CALL(getPause(h));
     CALL((setRelativePlaySpeed(h, kNaN), 0));
     CALL((setRelativePlaySpeed(h, -1.0f), 0));
@@ -601,6 +605,14 @@ CASE("pauseAndSpeed") {
     CALL((setRelativePlaySpeed(v, kNaN), 0));
     CALL((setRelativePlaySpeed(v, 0.0f), 0));
     CALL((setRelativePlaySpeed(v, -kInf), 0));
+    for (double fade : {-1.0, (double)kNaN, (double)kInf, -(double)kInf}) {
+      ERR(setPauseWithFade(v, 1, fade));
+      ERR(setPauseWithFade(v, 0, fade));
+    }
+    CALL(setPauseWithFade(v, 2, 1e300));
+    CALL(setPauseWithFade(v, -1, 1e300));
+    CALL(setPauseWithFade(v, 1, 5e-324));
+    CALL(setPauseWithFade(v, 0, 5e-324));
   }
 }
 CASE("getApproximateVolume") {
@@ -612,6 +624,10 @@ CASE("play") {
   unsigned int handle = 0;
   FOR_HASHES {
     ERR(play(s, 0, 1, 0, false, false, 0, 0, -1, -1, 1, &handle));
+    ERR(playWithFadeIn(s, 0, 1, 0, false, false, 0, 0, -1, -1, 1, 0.02,
+                       &handle));
+    ERR(play3dWithFadeIn(s, 0, 0, 0, 0, 0, 0, 0, 1, false, false, 0, 0, -1,
+                         -1, 1, 0.02, &handle));
     ERR(playClocked(s, 0.0, 0, 1, 0, 1, false, 0, 0, -1, -1, &handle));
     ERR(playScheduled(s, 0.0, 0.0, 0, 1, 0, 1, false, 0, 0, -1, -1, &handle));
     ERR(play3d(s, 0, 0, 0, 0, 0, 0, 0, 1, false, false, 0, &handle));
@@ -635,6 +651,17 @@ CASE("playValidHashBadArgs") {
   unsigned int handle = 0;
   ctx("valid hash");
   ERR(play(s, 0, 1, 0, true, false, 0, 0, -1, -1, 1, nullptr));
+  ERR(playWithFadeIn(s, 0, 1, 0, true, false, 0, 0, -1, -1, 1, 0.02,
+                     nullptr));
+  ERR(play3dWithFadeIn(s, 0, 0, 0, 0, 0, 0, 0, 1, true, false, 0, 0, -1, -1,
+                       1, 0.02, nullptr));
+  // A fade in that is not a time.
+  for (double fade : {-0.02, (double)kNaN, (double)kInf, -(double)kInf}) {
+    ERR(playWithFadeIn(s, 0, 1, 0, true, false, 0, 0, -1, -1, 1, fade,
+                       &handle));
+    ERR(play3dWithFadeIn(s, 0, 0, 0, 0, 0, 0, 0, 1, true, false, 0, 0, -1, -1,
+                         1, fade, &handle));
+  }
   ERR(playClocked(s, 0.0, 0, 1, 0, 1, false, 0, 0, -1, -1, nullptr));
   ERR(playScheduled(s, 0.0, 0.0, 0, 1, 0, 1, false, 0, 0, -1, -1, nullptr));
   ERR(play3d(s, 0, 0, 0, 0, 0, 0, 0, 1, true, false, 0, nullptr));
@@ -660,6 +687,10 @@ CASE("playValidHashBadArgs") {
     ERR(play3dRepeating(s, false, 0.0, 0.0, 0.1, b, 0, 0, 0, 0, 0, 0, 1, 1,
                         &handle));
     ERR(play(s, b, 1, 0, true, false, 0, 0, -1, -1, 1, &handle));
+    ERR(playWithFadeIn(s, b, 1, 0, true, false, 0, 0, -1, -1, 1, 0.02,
+                       &handle));
+    ERR(play3dWithFadeIn(s, b, 0, 0, 0, 0, 0, 0, 1, true, false, 0, 0, -1, -1,
+                         1, 0.02, &handle));
     ERR(playClocked(s, 0.0, b, 1, 0, 1, false, 0, 0, -1, -1, &handle));
     ERR(playScheduled(s, 0.0, 0.0, b, 1, 0, 1, false, 0, 0, -1, -1, &handle));
     ERR(play3d(s, b, 0, 0, 0, 0, 0, 0, 1, true, false, 0, &handle));
@@ -673,6 +704,14 @@ CASE("playValidHashBadArgs") {
   CALL(play(s, 0, kNaN, kNaN, true, true, -1.0, -5.0, -7, -9, kNaN, &handle));
   CALL(play(s, 0, kInf, -kInf, true, true, 1e30, 1e-30, 0x7FFFFFFF,
             0x7FFFFFFF, -1.0f, &handle));
+  CALL(playWithFadeIn(s, 0, 1, 0, true, true, 1e30, 1e-30, 0x7FFFFFFF,
+                      0x7FFFFFFF, -1.0f, 1e300, &handle));
+  CALL(playWithFadeIn(s, 0, 1, 0, false, false, 0, 0, -1, -1, 1, 5e-324,
+                      &handle));
+  CALL(play3dWithFadeIn(s, 0, 0, 0, 0, 0, 0, 0, 1, true, true, 1e30, 1e-30,
+                        0x7FFFFFFF, 0x7FFFFFFF, -1.0f, 1e300, &handle));
+  CALL(play3dWithFadeIn(s, 0, 0, 0, 0, 0, 0, 0, 1, false, false, 0, 0, -1,
+                        -1, 1, 5e-324, &handle));
   CALL(playClocked(s, kNaN, 0, 1, 0, 0.0f, true, kNaN, kNaN, -1, -1,
                    &handle));
   CALL(playScheduled(s, -1.0, -1.0, 0, 1, 0, 1, false, 0, 0, -1, -1,
@@ -697,6 +736,33 @@ CASE("voiceTimeAndSchedule") {
     CALL((stopScheduled(h, kNaN), 0));
     CALL((stopRepeating(h), 0));
     CALL((fadeScheduled(h, -1.0, kNaN, -1.0, true), 0));
+    // The stop with a fade refuses a fade or a time that is not one, with
+    // or without an engine. With real ones it needs the engine, and it
+    // ignores a handle that is not valid, as stopScheduled() does: noError.
+    for (double fade : {-1.0, (double)kNaN, (double)kInf, -(double)kInf})
+      ERR(stopScheduledWithFade(h, 1.0, fade));
+    for (double at : {(double)kNaN, (double)kInf, -(double)kInf})
+      ERR(stopScheduledWithFade(h, at, 0.02));
+    for (double fade : {0.0, 0.02, 1e300}) {
+      if (inited()) {
+        CALL(stopScheduledWithFade(h, 1.0, fade));
+        CALL(stopScheduledWithFade(h, 1e300, fade));
+        CALL(stopScheduledWithFade(h, -1e300, fade));
+      } else {
+        ERR(stopScheduledWithFade(h, 1.0, fade));
+      }
+    }
+  }
+  if (const unsigned int v = validHandle()) {
+    ctx("valid handle");
+    ERR(stopScheduledWithFade(v, kNaN, 0.02));
+    ERR(stopScheduledWithFade(v, 1.0, kNaN));
+    ERR(stopScheduledWithFade(v, 1.0, -0.02));
+    // Times no counter of samples holds.
+    CALL(stopScheduledWithFade(v, 1e300, 1e300));
+    CALL(stopScheduledWithFade(v, 1e300, 0.02));
+    CALL(stopScheduledWithFade(v, 1.0, 1e300));
+    CALL(stopScheduledWithFade(v, -1e300, 1e300));
   }
   CALL((resetStreamTime(), 0));
   CALL(getEngineTime());
@@ -706,8 +772,27 @@ CASE("voiceTimeAndSchedule") {
   CALL(isRenderAheadEnabled());
 }
 CASE("stop") {
-  FOR_HANDLES { ERR(stop(h)); }
+  FOR_HANDLES {
+    ERR(stop(h));
+    for (double fade : {0.0, 0.02, -1.0, (double)kNaN, (double)kInf})
+      ERR(stopWithFade(h, fade));
+  }
   CALL((stopAll(), 0));
+  // A fade that is not a time is refused, with or without an engine. A
+  // real one needs the engine, and stops nothing here: noError.
+  for (double fade : {-1.0, (double)kNaN, (double)kInf, -(double)kInf}) {
+    ERR(stopAllWithFade(fade));
+    FOR_HASHES ERR(stopAudioSourceWithFade(s, fade));
+  }
+  for (double fade : {0.0, 0.02}) {
+    if (inited()) {
+      CALL(stopAllWithFade(fade));
+      FOR_HASHES CALL(stopAudioSourceWithFade(s, fade));
+    } else {
+      ERR(stopAllWithFade(fade));
+      FOR_HASHES ERR(stopAudioSourceWithFade(s, fade));
+    }
+  }
   FOR_HASHES {
     CALL((stopAudioSource(s), 0));
     CALL((disposeSound(s), 0));
@@ -766,6 +851,17 @@ CASE("seekAndPosition") {
   FOR_HANDLES {
     ERR(seek(h, 1.0f));
     ERR(seek(h, kNaN));
+    // A handle that is not valid is an error for the fade out, which says
+    // whether the seek can be done; the fade in has nothing to do for it.
+    for (double fade : {0.0, 0.02}) {
+      ERR(seekFadeOut(h, fade));
+      CALL(seekFadeIn(h, fade));
+    }
+    for (double fade : {-1.0, (double)kNaN, (double)kInf}) {
+      ERR(seekFadeOut(h, fade));
+      ERR(seekFadeIn(h, fade));
+    }
+    ZERO(getFadeOutTimeLeft(h));
     CALL(getPosition(h));
   }
   const unsigned int v = validHandle();
@@ -775,6 +871,16 @@ CASE("seekAndPosition") {
     CALL(seek(v, -1.0f));
     CALL(seek(v, kInf));
     CALL(seek(v, 1e30f));
+    for (double fade : {-1.0, (double)kNaN, (double)kInf, -(double)kInf}) {
+      ERR(seekFadeOut(v, fade));
+      ERR(seekFadeIn(v, fade));
+    }
+    CALL(seekFadeOut(v, 1e300));
+    CALL(getFadeOutTimeLeft(v));
+    CALL(seekFadeIn(v, 1e300));
+    CALL(seekFadeOut(v, 5e-324));
+    CALL(getFadeOutTimeLeft(v));
+    CALL(seekFadeIn(v, 0.0));
   }
 }
 CASE("volumeAndPan") {
@@ -847,6 +953,8 @@ CASE("fadesAndOscillators") {
     ERR(fadeRelativePlaySpeed(h, 0.5f, 1.0f));
     ERR(schedulePause(h, 1.0f));
     ERR(scheduleStop(h, 1.0f));
+    for (double fade : {0.0, 0.02, -1.0, (double)kNaN, (double)kInf})
+      ERR(scheduleStopWithFade(h, 1.0, fade));
     ERR(oscillateVolume(h, 0, 1, 1));
     ERR(oscillatePan(h, 0, 1, 1));
     ERR(oscillateRelativePlaySpeed(h, 0.5f, 1, 1));
@@ -863,6 +971,17 @@ CASE("fadesAndOscillators") {
     CALL(oscillateVolume(v, kNaN, kNaN, 0));
     CALL(oscillatePan(v, 0, 1, kNaN));
     CALL(oscillateRelativePlaySpeed(v, 0, 0, 0));
+    // The stop with a fade refuses a time or a fade that is not one.
+    ERR(scheduleStopWithFade(v, kNaN, 0.02));
+    ERR(scheduleStopWithFade(v, kInf, 0.02));
+    ERR(scheduleStopWithFade(v, 1.0, kNaN));
+    ERR(scheduleStopWithFade(v, 1.0, kInf));
+    ERR(scheduleStopWithFade(v, 1.0, -0.02));
+    // Times no counter of samples holds, and a time that has passed.
+    CALL(scheduleStopWithFade(v, 1e300, 1e300));
+    CALL(scheduleStopWithFade(v, 1e300, 0.02));
+    CALL(scheduleStopWithFade(v, 1.0, 1e300));
+    CALL(scheduleStopWithFade(v, -1.0, 0.02));
   }
 }
 
@@ -890,6 +1009,7 @@ CASE("filterParamNames") {
 }
 CASE("filters") {
   int index = 0;
+  int state = 0;
   float value = 0;
   // Out-of-range types travel as ints, as they do from Dart.
   // Out-of-range types, once each per entry point.
@@ -898,6 +1018,10 @@ CASE("filters") {
     const auto bt = static_cast<FilterType>(bad);
     ERR(isFilterActive(0, 0, bt, &index));
     ERR(addFilter(0, 0, bt, -1));
+    ERR(addFilterWithFade(0, 0, bt, 0, -1, 0.1));
+    ERR(fadeOutFilter(0, 0, bt, 0, 0.1));
+    ERR(getFilterFadeOutState(0, 0, bt, 0, &state));
+    ERR(getFilterFadeOutState(0, 0, bt, 0, nullptr));
     ERR(moveFilter(0, 0, bt, 0, 0));
     ERR(removeFilter(0, 0, bt));
     ERR(setFilterParams(0, 0, bt, 0, 1.0f));
@@ -914,6 +1038,9 @@ CASE("filters") {
       if (s != 0) {
         ERR(isFilterActive(s, 0, ft, &index));
         ERR(addFilter(s, 0, ft, -1));
+        ERR(addFilterWithFade(s, 0, ft, 0, -1, 0.1));
+        ERR(fadeOutFilter(s, 0, ft, 0, 0.1));
+        ERR(getFilterFadeOutState(s, 0, ft, 0, &state));
         ERR(moveFilter(s, 0, ft, 0, 0));
         ERR(removeFilter(s, 0, ft));
       }
@@ -922,6 +1049,9 @@ CASE("filters") {
       ctx("type=%d bus=0x%x", fti, b);
       ERR(isFilterActive(0, b, ft, &index));
       ERR(addFilter(0, b, ft, -1));
+      ERR(addFilterWithFade(0, b, ft, 0, -1, 0.1));
+      ERR(fadeOutFilter(0, b, ft, 0, 0.1));
+      ERR(getFilterFadeOutState(0, b, ft, 0, &state));
       ERR(moveFilter(0, b, ft, 0, 0));
       ERR(removeFilter(0, b, ft));
       ERR(setFilterParams(0, b, ft, 0, 1.0f));
@@ -931,6 +1061,7 @@ CASE("filters") {
     }
     ctx("type=%d global", fti);
     ERR(isFilterActive(0, 0, ft, nullptr));
+    ERR(getFilterFadeOutState(0, 0, ft, 0, nullptr));
     FOR_HANDLES {
       ctx("type=%d h=0x%x", fti, h);
       ERR(setFilterParams(h, 0, ft, -1, 1.0f));
@@ -942,9 +1073,20 @@ CASE("filters") {
     }
   }
 }
+CASE("filterFadeCustomSlot") {
+  int state = 0;
+  // A custom filter slot out of range.
+  for (int id : {-1, 8, 0x7FFFFFFF}) {
+    ctx("custom slot %d", id);
+    ERR(addFilterWithFade(0, 0, CustomFilter, id, -1, 0.1));
+    ERR(fadeOutFilter(0, 0, CustomFilter, id, 0.1));
+    ERR(getFilterFadeOutState(0, 0, CustomFilter, id, &state));
+  }
+}
 CASE("globalFilterBadParams") {
   if (!inited()) return;
   float value = 0;
+  int state = -1;
   ERR(addFilter(0, 0, EchoFilter, 1)); // past the empty stack
   ERR(addFilter(0, 0, EchoFilter, -2));
   ERR(moveFilter(0, 0, EchoFilter, 0, 0)); // not active
@@ -964,8 +1106,28 @@ CASE("globalFilterBadParams") {
   ERR(oscillateFilterParameter(0, 0, EchoFilter, -1, 0, 1, 1));
   CALL(setFilterParams(0, 0, EchoFilter, 0, kNaN));
   CALL(fadeFilterParameter(0, 0, EchoFilter, 0, kNaN, kNaN));
+  // The fades of the filter itself.
+  ERR(addFilterWithFade(0, 0, EchoFilter, -1, -1, 0.1)); // already added
+  for (double fade : {-0.1, (double)kNaN, (double)kInf, -(double)kInf}) {
+    ERR(addFilterWithFade(0, 0, EchoFilter, -1, -1, fade));
+    ERR(addFilterWithFade(0, 0, LofiFilter, -1, -1, fade));
+    ERR(fadeOutFilter(0, 0, EchoFilter, 0, fade));
+  }
+  ERR(addFilterWithFade(0, 0, LofiFilter, -1, 5, 0.1)); // past the stack
+  ERR(fadeOutFilter(0, 0, LofiFilter, 0, 0.1)); // not active
+  ERR(getFilterFadeOutState(0, 0, EchoFilter, 0, nullptr));
+  CALL(getFilterFadeOutState(0, 0, EchoFilter, 0, &state));
+  CALL(getFilterFadeOutState(0, 0, LofiFilter, 0, &state));
+  CALL(fadeOutFilter(0, 0, EchoFilter, 0, 1e300));
+  CALL(getFilterFadeOutState(0, 0, EchoFilter, 0, &state));
+  CALL(addFilterWithFade(0, 0, EchoFilter, -1, -1, 1e300)); // turned back
+  CALL(fadeOutFilter(0, 0, EchoFilter, 0, 5e-324));
+  CALL(fadeOutFilter(0, 0, EchoFilter, 0, 0));
+  CALL(getFilterFadeOutState(0, 0, EchoFilter, 0, &state));
+  CALL(addFilter(0, 0, EchoFilter, -1)); // turned back, at once
   CALL(removeFilter(0, 0, EchoFilter));
   ERR(removeFilter(0, 0, EchoFilter)); // not active anymore
+  ERR(fadeOutFilter(0, 0, EchoFilter, 0, 0.1));
 }
 
 // --- realtime streams -------------------------------------------------------

@@ -158,7 +158,7 @@ Future<OutputBuffer> testPlayerErrorPropagation() async {
     'Bus.playOnEngine() returned an invalid handle',
   );
   assert(bus.isActive, 'Bus.playOnEngine() did not activate the bus');
-  bus.dispose();
+  await bus.dispose();
   strBuf.writeln('Bus.playOnEngine() returned the valid handle $busHandle');
 
   await SoLoud.instance.disposeSource(neverPlayed);

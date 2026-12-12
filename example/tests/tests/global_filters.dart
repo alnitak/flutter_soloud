@@ -72,7 +72,7 @@ Future<OutputBuffer> testGlobalFilters() async {
 
   /// Remove the filter
   try {
-    filter.deactivate();
+    await filter.deactivate();
   } on Exception catch (e) {
     strBuf
       ..write(e)
@@ -111,7 +111,7 @@ Future<OutputBuffer> testSetGetGlobalFilters() async {
         '${filter.filterType}.$name set:$value but read:$read',
       );
     }
-    filter.deactivate();
+    await filter.deactivate();
     assert(!filter.isActive, '${filter.filterType} has not been deactivated!');
   }
 
@@ -137,7 +137,7 @@ Future<OutputBuffer> testSetGetGlobalFilters() async {
       '${eq.filterType}.$name set:$value but read:$read',
     );
   }
-  eq.deactivate();
+  await eq.deactivate();
   assert(!eq.isActive, 'Parametric EQ has not been deactivated!');
 
   deinit();
@@ -212,7 +212,7 @@ Future<OutputBuffer> testFadeParamsGlobalFilters() async {
       '${filter.filterType}.${wet.$1} zeroOscillateTo:0.8 but read:$readZero',
     );
 
-    filter.deactivate();
+    await filter.deactivate();
     assert(!filter.isActive, '${filter.filterType} has not been deactivated!');
   }
 
@@ -261,7 +261,7 @@ Future<OutputBuffer> testFadeParamsGlobalFilters() async {
     '${eq.filterType}.wet zeroOscillateTo:0.8 but read:$eqReadZero',
   );
 
-  eq.deactivate();
+  await eq.deactivate();
   assert(!eq.isActive, 'Parametric EQ has not been deactivated!');
 
   deinit();

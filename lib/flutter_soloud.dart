@@ -11,7 +11,7 @@ export 'src/filters/biquad_resonant_filter.dart';
 export 'src/filters/compressor.dart';
 export 'src/filters/custom_filter.dart';
 export 'src/filters/echo_filter.dart';
-export 'src/filters/filters.dart';
+export 'src/filters/filters.dart' hide deactivateFilter;
 export 'src/filters/flanger_filter.dart';
 export 'src/filters/freeverb_filter.dart';
 export 'src/filters/limiter.dart';

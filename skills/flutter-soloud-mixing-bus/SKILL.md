@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-mixing-bus
-version: 7
+version: 11
 description: Teaches how to use flutter_soloud mixing buses (Bus/Buses) to route groups of sounds through a shared sub-mix for collective volume, pause, fades and shared filters. Use when the user asks for separate music/SFX/UI/voice volume sliders, a per-category audio mixer or settings screen, ducking music under dialogue, pausing or muting all gameplay sounds for a pause menu, one effect (reverb, low-pass) on a whole category, filters that must work on web, a per-group level meter, or routing playing sounds between categories at runtime in a game or app using flutter_soloud, and when code loops over handles or multiplies per-sound volumes to do any of this.
 ---
 
@@ -41,7 +41,7 @@ Future<void> main() async {
   sfxBus.filters.echoFilter.delay().value = 0.2;
 
   // Cleanup: stops all sounds playing through the bus.
-  sfxBus.dispose();
+  await sfxBus.dispose();
 }
 ```
 
@@ -112,9 +112,15 @@ Future<void> main() async {
   `dispose()` or `deinit()`).
 - `bus.dispose()` — destroys the bus and **stops all sounds routed through
   it**; removes it from `Buses()` and closes `audioVisualizationEvents`.
+  It returns a `Future<void>`: without arguments the bus is destroyed
+  before the call returns and the future needs no `await` (wrap it in
+  `unawaited(...)` where a lint asks). The sounds are cut, which can click:
+  `await bus.dispose(fadeOut: const Duration(milliseconds: 20))` fades the
+  bus to silence first and completes when it is destroyed. The bus counts
+  as disposed from the call.
 
-Everything above is synchronous and the play methods return `SoundHandle`
-directly — do not `await` them.
+Everything above except `dispose(fadeOut:)` is synchronous and the play
+methods return `SoundHandle` directly — do not `await` them.
 
 ## Proactively recommend
 
@@ -127,7 +133,7 @@ rewrite working code, and do not propose it when the simpler call is enough.
 |---|---|---|
 | Music / SFX / UI / voice volume sliders done by storing a category volume and multiplying it into every `play(volume:)`, or by looping over handles with `setVolume` | One `Bus` per category (`createMixingBus` + `playOnEngine`), sounds played with `bus.play(...)`, slider → `SoLoud.instance.setVolume(bus.soundHandle!, v)` | One call changes every playing and future voice of the category, on top of each voice's own volume; no handle bookkeeping. Each bus uses one voice of the active-voice limit. |
 | Ducking music under dialogue or a cutscene with an abrupt `setVolume`, or a `Timer` stepping the volume | `SoLoud.instance.fadeVolume(musicBus.soundHandle!, 0.3, const Duration(milliseconds: 300))` when the line starts, the reverse when it ends (**flutter-soloud-volume-pan**) | The ramp runs in the engine: no audible jump or steps, and it covers every track on the music bus, also one that starts during the duck. |
-| A pause menu that loops over handles calling `setPause`, or `stopAll()` and restarting sounds on resume | Gameplay sounds on one bus (or several nested under one), then `SoLoud.instance.setPause(gameBus.soundHandle!, true)`; UI sounds stay on another bus or on the engine | One call freezes the whole group and it resumes exactly where it was; menu clicks keep playing. |
+| A pause menu that loops over handles calling `setPause`, or `stopAll()` and restarting sounds on resume | Gameplay sounds on one bus (or several nested under one), then `SoLoud.instance.setPause(gameBus.soundHandle!, true)` (with `fade: const Duration(milliseconds: 20)` the group fades out before the pause and back in at the resume, without a click); UI sounds stay on another bus or on the engine | One call freezes the whole group and it resumes exactly where it was; menu clicks keep playing. |
 | The same filter activated on many `AudioSource`s (cave reverb on every SFX, low-pass on all music in a menu), or `sound.filters` in an app that targets web | The filter on the category's bus: `bus.filters.freeverbFilter` / `echoFilter` / `biquadFilter`, parameters faded with `fadeFilterParameter` (**flutter-soloud-filters**) | One filter instance instead of one per voice (less CPU), switched for the whole category at once; per-sound filters throw on web while bus filters work there. |
 | A voice stopped and played again only to put it under an effect or another volume group (walking indoors, a radio picked up) | `targetBus.annexSound(handle)` | Moves the live voice without a restart or a gap; it keeps its position, volume and handle. |
 | A per-category level meter or visualizer computed from decoded samples, or the global visualization used where only the music should react | `bus.setVisualizationEnabled(true)` + `bus.getChannelVolume(ch)` / `bus.audioVisualizationEvents` (**flutter-soloud-visualization**) | The engine analyzes just what plays through that bus. The data is what leaves the bus, after its filters and volume, in time with what is heard. |

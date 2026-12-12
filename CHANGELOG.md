@@ -1,10 +1,32 @@
 ## 5.5.3 (unreleased)
 
+### Added
+- **Stop without a click**: `stop(handle, fadeOut: ...)` fades the sound to silence before stopping it, so a sound stopped while it plays no longer clicks. 10 to 20 ms are enough. Off by default; the future completes when the fade has ended #643
+- **Seek without a click**: `seek(handle, time, fade: ...)` fades the sound to silence, moves it and fades it back in. Seeking again during the fade, as a slider does while it is dragged, moves the sound once, to the last position #643
+- **Pause without a click**: `setPause(handle, pause, fade: ...)` and `pauseSwitch(handle, fade: ...)` fade the sound out before pausing it, and fade it in when it resumes #643
+- **Stop or dispose many sounds without a click**: `stopAll`, `stopAudioSource`, `disposeSource`, `disposeAllSources` and `Bus.dispose` take the same `fadeOut`: the sounds fade to silence first. The disposes complete when the fade has ended #643
+- **Scheduled stops without a click**: `stopScheduled`, `scheduleStop` and the `duration` of `playScheduled` and `play3dScheduled` take a `fadeOut`: the sound fades to silence before the stop, and the fade ends exactly at the stop. A note with a `duration` gets a release with `fadeOut: const Duration(milliseconds: 20)` #643
+- **Start without a click**: `play(sound, fadeIn: ...)` and `play3d(..., fadeIn: ...)`, also on a bus, fade the sound in from silence. Useful when a sound does not start from silence: a loop region that starts in the middle, a sound moved with `seek` before it is resumed. The volume of the sound is not touched #643
+- **Filters without a click**: `activate(fade: ...)` and `deactivate(fade: ...)` fade a filter in and out instead of switching it at once. `deactivate` removes the filter when the fade has ended, and `activate` during the fade keeps it. Every filter has it, custom ones included, and the `wet` parameter is not touched #643
+- **`fadeVolume`**: `fadeVolume(handle, to, time, thenStop: true)` stops the sound when the fade ends, as `fadeScheduled` does: a fade-out no longer needs a separate `scheduleStop`.
+
+### Behaviour changes
+- **`seek`** now returns a `Future<void>` instead of nothing. Without `fade` nothing else changes: the sound is moved before `seek` returns and the future needs no `await`. Projects that enable the `unawaited_futures` or `discarded_futures` lint get a warning on their `seek` calls: add `await`, or wrap the call in `unawaited(...)`.
+- **`Bus.dispose`** now returns a `Future<void>` instead of nothing, with the same lint warning. Without `fadeOut` nothing else changes: the bus is destroyed before `dispose` returns and the future needs no `await`.
+- **`deactivate`** of a filter now returns a `Future<void>` instead of nothing, with the same lint warning. Without `fade` nothing else changes: the filter is removed before `deactivate` returns and the future needs no `await`.
+
 ### Fixes
 - **iOS**: the app no longer freezes, sometimes for more than 2 seconds, when the audio route changes (headphones or a Bluetooth device connected or disconnected). Thanks to @AndrzejKaczynski #645
 - **Pull and buffer streams**: no more click, sometimes loud, in the right channel when a stream starts playing, or when its data turns out to have more channels than the stream was set up with #646. Thanks to @Zekfad #643
 - **Pull streams**: `setRelativePlaySpeed` now holds; before, the speed went back to normal after a few milliseconds #647. Thanks to @Zekfad #644
 - **Pull streams**: a stream no longer stops before its end when its last data arrives after playback has run out of buffered audio.
+- **Buffer and pull streams**: no more click when a stream runs out of data or pauses to buffer, nor when it goes on: the sound fades out and back in over a few milliseconds. A pull stream moved with `seek` to a part that is not buffered yet fades in when its data arrives #643
+- **Pause**: a resumed sound goes on from the exact point where it was paused. Before, up to 12 ms of it could be replaced by silence, with a click #643
+- **`seek`**: the new position is heard at once. Before, up to 12 ms of the old position could still play after the call #643
+- **Active voice limit**: a sound that was left out of the mix, with more sounds playing than the limit (16 by default), fades in when it gets a place again instead of starting with a click.
+- **Scheduled stops**: `scheduleStop`, `stopScheduled`, `fadeScheduled(..., thenStop: true)` and the `duration` of `playScheduled` now end the sound on time also when more sounds play than the active voice limit (16 by default). Before, a sound left out of the mix was not stopped and its handle stayed valid. A sound fading out before its stop was the first to be left out.
+- **`fadeScheduled`** with the render-ahead ring: a fade shorter than 8 ms with `thenStop: true` no longer cuts the sound at once, without fading it, while a pull stream or a waveform is playing.
+- **`stop`**: its future no longer takes 300 ms, with a "stop() takes too much time" error in the log, for a voice group, for the handle of a mixing bus, or when called twice for the same handle.
 
 ## 5.5.2 (7 Dec 2026)
 
