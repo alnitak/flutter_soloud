@@ -1373,15 +1373,17 @@ interface class SoLoud {
   /// [AudioDeviceNotification.started] and [AudioDeviceNotification.stopped]
   /// are reliable (see `ma_device_notification_proc` in miniaudio.h).
   ///
-  /// It covers the device between [init] and [deinit] (or [deinitAsync]),
-  /// not their own start and stop. [init] starts the device before it hooks
-  /// up the notifications, and [deinit] unhooks them before it stops the
-  /// device: so after [init] the device runs with no
-  /// [AudioDeviceNotification.started] (ask [getAudioDeviceState]), the first
-  /// notification may well be the [AudioDeviceNotification.stopped] of an
-  /// idle stop, and the last one comes before [deinit] stops the device.
-  /// Listening before [init] doesn't change that. The stream stays open
-  /// across [deinit] and the next [init].
+  /// It covers the device between [init] and [deinit] (or [deinitAsync]).
+  /// [init] starts the device before it hooks up the notifications, so a
+  /// listener may miss the [AudioDeviceNotification.started] of that start,
+  /// or may get it: on a backend whose device runs on a thread of its own
+  /// (ALSA on Linux, for one), that thread can send it after the hook-up.
+  /// Rely on neither: ask [getAudioDeviceState] for the state after [init].
+  /// The first notification may also be the
+  /// [AudioDeviceNotification.stopped] of an idle stop. [deinit] unhooks the
+  /// notifications before it stops the device, so the last one comes before
+  /// that stop. Listening before [init] doesn't change any of this. The
+  /// stream stays open across [deinit] and the next [init].
   ///
   /// Listening asks nothing of the engine: the notifications arrive whether
   /// or not anything listens, and are dropped while nothing does. Never
