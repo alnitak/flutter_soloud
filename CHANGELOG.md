@@ -23,6 +23,7 @@
 ### Fixes
 - **Pull streams**: when the data does not arrive in time, the sound now pauses and `onBuffering` reports it, also for short gaps, then the sound resumes once enough data has arrived. Before, the position kept running through the silence, even past the end of the sound, and `onBuffering` was often not called. Thanks to @Zekfad #650
 - **Pull streams**: a seek out of the buffered audio right after a seek to the start now plays from the right position. Before, the stream asked for the wrong data and could stay silent or play noise. #650
+- **Pull streams**: seeks one right after the other in a WAV file, as a slider makes them, no longer play loud noise instead of the audio.
 - **Pull streams**: a seek right after `play`, or before the stream knows its duration, no longer plays the start of the sound first. The sound waits at the new position, which `getPosition` returns at once, until its data arrives. Thanks to @Zekfad #650
 - **Pull streams**: a stream that has ended or was stopped can be played again: it starts over, and asks for its data from the start. Before, a second `play` ended at once after the end, and after a `stop` it went on from where the sound was stopped, with a wrong position. Thanks to @Zekfad #650
 - **Pull streams**: a looping sound no longer goes back to its start when its data is late, or when it is moved with `seek` to a part that is not buffered yet.
