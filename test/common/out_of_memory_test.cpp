@@ -385,21 +385,29 @@ void scenarioVoicesWithFilter() {
 
 // ---------------------------------------------------------------------------
 // Resizing past the checkpoint pool's initial 128 voices also exercises
-// failures in its block storage, after the new resampler was allocated.
+// failures in its block storage, after the new resampler was allocated. The
+// render-ahead ring is on, so every mix captures a checkpoint, and as many
+// voices play as the new limit lets mix: the captures after the retry use
+// every block, the grown ones too. A failed resize must leave none of them
+// without storage, or a retry would find the pool grown and keep it so.
 void scenarioVoiceLimit() {
   const Bytes data = makeWav(8000);
   std::vector<float> out(512 * 2);
   constexpr unsigned target = 129;
+  constexpr size_t blockFloats = SAMPLE_GRANULARITY * MAX_CHANNELS;
   for (long n = 0; n < kMaxN; ++n) {
     oom::clearTracked();
     bool injected;
     {
       SoLoud::Soloud engine;
+      engine.setRenderAheadConfig(512, 2048);
       engine.init(0, SoLoud::Soloud::NULLDRIVER, 44100, 512, 2);
-      engine.allocateCheckpoints_internal(1);
+      CHECK(engine.isRenderAheadEnabled() && !engine.mCheckpointPool.empty(),
+            "voice limit: no checkpoints at #%ld", n);
       SoLoud::Wav wav;
       wav.loadMem(data.data(), static_cast<unsigned>(data.size()), true, false);
       const auto voice = engine.play(wav);
+      for (unsigned v = 1; v < target; ++v) engine.play(wav);
       engine.mix(out.data(), 512);
       const auto old = engine.getMaxActiveVoiceCount();
       SoLoud::result result = SoLoud::SO_NO_ERROR;
@@ -422,7 +430,21 @@ void scenarioVoiceLimit() {
       CHECK(engine.isValidVoiceHandle(voice), "lost voice at #%ld", n);
       CHECK(engine.setMaxActiveVoiceCount(target) == SoLoud::SO_NO_ERROR,
             "voice limit: retry failed at #%ld", n);
+      const unsigned long long captures = engine.mCheckpointCounter;
       engine.mix(out.data(), 512);
+      CHECK(engine.mCheckpointCounter > captures, "voice limit: the mix captured nothing at #%ld", n);
+      unsigned used = 0, empty = 0;
+      for (const auto &cp : engine.mCheckpointPool) {
+        unsigned cpUsed = 0;
+        for (const auto &block : cp.mResampleBlocks) {
+          cpUsed += block.mBlock >= 0;
+          empty += block.mData.size() < blockFloats;
+        }
+        used = cpUsed > used ? cpUsed : used;
+      }
+      CHECK(used == target * 2, "voice limit: a capture used %u resample blocks, not %u, at #%ld", used,
+            target * 2, n);
+      CHECK(empty == 0, "voice limit: %u checkpoint blocks without storage after a retry at #%ld", empty, n);
     }
     CHECK(oom::liveTracked() == 0, "voice limit: leak at #%ld", n);
     if (!injected) break;
