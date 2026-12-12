@@ -783,7 +783,8 @@ void endDuringDecode() {
 }
 
 /// A play() made while a delivery is between its buffering check and the
-/// count of what it added: the new voice must not stay paused to buffer.
+/// count of what it added: it must not read the stream's length before the
+/// count, and the new voice must not stay paused to buffer.
 void playDuringDelivery() {
     std::printf("play-during-delivery: a play between a delivery's check and its count\n");
     unsigned int hash = 0;
@@ -794,17 +795,35 @@ void playDuringDelivery() {
     std::thread delivery([hash] { deliverSeconds(hash, 1.0); });
     if (!barrierReached(DeviceBarrier::bufferStreamChecked, 5000))
         deadlocked("the delivery never reached its count");
-    // The play takes sounds_mutex, which the delivery may hold there: it
-    // can wait for the delivery's count, never for longer.
+    // The play is parked as it enters play(), then at its read of the
+    // stream's length.
+    soloud_test::armBarrier(DeviceBarrier::playerOperationPinned);
+    soloud_test::armBarrier(DeviceBarrier::bufferCheckLengthRead);
     auto voice = std::make_shared<std::atomic<unsigned int>>(0);
     auto played = std::make_shared<std::atomic<bool>>(false);
     std::thread([hash, voice, played] {
         voice->store(playVoice(hash));
         played->store(true);
     }).detach();
-    for (int i = 0; i < 60 && !played->load(); ++i)
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    if (!barrierReached(DeviceBarrier::playerOperationPinned, 5000))
+        deadlocked("the play never started");
+    soloud_test::releaseBarrier(DeviceBarrier::playerOperationPinned);
+    // From there it reads the length at once, unless it waits for the
+    // delivery's count: sounds_mutex, which the delivery holds there.
+    const bool readBeforeCount =
+        barrierReached(DeviceBarrier::bufferCheckLengthRead, 1000);
+    EXPECT(!readBeforeCount,
+           "the play read the stream's length between the delivery's check "
+           "and its count");
+    // A play that read it goes on first: the count comes after its read.
+    if (readBeforeCount)
+        soloud_test::releaseBarrier(DeviceBarrier::bufferCheckLengthRead);
     soloud_test::releaseBarrier(DeviceBarrier::bufferStreamChecked);
+    if (!readBeforeCount) {
+        if (!barrierReached(DeviceBarrier::bufferCheckLengthRead, 5000))
+            deadlocked("the play never read the length");
+        soloud_test::releaseBarrier(DeviceBarrier::bufferCheckLengthRead);
+    }
     delivery.join();
     for (int i = 0; i < 1000 && !played->load(); ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(5));

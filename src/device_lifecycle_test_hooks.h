@@ -155,6 +155,10 @@ namespace soloud_test
     /// data it added and is about to count that data in the stream's
     /// length. A play() made meanwhile must not read the length without it.
     bufferStreamChecked,
+    /// In BufferStream::checkBufferingHoldingSoundsLock(), right after it
+    /// has read the stream's length: a play() checking its new voice has
+    /// read there what the deliveries have counted.
+    bufferCheckLengthRead,
     barrierCount
   };
 

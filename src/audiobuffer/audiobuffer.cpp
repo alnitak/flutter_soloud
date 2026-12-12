@@ -948,6 +948,7 @@ void BufferStream::checkBufferingHoldingSoundsLock(
   // If a handle reaches the end and data is not ended, we have to wait for it
   // to have enough data to reach [mBufferingTimeNeeds] and restart playing it.
   SoLoud::time currBufferTime = getLength();
+  SOLOUD_TEST_BARRIER(bufferCheckLengthRead);
   SoLoud::time addedDataTime =
       (afterAddingBytesCount / sizeof(float)) /
       (mBaseSamplerate * mChannels);
