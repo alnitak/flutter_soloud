@@ -732,19 +732,26 @@ void testNoWaitTopUp()
            "the render worker did not mix its quantum");
     // Woken, the worker comes round its loop to the barrier and parks there.
     soloud_test::armBarrier(soloud_test::DeviceBarrier::renderWorkerPass);
-    auto parked = std::make_shared<std::atomic<bool>>(false);
-    std::thread([parked] {
+    std::atomic<bool> parked{false};
+    std::thread waiter([&parked] {
         soloud_test::waitBarrierReached(soloud_test::DeviceBarrier::renderWorkerPass);
-        parked->store(true);
-    }).detach();
+        parked.store(true);
+    });
     soloud.wakeRenderWorker_internal();
-    if (!waitFor([&] { return parked->load(); }, 5000))
+    if (!waitFor([&] { return parked.load(); }, 5000))
     {
         EXPECT(false, "the render worker did not park");
+        // The waiter returns only once a thread reaches the barrier: reach
+        // it here (or pass it, if the worker got there since), then release
+        // whichever thread parked on it.
+        std::thread reaching([] { soloud_test::hitBarrier(soloud_test::DeviceBarrier::renderWorkerPass); });
+        waiter.join();
         soloud_test::releaseBarrier(soloud_test::DeviceBarrier::renderWorkerPass);
+        reaching.join();
         soloud.deinit();
         return;
     }
+    waiter.join();
     Tone tone(0.25f);
     const SoLoud::handle handles[] = {soloud.play(tone, 0.5f, -0.25f), soloud.play(tone, 0.25f, 0.5f),
                                       soloud.play(tone, 0.75f)};
