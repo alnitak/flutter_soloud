@@ -1888,7 +1888,15 @@ interface class SoLoud {
               final data = kIsWeb
                   ? NativeAudioMetadata.fromJSPointer(metadata as int)
                   : (metadata as NativeAudioMetadata).toAudioMetadata();
-              onMetadata(data);
+              // On the web this runs inside the call into the module that
+              // raised it, and the struct lives only that long: read it now,
+              // run the app's callback after the call, as the web binding
+              // does the stream's other callbacks.
+              if (kIsWeb) {
+                scheduleMicrotask(() => onMetadata(data));
+              } else {
+                onMetadata(data);
+              }
             },
     );
 
@@ -2270,7 +2278,15 @@ interface class SoLoud {
               final data = kIsWeb
                   ? NativeAudioMetadata.fromJSPointer(metadata as int)
                   : (metadata as NativeAudioMetadata).toAudioMetadata();
-              onMetadata(data);
+              // On the web this runs inside the call into the module that
+              // raised it, and the struct lives only that long: read it now,
+              // run the app's callback after the call, as the web binding
+              // does the stream's other callbacks.
+              if (kIsWeb) {
+                scheduleMicrotask(() => onMetadata(data));
+              } else {
+                onMetadata(data);
+              }
             },
       onMoreDataIsNeeded,
       onAudioDuration,
@@ -2323,10 +2339,6 @@ interface class SoLoud {
   /// taken too.
   ///
   /// Returns [PlayerErrors.noError] if success.
-  ///
-  /// On the web, when this is called synchronously from inside
-  /// `onMoreDataIsNeeded`, the data is added right after the callback returns
-  /// and an error is only logged.
   ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
   ///

@@ -834,6 +834,19 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     }
   }
 
+  /// Runs [callback], one of the app's stream or visualization callbacks,
+  /// once the call into the module that raised it has returned.
+  ///
+  /// The module raises them on this thread from inside its own calls: from
+  /// an export adding a stream's data or playing one, which holds the pins
+  /// and locks a teardown waits for, and on the single-threaded build from
+  /// the audio callback. MAIN_THREAD_ASYNC_EM_ASM made on the main thread
+  /// runs at once, so both builds do. A [deinit] made from the callback
+  /// there would wait for its own caller and hang the page. Microtasks run
+  /// in the order they were queued, so a stream's events keep theirs.
+  static void _afterNativeCall(void Function() callback) =>
+      scheduleMicrotask(callback);
+
   @override
   ({PlayerErrors error, SoundHash soundHash}) setBufferStream(
     int maxBufferSize,
@@ -878,7 +891,9 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
         'dartOnBufferingCallback_$hash'.toJS,
         // The handle arrives as a signed 32-bit number; handles are unsigned.
         ((bool isBuffering, int handle, double time) {
-          onBuffering(isBuffering, handle.toUnsigned(32), time);
+          _afterNativeCall(
+            () => onBuffering(isBuffering, handle.toUnsigned(32), time),
+          );
         }).toJS,
       );
     }
@@ -887,6 +902,9 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
       // For web, create a JS-interop compatible callback wrapper
       @JSExport()
       void webMetadataCallback(JSNumber metadataPtr) {
+        // The struct lives only for this call: [onMetadata] reads it now
+        // and runs the app's callback after the call (see
+        // [_afterNativeCall]).
         onMetadata(metadataPtr.toDartInt);
       }
 
@@ -937,7 +955,9 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
         'dartOnBufferingCallback_$hash'.toJS,
         // The handle arrives as a signed 32-bit number; handles are unsigned.
         ((bool isBuffering, int handle, double time) {
-          onBuffering(isBuffering, handle.toUnsigned(32), time);
+          _afterNativeCall(
+            () => onBuffering(isBuffering, handle.toUnsigned(32), time),
+          );
         }).toJS,
       );
     }
@@ -945,6 +965,9 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     if (onMetadata != null) {
       @JSExport()
       void webMetadataCallback(JSNumber metadataPtr) {
+        // The struct lives only for this call: [onMetadata] reads it now
+        // and runs the app's callback after the call (see
+        // [_afterNativeCall]).
         onMetadata(metadataPtr.toDartInt);
       }
 
@@ -960,12 +983,9 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
         // The C++ side passes the offset as a 64-bit integer, which the
         // web target represents as a JS BigInt. Accepting [int] here lets
         // the runtime convert the BigInt to a Dart integer automatically.
-        _inNativePullCallback++;
-        try {
-          onMoreDataIsNeeded(offset);
-        } finally {
-          _inNativePullCallback--;
-        }
+        // Data the callback adds goes in once the call that asked for it
+        // has returned.
+        _afterNativeCall(() => onMoreDataIsNeeded(offset));
       }
 
       globalThis.setProperty(
@@ -982,7 +1002,8 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     if (onAudioDuration != null) {
       @JSExport()
       void webAudioDurationCallback(JSNumber duration) {
-        onAudioDuration(duration.toDartDouble);
+        final seconds = duration.toDartDouble;
+        _afterNativeCall(() => onAudioDuration(seconds));
       }
 
       globalThis.setProperty(
@@ -1016,15 +1037,12 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     return PlayerErrors.values[result];
   }
 
-  /// Greater than 0 while `onMoreDataIsNeeded` runs from inside a WASM call
-  /// (see [addPullBufferDataStream]).
-  int _inNativePullCallback = 0;
-
-  PlayerErrors _addPullBufferDataStreamNow(
+  @override
+  PlayerErrors addPullBufferDataStream(
     int hash,
-    Uint8List audioChunk,
+    Uint8List audioChunk, {
     int? offset,
-  ) {
+  }) {
     final audioChunkPtr = wasmMalloc(audioChunk.length);
     try {
       wasmHeapU8.toDart.setAll(audioChunkPtr, audioChunk);
@@ -1039,36 +1057,6 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     } finally {
       wasmFree(audioChunkPtr);
     }
-  }
-
-  @override
-  PlayerErrors addPullBufferDataStream(
-    int hash,
-    Uint8List audioChunk, {
-    int? offset,
-  }) {
-    if (_inNativePullCallback == 0) {
-      return _addPullBufferDataStreamNow(hash, audioChunk, offset);
-    }
-
-    // `onMoreDataIsNeeded` can run synchronously from inside the WASM module
-    // (from the audio callback on the single-threaded build). Calling back
-    // into the module from there would re-enter the mixer and the pull
-    // buffer while they are in use. Copy the chunk and defer the native call
-    // until that call has returned; its result can then only be logged.
-    final chunkCopy = Uint8List.fromList(audioChunk);
-    scheduleMicrotask(() {
-      try {
-        final error = _addPullBufferDataStreamNow(hash, chunkCopy, offset);
-        if (error != PlayerErrors.noError) {
-          _log.warning('addPullBufferDataStream failed: $error');
-        }
-      } on Object catch (e, st) {
-        _log.warning('addPullBufferDataStream failed: $e\n$st');
-      }
-    });
-
-    return PlayerErrors.noError;
   }
 
   @override
@@ -1647,26 +1635,26 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
       final heap = wasmHeapF32.toDart;
       final waveStart = data >> 2;
       final fftStart = waveStart + cCount * wSamples;
-      callback(
-        sourceId.toDartInt,
-        AudioVisualizationData(
-          channelCount: cCount,
-          wave: [
-            for (var c = 0; c < cCount && wSamples > 0; c++)
-              heap.sublist(
-                waveStart + c * wSamples,
-                waveStart + (c + 1) * wSamples,
-              ),
-          ],
-          fft: [
-            for (var c = 0; c < cCount && fSamples > 0; c++)
-              heap.sublist(
-                fftStart + c * fSamples,
-                fftStart + (c + 1) * fSamples,
-              ),
-          ],
-        ),
+      final id = sourceId.toDartInt;
+      // Copied now, delivered after the call (see [_afterNativeCall]).
+      final packet = AudioVisualizationData(
+        channelCount: cCount,
+        wave: [
+          for (var c = 0; c < cCount && wSamples > 0; c++)
+            heap.sublist(
+              waveStart + c * wSamples,
+              waveStart + (c + 1) * wSamples,
+            ),
+        ],
+        fft: [
+          for (var c = 0; c < cCount && fSamples > 0; c++)
+            heap.sublist(
+              fftStart + c * fSamples,
+              fftStart + (c + 1) * fSamples,
+            ),
+        ],
       );
+      _afterNativeCall(() => callback(id, packet));
     }
 
     globalThis.setProperty(
