@@ -1026,6 +1026,36 @@ void testGlobalVolumeReplacedMidBlock()
     soloud.deinit();
 }
 
+void testPausedBirth()
+{
+    SoLoud::Soloud soloud;
+    Tone source;
+    if (!initEngine(soloud, true))
+        return;
+    // initEngine changes the voice limit, invalidating any prefill checkpoints.
+    soloud.renderRingTopUp_internal();
+    mixBlock(soloud, true);
+    EXPECT(soloud.getEngineTime() > soloud.getPlayheadTime(), "ring must have a window to replay");
+    const auto paused = soloud.play(source, 1, 0, true);
+    Tone silent(0);
+    const auto other = soloud.play(silent);
+    EXPECT(soloud.getStreamTime(other) > 0, "second voice must trigger a re-mix");
+    EXPECT(soloud.getPause(paused), "paused voice was unpaused");
+    EXPECT(soloud.getStreamPosition(paused) == 0, "paused position moved to %.9f",
+           soloud.getStreamPosition(paused));
+    EXPECT(soloud.getStreamTime(paused) == 0, "paused clock moved to %.9f",
+           soloud.getStreamTime(paused));
+    soloud.setPause(paused, false);
+    std::vector<float> output(kRenderAhead * 2);
+    soloud.mRenderRing.read(output.data(), kRenderAhead);
+    soloud.renderRingTopUp_internal();
+    soloud.mRenderRing.read(output.data(), kQuantum);
+    EXPECT(output[(kQuantum - 1) * 2] > 0.01f, "resume inherited the re-mix delay");
+    EXPECT(std::fabs(soloud.getStreamPosition(paused) - double(kRenderAhead) / kSampleRate) < 1e-9,
+           "position after resuming: %.9f", soloud.getStreamPosition(paused));
+    soloud.deinit();
+}
+
 // ---- group-destroy --------------------------------------------------------------
 
 void testGroupDestruction()
@@ -1530,6 +1560,8 @@ int main(int argc, char **argv)
         testGlobalVolume();
         testGlobalVolumeReplacedMidBlock();
     }
+    if (run("paused-birth"))
+        testPausedBirth();
     if (run("group-destroy"))
         testGroupDestruction();
     if (run("stale-handle"))

@@ -1524,16 +1524,18 @@ namespace SoLoud
 				{
 					v->mStopSamplesLeft = stopSamplesLeft;
 				}
-				// The re-mix ticks the voice from the checkpoint time on,
-				// earlier than its real insertion; shift the voice's stream
-				// clocks back by the difference so they land exactly where
-				// the original timeline put them.
-				const time shift = e.mSnapshotEngineTime - aFromTime;
-				v->mStreamTime = e.mBirth.mStreamTime - shift;
-				v->mStreamPosition = e.mBirth.mStreamPosition -
-					shift * (time)e.mBirth.mOverallRelativePlaySpeed;
-				v->mDelaySamples = (unsigned int)floor(
-					(e.mTime - aFromTime) * (time)mSamplerate + 0.5);
+				// ###### flutter_soloud local patch (paused voice replay) ######
+				// A paused voice neither ticks nor consumes delay during the
+				// re-mix. Keep its original clocks and delay for the resume.
+				if (!(v->mFlags & AudioSourceInstance::PAUSED))
+				{
+					const time shift = e.mSnapshotEngineTime - aFromTime;
+					v->mStreamTime = e.mBirth.mStreamTime - shift;
+					v->mStreamPosition = e.mBirth.mStreamPosition -
+						shift * (time)e.mBirth.mOverallRelativePlaySpeed;
+					v->mDelaySamples = (unsigned int)floor(
+						(e.mTime - aFromTime) * (time)mSamplerate + 0.5);
+				}
 				// Pristine resampler state: the birth snapshot predates any
 				// pool block assignment; the next calcActiveVoices_internal
 				// re-assigns and zeroes the blocks. Clear any owner entry that
