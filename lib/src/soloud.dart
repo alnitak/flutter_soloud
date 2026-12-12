@@ -1890,10 +1890,16 @@ interface class SoLoud {
                   : (metadata as NativeAudioMetadata).toAudioMetadata();
               // On the web this runs inside the call into the module that
               // raised it, and the struct lives only that long: read it now,
-              // run the app's callback after the call, as the web binding
-              // does the stream's other callbacks.
+              // run the app's callback after the call, unless the engine
+              // has gone meanwhile, as the web binding does the stream's
+              // other callbacks.
               if (kIsWeb) {
-                scheduleMicrotask(() => onMetadata(data));
+                final epoch = _soundsEpoch;
+                scheduleMicrotask(() {
+                  if (isInitialized && epoch == _soundsEpoch) {
+                    onMetadata(data);
+                  }
+                });
               } else {
                 onMetadata(data);
               }
@@ -2280,10 +2286,16 @@ interface class SoLoud {
                   : (metadata as NativeAudioMetadata).toAudioMetadata();
               // On the web this runs inside the call into the module that
               // raised it, and the struct lives only that long: read it now,
-              // run the app's callback after the call, as the web binding
-              // does the stream's other callbacks.
+              // run the app's callback after the call, unless the engine
+              // has gone meanwhile, as the web binding does the stream's
+              // other callbacks.
               if (kIsWeb) {
-                scheduleMicrotask(() => onMetadata(data));
+                final epoch = _soundsEpoch;
+                scheduleMicrotask(() {
+                  if (isInitialized && epoch == _soundsEpoch) {
+                    onMetadata(data);
+                  }
+                });
               } else {
                 onMetadata(data);
               }

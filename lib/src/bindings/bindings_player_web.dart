@@ -544,6 +544,7 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     // native-only for now; the web backend keeps direct-to-device mixing.
     return _enqueueEngineOp(() async {
       _deinitQueued = false;
+      _nativeCallSession++;
       final error = await _callEngineAsync('initEngine', [
         deviceId,
         sampleRate,
@@ -563,6 +564,7 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
 
   @override
   Future<void> deinitAsync() async {
+    _nativeCallSession++;
     _deinitQueued = true;
     await _enqueueEngineOp(() async {
       _doDeinit();
@@ -692,6 +694,7 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     // Synchronous when no engine op is in flight. Deferred only while an
     // ASYNCIFY-suspended initEngine holds init_deinit_mutex, or a suspended
     // changeDevice the pin a teardown waits for (see [_engineOpQueue]).
+    _nativeCallSession++;
     if (_engineOpsInFlight == 0) {
       _doDeinit();
       return;
@@ -845,8 +848,21 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
   /// runs at once, so both builds do. A [deinit] made from the callback
   /// there would wait for its own caller and hang the page. Microtasks run
   /// in the order they were queued, so a stream's events keep theirs.
-  static void _afterNativeCall(void Function() callback) =>
-      scheduleMicrotask(callback);
+  ///
+  /// Dropped if the engine is torn down or initialized again before it
+  /// runs (see [_nativeCallSession]): a callback queued with others, after
+  /// one of them deinitialized the engine, is of an engine that is gone,
+  /// and a feeder answering its request would only meet an exception.
+  void _afterNativeCall(void Function() callback) {
+    final session = _nativeCallSession;
+    scheduleMicrotask(() {
+      if (session == _nativeCallSession) callback();
+    });
+  }
+
+  /// Bumped as the engine is torn down and as it is initialized: what
+  /// [_afterNativeCall] queued under another value is dropped.
+  int _nativeCallSession = 0;
 
   @override
   ({PlayerErrors error, SoundHash soundHash}) setBufferStream(
@@ -997,7 +1013,7 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
       // callback is registered only after the WASM call returns. Fire the
       // initial request after the current call stack so callers can finish
       // assigning the returned [SoundHash] before the callback runs.
-      scheduleMicrotask(() => onMoreDataIsNeeded(0));
+      _afterNativeCall(() => onMoreDataIsNeeded(0));
     }
 
     if (onAudioDuration != null) {
@@ -1025,7 +1041,7 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
       final bytesPerSecond = sampleRate * channels * bytesPerSample;
       if (ret.error == PlayerErrors.noError && bytesPerSecond > 0) {
         final duration = audioSizeBytes / bytesPerSecond;
-        scheduleMicrotask(() => onAudioDuration(duration));
+        _afterNativeCall(() => onAudioDuration(duration));
       }
     }
 
