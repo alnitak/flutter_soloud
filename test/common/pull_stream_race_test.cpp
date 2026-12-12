@@ -54,9 +54,10 @@
 //                 The voice plays all its data, and the mixer parks between
 //                 finding the buffer empty and pausing the voice to wait for
 //                 more, while a delivery fills the buffer: so far that the
-//                 stream asks for no more. The delivery's buffering check
-//                 must see the pause the mixer then makes, and resume the
-//                 voice; no later delivery would.
+//                 stream asks for no more. The delivery enters its buffering
+//                 check before the mixer is released; the check must see the
+//                 pause the mixer then makes, and resume the voice; no later
+//                 delivery would.
 //   dispose       A delivery parks right after it has looked the playing
 //                 stream up, and disposeSound() runs meanwhile. The disposal
 //                 must wait for the delivery, which then completes; a later
@@ -595,9 +596,10 @@ void rangeDuringMixerRead() {
 /// The voice plays its first chunk to the end, and the mixer parks between
 /// finding the buffer empty and pausing the voice to wait for data, with the
 /// audio mutex held. A delivery of three chunks, past the half of the buffer
-/// where the stream stops asking for data, is made meanwhile. Its buffering
-/// check must see the pause the mixer makes once released, and resume the
-/// voice: read as playing, the voice would wait for data no one sends.
+/// where the stream stops asking for data, is made meanwhile, and goes into
+/// its buffering check before the mixer is released: the check comes to the
+/// pause before the mixer has made it. It must see that pause, and resume
+/// the voice: read as playing, the voice would wait for data no one sends.
 void starvedWhileDelivering() {
     std::printf("starve-deliver: a delivery while the mixer finds the buffer "
                 "empty\n");
@@ -615,15 +617,25 @@ void starvedWhileDelivering() {
         data->insert(data->end(), gChunk.begin(), gChunk.end());
     auto delivered = std::make_shared<std::atomic<bool>>(false);
     const unsigned int hash = s.hash;
+    soloud_test::armBarrier(DeviceBarrier::pullBufferingCheckEntered);
     std::thread([hash, data, delivered] {
         addPullBufferDataStream(hash, data->data(),
                                 static_cast<unsigned int>(data->size()),
                                 gChunk.size());
         delivered->store(true);
     }).detach();
-    // Time for the delivery to decode and check. A check that reads the
-    // pause under the audio mutex waits for the mixer until it is released.
-    for (int i = 0; i < 60 && !delivered->load(); ++i)
+    // The delivery decodes, and reaches its check with the mixer parked.
+    const bool checking =
+        barrierReached(DeviceBarrier::pullBufferingCheckEntered, 3000);
+    EXPECT(checking, "the delivery did not reach its buffering check");
+    soloud_test::releaseBarrier(DeviceBarrier::pullBufferingCheckEntered);
+    // The mixer stays parked until the check has read the pause. A check that
+    // reads it without the audio mutex reads the voice playing, and returns
+    // at once: the mixer is released once it has. One that reads it under
+    // the mutex waits for the mixer, and does not return: the mixer is
+    // released after a second, which leaves a check of the first kind ample
+    // time to return.
+    for (int i = 0; i < 200 && !delivered->load(); ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
 
     soloud_test::releaseBarrier(DeviceBarrier::pullBufferFoundEmpty);
