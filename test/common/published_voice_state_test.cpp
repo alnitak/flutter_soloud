@@ -73,6 +73,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <memory>
@@ -104,6 +105,20 @@ std::atomic<int> gAssertions{0};
                      __FILE__, __LINE__, ##__VA_ARGS__); \
     } \
 } while (0)
+
+// Ends the run, failed: the mixer is still busy past a wait, and the case
+// would go on, and deinit() the engine, under it. The cases after it don't
+// run.
+[[noreturn]] void endRun(const char *aWhy)
+{
+    ++gAssertions;
+    ++gFailures;
+    std::fprintf(stderr, "  FAIL: %s\n  Ending the run here, without deinit().\n", aWhy);
+    std::printf("\n%d assertions, %d failures\n", gAssertions.load(), gFailures.load());
+    std::fflush(stdout);
+    std::fflush(stderr);
+    std::_Exit(1);
+}
 
 using Clock = std::chrono::steady_clock;
 
@@ -252,6 +267,8 @@ void mixBlock(SoLoud::Soloud &aSoloud, bool aRing)
 // without pause. The thread decides to mix a block and marks itself busy in
 // one hold of mMutex, so once setFree(false) has returned, waitIdle() either
 // sees that block or no block starts: the test may then deinit() the engine.
+// A wait that the mixer outlasts, still in a block, ends the run
+// (requireIdle()) instead.
 class Mixer {
 public:
     Mixer(SoLoud::Soloud &aSoloud, bool aRing) : mSoloud(aSoloud), mRing(aRing)
@@ -278,6 +295,17 @@ public:
                            return mPending == 0 && !mBusy;
                        },
                        aLimitMs);
+    }
+    // waitIdle(), and the run ends if the mixer is still busy after it: the
+    // test would go on, and deinit() the engine, under a block.
+    void requireIdle(const char *aWhat)
+    {
+        if (!waitIdle())
+        {
+            char why[200];
+            std::snprintf(why, sizeof(why), "%s (the mixer is still busy after 5 s)", aWhat);
+            endRun(why);
+        }
     }
     void setFree(bool aFree)
     {
@@ -455,7 +483,7 @@ void testStalledMix(bool aRing)
 
     Mixer mixer(soloud, aRing);
     mixer.request(4);
-    EXPECT(mixer.waitIdle(), "the mixer did not mix");
+    mixer.requireIdle("the mixer did not mix");
     // A voice that is heard, fading to its pause: paused for the reads, with
     // fade time left.
     soloud.setPauseWithFade(other, true, 5.0);
@@ -497,7 +525,7 @@ void testStalledMix(bool aRing)
     std::printf("  every read done %.2f ms into the %d ms stall\n", elapsed, kStallMs);
 
     // Once the block is mixed, the reads give the state it left.
-    EXPECT(mixer.waitIdle(), "the stalled block never ended");
+    mixer.requireIdle("the stalled block never ended");
     EXPECT(soloud.getStreamPosition(slow) > before[0].position, "the stalled voice's position did not move on");
     EXPECT(soloud.getEngineTime() > engineTimeBefore, "the engine time did not move on");
     for (int i = 0; i < 3; i++)
@@ -880,7 +908,7 @@ void testReadAfterSet()
     const SoLoud::handle another = soloud.createVoiceGroup();
     EXPECT(soloud.isVoiceGroup(another), "isVoiceGroup after createVoiceGroup");
     mixer.setFree(false);
-    mixer.waitIdle();
+    mixer.requireIdle("the mixer never stopped");
     soloud.deinit();
 }
 
@@ -924,7 +952,7 @@ void testGlobalVolume()
     EXPECT(soloud.getGlobalVolume() == 0.25f, "getGlobalVolume after a fade of 0 s to 0.25: %f",
            soloud.getGlobalVolume());
     mixer.setFree(false);
-    mixer.waitIdle();
+    mixer.requireIdle("the mixer never stopped");
     soloud.deinit();
 }
 
@@ -946,7 +974,7 @@ void testGlobalVolumeReplacedMidBlock()
     // Slow enough that a block moves the volume by about 0.001.
     soloud.fadeGlobalVolume(0.0f, 10.0);
     mixer.request(4);
-    EXPECT(mixer.waitIdle(), "the mixer did not mix");
+    mixer.requireIdle("the mixer did not mix");
     const float published = soloud.getGlobalVolume();
 
     stall.armed.store(true);
@@ -967,7 +995,7 @@ void testGlobalVolumeReplacedMidBlock()
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
     EXPECT(stall.inside.load() && !replaced.load(),
            "setup: the replacing fade must be made while the block is under way, and wait for it");
-    EXPECT(mixer.waitIdle(), "the stalled block never ended");
+    mixer.requireIdle("the stalled block never ended");
     replacing.join();
 
     soloud.lockAudioMutex_internal();
@@ -1121,7 +1149,7 @@ void testMidBlockPause()
     const SoLoud::handle h = soloud.play(source);
     Mixer mixer(soloud, false);
     mixer.request(2);
-    EXPECT(mixer.waitIdle(), "the mixer did not mix");
+    mixer.requireIdle("the mixer did not mix");
     EXPECT(!soloud.getPause(h), "setup: the voice must play");
 
     source.pauseAt.store(source.reads.load());
@@ -1133,7 +1161,7 @@ void testMidBlockPause()
     EXPECT(paused, "getPause read the voice playing after it said it paused");
     EXPECT(ms < kMaxReadMs, "getPause took %.1f ms: it waited for the block", ms);
     EXPECT(source.stalling.load(), "the read outlasted the block: it waited for it");
-    EXPECT(mixer.waitIdle(), "the block never ended");
+    mixer.requireIdle("the block never ended");
     EXPECT(soloud.getPause(h), "the voice is not paused after the block");
     soloud.deinit();
 }
