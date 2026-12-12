@@ -1245,6 +1245,10 @@ void testVoiceLimitReads()
 
 // ---- group-destroy --------------------------------------------------------------
 
+// An add, or an emptiness check, finds its group and uses it in one hold
+// of the audio mutex: a destroy made after it has found the group waits for
+// it to be done. (Found under one hold and used under another, the group
+// could be freed in between.)
 void testGroupDestruction()
 {
     SoLoud::Soloud soloud;
@@ -1253,7 +1257,7 @@ void testGroupDestruction()
         return;
     const auto first = soloud.play(source);
     const auto second = soloud.play(source);
-    const auto barrier = soloud_test::DeviceBarrier::voiceGroupBeforeLock;
+    const auto barrier = soloud_test::DeviceBarrier::voiceGroupFound;
     for (bool add : {true, false})
     {
         const auto group = soloud.createVoiceGroup();
@@ -1262,14 +1266,25 @@ void testGroupDestruction()
         soloud_test::armBarrier(barrier);
         bool ok = false;
         std::thread caller([&] {
-            ok = add ? soloud.addVoiceToGroup(group, second) == SoLoud::INVALID_PARAMETER
-                     : soloud.isVoiceGroupEmpty(group);
+            ok = add ? soloud.addVoiceToGroup(group, second) == SoLoud::SO_NO_ERROR
+                     : !soloud.isVoiceGroupEmpty(group);
         });
         soloud_test::waitBarrierReached(barrier);
-        EXPECT(soloud.destroyVoiceGroup(group) == SoLoud::SO_NO_ERROR, "could not destroy group");
+        std::atomic<bool> destroyed{false};
+        SoLoud::result destroyResult = SoLoud::UNKNOWN_ERROR;
+        std::thread destroyer([&] {
+            destroyResult = soloud.destroyVoiceGroup(group);
+            destroyed = true;
+        });
+        // One that doesn't wait is done well within this.
+        EXPECT(!waitFor([&] { return destroyed.load(); }, 300),
+               "the group was destroyed between its lookup and its use (add=%d)", add);
         soloud_test::releaseBarrier(barrier);
         caller.join();
-        EXPECT(ok, "operation on a destroyed group succeeded (add=%d)", add);
+        destroyer.join();
+        EXPECT(ok, "the operation on the group it found failed (add=%d)", add);
+        EXPECT(destroyResult == SoLoud::SO_NO_ERROR && !soloud.isVoiceGroup(group),
+               "the destroy that waited did not destroy the group (add=%d)", add);
     }
     const auto group = soloud.createVoiceGroup();
     soloud.addVoiceToGroup(group, first);

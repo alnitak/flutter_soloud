@@ -146,8 +146,9 @@ namespace soloud_test
     voiceEndedBeforeRemoval,
     /// The engine has started the voice but Player has not registered it.
     voiceBeforeRegistration,
-    /// A voice group operation is about to take the audio mutex.
-    voiceGroupBeforeLock,
+    /// A voice group operation has found its group, under the audio mutex,
+    /// and is about to use it. A destroy made meanwhile must wait for it.
+    voiceGroupFound,
     /// A push stream delivery is about to decode its encoded bytes.
     bufferStreamDecoding,
     /// A BufferStream delivery has checked its voices' buffering with the

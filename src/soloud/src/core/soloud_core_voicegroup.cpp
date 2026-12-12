@@ -139,13 +139,13 @@ namespace SoLoud
 		// ###### flutter_soloud local patch (voice group lifetime) ######
 		// Keep the audio mutex from lookup through trim and insertion.
 		// A concurrent destroy could otherwise free the group in between.
-		SOLOUD_TEST_BARRIER(voiceGroupBeforeLock);
 		lockAudioMutex_internal();
 		if (!voiceGroupHandleToArray_internal(aVoiceGroupHandle))
 		{
 			unlockAudioMutex_internal();
 			return INVALID_PARAMETER;
 		}
+		SOLOUD_TEST_BARRIER(voiceGroupFound);
 		// As before, silently ignore a voice that has already ended.
 		if ((aVoiceHandle & 0xfffff000) == 0xfffff000 || getVoiceFromHandle_internal(aVoiceHandle) < 0)
 		{
@@ -225,11 +225,11 @@ namespace SoLoud
 	bool Soloud::isVoiceGroupEmpty(handle aVoiceGroupHandle)
 	{
 		// ###### flutter_soloud local patch (voice group lifetime) ######
-		SOLOUD_TEST_BARRIER(voiceGroupBeforeLock);
 		lockAudioMutex_internal();
 		handle *members = voiceGroupHandleToArray_internal(aVoiceGroupHandle);
 		if (members)
 		{
+			SOLOUD_TEST_BARRIER(voiceGroupFound);
 			lockVoiceGroups_internal();
 			trimVoiceGroup_internal(aVoiceGroupHandle);
 			unlockVoiceGroups_internal();
