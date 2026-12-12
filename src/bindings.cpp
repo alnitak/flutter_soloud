@@ -2640,6 +2640,26 @@ extern "C"
     soloud.unlockAudioMutex_internal();
     return count;
   }
+
+  /// Where the instance in [slot] of voice [handle]'s filters fades to
+  /// (FilterInstance::mFadeTarget: 1 heard, 0 not), in the current Player.
+  /// -1 when there is no such instance or teardown refused the pin.
+  FFI_PLUGIN_EXPORT float soloudTestVoiceFilterFadeTarget(unsigned int handle,
+                                                          int slot)
+  {
+    const PlayerPin pin(PlayerPinKind::operation);
+    if (pin.get() == nullptr || slot < 0 || slot >= FILTERS_PER_STREAM)
+      return -1;
+    SoLoud::Soloud &soloud = pin.get()->soloud;
+    float target = -1;
+    soloud.lockAudioMutex_internal();
+    const int voice = soloud.getVoiceFromHandle_internal(handle);
+    if (voice >= 0 && soloud.mVoice[voice] != nullptr &&
+        soloud.mVoice[voice]->mFilter[slot] != nullptr)
+      target = soloud.mVoice[voice]->mFilter[slot]->mFadeTarget;
+    soloud.unlockAudioMutex_internal();
+    return target;
+  }
 #endif
 
 #if defined(__ANDROID__)

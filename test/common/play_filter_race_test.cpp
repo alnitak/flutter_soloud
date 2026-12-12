@@ -31,6 +31,12 @@
 //
 // Each scenario runs with play() and playScheduled().
 //
+// fade parks a play later, before it registers its voice
+// (voiceBeforeRegistration), and adds back a filter of the sound that was
+// fading out (addFilterWithFade()), or fades one out (fadeOutFilter()): the
+// voice, created before the call, must have the filter, or not, once
+// registered.
+//
 // Build and run with ./test/common/play_filter_race_test.sh [--asan|--tsan]
 // [scenario].
 
@@ -57,6 +63,7 @@ extern "C"
     // Test-only exports, compiled in with SOLOUD_LIFECYCLE_TEST_HOOKS.
     int soloudTestSoundCount();
     int soloudTestVoiceFilters(unsigned int handle, int *paramCounts);
+    float soloudTestVoiceFilterFadeTarget(unsigned int handle, int slot);
 }
 
 namespace
@@ -419,6 +426,63 @@ void raceFilterChangeAgainstParkedPlay(const Play &play,
     expectNothingLeft(what);
 }
 
+/// [play] has created its voice and not registered it yet when a filter of
+/// the sound fading out to be removed is added back with
+/// addFilterWithFade() ([back]; insertVoice_internal() created the voice
+/// without it), or one is faded out with fadeOutFilter(). The call fades the
+/// filter on the voices in the sound's handle list, which this one is not in
+/// yet: once registered it must have the filter, or not, like the sound's
+/// other voices, and not play dry, or wet.
+void raceFadeAgainstRegistration(const Play &play, bool back)
+{
+    char what[96];
+    std::snprintf(what, sizeof(what), "%s vs %s", play.name,
+                  back ? "addFilterWithFade()" : "fadeOutFilter()");
+    std::printf("%s, with the play parked before registering its voice\n",
+                what);
+
+    const unsigned int hash = loadTestWaveform();
+    EXPECT(hash != 0, "%s: the test waveform should load", what);
+    if (hash == 0)
+        return;
+    EXPECT(addFilter(hash, 0, EchoFilter, -1) == PlayerErrors::noError,
+           "%s: the sound's filter should be added", what);
+    if (back)
+        EXPECT(fadeOutFilter(hash, 0, EchoFilter, -1, 0.0) ==
+                   PlayerErrors::noError,
+               "%s: the filter should fade out", what);
+
+    soloud_test::armBarrier(DeviceBarrier::voiceBeforeRegistration);
+    PlayerErrors played = PlayerErrors::unknownError;
+    unsigned int handle = 0;
+    BackgroundCall parked([&] { played = play.run(hash, &handle); });
+    if (!waitBarrierReachedFor(DeviceBarrier::voiceBeforeRegistration,
+                               kProgressMs))
+        endRun("the play never reached its voice's registration");
+    const PlayerErrors faded =
+        back ? addFilterWithFade(hash, 0, EchoFilter, -1, -1, 0.25)
+             : fadeOutFilter(hash, 0, EchoFilter, -1, 0.25);
+    EXPECT(faded == PlayerErrors::noError, "%s: the call should succeed, got %d",
+           what, static_cast<int>(faded));
+    soloud_test::releaseBarrier(DeviceBarrier::voiceBeforeRegistration);
+    if (!parked.finishedWithin(kProgressMs))
+        endRun("the parked play never returned once released");
+
+    EXPECT(played == PlayerErrors::noError && handle != 0,
+           "%s: the play should succeed, got %d", what,
+           static_cast<int>(played));
+    if (handle != 0)
+    {
+        const float target = soloudTestVoiceFilterFadeTarget(handle, 0);
+        EXPECT(target == (back ? 1.0f : 0.0f),
+               "%s: the voice's filter fades to %g: it plays %s", what,
+               target, back ? "dry" : "wet");
+    }
+
+    disposeSound(hash);
+    expectNothingLeft(what);
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -428,7 +492,7 @@ int main(int argc, char **argv)
     const char *only = argc > 1 ? argv[1] : nullptr;
     if (only != nullptr)
     {
-        bool known = false;
+        bool known = std::strcmp(only, "fade") == 0;
         for (const FilterChange &change : kChanges)
             known = known || std::strcmp(only, change.name) == 0;
         if (!known)
@@ -436,7 +500,7 @@ int main(int argc, char **argv)
             std::fprintf(stderr, "Unknown scenario '%s'. Scenarios:", only);
             for (const FilterChange &change : kChanges)
                 std::fprintf(stderr, " %s", change.name);
-            std::fprintf(stderr, "\n");
+            std::fprintf(stderr, " fade\n");
             return 2;
         }
     }
@@ -466,6 +530,14 @@ int main(int argc, char **argv)
             continue;
         for (const Play &play : kPlays)
             raceFilterChangeAgainstParkedPlay(play, change);
+    }
+    if (only == nullptr || std::strcmp(only, "fade") == 0)
+    {
+        for (const Play &play : kPlays)
+        {
+            raceFadeAgainstRegistration(play, true);
+            raceFadeAgainstRegistration(play, false);
+        }
     }
     tearDownEngine();
 

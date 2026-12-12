@@ -227,9 +227,28 @@ PlayerErrors Filters::fadeOutFilter(FilterType filterType, int customFilterId,
     return filterNotFound;
   // First the flag, so a voice that starts from here on does not have the
   // filter, then the voices that play.
+  filters[index]->fadeTime = fadeTime;
   setFadingOut(index, true);
   fadeInstances(index, false, fadeTime);
   return noError;
+}
+
+void Filters::fadeNewVoice(SoLoud::handle handle) {
+  if (mSound == nullptr || handle == 0)
+    return;
+  mSoloud->lockAudioMutex_internal();
+  const int voice = mSoloud->getVoiceFromHandle_internal(handle);
+  if (voice >= 0 && mSoloud->mVoice[voice] != nullptr) {
+    for (size_t i = 0; i < filters.size() && i < FILTERS_PER_STREAM; ++i) {
+      SoLoud::FilterInstance *instance = mSoloud->mVoice[voice]->mFilter[i];
+      const bool on = !filters[i]->fadingOut;
+      if (instance != nullptr && (instance->mFadeTarget > 0) != on) {
+        instance->fade(on, filters[i]->fadeTime);
+        mSoloud->voiceStateChanged_internal(voice);
+      }
+    }
+  }
+  mSoloud->unlockAudioMutex_internal();
 }
 
 Filters::FadeOutState Filters::getFilterFadeOutState(FilterType filterType,
@@ -246,6 +265,7 @@ PlayerErrors Filters::addFilter(FilterType filterType, int customFilterId,
   if (filterType != CustomFilter || customFilterId >= 0) {
     const int active = isFilterActive(filterType, customFilterId);
     if (active >= 0 && filters[active]->fadingOut) {
+      filters[active]->fadeTime = fadeTime;
       setFadingOut(active, false);
       fadeInstances(active, true, fadeTime);
       return noError;

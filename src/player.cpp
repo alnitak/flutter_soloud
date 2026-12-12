@@ -2847,6 +2847,10 @@ bool Player::registerVoice(ActiveSound &sound, SoLoud::handle handle,
             return true;
         sound.handle.push_back({handle, MAX_DOUBLE, userPaused});
         mSoundByHandle[handle] = &sound;
+        // A filter of the sound faded out or back in since the voice was
+        // created missed it, not in the list until now.
+        if (sound.filters)
+            sound.filters->fadeNewVoice(handle);
     }
     catch (...)
     {
