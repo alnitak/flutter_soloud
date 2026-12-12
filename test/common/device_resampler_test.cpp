@@ -127,7 +127,7 @@ namespace
 
     // Plays [hz] at the engine's rate into the device for [frames] device
     // frames, through the sinc resampler or miniaudio's linear one.
-    Played play(ma_uint32 hz, bool sinc, ma_uint64 frames)
+    Played play(ma_uint32 hz, bool sinc, ma_uint64 frames, bool restart = false)
     {
         Played played;
         ma_context_config contextConfig = ma_context_config_init();
@@ -157,6 +157,14 @@ namespace
                     ma_device_start(&device) == MA_SUCCESS;
         played.latency = ma_data_converter_get_input_latency(&device.playback.converter);
         std::vector<float> buffer((size_t)gDevicePeriod * kChannels);
+        if (played.ok && restart)
+        {
+            ma_device_handle_backend_data_callback(&device, buffer.data(), NULL, gDevicePeriod);
+            check(std::fabs(buffer.back()) > 0.01f, "tone missing before stop");
+            engine.hz = 0; // only silence is available after the restart
+            played.ok = stop_playback_device(&device) == MA_SUCCESS &&
+                        ma_device_start(&device) == MA_SUCCESS;
+        }
         while (played.ok && played.left.size() < frames)
         {
             ma_device_handle_backend_data_callback(&device, buffer.data(), NULL, gDevicePeriod);
@@ -435,6 +443,14 @@ namespace
 
 int main()
 {
+    const auto restarted = play(1001, true, gDevicePeriod, true);
+    check(restarted.ok && !restarted.left.empty(), "device restart failed");
+    unsigned int stale = 0;
+    for (float sample : restarted.left)
+        if (sample != 0.0f)
+            ++stale;
+    std::printf("Non-silent frames after restart: %u\n", stale);
+    check(stale == 0, "pre-stop audio leaked into the restarted device");
     const std::vector<ma_uint32> tones = {1001, 5001, 10001, 12001, 14001, 16001, 18001, 20001, 22001, 23001, 23901};
     testRate(44100, 512, tones);
     testRate(44100, 471, {10001, 20001, 23001});

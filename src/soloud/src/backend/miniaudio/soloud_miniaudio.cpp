@@ -1736,7 +1736,8 @@ namespace SoLoud
             (void)aSoloud;
             return 0;
 #else
-            ma_result res = ma_device_stop(&gDevice);
+            // ###### flutter_soloud local patch (device resampler restart) ######
+            ma_result res = stop_playback_device(&gDevice);
             if (res != MA_SUCCESS)
                 return UNKNOWN_ERROR;
 #endif
@@ -1832,7 +1833,8 @@ namespace SoLoud
 
         if (ma_device_get_state(&gDevice) == ma_device_state_started)
         {
-            ma_result res = ma_device_stop(&gDevice);
+            // ###### flutter_soloud local patch (device resampler restart) ######
+            ma_result res = stop_playback_device(&gDevice);
             if (res != MA_SUCCESS)
                 return UNKNOWN_ERROR;
         }
