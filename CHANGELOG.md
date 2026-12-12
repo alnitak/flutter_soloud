@@ -10,8 +10,10 @@
 - **Filters without a click**: `activate(fade: ...)` and `deactivate(fade: ...)` fade a filter in and out instead of switching it at once. `deactivate` removes the filter when the fade has ended, and `activate` during the fade keeps it. Every filter has it, custom ones included, and the `wet` parameter is not touched #643
 - **`fadeVolume`**: `fadeVolume(handle, to, time, thenStop: true)` stops the sound when the fade ends, as `fadeScheduled` does: a fade-out no longer needs a separate `scheduleStop`.
 - **`audioDeviceNotifications`**: a stream of every notification of the output device: started, stopped, rerouted, an interruption's start and end, unlocked, and an automatic start that failed. `getAudioDeviceState` only gives the latest state, and these notifications reached only the log. Not on the web; on Android only started and stopped are reported reliably.
+- **Where a sound ended**: the events of `AudioSource.soundEvents` have a `position`. When a sound ends or is stopped it is where that happened, so a seek bar can stay there: `getPosition` returns 0 for a handle that has ended. Thanks to @Zekfad #650
 
 ### Behaviour changes
+- **`StreamSoundEvent`** has a new `position` field. Code that only reads the events needs no change; code that creates one, or takes it apart with a pattern such as `(:event, :sound, :handle)`, must add `position`. #650
 - **`seek`** now returns a `Future<void>` instead of nothing. Without `fade` nothing else changes: the sound is moved before `seek` returns and the future needs no `await`. Projects that enable the `unawaited_futures` or `discarded_futures` lint get a warning on their `seek` calls: add `await`, or wrap the call in `unawaited(...)`.
 - **`Bus.dispose`** now returns a `Future<void>` instead of nothing, with the same lint warning. Without `fadeOut` nothing else changes: the bus is destroyed before `dispose` returns and the future needs no `await`.
 - **`deactivate`** of a filter now returns a `Future<void>` instead of nothing, with the same lint warning. Without `fade` nothing else changes: the filter is removed before `deactivate` returns and the future needs no `await`.
