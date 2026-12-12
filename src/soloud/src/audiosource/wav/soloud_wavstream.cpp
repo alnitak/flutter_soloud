@@ -158,6 +158,7 @@ namespace SoLoud
 	std::atomic<unsigned int> gWavStreamReadAheadTestDelayUs(0);
 	std::atomic<int> gWavStreamReadAheadTestDelaying(0);
 	std::atomic<unsigned long long> gWavStreamReadAheadSizeQueries(0);
+	std::atomic<unsigned long long> gWavStreamReadAheadRingBytes(0);
 #endif
 
 	namespace
@@ -553,6 +554,9 @@ namespace SoLoud
 			// audio thread.
 			while (aState.use_count() > 1)
 				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+#if defined(SOLOUD_LIFECYCLE_TEST_HOOKS)
+			gWavStreamReadAheadRingBytes.fetch_sub(s.capacity, std::memory_order_acq_rel);
+#endif
 			aState.reset();
 			file.reset();
 			gWavStreamReadAheadReaders.fetch_sub(1, std::memory_order_acq_rel);
@@ -579,6 +583,17 @@ namespace SoLoud
 
 	result ReadAheadFile::open(const char *aFilename, std::shared_ptr<const ReadAheadHead> aHead, unsigned int aRingBytes)
 	{
+		return open_internal(aFilename, aHead, nullptr, aRingBytes);
+	}
+
+	result ReadAheadFile::open(const WavStream &aSource)
+	{
+		return open_internal(aSource.mFilename, aSource.mHead, &aSource, 0);
+	}
+
+	result ReadAheadFile::open_internal(const char *aFilename, std::shared_ptr<const ReadAheadHead> aHead,
+										const WavStream *aSource, unsigned int aRingBytes)
+	{
 		result res = openSharedFile(mDisk, aFilename);
 		if (res != SO_NO_ERROR)
 			return res;
@@ -601,6 +616,13 @@ namespace SoLoud
 			mHeadStart = aHead->start;
 			mHeadEnd = mLength - mHeadStart < aHead->bytes.size() ? mLength : mHeadStart + (unsigned int)aHead->bytes.size();
 		}
+
+		// The ring for the file as it is: a file changed since its source
+		// read its head (a download that grew past it) has no head here, and
+		// the ring its source would give such a voice is too small for it
+		// (none, if the head held all the file was then).
+		if (aSource)
+			aRingBytes = aSource->readAheadBytes(mLength, mHeadEnd);
 
 #if !defined(__EMSCRIPTEN__)
 		// Without a reader, every read past the head goes to the file.
@@ -645,6 +667,9 @@ namespace SoLoud
 			state->readPos.store(mBase, std::memory_order_relaxed);
 			state->request.store(packWord(mGeneration, mBase), std::memory_order_relaxed);
 			gWavStreamReadAheadReaders.fetch_add(1, std::memory_order_acq_rel);
+#if defined(SOLOUD_LIFECYCLE_TEST_HOOKS)
+			gWavStreamReadAheadRingBytes.fetch_add(state->capacity, std::memory_order_acq_rel);
+#endif
 			try
 			{
 				// The thread's start publishes the state to it.
@@ -653,6 +678,9 @@ namespace SoLoud
 			}
 			catch (...)
 			{
+#if defined(SOLOUD_LIFECYCLE_TEST_HOOKS)
+				gWavStreamReadAheadRingBytes.fetch_sub(state->capacity, std::memory_order_acq_rel);
+#endif
 				gWavStreamReadAheadReaders.fetch_sub(1, std::memory_order_acq_rel);
 				mGeneration = 0;
 				break;
@@ -970,7 +998,7 @@ namespace SoLoud
 		{
 			// ###### flutter_soloud local patch (wavstream read-ahead) ######
 			ReadAheadFile *df = new ReadAheadFile;
-			if (df->open(aParent->mFilename, aParent->mHead, aParent->readAheadBytes()) != SO_NO_ERROR)
+			if (df->open(*aParent) != SO_NO_ERROR)
 			{
 				delete df;
 				mFile = 0;
@@ -1445,14 +1473,18 @@ namespace SoLoud
 	// ###### flutter_soloud local patch (wavstream read-ahead) ######
 	unsigned int WavStream::readAheadBytes() const
 	{
-		const unsigned int headEnd = mHead ? mHead->start + (unsigned int)mHead->bytes.size() : 0;
-		if (mFileLength <= headEnd)
+		return readAheadBytes(mFileLength, mHead ? mHead->start + (unsigned int)mHead->bytes.size() : 0);
+	}
+
+	unsigned int WavStream::readAheadBytes(unsigned int aFileLength, unsigned int aHeadEnd) const
+	{
+		if (aFileLength <= aHeadEnd)
 			return 0;
-		const unsigned int rest = mFileLength - headEnd;
+		const unsigned int rest = aFileLength - aHeadEnd;
 		if (rest <= kWholeFileMaxBytes)
 			return rest;
 		const double duration = mBaseSamplerate > 0 ? mSampleCount / mBaseSamplerate : 0;
-		const unsigned int audio = mAudioStart < mFileLength ? mFileLength - mAudioStart : mFileLength;
+		const unsigned int audio = mAudioStart < aFileLength ? aFileLength - mAudioStart : aFileLength;
 		unsigned int least = mLargestRead > kReadAheadLargestCap / 4 ? kReadAheadLargestCap : 4 * mLargestRead;
 		if (least < kReadAheadMinBytes)
 			least = kReadAheadMinBytes;

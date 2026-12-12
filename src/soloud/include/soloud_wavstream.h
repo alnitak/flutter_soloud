@@ -85,6 +85,8 @@ namespace SoLoud
 	// The times a voice with a head or a reader asked its file its size (a
 	// call into the file system) once it had opened it. For tests.
 	extern std::atomic<unsigned long long> gWavStreamReadAheadSizeQueries;
+	// The bytes of the rings of the readers still running. For tests.
+	extern std::atomic<unsigned long long> gWavStreamReadAheadRingBytes;
 #endif
 
 	struct ReadAheadState;
@@ -143,6 +145,12 @@ namespace SoLoud
 		// them (may be null; not used if the file changed since). aRingBytes:
 		// the ring's size; 0 reads the file directly, with no reader.
 		result open(const char *aFilename, std::shared_ptr<const ReadAheadHead> aHead, unsigned int aRingBytes);
+		// Opens aSource's file for a voice of it: with its head, and a ring
+		// sized for the file as it opened (aSource.readAheadBytes(length,
+		// head's end)). A file changed since the source read its head (a
+		// download that grew) uses no head, and gets the ring of a file
+		// without one, not the source's.
+		result open(const WavStream &aSource);
 		virtual int eof();
 		virtual unsigned int read(unsigned char *aDst, unsigned int aBytes);
 		virtual unsigned int length();
@@ -154,6 +162,9 @@ namespace SoLoud
 		bool isReadingAhead() const { return mState != nullptr; }
 
 	private:
+		// aSource null: a ring of aRingBytes.
+		result open_internal(const char *aFilename, std::shared_ptr<const ReadAheadHead> aHead,
+							 const WavStream *aSource, unsigned int aRingBytes);
 		unsigned int readFile_internal(unsigned char *aDst, unsigned int aBytes);
 		void copyFromRing_internal(unsigned char *aDst, unsigned int aOffset, unsigned int aBytes);
 		void requestFrom_internal(unsigned int aOffset);
@@ -258,8 +269,11 @@ namespace SoLoud
 		unsigned int mLargestRead;
 		// The ring a voice of this source reads ahead into: about eight
 		// seconds of the file, and the whole of it past the head when that
-		// fits (see soloud_wavstream.cpp).
+		// fits (see soloud_wavstream.cpp). For the file as it loaded, with
+		// its head; and for a voice's file of aFileLength bytes whose head
+		// (none: 0) ends at aHeadEnd.
 		unsigned int readAheadBytes() const;
+		unsigned int readAheadBytes(unsigned int aFileLength, unsigned int aHeadEnd) const;
 		void readHead_internal(DiskFile &aFile);
 		void resetReadAhead_internal();
 

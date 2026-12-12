@@ -1364,6 +1364,79 @@ void testGrowingVoice(const std::string &asset) {
     waitForReaders("growing");
 }
 
+// A FLAC still being written whose STREAMINFO counts every frame, loaded
+// with only its start written: so little that its head holds all of it (its
+// source gives its voices no ring), or a few KB more than its head (a ring of
+// those few KB). The rest is appended before it plays. Its voice opens the
+// whole file, so doesn't use the head (the file's size changed), and reads
+// it through a ring sized for the file it opened, as for a source loaded
+// with the whole file: once the reader has filled it, the mix reads nothing
+// from the file for seconds with the reader held back, and the voice sounds
+// as the whole file from memory.
+void testGrownBeforePlay(const std::string &asset) {
+    std::printf("mixer: a disk voice of a file that grew between its load and its play reads it ahead\n");
+    const std::vector<unsigned char> whole = readWholeFile(asset);
+    SoLoud::WavStream complete;
+    CHECK(complete.load(asset.c_str()) == SoLoud::SO_NO_ERROR, "grown: the whole file loads");
+    const unsigned int ring = complete.readAheadBytes();
+    // The head of a short start of the file: the least a head of this FLAC
+    // holds (two of its biggest reads for one mix), more than its first
+    // two seconds at so few bytes.
+    const std::string path = gDir + "/grown_before_play.flac";
+    writeFile(path, std::vector<unsigned char>(whole.begin(), whole.begin() + 400 * 1024));
+    unsigned int headEnd = 0;
+    {
+        SoLoud::WavStream probe;
+        CHECK(probe.load(path.c_str()) == SoLoud::SO_NO_ERROR && probe.mHead, "grown: its start loads, with a head");
+        if (probe.mHead)
+            headEnd = probe.mHead->start + (unsigned int)probe.mHead->bytes.size();
+    }
+    const struct {
+        const char *name;
+        unsigned int written;
+        unsigned int sourceRing;
+    } cases[] = {{"all in its head", headEnd - 4 * 1024, 0}, {"8 KB past its head", headEnd + 8 * 1024, 8 * 1024}};
+    for (const auto &c : cases) {
+        writeFile(path, std::vector<unsigned char>(whole.begin(), whole.begin() + c.written));
+        std::vector<float> outputs[2];
+        unsigned long long misses = 0;
+        for (int fromDisk = 0; fromDisk < 2; ++fromDisk) {
+            MixRig rig(fromDisk ? path : asset, fromDisk != 0);
+            if (fromDisk) {
+                CHECK(rig.stream.mHead && rig.stream.mHead->fileLength == c.written &&
+                          rig.stream.readAheadBytes() == c.sourceRing,
+                      "grown, %s: its source gives a ring of %u bytes, not %u", c.name, rig.stream.readAheadBytes(),
+                      c.sourceRing);
+                appendToFile(path, std::vector<unsigned char>(whole.begin() + c.written, whole.end()));
+            }
+            const unsigned long long ringBytesBefore = SoLoud::gWavStreamReadAheadRingBytes.load();
+            rig.voice = rig.engine.play(rig.stream);
+            std::vector<float> &out = outputs[fromDisk];
+            if (fromDisk) {
+                const unsigned long long voiceRing = SoLoud::gWavStreamReadAheadRingBytes.load() - ringBytesBefore;
+                CHECK(SoLoud::gWavStreamReadAheadReaders.load() == 1, "grown, %s: %d readers", c.name,
+                      SoLoud::gWavStreamReadAheadReaders.load());
+                CHECK(voiceRing == ring, "grown, %s: a ring of %llu bytes, %u for a source of the whole file", c.name,
+                      voiceRing, ring);
+                // The reader fills its ring, then is held back, as on
+                // storage slow to wake.
+                std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+                SoLoud::gWavStreamReadAheadTestDelayUs.store(50000);
+            }
+            const unsigned long long before = SoLoud::gWavStreamReadAheadMisses.load();
+            rig.mix(out, 300); // 3.5 s
+            SoLoud::gWavStreamReadAheadTestDelayUs.store(0);
+            if (fromDisk)
+                misses = SoLoud::gWavStreamReadAheadMisses.load() - before;
+        }
+        CHECK(sameSamples(outputs[0], outputs[1]), "grown, %s: the disk voice (%zu samples) differs from memory (%zu)",
+              c.name, outputs[1].size(), outputs[0].size());
+        CHECK(misses == 0, "grown, %s: %llu reads in the mix missed the ring", c.name, misses);
+        std::printf("  %-20s %llu reads in the mix missed the ring\n", c.name, misses);
+        waitForReaders("grown before play");
+    }
+}
+
 // The voice's end, from the mixer and from Dart's calls, while its reader is
 // in a slow read (held back 300 ms before each): none of them waits for it,
 // and every reader ends afterwards.
@@ -1596,6 +1669,7 @@ int main(int argc, char **argv) {
     testMixerSeeks("example/assets/audio/8_bit_mentality.mp3");
     testRenderAhead("example/assets/audio/sample-FLAC.flac", "example/assets/audio/explosion.mp3");
     testGrowingVoice("example/assets/audio/sample-FLAC.flac");
+    testGrownBeforePlay("example/assets/audio/sample-FLAC.flac");
     testVoiceEnds("example/assets/audio/sample-FLAC.flac");
     testDeleteAfterStop("example/assets/audio/sample-FLAC.flac");
     testNoReaderInMemory("example/assets/audio/sample-FLAC.flac");
