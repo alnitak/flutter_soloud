@@ -15,7 +15,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// Enough of the module for a pull stream and a teardown: an allocator
 /// that never reuses memory, a pull stream that always gets the hash 7, a
-/// teardown that counts its calls, and a disposal of a sound.
+/// teardown that counts its calls and, as the module's does, moves the
+/// engine session counter on, and a disposal of a sound.
 const _standIn = '''
 (function () {
   const heap = new ArrayBuffer(1 << 16);
@@ -35,7 +36,9 @@ const _standIn = '''
       HEAP32[hashPtr >> 2] = 7;
       return 0;
     },
-    _dispose: function () { m.disposes++; },
+    generation: 0,
+    _dispose: function () { m.disposes++; m.generation++; },
+    _getEngineGeneration: function () { return m.generation; },
     _disposeSound: function (hash) {},
   };
   globalThis.Module_soloud = m;
@@ -52,6 +55,8 @@ int _moduleInt(String name) =>
         .toDartInt;
 
 int get _disposes => _moduleInt('disposes');
+
+int get _generation => _moduleInt('generation');
 
 void main() {
   setUp(() {
@@ -136,6 +141,40 @@ void main() {
     expect(_disposes, 1);
     expect(calls, isEmpty);
   });
+
+  test(
+    'a callback posted by an engine that has gone since is dropped',
+    () async {
+      // Posted from the AudioWorklet thread by the first engine, delivered
+      // after a new engine has set up a stream with the same hash.
+      final calls = <String>[];
+      final web = pullStream(<String>[]);
+      final posted = _generation;
+      web.deinit();
+      pullStream(calls);
+      await Future<void>.delayed(Duration.zero);
+      calls.clear();
+
+      _raise('dartOnAudioDurationCallback_7', [12.5.toJS, posted.toJS]);
+      _raise('dartOnMoreDataIsNeededCallback_7', [4096.toJS, posted.toJS]);
+      _raise('dartOnBufferingCallback_7', [
+        true.toJS,
+        1.toJS,
+        0.5.toJS,
+        posted.toJS,
+      ]);
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        calls,
+        isEmpty,
+        reason: "the old engine's requests reached the new",
+      );
+
+      _raise('dartOnMoreDataIsNeededCallback_7', [4096.toJS, _generation.toJS]);
+      await Future<void>.delayed(Duration.zero);
+      expect(calls, ['more data 4096'], reason: "the new engine's own request");
+    },
+  );
 
   test(
     'the callbacks queued behind one that disposes the source are dropped',

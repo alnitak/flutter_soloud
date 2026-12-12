@@ -45,17 +45,24 @@ private:
 // (ReferenceError: window is not defined). The callers route through
 // emscripten_audio_worklet_post_function_* so these run on the main
 // browser thread.
+//
+// The posts carry the engine session (getEngineGeneration() in bindings.cpp)
+// as the worklet raised them, last, and the web binding drops what an engine
+// torn down since posted: a request of a stream that is gone, which a stream
+// set up later under the same hash would otherwise take for its own.
+extern "C" unsigned int getEngineGeneration();
+
 static void onBufferingMainThread(int isBuffering, int handle, double time,
-                                  int soundHash)
+                                  int soundHash, int generation)
 {
   EM_ASM(
       {
         var functionName = "dartOnBufferingCallback_" + $3;
         if (typeof window[functionName] === "function") {
-          window[functionName]($0 == 1 ? true : false, $1, $2);
+          window[functionName]($0 == 1 ? true : false, $1, $2, $4);
         }
       },
-      isBuffering, handle, time, soundHash);
+      isBuffering, handle, time, soundHash, generation);
 }
 
 // Static slot for the metadata struct: heap-allocating it on the audio
@@ -64,19 +71,21 @@ static void onBufferingMainThread(int isBuffering, int handle, double time,
 // last-wins static slot is fine.
 static AudioMetadataFFI gMetadataSlot;
 
-static void onMetadataMainThread(int metadataPtr, int soundHash)
+static void onMetadataMainThread(int metadataPtr, int soundHash,
+                                 int generation)
 {
   EM_ASM(
       {
         var functionName = "dartOnMetadataCallback_" + $1;
         if (typeof window[functionName] === "function") {
-          window[functionName]($0);
+          window[functionName]($0, $2);
         }
       },
-      metadataPtr, soundHash);
+      metadataPtr, soundHash, generation);
 }
 
-static void onMoreDataIsNeededMainThread(double offset, int soundHash)
+static void onMoreDataIsNeededMainThread(double offset, int soundHash,
+                                         int generation)
 {
   EM_ASM(
       {
@@ -85,22 +94,23 @@ static void onMoreDataIsNeededMainThread(double offset, int soundHash)
           // Pass the offset as a JS Number. On the web Dart `int` is a
           // double-precision float, so large offsets may lose precision, but
           // this avoids BigInt conversion errors from EM_ASM with uint64_t.
-          window[functionName]($0);
+          window[functionName]($0, $2);
         }
       },
-      offset, soundHash);
+      offset, soundHash, generation);
 }
 
-static void onAudioDurationMainThread(double duration, int soundHash)
+static void onAudioDurationMainThread(double duration, int soundHash,
+                                      int generation)
 {
   EM_ASM(
       {
         var functionName = "dartOnAudioDurationCallback_" + $1;
         if (typeof window[functionName] === "function") {
-          window[functionName]($0);
+          window[functionName]($0, $2);
         }
       },
-      duration, soundHash);
+      duration, soundHash, generation);
 }
 #endif // MA_ENABLE_AUDIO_WORKLETS
 
@@ -1667,12 +1677,13 @@ void PullBufferStream::callOnBufferingCallback(bool isBuffering,
   // onBufferingMainThread. All arguments are passed by value.
   if (!emscripten_is_main_browser_thread()) {
     emscripten_audio_worklet_post_function_sig(
-        EMSCRIPTEN_AUDIO_MAIN_THREAD, (void *)onBufferingMainThread, "iidi",
-        (int)isBuffering, (int)handle, time, (int)mParent->soundHash);
+        EMSCRIPTEN_AUDIO_MAIN_THREAD, (void *)onBufferingMainThread, "iidii",
+        (int)isBuffering, (int)handle, time, (int)mParent->soundHash,
+        (int)getEngineGeneration());
     return;
   }
   onBufferingMainThread((int)isBuffering, (int)handle, time,
-                        (int)mParent->soundHash);
+                        (int)mParent->soundHash, (int)getEngineGeneration());
 #else
   MAIN_THREAD_ASYNC_EM_ASM(
       {
@@ -1706,11 +1717,13 @@ void PullBufferStream::callOnMetadataCallback(AudioMetadata &metadata) {
     // No heap allocation on the audio thread (see gMetadataSlot).
     gMetadataSlot = ffi;
     emscripten_audio_worklet_post_function_sig(
-        EMSCRIPTEN_AUDIO_MAIN_THREAD, (void *)onMetadataMainThread, "ii",
-        (int)(uintptr_t)&gMetadataSlot, (int)mParent->soundHash);
+        EMSCRIPTEN_AUDIO_MAIN_THREAD, (void *)onMetadataMainThread, "iii",
+        (int)(uintptr_t)&gMetadataSlot, (int)mParent->soundHash,
+        (int)getEngineGeneration());
     return;
   }
-  onMetadataMainThread((int)(uintptr_t)&ffi, (int)mParent->soundHash);
+  onMetadataMainThread((int)(uintptr_t)&ffi, (int)mParent->soundHash,
+                       (int)getEngineGeneration());
 #else
   // Single-threaded build: the audio callback runs on the main browser
   // thread, so MAIN_THREAD_ASYNC_EM_ASM executes synchronously. Keep the
@@ -1748,11 +1761,13 @@ void PullBufferStream::callOnMoreDataIsNeededCallback(uint64_t offset) {
   if (!emscripten_is_main_browser_thread()) {
     emscripten_audio_worklet_post_function_sig(
         EMSCRIPTEN_AUDIO_MAIN_THREAD, (void *)onMoreDataIsNeededMainThread,
-        "di", static_cast<double>(offset), (int)mParent->soundHash);
+        "dii", static_cast<double>(offset), (int)mParent->soundHash,
+        (int)getEngineGeneration());
     return;
   }
   onMoreDataIsNeededMainThread(static_cast<double>(offset),
-                               (int)mParent->soundHash);
+                               (int)mParent->soundHash,
+                               (int)getEngineGeneration());
 #else
   MAIN_THREAD_ASYNC_EM_ASM(
       {
@@ -1786,10 +1801,12 @@ void PullBufferStream::callOnAudioDurationCallback(double duration) {
   if (!emscripten_is_main_browser_thread()) {
     emscripten_audio_worklet_post_function_sig(
         EMSCRIPTEN_AUDIO_MAIN_THREAD, (void *)onAudioDurationMainThread,
-        "di", duration, (int)mParent->soundHash);
+        "dii", duration, (int)mParent->soundHash,
+        (int)getEngineGeneration());
     return;
   }
-  onAudioDurationMainThread(duration, (int)mParent->soundHash);
+  onAudioDurationMainThread(duration, (int)mParent->soundHash,
+                            (int)getEngineGeneration());
 #else
   MAIN_THREAD_ASYNC_EM_ASM(
       {

@@ -46,6 +46,12 @@ std::mutex check_buffer_mutex;
 // (ReferenceError: window is not defined). The callers route through
 // emscripten_audio_worklet_post_function_* so these run on the main
 // browser thread.
+//
+// The posts carry the engine session (getEngineGeneration() in bindings.cpp)
+// as the worklet raised them, last, and the web binding drops what an engine
+// torn down since posted: a request of a stream that is gone, which a stream
+// set up later under the same hash would otherwise take for its own.
+extern "C" unsigned int getEngineGeneration();
 
 // Static slot for the metadata struct: heap-allocating it on the audio
 // thread could take the contended heap lock, and a futex wait there aborts
@@ -53,33 +59,34 @@ std::mutex check_buffer_mutex;
 // last-wins static slot is fine.
 static AudioMetadataFFI gBsMetadataSlot;
 
-static void bsOnMetadataMainThread(int metadataPtr, int soundHash)
+static void bsOnMetadataMainThread(int metadataPtr, int soundHash,
+                                   int generation)
 {
   EM_ASM(
       {
         var functionName = "dartOnMetadataCallback_" + $1;
         if (typeof window[functionName] === "function") {
-          window[functionName]($0); // Call it with the pointer
+          window[functionName]($0, $2); // Call it with the pointer
         } else {
         }
       },
-      metadataPtr, soundHash);
+      metadataPtr, soundHash, generation);
 }
 
 static void bsOnBufferingMainThread(int isBuffering, int handle, double time,
-                                    int soundHash)
+                                    int soundHash, int generation)
 {
   EM_ASM(
       {
         var functionName = "dartOnBufferingCallback_" + $3;
         if (typeof window[functionName] === "function") {
           var buffering = $0 == 1 ? true : false;
-          window[functionName](buffering, $1, $2); // Call it
+          window[functionName](buffering, $1, $2, $4); // Call it
         } else {
           console.log("EM_ASM 'dartOnBufferingCallback_$hash' not found.");
         }
       },
-      isBuffering, handle, time, soundHash);
+      isBuffering, handle, time, soundHash, generation);
 }
 #endif // MA_ENABLE_AUDIO_WORKLETS
 
@@ -1096,11 +1103,13 @@ void BufferStream::callOnMetadataCallback(AudioMetadata &metadata) {
       // No heap allocation on the audio thread (see gBsMetadataSlot).
       gBsMetadataSlot = ffi;
       emscripten_audio_worklet_post_function_sig(
-          EMSCRIPTEN_AUDIO_MAIN_THREAD, (void *)bsOnMetadataMainThread, "ii",
-          (int)(uintptr_t)&gBsMetadataSlot, (int)mParent->soundHash);
+          EMSCRIPTEN_AUDIO_MAIN_THREAD, (void *)bsOnMetadataMainThread, "iii",
+          (int)(uintptr_t)&gBsMetadataSlot, (int)mParent->soundHash,
+          (int)getEngineGeneration());
       return;
     }
-    bsOnMetadataMainThread((int)(uintptr_t)&ffi, (int)mParent->soundHash);
+    bsOnMetadataMainThread((int)(uintptr_t)&ffi, (int)mParent->soundHash,
+                           (int)getEngineGeneration());
 #else
     // Single-threaded build: everything runs on the main browser thread.
     auto *ffiPtr = static_cast<AudioMetadataFFI *>(malloc(sizeof(ffi)));
@@ -1151,12 +1160,13 @@ void BufferStream::callOnBufferingCallback(bool isBuffering,
       // `window` does not exist. All arguments are passed by value.
       emscripten_audio_worklet_post_function_sig(
           EMSCRIPTEN_AUDIO_MAIN_THREAD, (void *)bsOnBufferingMainThread,
-          "iidi", (int)isBuffering, (int)handle, time,
-          (int)mParent->soundHash);
+          "iidii", (int)isBuffering, (int)handle, time,
+          (int)mParent->soundHash, (int)getEngineGeneration());
       return;
     }
     bsOnBufferingMainThread((int)isBuffering, (int)handle, time,
-                            (int)mParent->soundHash);
+                            (int)mParent->soundHash,
+                            (int)getEngineGeneration());
 #else
     MAIN_THREAD_ASYNC_EM_ASM(
         {

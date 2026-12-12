@@ -868,12 +868,31 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
 
   /// [_afterNativeCall] for a callback of the stream [hash], registered as
   /// [streamId] (see [_streamIds]): dropped also if the stream is disposed
-  /// before it runs.
-  void _afterStreamCall(int hash, int streamId, void Function() callback) {
+  /// before it runs. Dropped at once if it was posted from the AudioWorklet
+  /// thread by an engine session that has ended since ([generation]; see
+  /// [_isCurrentEngine]).
+  void _afterStreamCall(
+    int hash,
+    int streamId,
+    JSNumber? generation,
+    void Function() callback,
+  ) {
+    if (!_isCurrentEngine(generation)) return;
     _afterNativeCall(() {
       if (_streamIds[hash] == streamId) callback();
     });
   }
+
+  /// Whether a stream callback posted with [generation] comes from the
+  /// engine session now running. The AudioWorklet thread posts them to this
+  /// one with the session it raised them in (see engineGeneration in
+  /// bindings.cpp): one posted before a teardown and delivered after it is
+  /// of an engine that is gone, and its stream with it. A callback raised on
+  /// this thread comes without one, from the session running.
+  static bool _isCurrentEngine(JSNumber? generation) =>
+      generation == null ||
+      generation.toDartInt.toUnsigned(32) ==
+          wasmGetEngineGeneration().toUnsigned(32);
 
   /// The streams set up through this binding, by sound hash, each with an
   /// id of its own: what a stream's callbacks queued is dropped if the
@@ -930,10 +949,11 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
       globalThis.setProperty(
         'dartOnBufferingCallback_$hash'.toJS,
         // The handle arrives as a signed 32-bit number; handles are unsigned.
-        ((bool isBuffering, int handle, double time) {
+        ((bool isBuffering, int handle, double time, [JSNumber? generation]) {
           _afterStreamCall(
             hash,
             streamId,
+            generation,
             () => onBuffering(isBuffering, handle.toUnsigned(32), time),
           );
         }).toJS,
@@ -943,11 +963,13 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     if (onMetadata != null) {
       // For web, create a JS-interop compatible callback wrapper
       @JSExport()
-      void webMetadataCallback(JSNumber metadataPtr) {
+      void webMetadataCallback(JSNumber metadataPtr, [JSNumber? generation]) {
         // The struct lives only for this call: [onMetadata] reads it now
         // and runs the app's callback after the call (see
         // [_afterNativeCall]).
-        if (_streamIds[hash] != streamId) return;
+        if (!_isCurrentEngine(generation) || _streamIds[hash] != streamId) {
+          return;
+        }
         onMetadata(metadataPtr.toDartInt);
       }
 
@@ -999,10 +1021,11 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
       globalThis.setProperty(
         'dartOnBufferingCallback_$hash'.toJS,
         // The handle arrives as a signed 32-bit number; handles are unsigned.
-        ((bool isBuffering, int handle, double time) {
+        ((bool isBuffering, int handle, double time, [JSNumber? generation]) {
           _afterStreamCall(
             hash,
             streamId,
+            generation,
             () => onBuffering(isBuffering, handle.toUnsigned(32), time),
           );
         }).toJS,
@@ -1011,11 +1034,13 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
 
     if (onMetadata != null) {
       @JSExport()
-      void webMetadataCallback(JSNumber metadataPtr) {
+      void webMetadataCallback(JSNumber metadataPtr, [JSNumber? generation]) {
         // The struct lives only for this call: [onMetadata] reads it now
         // and runs the app's callback after the call (see
         // [_afterNativeCall]).
-        if (_streamIds[hash] != streamId) return;
+        if (!_isCurrentEngine(generation) || _streamIds[hash] != streamId) {
+          return;
+        }
         onMetadata(metadataPtr.toDartInt);
       }
 
@@ -1027,13 +1052,18 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
 
     if (onMoreDataIsNeeded != null) {
       @JSExport()
-      void webMoreDataIsNeededCallback(int offset) {
+      void webMoreDataIsNeededCallback(int offset, [JSNumber? generation]) {
         // The C++ side passes the offset as a 64-bit integer, which the
         // web target represents as a JS BigInt. Accepting [int] here lets
         // the runtime convert the BigInt to a Dart integer automatically.
         // Data the callback adds goes in once the call that asked for it
         // has returned.
-        _afterStreamCall(hash, streamId, () => onMoreDataIsNeeded(offset));
+        _afterStreamCall(
+          hash,
+          streamId,
+          generation,
+          () => onMoreDataIsNeeded(offset),
+        );
       }
 
       globalThis.setProperty(
@@ -1044,14 +1074,19 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
       // callback is registered only after the WASM call returns. Fire the
       // initial request after the current call stack so callers can finish
       // assigning the returned [SoundHash] before the callback runs.
-      _afterStreamCall(hash, streamId, () => onMoreDataIsNeeded(0));
+      _afterStreamCall(hash, streamId, null, () => onMoreDataIsNeeded(0));
     }
 
     if (onAudioDuration != null) {
       @JSExport()
-      void webAudioDurationCallback(JSNumber duration) {
+      void webAudioDurationCallback(JSNumber duration, [JSNumber? generation]) {
         final seconds = duration.toDartDouble;
-        _afterStreamCall(hash, streamId, () => onAudioDuration(seconds));
+        _afterStreamCall(
+          hash,
+          streamId,
+          generation,
+          () => onAudioDuration(seconds),
+        );
       }
 
       globalThis.setProperty(
@@ -1072,7 +1107,7 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
       final bytesPerSecond = sampleRate * channels * bytesPerSample;
       if (ret.error == PlayerErrors.noError && bytesPerSecond > 0) {
         final duration = audioSizeBytes / bytesPerSecond;
-        _afterStreamCall(hash, streamId, () => onAudioDuration(duration));
+        _afterStreamCall(hash, streamId, null, () => onAudioDuration(duration));
       }
     }
 
