@@ -23,6 +23,8 @@ freely, subject to the following restrictions:
 */
 
 #include "soloud_internal.h"
+// ###### flutter_soloud local patch (live filter allocation) ######
+#include <memory>
 
 // Core operations related to filters
 
@@ -58,19 +60,18 @@ namespace SoLoud
 		if (aFilterId >= FILTERS_PER_STREAM)
 			return;
 
+		// ###### flutter_soloud local patch (live filter allocation) ######
+		// Do the throwing work before taking either mixer lock.
+		FilterInstance *instance = aFilter ? aFilter->createInstance() : NULL;
 		lockAudioMutex_internal();
 		// ###### flutter_soloud local patch (render-ahead worker) ######
 		// The device callback runs global filters under this lock only.
 		lockGlobalFilters_internal();
 		delete mFilterInstance[aFilterId];
-		mFilterInstance[aFilterId] = 0;
-		
+		// ###### flutter_soloud local patch (live filter allocation) ######
 		mFilter[aFilterId] = aFilter;
-		if (aFilter)
-		{
-			mFilterInstance[aFilterId] = mFilter[aFilterId]->createInstance();
-			fadeInNewInstance(mFilterInstance[aFilterId], aFadeTime);
-		}
+		mFilterInstance[aFilterId] = instance;
+		fadeInNewInstance(instance, aFadeTime);
 		updateGlobalFilterMask(*this);
 		unlockGlobalFilters_internal();
 		unlockAudioMutex_internal();
@@ -100,12 +101,15 @@ namespace SoLoud
 		if (aSlot > last || aFilter == NULL)
 			return;
 
+		// ###### flutter_soloud local patch (live filter allocation) ######
+		std::unique_ptr<FilterInstance> instance(aFilter->createInstance());
 		lockAudioMutex_internal();
 		lockGlobalFilters_internal();
 		if (mFilter[last] == NULL && mFilterInstance[last] == NULL)
 		{
 			mFilter[last] = aFilter;
-			mFilterInstance[last] = aFilter->createInstance();
+			// ###### flutter_soloud local patch (live filter allocation) ######
+			mFilterInstance[last] = instance.release();
 			fadeInNewInstance(mFilterInstance[last], aFadeTime);
 			rotateSlots_internal(mFilter, last, aSlot);
 			rotateSlots_internal(mFilterInstance, last, aSlot);
@@ -199,6 +203,56 @@ namespace SoLoud
 		FOR_ALL_VOICES_POST
 	}
 
+	// ###### flutter_soloud local patch (source filters) ######
+	// The voice filter operations on the voice in slot aVoice, audio mutex
+	// held: the bodies of removeVoiceFilter() and the others below, shared
+	// with the source filter operations.
+	static void removeFilterOfVoice(Soloud &aSoloud, unsigned int aVoice, unsigned int aFilterId)
+	{
+		AudioSourceInstance *voice = aSoloud.mVoice[aVoice];
+		// delete of a NULL instance is a no-op
+		delete voice->mFilter[aFilterId];
+		unsigned int i;
+		for (i = aFilterId; i < FILTERS_PER_STREAM - 1; i++)
+		{
+			voice->mFilter[i] = voice->mFilter[i + 1];
+		}
+		voice->mFilter[FILTERS_PER_STREAM - 1] = NULL;
+		// ###### flutter_soloud local patch (retroactive re-mix) ######
+		aSoloud.voiceStateChanged_internal(aVoice);
+	}
+
+	static void addFilterToVoice(Soloud &aSoloud, unsigned int aVoice, unsigned int aFilterId, Filter *aFilter, time aFadeTime)
+	{
+		AudioSourceInstance *voice = aSoloud.mVoice[aVoice];
+		if (voice->mFilter[aFilterId] != NULL)
+			return;
+		voice->mFilter[aFilterId] = aFilter->createInstance();
+		fadeInNewInstance(voice->mFilter[aFilterId], aFadeTime);
+		// ###### flutter_soloud local patch (retroactive re-mix) ######
+		aSoloud.voiceStateChanged_internal(aVoice);
+	}
+
+	// ###### flutter_soloud local patch (filter order) ######
+	static void insertFilterInVoice(Soloud &aSoloud, unsigned int aVoice, unsigned int aSlot, Filter *aFilter, time aFadeTime)
+	{
+		const unsigned int last = FILTERS_PER_STREAM - 1;
+		AudioSourceInstance *voice = aSoloud.mVoice[aVoice];
+		if (voice->mFilter[last] != NULL)
+			return;
+		voice->mFilter[last] = aFilter->createInstance();
+		fadeInNewInstance(voice->mFilter[last], aFadeTime);
+		rotateSlots_internal(voice->mFilter, last, aSlot);
+		// The checkpoints of the voice hold its filters slot by slot.
+		aSoloud.voiceStateChanged_internal(aVoice);
+	}
+
+	static void reorderFiltersOfVoice(Soloud &aSoloud, unsigned int aVoice, unsigned int aFromSlot, unsigned int aToSlot)
+	{
+		rotateSlots_internal(aSoloud.mVoice[aVoice]->mFilter, aFromSlot, aToSlot);
+		aSoloud.voiceStateChanged_internal(aVoice);
+	}
+
 	void Soloud::removeVoiceFilter(handle aVoiceHandle, unsigned int aFilterId)
 	{
 		if (aFilterId >= FILTERS_PER_STREAM)
@@ -207,16 +261,7 @@ namespace SoLoud
 		FOR_ALL_VOICES_PRE
 		if (mVoice[ch])
 		{
-			// delete of a NULL instance is a no-op
-			delete mVoice[ch]->mFilter[aFilterId];
-			unsigned int i;
-			for (i = aFilterId; i < FILTERS_PER_STREAM - 1; i++)
-			{
-				mVoice[ch]->mFilter[i] = mVoice[ch]->mFilter[i + 1];
-			}
-			mVoice[ch]->mFilter[FILTERS_PER_STREAM - 1] = NULL;
-			// ###### flutter_soloud local patch (retroactive re-mix) ######
-			voiceStateChanged_internal(ch);
+			removeFilterOfVoice(*this, ch, aFilterId);
 		}
 		FOR_ALL_VOICES_POST
 	}
@@ -227,12 +272,9 @@ namespace SoLoud
 			return;
 
 		FOR_ALL_VOICES_PRE
-		if (mVoice[ch] && mVoice[ch]->mFilter[aFilterId] == NULL)
+		if (mVoice[ch])
 		{
-			mVoice[ch]->mFilter[aFilterId] = aFilter->createInstance();
-			fadeInNewInstance(mVoice[ch]->mFilter[aFilterId], aFadeTime);
-			// ###### flutter_soloud local patch (retroactive re-mix) ######
-			voiceStateChanged_internal(ch);
+			addFilterToVoice(*this, ch, aFilterId, aFilter, aFadeTime);
 		}
 		FOR_ALL_VOICES_POST
 	}
@@ -245,13 +287,9 @@ namespace SoLoud
 			return;
 
 		FOR_ALL_VOICES_PRE
-		if (mVoice[ch] && mVoice[ch]->mFilter[last] == NULL)
+		if (mVoice[ch])
 		{
-			mVoice[ch]->mFilter[last] = aFilter->createInstance();
-			fadeInNewInstance(mVoice[ch]->mFilter[last], aFadeTime);
-			rotateSlots_internal(mVoice[ch]->mFilter, last, aSlot);
-			// The checkpoints of the voice hold its filters slot by slot.
-			voiceStateChanged_internal(ch);
+			insertFilterInVoice(*this, ch, aSlot, aFilter, aFadeTime);
 		}
 		FOR_ALL_VOICES_POST
 	}
@@ -264,10 +302,109 @@ namespace SoLoud
 		FOR_ALL_VOICES_PRE
 		if (mVoice[ch])
 		{
-			rotateSlots_internal(mVoice[ch]->mFilter, aFromSlot, aToSlot);
-			voiceStateChanged_internal(ch);
+			reorderFiltersOfVoice(*this, ch, aFromSlot, aToSlot);
 		}
 		FOR_ALL_VOICES_POST
+	}
+
+	// ###### flutter_soloud local patch (source filters) ######
+	// The voices of aSound, by slot. Audio mutex held.
+	template <typename VoiceOp>
+	static void forVoicesOfSource(Soloud &aSoloud, const AudioSource &aSound, VoiceOp aOp)
+	{
+		if (!aSound.mAudioSourceID)
+			return;
+		for (unsigned int i = 0; i < aSoloud.mHighestVoice; i++)
+		{
+			if (aSoloud.mVoice[i] && aSoloud.mVoice[i]->mAudioSourceID == aSound.mAudioSourceID)
+				aOp(i);
+		}
+	}
+
+	// ###### flutter_soloud local patch (live filter allocation) ######
+	// Prepare every voice before changing any chain. A failed second
+	// instance must not leave the first voice referring to a filter the
+	// caller is about to destroy. Keep play serialized with both passes.
+	static void attachSourceFilter(Soloud &aSoloud, AudioSource &aSound, unsigned int aSlot,
+	                               Filter *aFilter, time aFadeTime, bool aInsert)
+	{
+		if (aSlot >= FILTERS_PER_STREAM || aFilter == NULL)
+			return;
+		const unsigned int freeSlot = aInsert ? FILTERS_PER_STREAM - 1 : aSlot;
+		std::unique_ptr<FilterInstance> instances[VOICE_COUNT];
+		aSoloud.lockAudioMutex_internal();
+		if (aInsert && aSound.mFilter[freeSlot] != NULL)
+		{
+			aSoloud.unlockAudioMutex_internal();
+			return;
+		}
+		try
+		{
+			forVoicesOfSource(aSoloud, aSound, [&](unsigned int i)
+			{
+				if (!aSoloud.mVoice[i]->mFilter[freeSlot])
+					instances[i].reset(aFilter->createInstance());
+			});
+		}
+		catch (...)
+		{
+			aSoloud.unlockAudioMutex_internal();
+			throw;
+		}
+		aSound.mFilter[freeSlot] = aFilter;
+		if (aInsert)
+			rotateSlots_internal(aSound.mFilter, freeSlot, aSlot);
+		forVoicesOfSource(aSoloud, aSound, [&](unsigned int i)
+		{
+			auto &filters = aSoloud.mVoice[i]->mFilter;
+			if (filters[freeSlot])
+				return;
+			filters[freeSlot] = instances[i].release();
+			fadeInNewInstance(filters[freeSlot], aFadeTime);
+			if (aInsert)
+				rotateSlots_internal(filters, freeSlot, aSlot);
+			aSoloud.voiceStateChanged_internal(i);
+		});
+		aSoloud.unlockAudioMutex_internal();
+	}
+
+	void Soloud::addSourceFilter(AudioSource &aSound, unsigned int aFilterId, Filter *aFilter, time aFadeTime)
+	{
+		attachSourceFilter(*this, aSound, aFilterId, aFilter, aFadeTime, false);
+	}
+
+	void Soloud::insertSourceFilter(AudioSource &aSound, unsigned int aSlot, Filter *aFilter, time aFadeTime)
+	{
+		attachSourceFilter(*this, aSound, aSlot, aFilter, aFadeTime, true);
+	}
+
+	void Soloud::removeSourceFilter(AudioSource &aSound, unsigned int aFilterId)
+	{
+		if (aFilterId >= FILTERS_PER_STREAM)
+			return;
+
+		lockAudioMutex_internal();
+		unsigned int i;
+		for (i = aFilterId; i < FILTERS_PER_STREAM - 1; i++)
+		{
+			aSound.mFilter[i] = aSound.mFilter[i + 1];
+		}
+		aSound.mFilter[FILTERS_PER_STREAM - 1] = NULL;
+		forVoicesOfSource(*this, aSound, [&](unsigned int aVoice)
+			{ removeFilterOfVoice(*this, aVoice, aFilterId); });
+		unlockAudioMutex_internal();
+	}
+
+	void Soloud::reorderSourceFilter(AudioSource &aSound, unsigned int aFromSlot, unsigned int aToSlot)
+	{
+		if (aFromSlot >= FILTERS_PER_STREAM || aToSlot >= FILTERS_PER_STREAM || aFromSlot == aToSlot)
+			return;
+
+		lockAudioMutex_internal();
+		rotateSlots_internal(aSound.mFilter, aFromSlot, aToSlot);
+		forVoicesOfSource(*this, aSound, [&](unsigned int aVoice)
+			{ reorderFiltersOfVoice(*this, aVoice, aFromSlot, aToSlot); });
+		unlockAudioMutex_internal();
 	}
 
 	void Soloud::fadeFilterParameter(handle aVoiceHandle, unsigned int aFilterId, unsigned int aAttributeId, float aTo, double aTime)

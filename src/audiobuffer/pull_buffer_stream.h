@@ -52,15 +52,31 @@ public:
 private:
   /// The bodies of seek() and rewind(), with mParent->mDecodeMutex held.
   void seekLocked(double aSeconds);
-  void rewindLocked();
+  /// Returns whether the stream was not at its start, and has discarded what
+  /// it held: its data has to be asked for again.
+  bool rewindLocked();
+  /// Starts a seek to a target the stream cannot map to an encoded offset
+  /// yet (see PullBufferStream::mSeekUnresolved).
+  void beginUnresolvedSeekLocked(double aSeconds);
   /// Leaves a seek (or a rewind, with [aSeconds] 0) that found the decode
   /// mutex held for getAudio() to apply. SoLoud seeks and rewinds with its
   /// audio mutex held, often on the mixer, and a delivery holds the decode
   /// mutex for its whole decode: waiting would stall the mixer (on the web's
   /// AudioWorklet thread a contended lock aborts).
   void deferMove(PullStreamMove aMove, double aSeconds);
+  /// Pauses the voice, from the mixer, when its data has run out before the
+  /// end of the stream, and reports buffering. See getAudio().
+  void pauseForBuffering();
+  /// This voice's handle, from SoLoud's voice table; the audio mutex is
+  /// held.
+  SoLoud::handle findOwnHandleLocked() const;
 
   PullBufferStream *mParent;
+  /// This voice found the stream where an earlier one had left it, and
+  /// started it over (see PullBufferStream::createInstance()).
+  bool mStartedOver = false;
+
+  friend class PullBufferStream;
 };
 
 /// AudioSource that requests encoded data on demand and stores decoded floats
@@ -82,8 +98,13 @@ public:
 
   void resetPullBufferStream();
 
+  /// The offset of a chunk that continues the feed wherever it stands,
+  /// whatever the stream asked for (see addAudioData()). No chunk of a real
+  /// stream starts there.
+  static constexpr uint64_t kAppendOffset = UINT64_MAX;
+
   PlayerErrors addAudioData(const void *aData, unsigned int aDataLen,
-                            uint64_t aOffset = 0);
+                            uint64_t aOffset = kAppendOffset);
 
   /// Get the current decoded buffer time range in seconds.
   void getBufferTimeRange(double &startTime, double &endTime) const;
@@ -120,6 +141,12 @@ public:
   bool isBuffering() const { return mIsBuffering.load(); }
   bool isDataEnded() const { return mDataIsEnded.load(); }
 
+  /// Clears the mark of a buffering pause the mixer made (see
+  /// mPausedForBuffering). Returns whether there was one. The Player calls
+  /// it, under sounds_mutex, when the user pauses or unpauses the voice: the
+  /// user decides over that pause from then on.
+  bool takeBufferingPause() { return mPausedForBuffering.exchange(false); }
+
   AudioMetadataFFI convertMetadataToFFI(const AudioMetadata &metadata) const;
 
   // Allow the instance to read from the buffer and trigger callbacks.
@@ -140,13 +167,15 @@ private:
   // mDecodeMutex held by the caller (see its declaration).
 
   /// Pauses the voice when the decoded audio runs low and resumes it once
-  /// enough is buffered again.
+  /// enough is buffered again. The mixer pauses it too, when it finds no
+  /// data at all (PullBufferStreamInstance::pauseForBuffering()): this check
+  /// is what resumes it.
   ///
   /// Runs only on a thread delivering data (addAudioData()), after it has
   /// released mDecodeMutex, and never on the audio thread: it calls
-  /// Player::getPause()/setPause(), which take SoLoud's audio mutex. The mixer
-  /// holds that mutex while it mixes, and a seek holds it while it takes
-  /// mDecodeMutex.
+  /// Player::getPauseLocked()/setPause(), which take SoLoud's audio mutex. The
+  /// mixer holds that mutex while it mixes, and a seek holds it while it
+  /// takes mDecodeMutex.
   void checkBuffering();
   /// Asks Dart for the next chunk if the buffer is running low. Decides under
   /// mDecodeMutex and calls back after releasing it. [aFromMixer]: only
@@ -159,15 +188,31 @@ private:
   /// [aUnderAudioMutex]: the caller is mixing (tryDecodePendingData()) or
   /// seeking the voice, with SoLoud's audio mutex held; see applyPendingSeek().
   void decodePendingDataLocked(bool aUnderAudioMutex = false);
+  /// One pass of decodePendingDataLocked(). [aDecoderHoldsMore]: the pass
+  /// before gave audio, so the decoder may have more without new data.
+  void decodeOnceLocked(bool aUnderAudioMutex, bool aDecoderHoldsMore);
   void tryDecodePendingData();
+  /// Puts decoded samples in the circular buffer, and what does not fit in
+  /// the backlog. While a seek is unresolved, drops those before its target,
+  /// and completes the seek when they reach it.
+  void storeDecodedLocked(const float *aSamples, size_t aCount,
+                          bool aUnderAudioMutex);
   /// Completes a pending seek once data at the target has been decoded. When
-  /// the encoded offset becomes known only now, also moves the voice's play
-  /// position: directly when [aUnderAudioMutex] (the position belongs to the
-  /// mixer, which advances it every block), otherwise through
-  /// mPendingStreamPosition for the mixer's next getAudio() to apply. It runs
-  /// on the mixer too, so it leaves the buffering check to the delivery that
-  /// brought the data (see mSeekCompletedSinceCheck).
+  /// the encoded offset becomes known only now, also moves the feed there. It
+  /// runs on the mixer too, so it leaves the buffering check to the delivery
+  /// that brought the data (see mSeekCompletedSinceCheck).
   void applyPendingSeek(bool aUnderAudioMutex = false);
+  /// Sets the voice's play position: directly when [aUnderAudioMutex] (the
+  /// position belongs to the mixer, which advances it every block), otherwise
+  /// through mPendingStreamPosition for the mixer's next getAudio() to apply.
+  void moveVoiceLocked(double aSeconds, bool aUnderAudioMutex);
+  /// The first sample of the frame at or before [aSeconds].
+  uint64_t sampleAtLocked(double aSeconds) const;
+  double timeOfSampleLocked(uint64_t aSample) const;
+  /// Discards everything received and starts the feed again from offset 0.
+  void restartFeedLocked();
+  /// The data has ended and all of it has been played.
+  bool playedToTheEnd() const;
   void drainBacklog();
   void drainBacklogLocked();
   void probeDurationFromFirstChunk();
@@ -255,12 +300,40 @@ private:
   /// still in the decoder; cleared wherever mDataIsEnded is.
   std::atomic<bool> mDecoderDrained{false};
   std::atomic<bool> mIsBuffering{false};
+  /// Set by the mixer when it pauses the voice for running out of data
+  /// (PullBufferStreamInstance::pauseForBuffering()). The mixer cannot touch
+  /// the sound's handle list, so the next buffering check takes this and
+  /// clears the handle's user-paused flag, which a user pause can leave set
+  /// on a voice unpaused through its group: the voice was playing, so only a
+  /// later pause by the user holds it.
+  std::atomic<bool> mPausedForBuffering{false};
   std::atomic<bool> mWaitingForData{false};
+  /// The offset of the last request made (requestMoreDataIfNeeded()). A
+  /// chunk the stream no longer waits for is dropped (see addAudioData()),
+  /// and ends the wait only when it answers this request.
+  uint64_t mLastRequestedOffset = 0;
   std::atomic<bool> mMetadataReceived{false};
   std::atomic<PullBufferStreamInstance *> mInstance{nullptr};
+  /// The voices alive on this stream: mInstance is the last one started.
+  std::atomic<int> mInstanceCount{0};
   std::atomic<bool> mPendingSeek{false};
+  /// Written with the audio mutex held too: the mixer reads it under that
+  /// alone while the seek is unresolved.
   double mPendingSeekTime = 0.0;
   uint64_t mPendingSeekByteOffset = 0;
+  /// The pending seek has no encoded offset yet (mPendingSeekByteOffset is
+  /// 0): the format of the stream, or its duration, is still to come. The
+  /// voice reports the target and plays nothing until it is there. Meanwhile
+  /// the feed goes on from where it stands, and what it decodes before the
+  /// target is dropped. The seek ends either way: the offset becomes known
+  /// and the feed moves there (applyPendingSeek()), or, with a duration that
+  /// is never known, the decoding gets to the target (storeDecodedLocked()).
+  ///
+  /// Set with the audio mutex and the decode mutex held. While it is set the
+  /// mixer does not read the circular buffer, which is empty, so a delivery
+  /// may move mDecodedSamplesRead; it is cleared after everything the mixer
+  /// reads next is in place.
+  std::atomic<bool> mSeekUnresolved{false};
   /// Set when applyPendingSeek() completes a seek, cleared by the buffering
   /// check that follows. A delivery that only decodes (an empty one) runs the
   /// check when it is set; any other delivery runs it anyway.

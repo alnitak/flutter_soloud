@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-setup
-version: 10
+version: 11
 description: Teaches how to add flutter_soloud to a Flutter app, configure each platform (web script tag and COOP/COEP headers, Linux audio backends ALSA/PulseAudio/JACK, Android/iOS/macOS minimum versions), initialize and deinitialize the engine, configure ultra-low-latency playback (renderAheadFrames, devicePeriodFrames, lowLatency set to true), shrink binaries by excluding the Xiph libs, enable opt-in desktop VST3 plugin hosting (enable_vst3), set up logging, and enumerate/switch output devices or Linux audio backends. Use when a user asks to install flutter_soloud, initialize SoLoud, choose init() settings for a game, instrument, music player or voice-chat app, configure low-latency playback or audio buffer settings, fix Android crackling or silent screen recordings, set up web/background-audio prerequisites, configure Linux audio backends, reduce binary size, enable VST3 hosting, or switch the audio output device.
 ---
 
@@ -70,6 +70,7 @@ All of these live on the singleton `SoLoud.instance` (`import 'package:flutter_s
 - `Future<void> setLinuxAudioBackend(LinuxAudioBackend backend)` — Linux only: selects or dynamically switches the audio backend (`LinuxAudioBackend.auto` [ALSA -> PulseAudio -> JACK], `.alsa`, `.pulseAudio`, `.jack`). Safe to call before `init()` or while the engine is running. If the switch fails (e.g. JACK with no server) it throws and the engine keeps playing on the previous backend.
 - `Future<void> stopAudioDevice({bool force = false})` / `Future<void> startAudioDevice()` — stop/start only the output device; loaded sounds, voices, and filter state are preserved and playback resumes where it left off. `stopAudioDevice()` does nothing while an unpaused voice is playing unless `force: true`. `startAudioDevice()` also prewarms the device before the first sound and, on Linux, reopens it after the PulseAudio server went away and came back.
 - `AudioDeviceState getAudioDeviceState()` — cheap sync read: `uninitialized | stopped | started | starting | stopping`. Safe before `init()`.
+- `Stream<AudioDeviceNotification> audioDeviceNotifications` — every notification the backend sends about the output device as it arrives (`started`, `stopped`, `rerouted`, `interruptionBegan`, `interruptionEnded`, `unlocked`, `startFailed`), for diagnostics and logs. Most come from the OS: on Android only `started` and `stopped` are reliable. Never emitted on web.
 - `void setAudioDeviceIdleTimeout(Duration? timeout)` — when no unpaused voices remain: `Duration.zero` stops the device ASAP, a positive duration keeps it alive that long (default 500 ms), `null` keeps it running indefinitely (Android wakelock). No effect on web.
 
 Divergences from what models trained on audioplayers/just_audio assume:

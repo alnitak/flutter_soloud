@@ -50,7 +50,10 @@ namespace SoLoud
 		updateParams(aTime);
 
 		const float sr = mParam[SAMPLERATE] > 1.0f ? mParam[SAMPLERATE] : 1.0f;
-		const float skipStep = (aSamplerate / sr) - 1.0f;
+		// ###### flutter_soloud local patch (lofi rate changes) ######
+		// At most one update per input frame. A negative step would
+		// postpone any later rate reduction by the accumulated deficit.
+		const float skipStep = sr >= aSamplerate ? 0.0f : (aSamplerate / sr) - 1.0f;
 		const float q = exp2f(mParam[BITDEPTH]);
 		const float invQ = 1.0f / q;
 		const float wet = mParam[WET];

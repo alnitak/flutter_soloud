@@ -1,8 +1,8 @@
 // Out-of-memory tests: one allocation fails (test/support/
 // out_of_memory_allocator.h replaces operator new) while a sound is loaded,
-// a voice is created or a stream decoder is fed. For N = 0, 1, 2, ... the
-// N-th allocation of the operation fails, until the operation completes
-// without reaching it. At every N:
+// a voice or a voice group is created or a stream decoder is fed. For N = 0,
+// 1, 2, ... the N-th allocation of the operation fails, until the operation
+// completes without reaching it. At every N:
 //
 //   - no crash and no deadlock: every scenario runs in its own child
 //     process, and the engine is probed from another thread with a timeout
@@ -39,6 +39,8 @@
 #include "soloud_wavstream.h"
 
 #include "audiobuffer/stream_decoder.h"
+#include "active_sound.h"
+#include "filters/filters.h"
 
 #include <signal.h>
 #include <sys/wait.h>
@@ -382,6 +384,171 @@ void scenarioVoicesWithFilter() {
 }
 
 // ---------------------------------------------------------------------------
+// Resizing past the checkpoint pool's initial 128 voices also exercises
+// failures in its block storage, after the new resampler was allocated. The
+// render-ahead ring is on, so every mix captures a checkpoint, and as many
+// voices play as the new limit lets mix: the captures after the retry use
+// every block, the grown ones too. A failed resize must leave none of them
+// without storage, or a retry would find the pool grown and keep it so.
+void scenarioVoiceLimit() {
+  const Bytes data = makeWav(8000);
+  std::vector<float> out(512 * 2);
+  constexpr unsigned target = 129;
+  constexpr size_t blockFloats = SAMPLE_GRANULARITY * MAX_CHANNELS;
+  for (long n = 0; n < kMaxN; ++n) {
+    oom::clearTracked();
+    bool injected;
+    {
+      SoLoud::Soloud engine;
+      engine.setRenderAheadConfig(512, 2048);
+      engine.init(0, SoLoud::Soloud::NULLDRIVER, 44100, 512, 2);
+      CHECK(engine.isRenderAheadEnabled() && !engine.mCheckpointPool.empty(),
+            "voice limit: no checkpoints at #%ld", n);
+      SoLoud::Wav wav;
+      wav.loadMem(data.data(), static_cast<unsigned>(data.size()), true, false);
+      const auto voice = engine.play(wav);
+      for (unsigned v = 1; v < target; ++v) engine.play(wav);
+      engine.mix(out.data(), 512);
+      const auto old = engine.getMaxActiveVoiceCount();
+      SoLoud::result result = SoLoud::SO_NO_ERROR;
+      oom::arm(n);
+      try {
+        result = engine.setMaxActiveVoiceCount(target);
+      } catch (const std::bad_alloc &) {
+        oom::disarm();
+        CHECK(false, "voice limit: bad_alloc escaped at #%ld", n);
+        std::fflush(stdout);
+        _exit(1); // The old pool may already have been freed.
+      }
+      injected = oom::disarm();
+      CHECK(result == (injected ? SoLoud::OUT_OF_MEMORY : SoLoud::SO_NO_ERROR),
+            "voice limit: wrong result at #%ld", n);
+      CHECK(engine.getMaxActiveVoiceCount() == (injected ? old : target),
+            "voice limit: wrong count at #%ld", n);
+      if (!finishesWithin([&] { engine.mix(out.data(), 512); }, 5000))
+        wedged("voice limit", n);
+      CHECK(engine.isValidVoiceHandle(voice), "lost voice at #%ld", n);
+      CHECK(engine.setMaxActiveVoiceCount(target) == SoLoud::SO_NO_ERROR,
+            "voice limit: retry failed at #%ld", n);
+      const unsigned long long captures = engine.mCheckpointCounter;
+      engine.mix(out.data(), 512);
+      CHECK(engine.mCheckpointCounter > captures, "voice limit: the mix captured nothing at #%ld", n);
+      unsigned used = 0, empty = 0;
+      for (const auto &cp : engine.mCheckpointPool) {
+        unsigned cpUsed = 0;
+        for (const auto &block : cp.mResampleBlocks) {
+          cpUsed += block.mBlock >= 0;
+          empty += block.mData.size() < blockFloats;
+        }
+        used = cpUsed > used ? cpUsed : used;
+      }
+      CHECK(used == target * 2, "voice limit: a capture used %u resample blocks, not %u, at #%ld", used,
+            target * 2, n);
+      CHECK(empty == 0, "voice limit: %u checkpoint blocks without storage after a retry at #%ld", empty, n);
+    }
+    CHECK(oom::liveTracked() == 0, "voice limit: leak at #%ld", n);
+    if (!injected) break;
+  }
+}
+
+// Soloud::createVoiceGroup / addVoiceToGroup. They allocate the group table
+// and the groups with the audio mutex and the voice groups' mutex held: a
+// failed allocation must return 0 or OUT_OF_MEMORY with both released, not
+// throw (std::bad_alloc would leave both locked, and leave the FFI exports
+// that call them). Each N runs on a fresh engine, so that the table is made
+// and grown again: 9 groups make the table (8 slots), fill it and grow it,
+// and 16 voices added to the first group grow it.
+void scenarioVoiceGroups() {
+  std::printf("Soloud voice groups\n");
+  constexpr int kGroups = 9;
+  constexpr int kVoices = 16;
+  const Bytes data = makeWav(4000);
+  std::vector<float> out(512 * 2);
+  int threw = 0, wrong = 0, leaks = 0;
+  long n = 0;
+  for (; n < kMaxN; n = nextN(n)) {
+    oom::clearTracked();
+    bool injected;
+    {
+      SoLoud::Soloud engine;
+      engine.init(SoLoud::Soloud::CLIP_ROUNDOFF, SoLoud::Soloud::NULLDRIVER,
+                  44100, 512, 2);
+      SoLoud::Wav wav;
+      wav.loadMem(data.data(), static_cast<unsigned>(data.size()), true, false);
+      SoLoud::handle voices[kVoices];
+      for (SoLoud::handle &v : voices) v = engine.play(wav, 1.0f, 0.0f, true);
+      SoLoud::handle groups[kGroups] = {};
+      int made = 0, added = 0;
+      SoLoud::result addResult = SoLoud::SO_NO_ERROR;
+      bool t = false;
+      oom::arm(n);
+      try {
+        while (made < kGroups && (groups[made] = engine.createVoiceGroup()) != 0)
+          ++made;
+        while (made == kGroups && added < kVoices &&
+               (addResult = engine.addVoiceToGroup(groups[0], voices[added])) ==
+                   SoLoud::SO_NO_ERROR)
+          ++added;
+      } catch (const std::bad_alloc &) {
+        t = true;
+      }
+      injected = oom::disarm();
+      if (t) ++threw;
+      // Both mutexes are free: another thread reads a group and mixes.
+      if (!finishesWithin(
+              [&] {
+                engine.isVoiceGroup(groups[0]);
+                engine.mix(out.data(), 512);
+              },
+              5000))
+        wedged("voice groups", n);
+      if (!t) {
+        // A failure is reported, and what was made before it stays.
+        bool ok = made == kGroups || groups[made] == 0;
+        ok = ok && (made < kGroups || added == kVoices ||
+                    addResult == SoLoud::OUT_OF_MEMORY);
+        for (int g = 0; g < made; ++g) ok = ok && engine.isVoiceGroup(groups[g]);
+        // The rest succeeds once memory is back, and the group then holds
+        // every voice.
+        for (; made < kGroups; ++made)
+          ok = ok && (groups[made] = engine.createVoiceGroup()) != 0;
+        for (; added < kVoices; ++added)
+          ok = ok && engine.addVoiceToGroup(groups[0], voices[added]) ==
+                         SoLoud::SO_NO_ERROR;
+        engine.setVolume(groups[0], 0.5f);
+        for (SoLoud::handle v : voices) ok = ok && engine.getVolume(v) == 0.5f;
+        if (!ok) {
+          ++wrong;
+          if (wrong <= 3)
+            std::printf("    voice groups: N=%ld left the groups wrong (%d "
+                        "made, %d voices added, result %d)\n",
+                        n, made, added, static_cast<int>(addResult));
+        }
+      }
+      engine.stopAll();
+    }
+    // The engine and its groups are gone.
+    if (oom::liveTracked() != 0) {
+      ++leaks;
+      if (leaks <= 3)
+        std::printf("    voice groups: N=%ld left %ld allocations behind\n", n,
+                    oom::liveTracked());
+    }
+    if (!injected) break;
+  }
+  std::printf("  voice groups: %ld allocation points, %d threw\n", n, threw);
+  CHECK(n < kMaxN, "voice groups: never completed");
+  CHECK(n >= 12, "voice groups: only %ld allocation points, the table or the "
+                 "group was not grown", n);
+  CHECK(threw == 0,
+        "voice groups: std::bad_alloc escaped %d times, with the audio mutex "
+        "and the voice groups' mutex locked",
+        threw);
+  CHECK(wrong == 0, "voice groups: %d failures left the groups wrong", wrong);
+  CHECK(leaks == 0, "voice groups: %d failures leaked", leaks);
+}
+
+// ---------------------------------------------------------------------------
 // Stream decoders fed directly.
 void scenarioStreamDecoders() {
   std::printf("stream decoders (StreamDecoder::decode)\n");
@@ -515,6 +682,139 @@ void exportCountdown(const char *label, std::function<PlayerErrors()> op,
     CHECK(leaks == 0, "%s: %d failures leaked", label, leaks);
 }
 
+// addFilter must not leave a filter in the engine if allocating its
+// owner or growing the filter list fails. No voice is needed for this.
+void scenarioFilterOwner() {
+  for (long n = 0; n < kMaxN; ++n) {
+    oom::clearTracked();
+    bool injected;
+    {
+      SoLoud::Soloud engine;
+      ActiveSound sound;
+      sound.sound = std::make_unique<SoLoud::Wav>();
+      Filters filters(&engine, &sound, nullptr);
+      const auto r = callExport(n, [&] { return filters.addFilter(EchoFilter); });
+      injected = r.injected;
+      CHECK((sound.sound->mFilter[0] != nullptr) == !injected,
+            "filter installed without an owner at #%ld", n);
+      CHECK(filters.isFilterActive(EchoFilter) == (injected ? -1 : 0),
+            "wrong filter index at #%ld", n);
+    }
+    CHECK(oom::liveTracked() == 0, "filter owner leaked at #%ld", n);
+    if (!injected) break;
+  }
+}
+
+// Creating the second instance on a sound can fail after the first one
+// succeeded. No chain, including the source used for later plays, may change.
+enum class FilterTarget { global, sound, bus };
+void liveFilter(FilterTarget target, bool insert, bool ring = false) {
+  const Bytes data = makeWav(4096);
+  for (long n = 0; n < kMaxN; ++n) {
+    oom::clearTracked();
+    bool injected;
+    {
+      SoLoud::Soloud engine;
+      if (ring) engine.setRenderAheadConfig(512, 2048);
+      engine.init(0, SoLoud::Soloud::NULLDRIVER, 44100, 512, 2);
+      ActiveSound sound;
+      BusData bus(1, &engine);
+      Filters chain(&engine, target == FilterTarget::sound ? &sound : nullptr,
+                    target == FilterTarget::bus ? &bus : nullptr);
+      SoLoud::Filter **source = engine.mFilter;
+      if (target == FilterTarget::sound) {
+        auto wav = std::make_unique<SoLoud::Wav>();
+        wav->loadMem(data.data(), static_cast<unsigned>(data.size()), true, false);
+        sound.sound = std::move(wav);
+        source = sound.sound->mFilter;
+        engine.play(*sound.sound, 1, 0, ring);
+        engine.play(*sound.sound, 1, 0, ring);
+      } else if (target == FilterTarget::bus) {
+        source = bus.bus.mFilter;
+        bus.handle = engine.play(bus.bus, 1, 0, ring);
+      }
+      CHECK(chain.addFilter(LofiFilter) == noError, "first filter");
+      auto *original = source[0];
+      auto *first = engine.mVoice[0] ? engine.mVoice[0]->mFilter[0] : engine.mFilterInstance[0];
+      const auto r = callExport(n, [&] {
+        return chain.addFilter(EchoFilter, -1, insert ? 0 : -1);
+      });
+      injected = r.injected;
+      if (!finishesWithin([&] { engine.getVoiceCount(); }, 1000))
+        wedged("live filter", n);
+      if (ring && injected && !r.threw && r.error == noError) {
+        // A failed snapshot after the update can leave the chain live,
+        // but it must not be replayed with incomplete filter state.
+        bool skipped = false;
+        for (const auto &e : engine.mRetroJournal)
+          if (e.mType == SoLoud::RetroJournalEntry::BIRTH && !e.mRestorable)
+            skipped = true;
+        CHECK(skipped, "incomplete snapshot still eligible at #%ld", n);
+        for (unsigned i = 0; i < engine.mHighestVoice; ++i)
+          CHECK(engine.mVoice[i]->mFilter[0] && engine.mVoice[i]->mFilter[1],
+                "incomplete live filter chain at #%ld", n);
+      } else if (injected) {
+        CHECK(source[0] == original && !source[1], "changed filter chain at #%ld", n);
+        CHECK(chain.isFilterActive(EchoFilter) < 0, "published failed filter at #%ld", n);
+        auto *current = engine.mVoice[0] ? engine.mVoice[0]->mFilter[0] : engine.mFilterInstance[0];
+        CHECK(current == first, "displaced first instance at #%ld", n);
+        for (unsigned i = 0; i < engine.mHighestVoice; ++i)
+          CHECK(!engine.mVoice[i]->mFilter[1], "partial voice update at #%ld", n);
+        CHECK(chain.addFilter(EchoFilter, -1, insert ? 0 : -1) == noError,
+              "retry failed at #%ld", n);
+      }
+      CHECK(chain.isFilterActive(EchoFilter) == (insert ? 0 : 1), "wrong order");
+      chain.removeFilter(EchoFilter);
+      chain.removeFilter(LofiFilter);
+      engine.deinit();
+    }
+    CHECK(oom::liveTracked() == 0, "live filter leaked at #%ld", n);
+    if (!injected) break;
+  }
+}
+
+// Playing paused always journals the new voice before its first mix.
+// The voice itself can be valid even if its optional snapshot failed.
+void scenarioBirthSnapshot() {
+  const Bytes data = makeWav(4096);
+  for (long n = 0; n < kMaxN; ++n) {
+    oom::clearTracked();
+    bool injected;
+    {
+      SoLoud::Soloud engine;
+      engine.setRenderAheadConfig(512, 2048);
+      engine.init(0, SoLoud::Soloud::NULLDRIVER, 44100, 512, 2);
+      SoLoud::Wav wav;
+      wav.loadMem(data.data(), static_cast<unsigned>(data.size()), true, false);
+      SoLoud::EchoFilter echo;
+      wav.setFilter(0, &echo);
+      SoLoud::handle voice = 0;
+      oom::arm(n);
+      try {
+        voice = engine.play(wav, 1, 0, true);
+      } catch (const std::bad_alloc &) {
+        // Creating the source instance can throw before taking the lock.
+      }
+      injected = oom::disarm();
+      unsigned count = 0;
+      if (!finishesWithin([&] { count = engine.getVoiceCount(); }, 1000))
+        wedged("voice birth snapshot", n);
+      CHECK(count == (voice ? 1u : 0u), "untracked voice at #%ld", n);
+      if (voice) {
+        CHECK(!engine.mRetroJournal.empty() &&
+                  engine.mRetroJournal.back().mRestorable == !injected,
+              "wrong snapshot status at #%ld", n);
+        engine.setPause(voice, false);
+        engine.renderRingTopUp_internal();
+        CHECK(engine.isValidVoiceHandle(voice), "voice lost at #%ld", n);
+      }
+      engine.deinit();
+    }
+    CHECK(oom::liveTracked() == 0, "voice birth leaked at #%ld", n);
+    if (!injected) break;
+  }
+}
+
 void scenarioBindings() {
   std::printf("bindings exports (miniaudio null backend)\n");
   if (initEngine(-1, 44100, 1024, 2, 0, 0, 0) != noError) {
@@ -595,6 +895,71 @@ void scenarioBindings() {
       },
       stopVoice, alive);
 
+  // disposeSound with a voice playing. Whatever allocation fails, the sound
+  // is gone afterwards, and so is its voice: a disposal that throws after it
+  // has marked the sound disposed must not leave it loaded, its voice
+  // playing and every later play of it refused.
+  {
+    const char *label = "disposeSound with a voice playing";
+    int escaped = 0, playing = 0, loaded = 0, broken = 0, leaks = 0;
+    long firstPlaying = -1;
+    long n = 0;
+    for (; n < kMaxN; n = nextN(n)) {
+      unsigned int disposedHash = 0, voice = 0;
+      Bytes copy = wav;
+      char name[] = "oom-dispose.wav";
+      if (loadMem(name, copy.data(), static_cast<int>(copy.size()), 1,
+                  &disposedHash) != noError ||
+          play(disposedHash, 0, 1.0f, 0.0f, false, true, 0, 0, -1, -1, 1.0f,
+               &voice) != noError) {
+        CHECK(false, "%s: the sound did not load and play at N=%ld", label, n);
+        break;
+      }
+      oom::clearTracked();
+      const ExportResult r = callExport(n, [&] {
+        disposeSound(disposedHash);
+        return noError;
+      });
+      if (r.threw) ++escaped;
+      if (getIsValidVoiceHandle(voice) != 0) {
+        ++playing;
+        if (firstPlaying < 0) firstPlaying = n;
+      }
+      // Loaded again under the same name: refused while the old sound is
+      // still in the list.
+      Bytes again = wav;
+      unsigned int reloaded = 0;
+      const PlayerErrors e = loadMem(name, again.data(),
+                                     static_cast<int>(again.size()), 1,
+                                     &reloaded);
+      if (e != noError) ++loaded;
+      bool ok = false;
+      if (!finishesWithin([&] { ok = alive(); }, 5000)) wedged(label, n);
+      if (!ok) ++broken;
+      disposeSound(e == noError ? reloaded : disposedHash);
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      if (oom::liveTracked() != 0) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        if (oom::liveTracked() != 0) ++leaks;
+      }
+      if (!r.injected) break;
+    }
+    std::printf("  %s: %ld allocation points, %d escaped\n", label, n,
+                escaped);
+    CHECK(n < kMaxN, "%s: never completed", label);
+    CHECK(escaped == 0, "%s: std::bad_alloc escaped the FFI export %d times",
+          label, escaped);
+    CHECK(playing == 0,
+          "%s: the voice kept playing after %d failed disposals (first at "
+          "allocation #%ld)",
+          label, playing, firstPlaying);
+    CHECK(loaded == 0,
+          "%s: the sound stayed loaded after %d failed disposals", label,
+          loaded);
+    CHECK(broken == 0, "%s: engine unusable after %d failures", label, broken);
+    CHECK(leaks == 0, "%s: %d failures leaked", label, leaks);
+  }
+
   exportCountdown(
       "loadWaveform",
       [&] { return loadWaveform(0, false, 0.25f, 1.0f, &hash); },
@@ -669,6 +1034,18 @@ const Scenario kScenarios[] = {
     {"wavstream", scenarioWavStream},
     {"voices", scenarioVoices},
     {"voices_filter", scenarioVoicesWithFilter},
+    {"voice_groups", scenarioVoiceGroups},
+    {"voice_limit", scenarioVoiceLimit},
+    {"birth_snapshot", scenarioBirthSnapshot},
+    {"filter_global_add", [] { liveFilter(FilterTarget::global, false); }},
+    {"filter_global_insert", [] { liveFilter(FilterTarget::global, true); }},
+    {"filter_sound_add", [] { liveFilter(FilterTarget::sound, false); }},
+    {"filter_sound_insert", [] { liveFilter(FilterTarget::sound, true); }},
+    {"filter_bus_add", [] { liveFilter(FilterTarget::bus, false); }},
+    {"filter_bus_insert", [] { liveFilter(FilterTarget::bus, true); }},
+    {"filter_owner", scenarioFilterOwner},
+    {"filter_sound_ring", [] { liveFilter(FilterTarget::sound, false, true); }},
+    {"filter_bus_ring", [] { liveFilter(FilterTarget::bus, true, true); }},
     {"stream_decoders", scenarioStreamDecoders},
     {"bindings", scenarioBindings},
 };

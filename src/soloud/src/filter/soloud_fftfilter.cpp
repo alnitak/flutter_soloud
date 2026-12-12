@@ -249,6 +249,23 @@ namespace SoLoud
 		mMixOffset[aChannel] = mixofs;
 	}
 
+	// ###### flutter_soloud local patch (seek drops the delay) ######
+	void FFTFilterInstance::dropDelayedAudio()
+	{
+		if (mInputBuffer == 0)
+			return;
+		memset(mInputBuffer, 0, sizeof(float) * STFT_WINDOW_TWICE * mAllocatedChannels);
+		memset(mMixBuffer, 0, sizeof(float) * STFT_WINDOW_TWICE * mAllocatedChannels);
+		memset(mLastPhase, 0, sizeof(float) * STFT_WINDOW_SIZE * mAllocatedChannels);
+		memset(mSumPhase, 0, sizeof(float) * STFT_WINDOW_SIZE * mAllocatedChannels);
+	}
+
+	// ###### flutter_soloud local patch (filter tail) ######
+	unsigned int FFTFilterInstance::heldFrames() const
+	{
+		return mInputBuffer == 0 ? 0 : STFT_WINDOW_SIZE;
+	}
+
 	void FFTFilterInstance::comp2MagPhase(float* aFFTBuffer, unsigned int aSamples)
 	{
 		for (unsigned int i = 0; i < aSamples; i++)

@@ -353,7 +353,7 @@ void Player::setVoiceEndedCallback(void (*voiceEndedCallback)(unsigned int *))
     soloud.setVoiceEndedCallback(voiceEndedCallback);
 }
 
-void Player::setVoiceInactiveCallback(void (*voiceInactiveCallback)())
+void Player::setVoiceInactiveCallback(bool (*voiceInactiveCallback)())
 {
     soloud.setVoiceInactiveCallback(voiceInactiveCallback);
 }
@@ -708,6 +708,14 @@ int Player::getSoundsCount()
     std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
     return (int)sounds.size();
 }
+
+#if defined(SOLOUD_LIFECYCLE_TEST_HOOKS)
+int Player::getSoundByHandleCount()
+{
+    std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
+    return (int)mSoundByHandle.size();
+}
+#endif
 
 const std::string Player::getErrorString(PlayerErrors errorCode) const
 {
@@ -1602,13 +1610,9 @@ PlayerErrors Player::addAudioDataStream(
     const unsigned char *data,
     unsigned int aDataLen)
 {
-    // Hold sounds_mutex for the whole call: disposeSound()/disposeAllSound()
-    // destroy the ActiveSound (and its Buffer's mutex) only after acquiring
-    // it, so this guarantees the BufferStream outlives the addData() call.
-    // Otherwise a feeder thread can lock a destroyed std::mutex, which
-    // aborts on Android (HandleUsingDestroyedMutex).
-    std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
-    auto const s = findByHash(hash);
+    // Pin instead of holding sounds_mutex through a decode. A voice
+    // ending on the mixer needs that mutex to remove its handle.
+    const SoundUse s = useSoundByHash(hash);
 
     if (s == nullptr)
         return PlayerErrors::soundHashNotFound;
@@ -1616,42 +1620,45 @@ PlayerErrors Player::addAudioDataStream(
     if (s->soundType != SoundType::TYPE_BUFFER_STREAM)
         return hashIsNotABufferStream;
 
-    return static_cast<SoLoud::BufferStream *>(s->sound.get())->addData(data, aDataLen, false);
+    auto *stream = static_cast<SoLoud::BufferStream *>(s->sound.get());
+    std::lock_guard<std::recursive_mutex> delivery(stream->mDeliveryMutex);
+    return stream->addData(data, aDataLen, false);
 }
 
 PlayerErrors Player::resetBufferStream(unsigned int hash)
 {
-    // See addAudioDataStream() for why the lock must span the whole call.
-    std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
-    auto const s = findByHash(hash);
+    const SoundUse s = useSoundByHash(hash);
 
     if (s == nullptr || s->soundType != SoundType::TYPE_BUFFER_STREAM)
     {
         return PlayerErrors::soundHashNotFound;
     }
 
-    static_cast<SoLoud::BufferStream *>(s->sound.get())->resetBuffer();
+    auto *stream = static_cast<SoLoud::BufferStream *>(s->sound.get());
+    std::lock_guard<std::recursive_mutex> delivery(stream->mDeliveryMutex);
+    // Reset seeks every voice in the sound's handle list.
+    std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
+    stream->resetBuffer();
     return PlayerErrors::noError;
 }
 
 PlayerErrors Player::setBufferIcyMetaInt(unsigned int hash, int icyMetaInt)
 {
-    // See addAudioDataStream() for why the lock must span the whole call.
-    std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
-    auto const s = findByHash(hash);
+    const SoundUse s = useSoundByHash(hash);
 
     if (s == nullptr || s->soundType != SoundType::TYPE_BUFFER_STREAM)
     {
         return PlayerErrors::soundHashNotFound;
     }
 
-    static_cast<SoLoud::BufferStream *>(s->sound.get())->setBufferIcyMetaInt(icyMetaInt);
+    auto *stream = static_cast<SoLoud::BufferStream *>(s->sound.get());
+    std::lock_guard<std::recursive_mutex> delivery(stream->mDeliveryMutex);
+    stream->setBufferIcyMetaInt(icyMetaInt);
     return PlayerErrors::noError;
 }
 
 PlayerErrors Player::getStreamTimeConsumed(unsigned int hash, float *timeConsumed)
 {
-    // See addAudioDataStream() for why the lock must span the whole call.
     std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
     auto const s = findByHash(hash);
 
@@ -1667,14 +1674,14 @@ PlayerErrors Player::getStreamTimeConsumed(unsigned int hash, float *timeConsume
 
 PlayerErrors Player::setDataIsEnded(unsigned int hash)
 {
-    // See addAudioDataStream() for why the lock must span the whole call.
-    std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
-    auto const s = findByHash(hash);
+    const SoundUse s = useSoundByHash(hash);
 
     if (s == nullptr || s->soundType != SoundType::TYPE_BUFFER_STREAM)
         return PlayerErrors::soundHashNotFound;
 
-    static_cast<SoLoud::BufferStream *>(s->sound.get())->setDataIsEnded();
+    auto *stream = static_cast<SoLoud::BufferStream *>(s->sound.get());
+    std::lock_guard<std::recursive_mutex> delivery(stream->mDeliveryMutex);
+    stream->setDataIsEnded();
     return PlayerErrors::noError;
 }
 
@@ -1710,14 +1717,13 @@ bool Player::runWithSoundsLock(const std::function<void()> &work,
 
 PlayerErrors Player::getBufferSize(unsigned int hash, unsigned int *sizeInBytes)
 {
-    // See addAudioDataStream() for why the lock must span the whole call.
-    std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
-    auto const s = findByHash(hash);
+    const SoundUse s = useSoundByHash(hash);
 
     if (s == nullptr || s->soundType != SoundType::TYPE_BUFFER_STREAM)
         return PlayerErrors::soundHashNotFound;
 
     auto *bufferStream = static_cast<SoLoud::BufferStream *>(s->sound.get());
+    std::lock_guard<std::recursive_mutex> delivery(bufferStream->mDeliveryMutex);
     std::lock_guard<std::recursive_mutex> bufferLock(bufferStream->mBuffer.bufferMutex);
     *sizeInBytes = static_cast<unsigned int>(
         bufferStream->mBuffer.getActiveSizeInBytes() +
@@ -1765,7 +1771,7 @@ PlayerErrors Player::loadWaveform(
 
 void Player::setWaveformScale(unsigned int soundHash, float newScale)
 {
-    auto const s = findByHash(soundHash);
+    auto const s = useSoundByHash(soundHash);
 
     if (s == nullptr || s->soundType != TYPE_SYNTH)
         return;
@@ -1775,7 +1781,7 @@ void Player::setWaveformScale(unsigned int soundHash, float newScale)
 
 void Player::setWaveformDetune(unsigned int soundHash, float newDetune)
 {
-    auto const s = findByHash(soundHash);
+    auto const s = useSoundByHash(soundHash);
 
     if (s == nullptr || s->soundType != TYPE_SYNTH)
         return;
@@ -1785,7 +1791,7 @@ void Player::setWaveformDetune(unsigned int soundHash, float newDetune)
 
 void Player::setWaveform(unsigned int soundHash, int newWaveform)
 {
-    auto const s = findByHash(soundHash);
+    auto const s = useSoundByHash(soundHash);
 
     if (s == nullptr || s->soundType != TYPE_SYNTH)
         return;
@@ -1800,7 +1806,7 @@ void Player::setWaveformFreq(unsigned int soundHash, float newFreq)
     if (!std::isfinite(newFreq))
         return;
 
-    auto const s = findByHash(soundHash);
+    auto const s = useSoundByHash(soundHash);
 
     if (s == nullptr || s->soundType != TYPE_SYNTH)
         return;
@@ -1810,7 +1816,7 @@ void Player::setWaveformFreq(unsigned int soundHash, float newFreq)
 
 void Player::setWaveformSuperwave(unsigned int soundHash, bool superwave)
 {
-    auto const s = findByHash(soundHash);
+    auto const s = useSoundByHash(soundHash);
 
     if (s == nullptr || s->soundType != TYPE_SYNTH)
         return;
@@ -1821,6 +1827,17 @@ void Player::setWaveformSuperwave(unsigned int soundHash, bool superwave)
 void Player::applyPauseState(unsigned int handle, bool pause, bool isUserAction,
                              double fadeTime)
 {
+    // A delivery checks the engine pause and the user's flag under
+    // sounds_mutex. Do not let it see a user pause as a buffering pause
+    // between the two updates. Pin before locking, as disposal may race us.
+    const bool groupPause = soloud.isVoiceGroup(handle);
+    const SoundUse sound = groupPause ? SoundUse() : useSoundByHandle(handle);
+    std::unique_lock<std::recursive_mutex> streams(sounds_mutex, std::defer_lock);
+    if (groupPause || (sound != nullptr &&
+                       (sound->soundType == SoundType::TYPE_BUFFER_STREAM ||
+                        sound->soundType == SoundType::TYPE_PULL_BUFFER_STREAM)))
+        streams.lock();
+
     // A fade out is the work of the mixer: while the audio device is not
     // running it would not advance, and the pause at its end would wait for
     // the device. Nothing is heard then, so the voice can be paused at once.
@@ -1831,33 +1848,48 @@ void Player::applyPauseState(unsigned int handle, bool pause, bool isUserAction,
     else
         soloud.setPause(handle, pause);
 
-    // Track whether this handle was paused by the user, so the BufferStream
-    // buffering logic does not automatically unpause it when data becomes
-    // available. The user must explicitly unpause it again.
-    SoLoud::BufferStream *bufferStream = nullptr;
-    {
-        // The voice-ended dispatch erases from the handle list concurrently
-        // (removeHandle).
-        std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
-        auto s = findByHandle(handle);
-        if (s != nullptr)
+    auto recordPause = [&](SoLoud::handle member, ActiveSound *s) {
+        if (s == nullptr)
+            return;
+        for (auto &voice : s->handle)
         {
-            for (size_t i = 0; i < s->handle.size(); i++)
+            if (voice.handle == member)
             {
-                if (s->handle[i].handle == handle)
-                {
-                    s->handle[i].isUserPaused = pause && isUserAction;
-                    break;
-                }
+                voice.isUserPaused = pause && isUserAction;
+                break;
             }
-            if (s->soundType == SoundType::TYPE_BUFFER_STREAM)
-                bufferStream = static_cast<SoLoud::BufferStream *>(s->sound.get());
         }
+        // A mixer pause made before the user action no longer applies.
+        if (isUserAction && s->soundType == SoundType::TYPE_BUFFER_STREAM)
+            static_cast<SoLoud::BufferStream *>(s->sound.get())
+                ->takeBufferingPause(member);
+        if (isUserAction && s->soundType == SoundType::TYPE_PULL_BUFFER_STREAM)
+            static_cast<SoLoud::PullBufferStream *>(s->sound.get())
+                ->takeBufferingPause();
+    };
+
+    if (groupPause)
+    {
+        // A group has no ActiveSound of its own. Copy its members while
+        // the array is stable, then use the same pause bookkeeping as for
+        // individual handles without nesting the audio mutex.
+        SoLoud::handle members[VOICE_COUNT];
+        unsigned int count = 0;
+        soloud.lockAudioMutex_internal();
+        auto *group = soloud.voiceGroupHandleToArray_internal(handle);
+        while (group && count < VOICE_COUNT && group[count])
+        {
+            members[count] = group[count];
+            ++count;
+        }
+        soloud.unlockAudioMutex_internal();
+        for (unsigned int i = 0; i < count; ++i)
+            recordPause(members[i], findByHandle(members[i]));
     }
-    // The user decides over a buffering pause the mixer made before. Outside
-    // sounds_mutex: this takes the audio mutex.
-    if (isUserAction && bufferStream != nullptr)
-        bufferStream->takeBufferingPause(handle);
+    else if (streams.owns_lock())
+        recordPause(handle, sound);
+    if (streams.owns_lock())
+        streams.unlock();
 
     if (!pause)
     {
@@ -1911,6 +1943,25 @@ PlayerErrors Player::pauseSwitch(unsigned int handle)
 void Player::evaluateAudioDeviceIdle()
 {
     std::lock_guard<std::mutex> interruptionLock(mInterruptionMutex);
+    evaluateAudioDeviceIdleLocked();
+}
+
+bool Player::requestAudioDeviceIdleFromMixer()
+{
+    // The mixer must not wait here. An OS interruption's handler holds this
+    // lock while it handles the interruption, and every lifecycle request
+    // from a control thread holds it too. While the mixer waited, nothing
+    // would be mixed.
+    std::unique_lock<std::mutex> interruptionLock(mInterruptionMutex,
+                                                  std::try_to_lock);
+    if (!interruptionLock.owns_lock())
+        return false;
+    evaluateAudioDeviceIdleLocked();
+    return true;
+}
+
+void Player::evaluateAudioDeviceIdleLocked()
+{
     if (!mInited.load(std::memory_order_acquire) ||
         !mLifecycleRequestsAccepted.load(std::memory_order_acquire) ||
         mInterruptionActive.load(std::memory_order_acquire))
@@ -1941,40 +1992,75 @@ void Player::audioInterruptionCallback(void *context, bool began)
 
 void Player::handleAudioInterruption(bool began)
 {
-    std::lock_guard<std::mutex> interruptionLock(mInterruptionMutex);
-    if (!mInited.load(std::memory_order_acquire) ||
-        !mLifecycleRequestsAccepted.load(std::memory_order_acquire))
-        return;
+    {
+        std::lock_guard<std::mutex> interruptionLock(mInterruptionMutex);
+        SOLOUD_TEST_BARRIER(audioInterruptionLocked);
+        if (!mInited.load(std::memory_order_acquire) ||
+            !mLifecycleRequestsAccepted.load(std::memory_order_acquire))
+            return;
 
-    mInterruptionActive.store(began, std::memory_order_release);
+        mInterruptionActive.store(began, std::memory_order_release);
+        if (began)
+        {
 #ifdef __EMSCRIPTEN__
-    if (began)
-    {
-        soloud.pause();
-    }
-    else if (soloud.getActiveVoiceCount() != 0 ||
-             mIdleTimeoutMs.load(std::memory_order_acquire) < 0)
-    {
-        // Web has no lifecycle scheduler thread. Its AudioContext operations
-        // are nonblocking, so recover inline when policy requires it.
-        soloud.resume();
-    }
+            soloud.pause();
 #else
-    if (began)
-    {
-        // This immediate stop supersedes pending starts/idle deadlines. The
-        // callback only posts work; the backend call runs on the scheduler.
-        requestDeviceLifecycle(DeviceLifecycleRequest::interruptionStop);
-    }
-    else if (soloud.getActiveVoiceCount() != 0 ||
-             mIdleTimeoutMs.load(std::memory_order_acquire) < 0)
-    {
-        // Resume only for active playback or indefinite keep-alive. A finite
-        // timeout with an idle engine leaves the interruption-stopped device
-        // stopped; later play/unpause starts it normally.
-        requestDeviceLifecycle(DeviceLifecycleRequest::start);
-    }
+            // This immediate stop supersedes pending starts/idle deadlines.
+            // The callback only posts work; the backend call runs on the
+            // scheduler.
+            requestDeviceLifecycle(DeviceLifecycleRequest::interruptionStop);
 #endif
+            return;
+        }
+
+        if (mIdleTimeoutMs.load(std::memory_order_acquire) < 0)
+        {
+            // Indefinite keep-alive: recover whether or not anything plays.
+#ifdef __EMSCRIPTEN__
+            // Web has no lifecycle scheduler thread. Its AudioContext
+            // operations are nonblocking, so recover inline.
+            soloud.resume();
+#else
+            requestDeviceLifecycle(DeviceLifecycleRequest::start);
+#endif
+            return;
+        }
+    }
+
+    // Recover only for active playback. A finite timeout with an idle engine
+    // leaves the interruption-stopped device stopped; a later play or unpause
+    // starts it normally.
+    //
+    // Counting the active voices waits for SoLoud's audio mutex: for the
+    // mixer's mix, or a stream's seek inside it. That wait is made without
+    // mInterruptionMutex, which every lifecycle request takes: a play's or an
+    // unpause's start request on the UI thread would otherwise wait for the
+    // mix along with this handler. Unlocking the audio mutex can also report
+    // ended voices on this thread, and their report takes sounds_mutex; a
+    // buffering check holds sounds_mutex while it asks for a start or an idle
+    // stop (mInterruptionMutex), so counting under mInterruptionMutex could
+    // deadlock against it.
+    SOLOUD_TEST_BARRIER(audioInterruptionCounting);
+    if (soloud.getActiveVoiceCount() == 0)
+        return;
+    SOLOUD_TEST_BARRIER(audioInterruptionCounted);
+
+    std::lock_guard<std::mutex> interruptionLock(mInterruptionMutex);
+    // A teardown or a new interruption may have begun meanwhile.
+    if (!mInited.load(std::memory_order_acquire) ||
+        !mLifecycleRequestsAccepted.load(std::memory_order_acquire) ||
+        mInterruptionActive.load(std::memory_order_acquire))
+        return;
+#ifdef __EMSCRIPTEN__
+    soloud.resume();
+#else
+    requestDeviceLifecycle(DeviceLifecycleRequest::start);
+#endif
+    // The voices counted may have stopped since, and asked for an idle stop
+    // that this start has just superseded. Evaluate again, after the start:
+    // the device stops once idle, as the timeout says, only if no voice is
+    // active by then.
+    evaluateAudioDeviceIdleLocked();
 }
 
 // On some platforms (notably iOS) the OS can take a short time to fully
@@ -2636,6 +2722,11 @@ bool Player::getPause(unsigned int handle)
     return soloud.getPause(handle);
 }
 
+bool Player::getPauseLocked(unsigned int handle)
+{
+    return soloud.getPauseLocked(handle);
+}
+
 void Player::setRelativePlaySpeed(unsigned int handle, float speed)
 {
     if (speed < 0.05f)
@@ -2658,12 +2749,20 @@ float Player::getApproximateVolume(unsigned int channel)
 unsigned int Player::getActiveVoiceCount_internal()
 {
     std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
-    unsigned int count = 0;
+    // Asked by handle, after the lists are read: on the web
+    // isValidVoiceHandle() takes the audio mutex, and releasing it can
+    // dispatch a voice's end on this thread, whose removeHandle() erases
+    // from a list (sounds_mutex is recursive).
+    std::vector<SoLoud::handle> handles;
     for (auto &s : sounds)
-    {
-        count += static_cast<unsigned int>(s->handle.size());
-    }
-    return count;
+        for (const auto &voice : s->handle)
+            handles.push_back(voice.handle);
+    // The engine releases the voice before dispatching its end. Until
+    // removeHandle runs, that handle must not consume a playback slot.
+    return static_cast<unsigned int>(
+        std::count_if(handles.begin(), handles.end(),
+                      [&](SoLoud::handle h)
+                      { return soloud.isValidVoiceHandle(h); }));
 }
 
 /// A sound streamed from disk (LoadMode.disk) keeps only its file's path, and
@@ -2688,9 +2787,17 @@ static PlayerErrors checkStreamedFile(const ActiveSound &sound)
 
 size_t Player::voiceCount(ActiveSound &sound)
 {
-    // The voice-ended dispatch erases from the list concurrently.
+    // An ended voice waiting for removeHandle no longer consumes the
+    // released stream. Only a live reader prevents a new play.
     std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
-    return sound.handle.size();
+    // By handle, as in getActiveVoiceCount_internal().
+    std::vector<SoLoud::handle> handles;
+    handles.reserve(sound.handle.size());
+    for (const auto &voice : sound.handle)
+        handles.push_back(voice.handle);
+    return std::count_if(handles.begin(), handles.end(),
+                         [&](SoLoud::handle h)
+                         { return soloud.isValidVoiceHandle(h); });
 }
 
 bool Player::makeRoomForVoice(ActiveSound &sound)
@@ -2717,14 +2824,33 @@ bool Player::makeRoomForVoice(ActiveSound &sound)
     return false;
 }
 
-void Player::registerVoice(ActiveSound &sound, SoLoud::handle handle,
+bool Player::registerVoice(ActiveSound &sound, SoLoud::handle handle,
                            bool userPaused)
 {
+    SOLOUD_TEST_BARRIER(voiceBeforeRegistration);
     try
     {
-        std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
+        std::unique_lock<std::recursive_mutex> lock(sounds_mutex);
+        if (sound.disposed)
+        {
+            // Disposed since the caller looked it up: the disposal stopped
+            // the voices it could see and is waiting for the caller's pin
+            // to destroy the sound. This voice must not outlive it.
+            lock.unlock();
+            soloud.stop(handle);
+            return false;
+        }
+        // A clocked or scheduled voice can finish before registration.
+        // Check under the same lock as removeHandle: either the voice is
+        // already gone, or its callback will see the entry we add here.
+        if (!soloud.isValidVoiceHandle(handle))
+            return true;
         sound.handle.push_back({handle, MAX_DOUBLE, userPaused});
         mSoundByHandle[handle] = &sound;
+        // A filter of the sound faded out or back in since the voice was
+        // created missed it, not in the list until now.
+        if (sound.filters)
+            sound.filters->fadeNewVoice(handle);
     }
     catch (...)
     {
@@ -2743,6 +2869,7 @@ void Player::registerVoice(ActiveSound &sound, SoLoud::handle handle,
         soloud.stop(handle);
         throw;
     }
+    return true;
 }
 
 PlayerErrors Player::play(
@@ -2775,7 +2902,9 @@ PlayerErrors Player::play(
                              loopingStartOffsetAt, loopingEndOffsetAt, 0.0,
                              fadeIn);
 
-    ActiveSound *sound = findByHash(soundHash);
+    // Pinned: a disposal on another thread waits for this play to be done
+    // with the sound (see registerVoice()).
+    const SoundUse sound = useSoundByHash(soundHash);
 
     if (sound == nullptr)
         return soundHashNotFound;
@@ -2832,7 +2961,8 @@ PlayerErrors Player::play(
     // A voice the caller asked to start paused is user-paused: the
     // BufferStream buffering logic must not silently unpause it once
     // enough data has arrived.
-    registerVoice(*sound, newHandle, paused);
+    if (!registerVoice(*sound, newHandle, paused))
+        return soundHashNotFound;
 
     if (scale != 1.0f && scale > 0.0f)
     {
@@ -2923,7 +3053,9 @@ PlayerErrors Player::playClocked(
 {
     handle = 0;
 
-    ActiveSound *sound = findByHash(soundHash);
+    // Pinned: a disposal on another thread waits for this play to be done
+    // with the sound (see registerVoice()).
+    const SoundUse sound = useSoundByHash(soundHash);
 
     if (sound == nullptr)
         return soundHashNotFound;
@@ -2978,7 +3110,8 @@ PlayerErrors Player::playClocked(
     if (newHandle == 0)
         return failedToStartPlayback;
 
-    registerVoice(*sound, newHandle, false);
+    if (!registerVoice(*sound, newHandle, false))
+        return soundHashNotFound;
     // Check if this buffer has enough data to be played
     if (sound->soundType == SoundType::TYPE_BUFFER_STREAM)
     {
@@ -3057,7 +3190,9 @@ PlayerErrors Player::playScheduled(
 {
     handle = 0;
 
-    ActiveSound *sound = findByHash(soundHash);
+    // Pinned: a disposal on another thread waits for this play to be done
+    // with the sound (see registerVoice()).
+    const SoundUse sound = useSoundByHash(soundHash);
 
     if (sound == nullptr)
         return soundHashNotFound;
@@ -3116,7 +3251,8 @@ PlayerErrors Player::playScheduled(
 
     if (soloud.isValidVoiceHandle(newHandle))
     {
-        registerVoice(*sound, newHandle, false);
+        if (!registerVoice(*sound, newHandle, false))
+            return soundHashNotFound;
         if (duration > 0.0)
         {
             soloud.scheduleStopAt(newHandle, atTime + duration);
@@ -3307,14 +3443,17 @@ void Player::removeHandle(unsigned int handle)
 
 void Player::waitForPinnedCalls(ActiveSound *sound)
 {
-    if (sound == nullptr || sound->soundType != SoundType::TYPE_PULL_BUFFER_STREAM)
+    if (sound == nullptr)
         return;
 #ifndef __EMSCRIPTEN__
     // Without sounds_mutex: a pinned delivery takes it for its buffering
-    // check. On the web every call that pins runs on the browser's main
-    // thread, as this does, so nothing pinned can be running elsewhere.
-    static_cast<SoLoud::PullBufferStream *>(sound->sound.get())
-        ->waitUntilUnpinned();
+    // check, and a pinned play to register its voice. On the web every call
+    // that pins runs on the browser's main thread, as this does, so nothing
+    // pinned can be running elsewhere.
+    sound->waitUntilUnpinned();
+    if (sound->soundType == SoundType::TYPE_PULL_BUFFER_STREAM)
+        static_cast<SoLoud::PullBufferStream *>(sound->sound.get())
+            ->waitUntilUnpinned();
 #endif
 }
 
@@ -3337,17 +3476,37 @@ void Player::disposeSound(unsigned int soundHash)
 
         if (it != sounds.end())
         {
+            ActiveSound *const sound = it->get();
+            // A play that looked the sound up before this registers its
+            // voice after it, and stops the voice itself (registerVoice()).
+            // Nothing from here on allocates, so nothing throws: a disposal
+            // that failed after this would leave the sound loaded and
+            // indexed, marked disposed, with its voices playing and every
+            // later play of it refused.
+            sound->disposed = true;
             // Stop all handles for this sound before destroying to prevent
             // the audio thread from accessing filters during destruction.
-            // Walk a copy: stop() can dispatch the voice-ended callback
-            // synchronously, and its removeHandle() erases from the
-            // sound's own handle list.
-            const std::vector<ActiveHandle> handles = it->get()->handle;
-            for (const auto &handleInfo : handles)
+            // Each is taken off the list before it is stopped: stop() can
+            // dispatch the voice-ended callback synchronously, and its
+            // removeHandle() erases from this list (walking a copy instead
+            // would allocate). stop() rather than stopAudioSource() for
+            // these: with the render-ahead ring it cuts the voice at the
+            // playhead, where stopAudioSource() lets the audio already
+            // mixed ahead play out.
+            while (!sound->handle.empty())
             {
-                mSoundByHandle.erase(handleInfo.handle);
-                soloud.stop(handleInfo.handle);
+                const SoLoud::handle handle = sound->handle.back().handle;
+                sound->handle.pop_back();
+                mSoundByHandle.erase(handle);
+                soloud.stop(handle);
             }
+            // Then every other voice of the source, by its id: one a play
+            // has started and not registered yet (registerVoice() then stops
+            // it again, harmlessly), and the instances the render-ahead ring
+            // keeps of the voices stopped above, which read the source that
+            // is destroyed below.
+            if (sound->sound)
+                soloud.stopAudioSource(*sound->sound);
             mSoundByHash.erase(soundHash);
 
             // Mark BufferStream for destruction before removing it
@@ -3370,13 +3529,17 @@ void Player::disposeSound(unsigned int soundHash)
 
             // Clear all filters from this sound BEFORE moving it out.
             // This prevents the audio thread from accessing filter instances
-            // when the sound is destroyed.
+            // when the sound is destroyed. Under the audio mutex: a play
+            // that pinned the sound reads them under it when its voice
+            // starts.
             if (it->get()->sound)
             {
+                soloud.lockAudioMutex_internal();
                 for (int i = 0; i < FILTERS_PER_STREAM; i++)
                 {
                     it->get()->sound->setFilter(i, nullptr);
                 }
+                soloud.unlockAudioMutex_internal();
             }
 
             // Move the sound out of the vector before erasing
@@ -3397,20 +3560,39 @@ void Player::stopDeviceAndDestroyAllSounds()
     // Stop all voices first. This stops all active audio processing.
     soloud.stopAll();
 
-    // Pause the audio device BEFORE destroying sounds to ensure the audio thread
-    // is not accessing filter memory. This prevents race conditions where the
-    // audio thread crashes trying to access freed filter instances.
+    // Teardown is about to close the device anyway, so pause it BEFORE
+    // destroying sounds as well, as a second guard against the audio thread
+    // touching filter memory. Runtime disposal (disposeAllSound()) cannot
+    // afford this: it would put a device stop, and a wait for any device
+    // operation in flight, on the UI thread.
     soloud.pause();
 
+    destroyAllSounds();
+}
+
+void Player::destroyAllSounds()
+{
     std::vector<std::unique_ptr<ActiveSound>> soundsToDestroy;
 
     {
         std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
 
-        // First, remove all filters from sounds while the audio thread is paused.
-        // This prevents the audio thread from accessing filter instances during destruction.
+        // First, remove all filters from the sounds. Their voices have been
+        // stopped under the audio mutex, so the audio thread holds no filter
+        // instance of theirs any more; this keeps it from creating one while
+        // the sounds are destroyed.
         for (auto &sound : sounds)
         {
+            // A play that looked the sound up before the voices were stopped
+            // may have started a voice since: stop every voice of the
+            // source, registered or not (a play that registers one later
+            // stops it itself, registerVoice()). By the source rather than
+            // by the handle list: walking a copy of the list (stop() can end
+            // a voice and erase it from the list) allocates, and teardown,
+            // which runs this, must not throw.
+            sound->disposed = true;
+            if (sound->sound)
+                soloud.stopAudioSource(*sound->sound);
             if (sound->soundType == SoundType::TYPE_BUFFER_STREAM)
             {
                 auto *bufferStream = static_cast<SoLoud::BufferStream *>(sound->sound.get());
@@ -3427,13 +3609,16 @@ void Player::stopDeviceAndDestroyAllSounds()
                     pullStream->markForDestruction();
                 }
             }
-            // Clear all filters from this sound
+            // Clear all filters from this sound, under the audio mutex (see
+            // disposeSound()).
             if (sound->sound)
             {
+                soloud.lockAudioMutex_internal();
                 for (int i = 0; i < FILTERS_PER_STREAM; i++)
                 {
                     sound->sound->setFilter(i, nullptr);
                 }
+                soloud.unlockAudioMutex_internal();
             }
         }
 
@@ -3459,22 +3644,23 @@ void Player::stopDeviceAndDestroyAllSounds()
 
 void Player::disposeAllSound()
 {
-    {
-        // Stopping the device is a real backend operation, so serialize it
-        // with automatic/explicit lifecycle work and teardown.
-        std::lock_guard<std::mutex> operationLock(
-            mDeviceLifecycleOperationMutex);
-        stopDeviceAndDestroyAllSounds();
-    }
+    // Dart calls this synchronously on the UI thread, so it must not operate
+    // the device: pausing it here meant taking mDeviceLifecycleOperationMutex
+    // and the backend's device lock, i.e. waiting for whatever device start,
+    // stop or rebuild was in flight (tens of seconds on some Android devices),
+    // and then running ma_device_stop() on the UI thread.
+    //
+    // The device does not need to be stopped for the sounds to be destroyed
+    // safely. stopAll() removes every voice under the audio mutex, which is
+    // the same guarantee disposeSound() relies on, and the global filter
+    // instances are swapped out under that mutex too.
+    soloud.stopAll();
+    destroyAllSounds();
 
+    // The engine is idle now. As after disposeSound(), the idle policy decides
+    // when the device stops, on the lifecycle scheduler; an indefinite
+    // keep-alive simply leaves it running.
     evaluateAudioDeviceIdle();
-
-    // The unconditional soloud.pause() above may have stopped the device. If
-    // the app asked for the device to stay alive while idle (indefinite
-    // timeout), restart it (off the UI thread) now that the sounds have been
-    // destroyed.
-    if (mIdleTimeoutMs.load() < 0)
-        resumeEngine();
 }
 
 void Player::clearDartCallbackRegistrations()
@@ -3627,7 +3813,7 @@ float *Player::getWave(bool *isTheSameAsBefore)
 // The length in seconds
 double Player::getLength(unsigned int soundHash)
 {
-    auto const &s = findByHash(soundHash);
+    auto const s = useSoundByHash(soundHash);
 
     if (s == nullptr || s->soundType == TYPE_SYNTH || s->soundType == TYPE_TEXT_TO_SPEECH)
         return 0.0;
@@ -3650,7 +3836,7 @@ PlayerErrors Player::canSeek(SoLoud::handle handle)
     if (!mInited.load(std::memory_order_acquire))
         return backendNotInited;
 
-    ActiveSound *sound = findByHandle(handle);
+    const SoundUse sound = useSoundByHandle(handle);
     bool isGroupHandle = soloud.isVoiceGroup(handle);
 
     if ((sound == nullptr || sound->soundType == TYPE_SYNTH) && !isGroupHandle)
@@ -3709,6 +3895,11 @@ double Player::getPosition(SoLoud::handle handle)
     return soloud.getStreamPosition(handle);
 }
 
+double Player::getPositionLocked(SoLoud::handle handle)
+{
+    return soloud.getStreamPositionLocked(handle);
+}
+
 float Player::getGlobalVolume()
 {
     return soloud.getGlobalVolume();
@@ -3754,7 +3945,7 @@ bool Player::isValidHandle(SoLoud::handle handle)
 
 int Player::countAudioSource(unsigned int soundHash)
 {
-    auto const &s = findByHash(soundHash);
+    auto const s = useSoundByHash(soundHash);
 
     if (s == nullptr || s->sound == nullptr)
         return 0;
@@ -3851,6 +4042,30 @@ ActiveSound *Player::findByHash(unsigned int soundHash)
 {
     std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
     return findByHashUnlocked(soundHash);
+}
+
+Player::SoundUse Player::useSoundByHash(unsigned int soundHash)
+{
+    SoundUse use;
+    {
+        std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
+        use = SoundUse(findByHashUnlocked(soundHash));
+    }
+    if (use != nullptr)
+        SOLOUD_TEST_BARRIER(soundUseLookedUp);
+    return use;
+}
+
+Player::SoundUse Player::useSoundByHandle(SoLoud::handle handle)
+{
+    SoundUse use;
+    {
+        std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
+        use = SoundUse(findByHandle(handle));
+    }
+    if (use != nullptr)
+        SOLOUD_TEST_BARRIER(soundUseLookedUp);
+    return use;
 }
 
 SoLoud::RealtimeStream *Player::findRealtimeStreamUnlocked(unsigned int hash)
@@ -4006,7 +4221,9 @@ PlayerErrors Player::play3d(
                                loopingStartOffsetAt, loopingEndOffsetAt, 0.0,
                                fadeIn);
 
-    ActiveSound *sound = findByHash(soundHash);
+    // Pinned: a disposal on another thread waits for this play to be done
+    // with the sound (see registerVoice()).
+    const SoundUse sound = useSoundByHash(soundHash);
     if (sound == 0)
         return soundHashNotFound;
 
@@ -4070,7 +4287,8 @@ PlayerErrors Player::play3d(
     // A voice the caller asked to start paused is user-paused: the
     // BufferStream buffering logic must not silently unpause it once
     // enough data has arrived.
-    registerVoice(*sound, newHandle, paused);
+    if (!registerVoice(*sound, newHandle, paused))
+        return soundHashNotFound;
 
     if (scale != 1.0f && scale > 0.0f)
     {
@@ -4150,7 +4368,9 @@ PlayerErrors Player::play3dClocked(
 {
     handle = 0;
 
-    ActiveSound *sound = findByHash(soundHash);
+    // Pinned: a disposal on another thread waits for this play to be done
+    // with the sound (see registerVoice()).
+    const SoundUse sound = useSoundByHash(soundHash);
     if (sound == 0)
         return soundHashNotFound;
 
@@ -4223,7 +4443,8 @@ PlayerErrors Player::play3dClocked(
     if (newHandle == 0)
         return failedToStartPlayback;
 
-    registerVoice(*sound, newHandle, false);
+    if (!registerVoice(*sound, newHandle, false))
+        return soundHashNotFound;
     // Check if this buffer has enough data to be played
     if (sound->soundType == SoundType::TYPE_BUFFER_STREAM)
     {
@@ -4267,7 +4488,9 @@ PlayerErrors Player::play3dScheduled(
 {
     handle = 0;
 
-    ActiveSound *sound = findByHash(soundHash);
+    // Pinned: a disposal on another thread waits for this play to be done
+    // with the sound (see registerVoice()).
+    const SoundUse sound = useSoundByHash(soundHash);
     if (sound == 0)
         return soundHashNotFound;
 
@@ -4343,7 +4566,8 @@ PlayerErrors Player::play3dScheduled(
     if (soloud.isValidVoiceHandle(newHandle))
     {
         std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
-        registerVoice(*sound, newHandle, false);
+        if (!registerVoice(*sound, newHandle, false))
+            return soundHashNotFound;
         if (duration > 0.0)
         {
             soloud.scheduleStopAt(newHandle, atTime + duration);
@@ -4479,7 +4703,7 @@ void Player::set3dDefaultMinMaxDistance(
     float aMinDistance,
     float aMaxDistance)
 {
-    auto const s = findByHash(soundHash);
+    auto const s = useSoundByHash(soundHash);
     if (s == nullptr || s->sound == nullptr)
         return;
     s->sound->set3dMinMaxDistance(aMinDistance, aMaxDistance);
@@ -4490,7 +4714,7 @@ void Player::set3dDefaultAttenuation(
     unsigned int aAttenuationModel,
     float aAttenuationRolloffFactor)
 {
-    auto const s = findByHash(soundHash);
+    auto const s = useSoundByHash(soundHash);
     if (s == nullptr || s->sound == nullptr)
         return;
     s->sound->set3dAttenuation(aAttenuationModel, aAttenuationRolloffFactor);
@@ -4500,7 +4724,7 @@ void Player::set3dDefaultDopplerFactor(
     unsigned int soundHash,
     float aDopplerFactor)
 {
-    auto const s = findByHash(soundHash);
+    auto const s = useSoundByHash(soundHash);
     if (s == nullptr || s->sound == nullptr)
         return;
     s->sound->set3dDopplerFactor(aDopplerFactor);

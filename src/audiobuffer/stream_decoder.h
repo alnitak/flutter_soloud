@@ -510,6 +510,15 @@ public:
     return mWrapper ? mWrapper->hasPendingData() : false;
   }
 
+#if defined(SOLOUD_LIFECYCLE_TEST_HOOKS)
+  /// Tests only: decode with [wrapper] from now on, as if its format had
+  /// been detected in the data.
+  void useWrapperForTest(std::unique_ptr<IDecoderWrapper> wrapper) {
+    mWrapper = std::move(wrapper);
+    isFormatDetected = true;
+  }
+#endif
+
   bool canSeekToTime(double seconds) const;
   uint64_t timeToByteOffset(double seconds);
   double getDuration() const;

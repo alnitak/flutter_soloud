@@ -96,6 +96,20 @@ void PitchShiftInstance::filter(float *aBuffer, unsigned int aSamples,
   }
 }
 
+void PitchShiftInstance::dropDelayedAudio() {
+  // Not configured before the first block. reset() keeps the transpose factor
+  // and allocates nothing.
+  if (mChannelCount != 0)
+    mStretch.reset();
+}
+
+unsigned int PitchShiftInstance::heldFrames() const {
+  if (mChannelCount == 0)
+    return 0;
+  return static_cast<unsigned int>(mStretch.inputLatency() +
+                                   mStretch.outputLatency());
+}
+
 void PitchShiftInstance::setFilterParameter(unsigned int aAttributeId,
                                             float aValue) {
   if (aAttributeId >= mNumParams)

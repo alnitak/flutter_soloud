@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-filters
-version: 8
+version: 10
 description: Teaches correct use of flutter_soloud's 14 DSP filters (echo, freeverb, biquad low/high/band-pass, bassboost, flanger, waveShaper, lofi, robotize, pitchShift, limiter, compressor, parametricEq, amplitudeModulator, multi-instance customFilter) at global, per-sound and per-bus scope (activation, the order of the chain with activate(index:) and moveTo, FilterParam value/fade/oscillate, exceptions and per-platform limits). Use when the user asks for audio effects, reverb or echo for caves and halls, a muffled/underwater/pause-menu/behind-a-wall sound, an equalizer, pitch shifting or time stretching, compression, radio/robot/lo-fi voices, ring modulation, or when many simultaneous sounds distort or clip (limiter), when a filter must go before or after another (an equalizer in front of a limiter), and when code steps a filter value from a Timer or uses per-sound filters on web.
 ---
 
@@ -44,7 +44,7 @@ Which params matter for the common use (full table in `references/filter-paramet
 |---|---|
 | echo | `delay` 0.001–3 s (0.3), `decay` 0.001–1 (0.7), `filter` 0–1 (0) |
 | freeverb | `roomSize` 0–1 (0.5), `damp` 0–1 (0.5), `width` 0–1 (1), `freeze` 0–1 (0) |
-| biquadResonant | `type` 0/1/2 = lowpass/highpass/bandpass (0), `frequency` 10–8000 Hz (1000), `resonance` 0.1–20 (2) |
+| biquadResonant | `type` 0/1/2 = lowpass/highpass/bandpass (0), `frequency` 10–20000 Hz (1000), `resonance` 0.1–20 (2) |
 | lofi | `samplerate` 100–22000 (4000), `bitdepth` 0.5–16 (3) |
 | flanger | `delay` 0.001–0.1 s (0.005), `freq` 0.001–100 Hz (10) |
 | bassboost | `boost` 0–10 (2) |
@@ -79,17 +79,17 @@ comp.attackTime.value = 10;  // ms
 comp.releaseTime.value = 100;
 
 // Muffle everything (pause menu, underwater): low-pass, cutoff ramped by the
-// engine. The cutoff tops out at 8000 Hz, so fade `wet` to 0 to get the
-// unfiltered sound back.
+// engine.
 final lowPass = SoLoud.instance.filters.biquadResonantFilter;
 lowPass.activate(); // type 0 = low-pass is the default
 lowPass.frequency.fadeFilterParameter(
   to: 400,
   time: const Duration(milliseconds: 300),
 );
-// ...leaving the menu:
-lowPass.wet.fadeFilterParameter(
-  to: 0,
+// ...leaving the menu: glide the cutoff open past what is heard (the range
+// tops out at 20000 Hz), then deactivate the filter.
+lowPass.frequency.fadeFilterParameter(
+  to: 20000,
   time: const Duration(milliseconds: 300),
 );
 
@@ -119,7 +119,7 @@ rewrite working code, and do not propose it when the simpler call is enough.
 | When you see | Recommend | Why |
 |---|---|---|
 | Many sounds at once distort or crackle (explosions, gunfire over music), or every `play()` volume is lowered by hand to avoid it | `SoLoud.instance.filters.limiterFilter.activate()`, last in the chain: activate it after the other global filters, and activate later ones in front of it with `activate(index: limiter.index)`; the defaults are enough | No clipping when voices pile up and quiet moments keep their level. Costs one of the 8 global filter slots; it only shapes the peaks, so a mix that is far too loud still needs lower volumes. |
-| A muffled sound: underwater, pause menu, behind a wall or door, "hearing loss" after an explosion | `biquadResonantFilter` (global, or `bus.filters.biquadResonantFilter` on a music/SFX bus) as low-pass, with `frequency.fadeFilterParameter(to:, time:)` to enter and `wet.fadeFilterParameter(to: 0, ...)` to leave | One filter on the mix or on a bus instead of separate muffled assets; the transition is ramped inside the engine. The cutoff maximum is 8000 Hz, so "fully open" means `wet` 0 or `deactivate()`. |
+| A muffled sound: underwater, pause menu, behind a wall or door, "hearing loss" after an explosion | `biquadResonantFilter` (global, or `bus.filters.biquadResonantFilter` on a music/SFX bus) as low-pass, with `frequency.fadeFilterParameter(to:, time:)` to enter and to glide back open (`to: 20000`) to leave | One filter on the mix or on a bus instead of separate muffled assets; the transition is ramped inside the engine. The cutoff reaches 20000 Hz, so the filter can glide fully open before `deactivate()`. |
 | A click or pop when a filter is switched on or off, or a hand-made cure for it (`wet` faded to 0, a `Timer` or `Future.delayed`, then `deactivate()`) | `filter.activate(fade: const Duration(milliseconds: 20))` and `await filter.deactivate(fade: const Duration(milliseconds: 20))`; longer times (0.5 to 2 s) for a transition | The engine crossfades between the unfiltered and the filtered sound sample by sample, and removes the filter when the fade has ended. `wet` keeps its value, and nothing is left to restore. A `wet` fade moves once per audio buffer (about 46 ms by default), so a short one is a step. |
 | A `Timer.periodic`, `AnimationController` or game-loop tick that writes `param.value` step by step (cutoff sweeps, wet fades, wobbles) | `param.fadeFilterParameter(to:, time:)` for a ramp, `param.oscillateFilterParameter(from:, to:, time:)` for a continuous sweep | The engine moves the value on the audio thread: no stepping that follows the UI frame rate, no jank when the UI isolate is busy, and one call instead of many. |
 | Caves, halls, tunnels, a big room, a "distant" announcer | `echoFilter` (`delay`, `decay`) or `freeverbFilter` (`roomSize`, `damp`) on the SFX or voice bus, fading `wet` when the player enters and leaves (**flutter-soloud-mixing-bus**) | The space is applied to a whole category at once and can be turned up and down at runtime; no pre-baked reverb in the assets. freeverb needs stereo (engine with 2 channels, stereo sound). |
@@ -136,6 +136,8 @@ rewrite working code, and do not propose it when the simpler call is enough.
 - **Bus filter parameters need a playing bus.** Before `bus.playOnEngine()`, value/fade/oscillate throw `SoLoudSoundHandleNotFoundCppException`. `activate()`/`deactivate()` work at any time.
 - **No per-sound filters on web.** `activate()`, `deactivate()` and every parameter access with a `soundHandle` throw `SoLoudFilterForSingleSoundOnWebDartException`. Use global or bus filters, and on a bus never pass `soundHandle`.
 - **Max 8 filters per scope** (global, each sound, each bus). Each built-in type can be active once per scope; `customFilter(0..7)` slots are separate filters sharing the same 8. A second `activate()` throws `SoLoudFilterAlreadyAddedException`, a ninth filter throws `SoLoudMaxFilterNumberReachedException`.
+- **What a `seek` does to the sound's filters (since 5.5.3).** The ones that play their input late (pitchShift, parametricEq, limiter, flanger, bassBoost) drop the audio from before the seek; the tail of an echo or a freeverb goes on. A custom filter or a VST3 effect is not told of the seek, and bus and global filters are not touched: the audio they hold still plays.
+- **How a sound with filters ends (since 5.5.3).** The voice first plays what its late filters hold, so it ends (`handleIsNoMoreValid`, `allInstancesFinished`) later than its length: 120 ms with pitchShift, the look-ahead with the limiter, up to a window with parametricEq. `getPosition` stays at the end meanwhile. The tail of an echo or a freeverb is not waited for: it fades out with the sound. To let it ring, put the filter on a bus and play the sound there.
 - **`deactivate(fade:)` has not removed the filter when it returns.** During the fade the filter is still active (`isActive` is true, it keeps its `index` and its place among the 8, its parameters can be read and set): `await` the future before code that needs the filter gone. `activate()` during the fade keeps the filter, with its parameter values, and fades it back in (at once without `fade`). Sounds that start during the fade out do not get the filter. With nothing playing through the filter, or with the audio device stopped, there is nothing to fade and the filter is removed at once. A custom filter keeps its callback until it is removed. A negative `fade` throws `ArgumentError`.
 - **A filter must be active before touching its parameters.** Reading, setting, fading or oscillating a parameter of an inactive filter throws `SoLoudFilterNotFoundException`, and so does `deactivate()` on an inactive filter. Guard with `isActive`. `deactivate()` + `activate()` resets the parameters to their defaults.
 - **Out-of-range and NaN `param.value` sets are ignored**: the setter logs a warning and returns without throwing. Check bounds with `param.min/max` or the `queryXxx` getters. `fadeFilterParameter`/`oscillateFilterParameter` throw `ArgumentError` for NaN or infinite targets.

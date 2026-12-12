@@ -411,7 +411,8 @@ namespace SoLoud
 		{
 			aSound.stop();
 		}
-		aSound.mSoloud = this;
+		// ###### flutter_soloud local patch (source engine pointer) ######
+		bindSourceEngine_internal(*this, aSound);
 		SoLoud::AudioSourceInstance *instance = aSound.createInstance();
 
 		lockAudioMutex_internal();
@@ -511,7 +512,8 @@ namespace SoLoud
 		{
 			aSound.stop();
 		}
-		aSound.mSoloud = this;
+		// ###### flutter_soloud local patch (source engine pointer) ######
+		bindSourceEngine_internal(*this, aSound);
 		SoLoud::AudioSourceInstance *instance = aSound.createInstance();
 
 		lockAudioMutex_internal();
@@ -610,7 +612,8 @@ namespace SoLoud
 		{
 			aSound.stop();
 		}
-		aSound.mSoloud = this;
+		// ###### flutter_soloud local patch (source engine pointer) ######
+		bindSourceEngine_internal(*this, aSound);
 		SoLoud::AudioSourceInstance *instance = aSound.createInstance();
 
 		lockAudioMutex_internal();

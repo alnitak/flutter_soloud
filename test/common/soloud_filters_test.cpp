@@ -324,6 +324,18 @@ void echoSemantic(SoLoud::Filter &f) {
         CHECK(std::fabs(out.at(c, 100 + d / 2)) < 1e-6f, "echo ch%u: silence between echoes %f",
               c, out.at(c, 100 + d / 2));
     }
+
+    // Shortening a stereo delay must not turn left-channel history into
+    // the right channel's delay line. Shorten after one full revolution.
+    std::unique_ptr<SoLoud::FilterInstance> echo(f.createInstance());
+    echo->setFilterParameter(E::DELAY, 0.0625f);
+    Signal first(2, 512);
+    first.at(0, 300) = 1;
+    echo->filter(first.data.data(), 512, 512, 2, 8192, 0);
+    echo->setFilterParameter(E::DELAY, 0.03125f);
+    Signal next(2, 256);
+    echo->filter(next.data.data(), 256, 256, 2, 8192, 0.0625);
+    CHECK(rms(next, 1) == 0, "left echo leaked into right at frame 44: %f", next.at(1, 44));
 }
 
 void lofiSemantic(SoLoud::Filter &f) {
@@ -346,11 +358,32 @@ void lofiSemantic(SoLoud::Filter &f) {
         if (std::fabs(held.at(0, i) - held.at(0, i - 1)) > 1e-4f) changes++;
     // 0.2 s at 1 kHz is ~200 updates.
     CHECK(changes >= 150 && changes <= 230, "lofi 1000 Hz: %u value changes in 0.2 s", changes);
+
+    // A target above a source's rate should pass each sample without
+    // accumulating missed updates to spend when the target drops again.
+    std::unique_ptr<SoLoud::FilterInstance> lofi(f.createInstance());
+    lofi->setFilterParameter(L::SAMPLERATE, 16000);
+    Signal warm(1, 512);
+    lofi->filter(warm.data.data(), 512, 512, 1, 8000, 0);
+    lofi->setFilterParameter(L::SAMPLERATE, 1000);
+    Signal step(1, 16);
+    step.at(0, 0) = 0.5f;
+    lofi->filter(step.data.data(), 16, 16, 1, 8000, 512.0 / 8000);
+    CHECK(step.at(0, 7) == 0.5f && step.at(0, 8) == 0.f,
+          "lofi failed to hold the first sample for 8 frames: %f, %f",
+          step.at(0, 7), step.at(0, 8));
 }
 
 void flangerSemantic(SoLoud::Filter &f) {
     const float sr = 44100.f;
     using F = SoLoud::FlangerFilter;
+    // The LFO starts at its maximum delay. One period later the same
+    // tap should read the impulse from a full delay line ago.
+    Signal impulse(1, 129);
+    impulse.at(0, 0) = 1.f;
+    const Signal taps = process(f, impulse, 8192.f, {{F::DELAY, 1.f / 64}, {F::FREQ, 64.f}}, 128);
+    CHECK(taps.at(0, 0) == 0.5f && taps.at(0, 128) == 0.5f,
+          "flanger maximum delay: direct %f, delayed %f", taps.at(0, 0), taps.at(0, 128));
     // A flanger is a comb filter: a constant (DC) input passes at unity once
     // the delay line is full, while it modulates a tone.
     Signal dc(1, 22050);
@@ -416,6 +449,14 @@ void waveshaperSemantic(SoLoud::Filter &f) {
 void robotizeSemantic(SoLoud::Filter &f) {
     const float sr = 44100.f;
     using R = SoLoud::RobotizeFilter;
+    // At 48 kHz a 32-bit signed sample clock overflows after 12.4 hours.
+    // A whole number of cycles later the saw must still start at zero.
+    std::unique_ptr<SoLoud::FilterInstance> robot(f.createInstance());
+    robot->setFilterParameter(R::FREQ, 10);
+    robot->setFilterParameter(R::WAVE, SoLoud::Soloud::WAVE_SAW);
+    float sample = 1;
+    robot->filter(&sample, 1, 1, 1, 48000, 16.0 * 3600);
+    CHECK(sample == 0, "robotize phase after 16 hours: %f", sample);
     // Square wave modulator at 10 Hz: half of each 100 ms period is muted
     // (multiplier 0), the other half passes (multiplier 1).
     Signal dc(1, 44100);
@@ -445,6 +486,11 @@ void freeverbSemantic(SoLoud::Filter &f) {
     Signal in(2, 88200);
     in.at(0, 10) = 1.f;
     in.at(1, 10) = 1.f;
+    // Writing the instance's own wet value must not change the reverb.
+    const Signal fresh = process(f, in, sr, {});
+    const Signal explicitWet = process(f, in, sr, {{V::WET, 1.f}});
+    CHECK(maxDiff(fresh, explicitWet) < 1e-6f, "freeverb default wet differs by %f",
+          maxDiff(fresh, explicitWet));
     const Signal small = process(f, in, sr, {{V::ROOMSIZE, 0.2f}, {V::DAMP, 0.5f}, {V::WIDTH, 1.f}});
     const Signal large = process(f, in, sr, {{V::ROOMSIZE, 0.95f}, {V::DAMP, 0.5f}, {V::WIDTH, 1.f}});
     const double tailSmall = rms(small, 0, 22050, 44100);
@@ -501,29 +547,34 @@ void waveshaperHotInputProbe() {
           "waveshaper AMOUNT=0.5: 1.5 -> %g", pos.at(0, 3));
 }
 
-/// The biquad's FREQUENCY range (10..8000 Hz) is fixed, but the device sample
-/// rate is not: at 11025 Hz an 8000 Hz cutoff is above Nyquist. The cutoff
-/// must be kept below Nyquist so the output stays finite and bounded (bug F3).
+/// The biquad's FREQUENCY range (10..20000 Hz) is fixed, but the device sample
+/// rate is not: at 11025 Hz an 8000 Hz cutoff is above Nyquist, and at
+/// 44100 Hz a 20000 Hz one is close to it. The cutoff must be kept below
+/// Nyquist so the output stays finite and bounded (bug F3).
 void biquadAboveNyquistProbe() {
     SoLoud::BiquadResonantFilter f;
     using B = SoLoud::BiquadResonantFilter;
-    const Signal in = makeTestSignal(1, 11025, 11025.f);
-    for (int type = 0; type <= 2; type++) {
-        for (float freq : {5512.5f, 8000.f}) {
-            const Signal out = process(f, in, 11025.f, {{B::TYPE, (float)type},
-                                                         {B::FREQUENCY, freq},
-                                                         {B::RESONANCE, 20.f}});
-            std::printf("    biquad type %d, %g Hz @ 11025 Hz sr, res 20: finite=%d peak=%g\n",
-                        type, freq, allFinite(out), peak(out));
-            CHECK(allFinite(out) && peak(out) <= 100.f,
-                  "biquad type %d, %g Hz above Nyquist: finite=%d peak=%g", type, freq,
-                  allFinite(out), peak(out));
+    for (float rate : {11025.f, 44100.f}) {
+        const Signal in = makeTestSignal(1, (unsigned int)rate, rate);
+        for (int type = 0; type <= 2; type++) {
+            for (float freq : {5512.5f, 8000.f, 19000.f, 20000.f}) {
+                const Signal out = process(f, in, rate, {{B::TYPE, (float)type},
+                                                          {B::FREQUENCY, freq},
+                                                          {B::RESONANCE, 20.f}});
+                std::printf("    biquad type %d, %g Hz @ %g Hz sr, res 20: finite=%d peak=%g\n",
+                            type, freq, rate, allFinite(out), peak(out));
+                CHECK(allFinite(out) && peak(out) <= 100.f,
+                      "biquad type %d, %g Hz @ %g Hz: finite=%d peak=%g", type, freq, rate,
+                      allFinite(out), peak(out));
+            }
         }
     }
     // The parameter itself keeps the value that was set.
     std::unique_ptr<SoLoud::FilterInstance> inst(f.createInstance());
-    inst->setFilterParameter(B::FREQUENCY, 8000.f);
-    CHECK(inst->getFilterParameter(B::FREQUENCY) == 8000.f, "biquad FREQUENCY not kept");
+    inst->setFilterParameter(B::FREQUENCY, 20000.f);
+    CHECK(inst->getFilterParameter(B::FREQUENCY) == 20000.f, "biquad FREQUENCY not kept");
+    CHECK(f.getParamMax(B::FREQUENCY) == 20000.f, "biquad FREQUENCY max %g",
+          f.getParamMax(B::FREQUENCY));
 }
 
 } // namespace

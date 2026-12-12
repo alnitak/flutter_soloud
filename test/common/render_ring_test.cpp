@@ -16,6 +16,7 @@
 //
 //   ./test/common/render_ring_test.sh
 
+#include "device_lifecycle_test_hooks.h"
 #include "soloud.h"
 #include "soloud_audiosource.h"
 #include "soloud_render_ring.h"
@@ -689,10 +690,12 @@ void recordVoiceEnded(unsigned int* handle)
     gEndedCalls.fetch_add(1);
 }
 
-void recordVoiceInactive()
+/// Returns true: it always acts, so the mixer has no reason to call again.
+bool recordVoiceInactive()
 {
     gInactiveThread.store(std::this_thread::get_id());
     gInactiveCalls.fetch_add(1);
+    return true;
 }
 
 template <typename Predicate>
@@ -777,6 +780,123 @@ void testDeviceTopUpLeavesCallbacksToTheWorker()
            gEndedCalls.load());
 
     engine.setVoiceEndedCallback(nullptr);
+    engine.setVoiceInactiveCallback(nullptr);
+    engine.stopAll();
+    engine.deinit();
+}
+
+std::atomic<int> gRetriedInactiveCalls{0};
+std::atomic<std::thread::id> gRetriedInactiveThread;
+
+/// Fails its first call, as flutter_soloud's does when the idle request finds
+/// the lock it needs held, and acts on every later one.
+bool failFirstVoiceInactive()
+{
+    if (gRetriedInactiveCalls.fetch_add(1) == 0)
+        return false;
+    gRetriedInactiveThread.store(std::this_thread::get_id());
+    return true;
+}
+
+// A voice-inactive callback that could not act is called again after a later
+// mix (mVoiceInactiveCallbackRetry). With the render worker running, the
+// worker did that only after a quantum of its own, or for callbacks the
+// device callback left it. A device callback that mixed the quanta itself,
+// while the ring stayed deep enough that the worker mixed none, left it
+// neither: the retry waited, and the device ran on past its idle timeout. The
+// device's quanta must leave the retry to the worker too, and the worker must
+// make it without a quantum of its own.
+//
+// The worker starts first and is parked at the top of its first pass
+// (renderWorkerPass) before the retry is armed: a pass of its own would make
+// the retry whatever the device did, and the device's quantum would leave it
+// nothing. It is released once the device has mixed.
+void testDeviceTopUpLeavesTheRetryToTheWorker()
+{
+    constexpr unsigned int kShortQuantum = 512;
+    constexpr unsigned int kShortAhead = 512;
+    constexpr unsigned int kShortPeriod = 256;
+    SoLoud::Soloud engine;
+    engine.setRenderAheadConfig(kShortPeriod, kShortAhead);
+    const SoLoud::result result =
+        engine.init(SoLoud::Soloud::CLIP_ROUNDOFF, SoLoud::Soloud::NULLDRIVER,
+                    kSampleRate, kShortQuantum, 2);
+    EXPECT(result == SoLoud::SO_NO_ERROR, "init failed: %d", result);
+    gRetriedInactiveCalls.store(0);
+    engine.setVoiceInactiveCallback(failFirstVoiceInactive);
+
+    soloud_test::armBarrier(soloud_test::DeviceBarrier::renderWorkerPass);
+    engine.mRenderWorkerWanted = true;
+    engine.startRenderWorker_internal();
+    const bool running = engine.isRenderWorkerRunning_internal();
+    EXPECT(running, "the render worker did not start");
+    if (!running) {
+        soloud_test::releaseBarrier(soloud_test::DeviceBarrier::renderWorkerPass);
+        engine.setVoiceInactiveCallback(nullptr);
+        engine.deinit();
+        return;
+    }
+    soloud_test::waitBarrierReached(soloud_test::DeviceBarrier::renderWorkerPass);
+
+    // Two quanta mixed here: the second ends a 300-frame sound, and the
+    // callback, due, fails.
+    ShortSource shot(300);
+    engine.play(shot);
+    std::vector<float> buf(2 * kShortQuantum * 2);
+    engine.renderRingTopUp_internal();
+    engine.mRenderRing.read(buf.data(), kShortQuantum);
+    engine.renderRingTopUp_internal();
+    EXPECT(gRetriedInactiveCalls.load() == 1 &&
+               engine.mVoiceInactiveCallbackRetry.load(),
+           "setup: the voice-inactive callback must fail once (%d calls)",
+           gRetriedInactiveCalls.load());
+    EXPECT(engine.mRenderRing.availableToRead() == kShortAhead,
+           "setup: the ring holds %u frames", engine.mRenderRing.availableToRead());
+
+    // This thread is the device: it mixes a quantum itself on every read,
+    // and never reads the ring under the depth, so the worker never mixes.
+    const std::thread::id device = std::this_thread::get_id();
+    auto deviceRead = [&] {
+        const unsigned long long before = engine.mRenderRing.getWritePosition();
+        engine.renderRingTopUpNoWait_internal(kShortAhead + kShortQuantum);
+        const unsigned long long mixed = engine.mRenderRing.getWritePosition() - before;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        const unsigned int held = engine.mRenderRing.availableToRead();
+        if (held > kShortAhead)
+            engine.mRenderRing.read(buf.data(), held - kShortAhead);
+        return mixed;
+    };
+    const unsigned long long written = engine.mRenderRing.getWritePosition();
+    const unsigned long long deviceMixed = deviceRead();
+    EXPECT(deviceMixed == kShortQuantum, "setup: the device mixed %llu frames, not a quantum", deviceMixed);
+    EXPECT(gRetriedInactiveCalls.load() == 1,
+           "the voice-inactive callback ran again on the device thread");
+    EXPECT(engine.mRenderRingCallbacksDeferred.load(),
+           "the device's quantum didn't leave the waiting retry to the worker");
+
+    soloud_test::releaseBarrier(soloud_test::DeviceBarrier::renderWorkerPass);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (gRetriedInactiveCalls.load() < 2 && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    const bool retried = gRetriedInactiveCalls.load() == 2;
+    EXPECT(retried,
+           "the voice-inactive callback was not called again in 2 s once the worker "
+           "was released (%d calls)",
+           gRetriedInactiveCalls.load());
+    if (retried) {
+        EXPECT(gRetriedInactiveThread.load() != device,
+               "the voice-inactive callback ran again on the device thread");
+        // Acted on: no more calls.
+        unsigned long long more = 0;
+        for (int i = 0; i < 10; ++i)
+            more += deviceRead();
+        EXPECT(gRetriedInactiveCalls.load() == 2 && !engine.mVoiceInactiveCallbackRetry.load(),
+               "the voice-inactive callback ran %d times", gRetriedInactiveCalls.load());
+        EXPECT(engine.mRenderRing.getWritePosition() - written == deviceMixed + more,
+               "setup: %llu frames were mixed, %llu by the device: the worker mixed",
+               engine.mRenderRing.getWritePosition() - written, deviceMixed + more);
+    }
+
     engine.setVoiceInactiveCallback(nullptr);
     engine.stopAll();
     engine.deinit();
@@ -925,6 +1045,7 @@ int main()
     testRenderWorkerKeepsDeviceFed();
     testWritersRecheckRoomUnderTheMutex();
     testDeviceTopUpLeavesCallbacksToTheWorker();
+    testDeviceTopUpLeavesTheRetryToTheWorker();
     testOutputLatencyStaysWithinTheRing();
     testDeviceReadsLongerThanTheRing();
 

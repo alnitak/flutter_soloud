@@ -406,6 +406,35 @@ enum AudioDeviceStartFailure {
   deviceUnavailable,
 }
 
+/// What the output device says of itself: each of the backend's device
+/// notifications, as it arrives.
+///
+/// Delivered by `SoLoud.audioDeviceNotifications`.
+enum AudioDeviceNotification {
+  /// The device started.
+  started,
+
+  /// The device stopped: by a call, its idle timeout, or the OS.
+  stopped,
+
+  /// The audio route changed (headphones, Bluetooth).
+  rerouted,
+
+  /// An OS audio interruption began (a call, Siri), and the device was
+  /// stopped for it.
+  interruptionBegan,
+
+  /// An OS audio interruption ended.
+  interruptionEnded,
+
+  /// The audio session is unlocked and ready for use.
+  unlocked,
+
+  /// An automatic start failed even after a rebuild, as
+  /// `SoLoud.audioDeviceStartFailures` also reports.
+  startFailed,
+}
+
 /// The state of the audio output device, as reported by
 /// `SoLoud.getAudioDeviceState`.
 ///

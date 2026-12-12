@@ -34,9 +34,9 @@
 //                 voice plays again the last seek is applied.
 //   loop-during-decode
 //                 A looping voice waits for its first data while a delivery
-//                 parks in its decode. The mixer rewinds such a voice on
-//                 every block, and must not wait for the delivery; the
-//                 delivered data is then kept.
+//                 parks in its decode. The mixer reads such a voice on every
+//                 block, and must not wait for the delivery; the delivered
+//                 data is then kept.
 //   reset         The mixer parks while it decodes a queued chunk, and the
 //                 stream is reset. The reset must wait for the mixer; the
 //                 stream then asks for its data from 0.
@@ -50,6 +50,14 @@
 //                 must wait for the mixer, and leave an empty range, [0, 0].
 //   range         The mixer parks at the same point. The buffered range read
 //                 meanwhile must still end where the delivered data ends.
+//   starve-deliver
+//                 The voice plays all its data, and the mixer parks between
+//                 finding the buffer empty and pausing the voice to wait for
+//                 more, while a delivery fills the buffer: so far that the
+//                 stream asks for no more. The delivery enters its buffering
+//                 check before the mixer is released; the check must see the
+//                 pause the mixer then makes, and resume the voice; no later
+//                 delivery would.
 //   dispose       A delivery parks right after it has looked the playing
 //                 stream up, and disposeSound() runs meanwhile. The disposal
 //                 must wait for the delivery, which then completes; a later
@@ -64,10 +72,12 @@
 //                 to 0, and a looping one wraps. Each must ask for its data
 //                 from 0 again, accept it and play it: through to its end, or
 //                 round to its next wrap.
-//   stress        A PCM stream and an MP3 stream
-//                 (example/assets/audio/8_bit_mentality.mp3) are fed, seeked
-//                 (to 0 too), reset and read by four threads at once while
-//                 they play. Under ThreadSanitizer this reports any access to
+//   stress        A PCM stream, an MP3 stream
+//                 (example/assets/audio/8_bit_mentality.mp3) and an Ogg Vorbis
+//                 stream whose duration is never known, so that its seeks
+//                 decode on to their target, are fed, seeked (to 0 too), reset
+//                 and read by four threads at once while they play, the last
+//                 one looping. Under ThreadSanitizer this reports any access to
 //                 the decode state that the decode mutex does not order, and
 //                 under AddressSanitizer a decoder or buffer used after it
 //                 was replaced.
@@ -84,6 +94,8 @@
 #include "bindings.h"
 #include "device_lifecycle_test_hooks.h"
 #include "enums.h"
+
+#include "../support/ogg_stream_fixtures.h"
 
 #include <unistd.h>
 
@@ -218,6 +230,11 @@ void deliverAt(const Stream &s, double seconds) {
 void mixerCompletesSeek() {
     std::printf("mixer-seek: the mixer decodes the data that completes a seek\n");
     const Stream s = startStream();
+    // A voice whose buffer is empty is paused to wait for its data, and the
+    // mixer reads no paused voice: the device stays stopped from the seek,
+    // which empties the buffer, until the data is queued, so that the
+    // mixer's first block after the seek finds it.
+    EXPECT(stopAudioDevice(1) == PlayerErrors::noError, "device stop");
     EXPECT(seek(s.voice, 300.0f) == PlayerErrors::noError, "seek to 300 s");
 
     // The feeder queues the data at 300 s and parks before decoding it, so
@@ -227,6 +244,7 @@ void mixerCompletesSeek() {
     std::thread feeder([&s] { deliverAt(s, 300.0); });
     EXPECT(barrierReached(DeviceBarrier::pullDataQueued, 3000),
            "the delivery did not reach the decode");
+    EXPECT(startAudioDevice() == PlayerErrors::noError, "device start");
     const bool completed = barrierReached(DeviceBarrier::pullSeekCompleted, 3000);
     EXPECT(completed, "the mixer did not complete the seek");
     soloud_test::releaseBarrier(DeviceBarrier::pullSeekCompleted);
@@ -371,8 +389,8 @@ void seekDuringDecode() {
     endStream(s);
 }
 
-/// A looping voice waits for its first data, so the mixer rewinds it on every
-/// block, while a delivery parks in its decode. Played paused until the
+/// A looping voice waits for its first data, which the mixer looks for on
+/// every block, while a delivery parks in its decode. Played paused until the
 /// delivery has parked, so that only the delivery can reach the barrier.
 void loopDuringDecode() {
     std::printf("loop-during-decode: a looping voice waits for a decode\n");
@@ -396,7 +414,7 @@ void loopDuringDecode() {
     setPause(voice, false);
     std::this_thread::sleep_for(std::chrono::milliseconds(150));
     EXPECT(returnsWithin(300, [voice] { (void)getPosition(voice); }),
-           "the mixer waits for the delivery's decode to rewind the voice");
+           "the mixer waits for the delivery's decode to read the voice");
 
     soloud_test::releaseBarrier(DeviceBarrier::pullDecoding);
     feeder.join();
@@ -420,9 +438,11 @@ void resetDuringMixerDecode() {
     const Stream s = startStream();
     soloud_test::armBarrier(DeviceBarrier::pullDataQueued);
     soloud_test::armBarrier(DeviceBarrier::pullDecoding);
+    // The second chunk: startStream() delivered the first.
     std::thread feeder([&s] {
         addPullBufferDataStream(s.hash, gChunk.data(),
-                                static_cast<unsigned int>(gChunk.size()), 0);
+                                static_cast<unsigned int>(gChunk.size()),
+                                gChunk.size());
     });
     EXPECT(barrierReached(DeviceBarrier::pullDataQueued, 3000),
            "the delivery did not queue its data");
@@ -574,6 +594,72 @@ void rangeDuringMixerRead() {
            "the range should stay [0, %.9f] while the mixer reads, got "
            "[%.9f, %.9f]", delivered, start, end);
     soloud_test::releaseBarrier(DeviceBarrier::pullSamplesRead);
+    endStream(s);
+}
+
+/// The voice plays its first chunk to the end, and the mixer parks between
+/// finding the buffer empty and pausing the voice to wait for data, with the
+/// audio mutex held. A delivery of three chunks, past the half of the buffer
+/// where the stream stops asking for data, is made meanwhile, and goes into
+/// its buffering check before the mixer is released: the check comes to the
+/// pause before the mixer has made it. It must see that pause, and resume
+/// the voice: read as playing, the voice would wait for data no one sends.
+void starvedWhileDelivering() {
+    std::printf("starve-deliver: a delivery while the mixer finds the buffer "
+                "empty\n");
+    const Stream s = startStream();
+    soloud_test::armBarrier(DeviceBarrier::pullBufferFoundEmpty);
+    if (!barrierReached(DeviceBarrier::pullBufferFoundEmpty, 3000)) {
+        EXPECT(false, "the voice did not run out of data");
+        soloud_test::releaseBarrier(DeviceBarrier::pullBufferFoundEmpty);
+        endStream(s);
+        return;
+    }
+    const double chunkSeconds = static_cast<double>(kChunkFrames) / kSampleRate;
+    auto data = std::make_shared<std::vector<unsigned char>>();
+    for (int i = 0; i < 3; ++i)
+        data->insert(data->end(), gChunk.begin(), gChunk.end());
+    auto delivered = std::make_shared<std::atomic<bool>>(false);
+    const unsigned int hash = s.hash;
+    soloud_test::armBarrier(DeviceBarrier::pullBufferingCheckEntered);
+    std::thread([hash, data, delivered] {
+        addPullBufferDataStream(hash, data->data(),
+                                static_cast<unsigned int>(data->size()),
+                                gChunk.size());
+        delivered->store(true);
+    }).detach();
+    // The delivery decodes, and reaches its check with the mixer parked.
+    const bool checking =
+        barrierReached(DeviceBarrier::pullBufferingCheckEntered, 3000);
+    EXPECT(checking, "the delivery did not reach its buffering check");
+    soloud_test::releaseBarrier(DeviceBarrier::pullBufferingCheckEntered);
+    // The mixer stays parked until the check has read the pause. A check that
+    // reads it without the audio mutex reads the voice playing, and returns
+    // at once: the mixer is released once it has. One that reads it under
+    // the mutex waits for the mixer, and does not return: the mixer is
+    // released after a second, which leaves a check of the first kind ample
+    // time to return.
+    for (int i = 0; i < 200 && !delivered->load(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+
+    soloud_test::releaseBarrier(DeviceBarrier::pullBufferFoundEmpty);
+    for (int i = 0; i < 600 && !delivered->load(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    if (!delivered->load())
+        deadlocked("the delivery did not finish after the mixer was released");
+    double start = 0, end = 0;
+    getPullBufferTimeRange(s.hash, &start, &end);
+    EXPECT(end > 3.9 * chunkSeconds,
+           "the stream should hold the delivered data, buffered [%.2f, %.2f]",
+           start, end);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    EXPECT(getPause(s.voice) == 0,
+           "the voice should play the delivered data, it waits paused");
+    const double position = getPosition(s.voice);
+    EXPECT(position > chunkSeconds + 0.1,
+           "the voice should play on from %.2f s, it is at %.2f s",
+           chunkSeconds, position);
     endStream(s);
 }
 
@@ -788,7 +874,7 @@ void onStressData(uint64_t offset) {
 /// file; empty means raw PCM, any bytes at any offset.
 void stressStream(const char *what, BufferType format, unsigned int sampleRate,
                   uint64_t totalBytes, const std::vector<unsigned char> &source,
-                  float maxSeek, int ms) {
+                  float maxSeek, int ms, bool looping = false) {
     std::printf("stress: %s fed, seeked, reset and read at once\n", what);
     {
         std::lock_guard<std::mutex> lock(gStressMutex);
@@ -828,7 +914,7 @@ void stressStream(const char *what, BufferType format, unsigned int sampleRate,
     // A first chunk, as Dart sends once the stream exists.
     onStressData(0);
     unsigned int voice = 0;
-    err = play(hash, 0, 0.05f, 0.0f, false, false, 0.0, 0.0, -1, -1, 1.0f,
+    err = play(hash, 0, 0.05f, 0.0f, false, looping, 0.0, 0.0, -1, -1, 1.0f,
                &voice);
     EXPECT(err == PlayerErrors::noError && voice != 0, "play: %d", (int)err);
 
@@ -870,6 +956,22 @@ void stressStream(const char *what, BufferType format, unsigned int sampleRate,
 void stress() {
     stressStream("a PCM stream", BufferType::PCM_S16LE, kSampleRate,
                  kTotalBytes, {}, 900.0f, 1500);
+
+    // Without its last page: nothing tells the duration.
+    oggfx::VorbisOptions options;
+    options.rate = static_cast<int>(kSampleRate);
+    options.frames = kSampleRate * 20;
+    oggfx::VorbisFixture ogg;
+    EXPECT(oggfx::encodeVorbis(options, ogg), "Vorbis fixture");
+    size_t lastPage = ogg.file.size() - 4;
+    while (lastPage > 0 &&
+           std::memcmp(ogg.file.data() + lastPage, "OggS", 4) != 0)
+        --lastPage;
+    ogg.file.resize(lastPage);
+    stressStream("an Ogg stream of unknown duration", BufferType::AUTO,
+                 kSampleRate, ogg.file.size(), ogg.file, 15.0f, 1500,
+                 /*looping*/ true);
+
     if (gMp3.empty()) {
         std::printf("  (no MP3 file, the MP3 stream is skipped)\n");
         return;
@@ -917,6 +1019,7 @@ int main(int argc, char **argv) {
     if (want("reset-during-decode")) resetDuringDecode();
     if (want("read-reset")) resetDuringMixerRead();
     if (want("range")) rangeDuringMixerRead();
+    if (want("starve-deliver")) starvedWhileDelivering();
     if (want("dispose")) deliveryDuringDisposal("dispose", false);
     if (want("dispose-all")) deliveryDuringDisposal("dispose-all", true);
     if (want("lock-during-decode")) lockDuringDecode();

@@ -95,7 +95,10 @@ namespace SoLoud
 		// multi-megabyte delay buffers and removes modulo division in the inner loop.
 		for (unsigned int j = 0; j < aChannels; j++)
 		{
-			float *dBuf = mBuffer + (size_t)j * (size_t)len;
+			// ###### flutter_soloud local patch (echo channel isolation) ######
+			// Shortening the delay changes the wrap point, not the
+			// distance between the channels in the allocated buffer.
+			float *dBuf = mBuffer + (size_t)j * (size_t)mBufferMaxLength;
 			float *aBuf = aBuffer + (size_t)j * (size_t)aBufferSize;
 			int ofs = startOffset;
 			int prevofs = (ofs > 0) ? (ofs - 1) : (len - 1);

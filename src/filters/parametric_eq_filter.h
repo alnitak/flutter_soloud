@@ -61,6 +61,9 @@ public:
                                 float aSamplerate, SoLoud::time aTime,
                                 unsigned int aChannel, unsigned int aChannels);
   virtual void setFilterParameter(unsigned int aAttributeId, float aValue);
+  /// The audio leaves the filter up to a window (stftWindowSize) late.
+  virtual void dropDelayedAudio();
+  virtual unsigned int heldFrames() const;
 };
 
 class ParametricEq : public SoLoud::Filter {

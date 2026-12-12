@@ -179,6 +179,7 @@ const _exempt = {
   'get isInitialized': 'the state itself',
   'get activeSounds': 'Dart-side list, empty before init',
   'get sampleRate': 'the last init value',
+  'get audioDeviceNotifications': 'a stream, readable at any time',
   'get audioDeviceStartFailures': 'a stream, readable at any time',
   'get isMixerOutputStreamRunning': 'false before init',
   'get minDecibels': 'the last set value',

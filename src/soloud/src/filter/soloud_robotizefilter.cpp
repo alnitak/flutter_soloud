@@ -23,6 +23,8 @@ freely, subject to the following restrictions:
 */
 
 #include <string.h>
+// ###### flutter_soloud local patch (robotize phase) ######
+#include <cmath>
 #include "soloud.h"
 #include "soloud_misc.h"
 #include "soloud_robotizefilter.h"
@@ -47,7 +49,10 @@ namespace SoLoud
 		int period = (int)(aSamplerate / freq);
 		if (period < 1)
 			period = 1;
-		int pos = (int)(aTime * aSamplerate) % period;
+		// ###### flutter_soloud local patch (robotize phase) ######
+		// Reduce the clock to one period before converting to a frame
+		// index. The full sample count can exceed INT_MAX in hours.
+		int pos = (int)std::fmod(aTime * aSamplerate, (double)period);
 		if (pos < 0)
 			pos += period;
 		const float invPeriod = 1.0f / (float)period;

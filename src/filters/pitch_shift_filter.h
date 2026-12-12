@@ -23,6 +23,9 @@ public:
   virtual void filter(float *aBuffer, unsigned int aSamples,
                       unsigned int aBufferSize, unsigned int aChannels,
                       float aSamplerate, SoLoud::time aTime);
+  /// The stretcher plays its input about 120 ms late.
+  virtual void dropDelayedAudio();
+  virtual unsigned int heldFrames() const;
   PitchShiftInstance(PitchShift *aParent);
   void setFilterParameter(unsigned int aAttributeId, float aValue);
 };

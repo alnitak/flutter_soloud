@@ -140,8 +140,10 @@ PlayerErrors addFilterWithFade(
 }
 
 /// Add a chunk of audio data to the pull buffer stream.
-/// [offset] the byte offset of this chunk in the original stream, or 0 for
-/// the next sequential chunk.
+/// [offset] the byte offset of this chunk in the original stream, 0
+/// included, or UINT64_MAX (all bits set, -1 from Dart) for the next
+/// sequential chunk wherever the feed stands. A chunk at an offset the
+/// stream does not wait for is dropped.
 @ffi.Native<
   ffi.UnsignedInt Function(
     ffi.UnsignedInt,

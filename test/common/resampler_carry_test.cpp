@@ -136,6 +136,7 @@ struct Case {
     std::function<unsigned int(int)> chunkAt;   // frames per mix() call
     unsigned int resampler = SoLoud::Soloud::RESAMPLER_LINEAR;
     bool viaBus = false;
+    bool resizePool = false;
     unsigned int frames = 0;
     // Called before each mix() call, e.g. to flag the voice inaudible.
     std::function<void(SoLoud::AudioSourceInstance *, int)> beforeChunk;
@@ -181,6 +182,9 @@ Result render(const Case &c)
     std::vector<float> buffer;
     for (int chunk = 0; r.out.size() < c.frames; chunk++)
     {
+        if (c.resizePool && (chunk == 1 || chunk == 4))
+            EXPECT(soloud.setMaxActiveVoiceCount(chunk == 1 ? 32 : 1) == SoLoud::SO_NO_ERROR,
+                   "voice limit change failed");
         soloud.setRelativePlaySpeed(voice, c.speedAt(chunk));
         SoLoud::AudioSourceInstance *v =
             soloud.mVoice[soloud.getVoiceFromHandle_internal(voice)];
@@ -352,6 +356,39 @@ void testInaudibleTick()
            to - from, count, r.out.size(), first);
 }
 
+// A must-tick voice takes the only available slot even when a second
+// voice is eligible. It still needs a resampler to play that slot.
+void testMustTickAtLimit()
+{
+    SoLoud::Soloud soloud;
+    soloud.init(0, SoLoud::Soloud::NULLDRIVER, 44100, 512, 1);
+    soloud.setMaxActiveVoiceCount(1);
+    Saw saw(44100);
+    const auto other = soloud.play(saw);
+    const auto chosen = soloud.play(saw);
+    soloud.setInaudibleBehavior(chosen, true, false);
+    float out[512] = {};
+    soloud.mix(out, 512);
+    auto read = [&](SoLoud::handle h) {
+        return static_cast<SawInstance *>(soloud.mVoice[soloud.getVoiceFromHandle_internal(h)])->mNext;
+    };
+    EXPECT(read(chosen) > 0 && read(other) == 0,
+           "must-tick voice read %lld frames, other read %lld", read(chosen), read(other));
+    EXPECT(std::fabs(out[256]) > 0.01f, "the selected voice was silent");
+    soloud.deinit();
+}
+
+// The source has already advanced to the end of the block, but the mixer
+// has not played all of it when the app changes the voice limit.
+void testResizePool()
+{
+    Case c{"resize", 44100, 48000, constant(1.0f), [](int) { return 193u; }};
+    c.resizePool = true;
+    c.frames = 2048;
+    const auto [count, first] = countDiffering(c, render(c));
+    EXPECT(count == 0, "voice limit changes: %ld samples differ, first at %ld", count, first);
+}
+
 #ifndef _WIN32
 void onHang(int)
 {
@@ -390,6 +427,8 @@ int main()
     testPositions();
     testBus();
     testInaudibleTick();
+    testResizePool();
+    testMustTickAtLimit();
     testLargeStep();
 
     std::fprintf(stderr, "\n%d assertions, %d failures\n", gAssertions,

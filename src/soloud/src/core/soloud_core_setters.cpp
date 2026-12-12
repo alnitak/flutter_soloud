@@ -23,6 +23,9 @@ freely, subject to the following restrictions:
 */
 
 #include "soloud_internal.h"
+// ###### flutter_soloud local patch (voice limit allocation) ######
+#include <memory>
+#include <utility>
 
 // Setters - set various bits of SoLoud state
 
@@ -46,7 +49,8 @@ namespace SoLoud
 		// them.
 		lockAudioMutex_internal();
 		mGlobalVolumeFader.mActive = 0;
-		mGlobalVolume = aVolume;
+		// ###### flutter_soloud local patch (worklet global volume) ######
+		storeGlobalVolume_internal(aVolume);
 		engineStateChanged_internal();
 		unlockAudioMutex_internal();
 	}		
@@ -102,42 +106,103 @@ namespace SoLoud
 			unlockAudioMutex_internal();
 			return SO_NO_ERROR;
 		}
-		unsigned int i;
-		for (i = 0; i < mHighestVoice; i++)
+		// ###### flutter_soloud local patch (voice limit allocation) ######
+		// Prepare the replacement without disturbing live resampler pointers.
+		// The buffer can be tens of MB, so allocate it outside the audio lock.
+		unlockAudioMutex_internal();
+		std::unique_ptr<float *[]> data;
+		std::unique_ptr<AudioSourceInstance *[]> owners;
+		AlignedFloatBuffer buffer;
+		try
 		{
-			if (mVoice[i] != NULL)
+			data.reset(new float*[aVoiceCount * 2]);
+			owners.reset(new AudioSourceInstance*[aVoiceCount]());
+			if (buffer.init(SAMPLE_GRANULARITY * MAX_CHANNELS * aVoiceCount * 2) != SO_NO_ERROR)
+				return OUT_OF_MEMORY;
+			for (unsigned int i = 0; i < aVoiceCount * 2; i++)
+				data[i] = buffer.mData + (SAMPLE_GRANULARITY * MAX_CHANNELS * i);
+		}
+		catch (const std::bad_alloc &)
+		{
+			return OUT_OF_MEMORY;
+		}
+
+		lockAudioMutex_internal();
+		try
+		{
+			mCheckpointRecycle.reserve(aVoiceCount);
+			for (auto &cp : mCheckpointPool)
 			{
-				mVoice[i]->mResampleData[0] = NULL;
-				mVoice[i]->mResampleData[1] = NULL;
-				mVoice[i]->mSrcOffset = 0;
-				mVoice[i]->mLeftoverSamples = 0;
+				cp.mVoices.reserve(aVoiceCount);
+				cp.mResampleBlocks.reserve(aVoiceCount * 2);
+				while (cp.mResampleBlocks.size() < aVoiceCount * 2)
+				{
+					// A failed resize must not leave an empty block for a retry.
+					CheckpointResampleBlock block{};
+					block.mBlock = -1;
+					block.mData.resize(SAMPLE_GRANULARITY * MAX_CHANNELS);
+					cp.mResampleBlocks.push_back(std::move(block));
+				}
 			}
 		}
-		mMaxActiveVoices = aVoiceCount;
-		delete[] mResampleData;
-		delete[] mResampleDataOwner;
-		mResampleData = new float*[aVoiceCount * 2];
-		mResampleDataOwner = new AudioSourceInstance*[aVoiceCount];
-		mResampleDataBuffer.init(SAMPLE_GRANULARITY * MAX_CHANNELS * aVoiceCount * 2);
-		for (i = 0; i < aVoiceCount * 2; i++)
-			mResampleData[i] = mResampleDataBuffer.mData + (SAMPLE_GRANULARITY * MAX_CHANNELS * i);
-		for (i = 0; i < aVoiceCount; i++)
-			mResampleDataOwner[i] = NULL;
+		catch (const std::bad_alloc &)
+		{
+			unlockAudioMutex_internal();
+			return OUT_OF_MEMORY;
+		}
 
-		mCheckpointRecycle.reserve(aVoiceCount);
+		// ###### flutter_soloud local patch (voice limit carry) ######
+		// A source has already advanced past its two interpolation blocks.
+		// Move them in their current order, retaining the fractional offset.
+		// When shrinking, give the voices selected for the next mix priority
+		// over those paused or virtual. Do not remap the old pool first.
+		mMaxActiveVoices = aVoiceCount;
+		// ###### flutter_soloud local patch (voice limit reads) ######
+		mPublishedMaxActiveVoices.store(aVoiceCount, std::memory_order_release);
+		calcActiveVoices_internal(false);
+		bool active[VOICE_COUNT] = {};
+		unsigned int kept = 0;
+		auto carry = [&](AudioSourceInstance *voice)
+		{
+			if (!voice || !voice->mResampleData[0] || !voice->mResampleData[1])
+				return;
+			if (kept == aVoiceCount)
+			{
+				voice->mResampleData[0] = voice->mResampleData[1] = NULL;
+				voice->mLeftoverSamples = voice->mSrcOffset = 0;
+				return;
+			}
+			for (unsigned int k = 0; k < 2; ++k)
+			{
+				float *dest = data[2 * kept + k];
+				memcpy(dest, voice->mResampleData[k],
+				       sizeof(float) * SAMPLE_GRANULARITY * voice->mChannels);
+				voice->mResampleData[k] = dest;
+			}
+			owners[kept++] = voice;
+		};
+		unsigned int i;
+		for (i = 0; i < mActiveVoiceCount; ++i)
+		{
+			active[mActiveVoice[i]] = true;
+			carry(mVoice[mActiveVoice[i]]);
+		}
+		for (i = 0; i < mHighestVoice; ++i)
+			if (!active[i])
+				carry(mVoice[i]);
+		// ###### flutter_soloud local patch (voice limit allocation) ######
+		std::unique_ptr<float *[]> oldData(mResampleData);
+		std::unique_ptr<AudioSourceInstance *[]> oldOwners(mResampleDataOwner);
+		mResampleData = data.release();
+		mResampleDataOwner = owners.release();
+		std::swap(mResampleDataBuffer.mBasePtr, buffer.mBasePtr);
+		std::swap(mResampleDataBuffer.mData, buffer.mData);
+		std::swap(mResampleDataBuffer.mFloats, buffer.mFloats);
 		for (i = 0; i < mCheckpointPool.size(); i++)
 		{
-			mCheckpointPool[i].mVoices.reserve(aVoiceCount);
-			mCheckpointPool[i].mResampleBlocks.reserve(aVoiceCount * 2);
-			while (mCheckpointPool[i].mResampleBlocks.size() < aVoiceCount * 2)
-			{
-				mCheckpointPool[i].mResampleBlocks.push_back(CheckpointResampleBlock());
-				mCheckpointPool[i].mResampleBlocks.back().mData.resize(SAMPLE_GRANULARITY * MAX_CHANNELS);
-			}
 			// ###### flutter_soloud local patch (mix checkpoints) ######
 			// Every existing checkpoint refers to the old resample pool by
-			// block index (and the voices' pointers into it were cleared
-			// above). Restoring one would index the new, possibly smaller,
+			// block index. Restoring one would index the new, possibly smaller,
 			// arrays with stale indices, so none of them may be used again.
 			mCheckpointPool[i].mRestorable = false;
 		}

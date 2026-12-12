@@ -95,6 +95,13 @@ private:
   void buildSeekTable();
   double estimateBitrateFromFirstFrame() const;
   double parseDurationFromXingVbri() const;
+  /// The duration told by the first frame, which must still be at the start
+  /// of audioData; -1 when it tells none.
+  double durationFromFirstFrame() const;
+  /// durationFromFirstFrame() as of the initialization: a large first chunk
+  /// is decoded, and its first frame discarded, before the duration is asked
+  /// for.
+  double mDuration = -1.0;
   Mp3Metadata mCachedMp3Metadata;
   bool mMetadataEmitted;
   mutable std::vector<drmp3_seek_point> mSeekPoints;

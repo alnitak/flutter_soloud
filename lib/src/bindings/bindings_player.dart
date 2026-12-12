@@ -519,15 +519,16 @@ abstract class FlutterSoLoud {
   ///
   /// [hash] the hash of the sound.
   /// [audioChunk] the audio data to add.
-  /// [offset] the byte offset of this chunk in the original stream, or 0 for
-  /// the next sequential chunk.
+  /// [offset] the byte offset of this chunk in the original stream, 0
+  /// included, or null for the next sequential chunk wherever the feed
+  /// stands (UINT64_MAX in C).
   ///
   /// Returns [PlayerErrors.noError] if success.
   @mustBeOverridden
   PlayerErrors addPullBufferDataStream(
     int hash,
     Uint8List audioChunk, {
-    int offset = 0,
+    int? offset,
   });
 
   /// Get the decoded time range of the pull buffer stream.

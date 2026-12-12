@@ -287,6 +287,59 @@ void main() {
     expect(soloud.getPosition(handle), greaterThan(position));
   });
 
+  test('a seek before the first data waits at its target', () async {
+    // Issue #650: the voice used to play the start of the file, at 0, until
+    // the data told where the target is.
+    final feeder = _PullFeeder(_wav(10), chunkSize: 64 * 1024)..feeding = false;
+    final handle = soloud.play(feeder.source);
+    const target = Duration(seconds: 6);
+    await soloud.seek(handle, target);
+    expect(_seconds(soloud.getPosition(handle)), closeTo(6, 0.001));
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(_seconds(soloud.getPosition(handle)), closeTo(6, 0.001));
+
+    feeder
+      ..feeding = true
+      .._onMoreData(0);
+    expect(
+      await waitUntil(
+        () => soloud.getPosition(handle) > target + const Duration(seconds: 1),
+      ),
+      isTrue,
+      reason: 'at ${soloud.getPosition(handle)}',
+    );
+    // The header, then the data at the target: nothing in between.
+    final next = feeder.requests.firstWhere((offset) => offset > 0);
+    expect(next, greaterThanOrEqualTo(44 + 6 * 44100 * 4));
+  });
+
+  test('play() after the end plays the stream again', () async {
+    final feeder = _PullFeeder(_wav(1), chunkSize: 32 * 1024);
+    await feeder.waitDuration();
+    await playToEnd(feeder.source, soloud.play(feeder.source));
+
+    feeder.requests.clear();
+    final again = soloud.play(feeder.source);
+    final elapsed = await playToEnd(feeder.source, again);
+    expect(feeder.requests, contains(0));
+    expect(_seconds(elapsed), greaterThan(0.7));
+  });
+
+  test('play() after a stop() plays the stream from its start', () async {
+    final feeder = _PullFeeder(_wav(2), chunkSize: 32 * 1024);
+    await feeder.waitDuration();
+    final handle = soloud.play(feeder.source);
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    expect(_seconds(soloud.getPosition(handle)), greaterThan(0.5));
+    await soloud.stop(handle);
+
+    feeder.requests.clear();
+    final again = soloud.play(feeder.source);
+    final elapsed = await playToEnd(feeder.source, again);
+    expect(feeder.requests, contains(0));
+    expect(_seconds(elapsed), greaterThan(1.7));
+  });
+
   test('seeks near the end keep the range inside the stream', () async {
     final feeder = _PullFeeder(_wav(4), bufferSizeBytes: 256 * 1024);
     await feeder.waitDuration();
@@ -366,6 +419,57 @@ void main() {
     final elapsed = await playToEnd(feeder.source, handle);
     expect(_seconds(elapsed), greaterThan(1));
     expect(feeder.reachedEnd, isTrue);
+  });
+
+  group('the offset of addPullBufferDataStream', () {
+    const chunk = 64 * 1024;
+    // 44.1 kHz stereo 16-bit, after the 44 bytes of the WAV header.
+    double bufferedUpTo(int bytes) => (bytes - 44) / (44100 * 2 * 2);
+
+    test('a chunk without offset continues the feed', () async {
+      final bytes = _wav(2);
+      final feeder = _PullFeeder(bytes)..feeding = false;
+      soloud
+        ..addPullBufferDataStream(feeder.source, bytes.sublist(0, chunk))
+        ..addPullBufferDataStream(
+          feeder.source,
+          bytes.sublist(chunk, 2 * chunk),
+        );
+      final range = soloud.getPullBufferTimeRange(feeder.source);
+      expect(_seconds(range.endTime), closeTo(bufferedUpTo(2 * chunk), 0.01));
+    });
+
+    test('0 is the start of the stream, not the next chunk', () async {
+      final bytes = _wav(2);
+      final feeder = _PullFeeder(bytes)..feeding = false;
+      soloud
+        ..addPullBufferDataStream(
+          feeder.source,
+          bytes.sublist(0, chunk),
+          offset: 0,
+        )
+        // A late answer to a request for offset 0, while the stream waits
+        // for the next chunk: it must be dropped, not played as that chunk.
+        ..addPullBufferDataStream(
+          feeder.source,
+          bytes.sublist(0, chunk),
+          offset: 0,
+        );
+      final range = soloud.getPullBufferTimeRange(feeder.source);
+      expect(_seconds(range.endTime), closeTo(bufferedUpTo(chunk), 0.01));
+    });
+
+    test('a negative offset is rejected', () async {
+      final feeder = _PullFeeder(_wav(1))..feeding = false;
+      expect(
+        () => soloud.addPullBufferDataStream(
+          feeder.source,
+          Uint8List(16),
+          offset: -1,
+        ),
+        throwsArgumentError,
+      );
+    });
   });
 
   test('audioSizeBytes 0 is rejected', () {

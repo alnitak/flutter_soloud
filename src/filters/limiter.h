@@ -58,6 +58,10 @@ public:
   virtual void filter(float *aBuffer, unsigned int aSamples,
                       unsigned int aBufferSize, unsigned int aChannels,
                       float aSamplerate, SoLoud::time aTime);
+  /// The audio leaves the filter a look-ahead (ATTACK_TIME, up to 200 ms)
+  /// late.
+  virtual void dropDelayedAudio();
+  virtual unsigned int heldFrames() const;
   LimiterInstance(Limiter *aParent);
   void setFilterParameter(unsigned int aAttributeId, float aValue);
 };

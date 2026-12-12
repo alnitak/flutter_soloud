@@ -21,6 +21,9 @@ struct FilterObject {
   int customFilterId;
   /// The filter is fading out to be removed (Filters::fadeOutFilter).
   bool fadingOut = false;
+  /// How long its last fade out or back in took, in seconds: the fade of a
+  /// voice that registers after it (Filters::fadeNewVoice).
+  double fadeTime = 0;
 
   FilterObject(FilterType t, SoLoud::Filter *f, int cid = -1)
       : type(t), filter(f), customFilterId(cid) {}
@@ -130,6 +133,13 @@ public:
                                         FilterType filterType,
                                         int attributeId, float from, float to,
                                         float time, int customFilterId = 0);
+
+  /// A sound's filters fade out and back in on the voices in its handle
+  /// list. A voice created before such a fade and registered after it, not
+  /// in the list then, is faded here as the others were, as it registers:
+  /// a filter added back while it registered would leave it dry. Called with
+  /// sounds_mutex held, as those fades are.
+  void fadeNewVoice(SoLoud::handle handle);
 
 private:
   /// The index of the active filter [filterType] whose parameter

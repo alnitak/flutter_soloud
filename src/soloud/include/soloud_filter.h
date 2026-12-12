@@ -110,6 +110,19 @@ namespace SoLoud
 		virtual void filterChannel(float *aBuffer, unsigned int aSamples, float aSamplerate, time aTime, unsigned int aChannel, unsigned int aChannels);
 		virtual float getFilterParameter(unsigned int aAttributeId);
 		virtual void setFilterParameter(unsigned int aAttributeId, float aValue);
+		// ###### flutter_soloud local patch (seek drops the delay) ######
+		// The voice has been moved by a seek. A filter that plays its input
+		// late (a look-ahead, an FFT window) drops what it still holds: it is
+		// audio from before the seek. A tail the filter adds on purpose (an
+		// echo, a reverb) is not, and goes on. Called with the audio mutex
+		// held, so it must not allocate. The parameters stay.
+		virtual void dropDelayedAudio() {}
+		// ###### flutter_soloud local patch (filter tail) ######
+		// How late the filter plays its input: the frames, at the rate of
+		// the audio it processes, that it still gives once its input has gone
+		// silent. A voice that ends, or waits for its data, plays them first.
+		// The tail of an echo or a reverb does not count. Called by the mixer.
+		virtual unsigned int heldFrames() const { return 0; }
 		virtual void fadeFilterParameter(unsigned int aAttributeId, float aTo, time aTime, time aStartTime);
 		virtual void oscillateFilterParameter(unsigned int aAttributeId, float aFrom, float aTo, time aTime, time aStartTime);
 		virtual ~FilterInstance();

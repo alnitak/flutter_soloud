@@ -184,6 +184,8 @@ namespace SoLoud
 		// ###### flutter_soloud local patch (voice tail) ######
 		// Decides when the mixer auto-stops the voice.
 		bool mSourceDrained;
+		// ###### flutter_soloud local patch (filter tail) ######
+		unsigned int mSilentFrames;
 		unsigned int mDelaySamples;
 		long long mStopSamplesLeft;
 		// ###### flutter_soloud local patch (declick) ######
@@ -267,6 +269,11 @@ namespace SoLoud
 		// is stale once the serial is more than one pool size behind the
 		// engine's capture counter.
 		unsigned long long mSerial = 0;
+		// ###### flutter_soloud local patch (held voice replay) ######
+		// Soloud::mCheckpointCaptures after this capture, re-captures in a
+		// re-mix included: the checkpoint holds the births journaled at a
+		// lower RetroJournalEntry::mStamp in the voices it captured.
+		unsigned long long mCaptureStamp = 0;
 		// Whether a rollback to this checkpoint can reproduce the mix
 		// bit-exactly: every live voice is captured and restorable (paused
 		// voices exempt -- their source state does not advance while paused)
@@ -399,6 +406,11 @@ namespace SoLoud
 		// rollbacks (the voice starts ticking at the checkpoint time in the
 		// re-mix, earlier than its real insertion).
 		time mSnapshotEngineTime;
+		// ###### flutter_soloud local patch (held voice replay) ######
+		// Births only: Soloud::mCheckpointCaptures when the record was last
+		// written or moved. A checkpoint captured since that holds the voice
+		// has the voice as this birth made it.
+		unsigned long long mStamp = 0;
 		unsigned int mSlot;
 		unsigned int mPlayIndex;
 		// Births only: whether the voice can be re-mixed at all (its source

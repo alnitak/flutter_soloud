@@ -111,6 +111,8 @@ namespace SoLoud
 		mLeftoverSamples = 0;
 		// ###### flutter_soloud local patch (voice tail) ######
 		mSourceDrained = false;
+		// ###### flutter_soloud local patch (filter tail) ######
+		mSilentFrames = 0;
 		// ###### flutter_soloud local patch (per-bus visualization) ######
 		mIsBus = false;
 		mDelaySamples = 0;
@@ -133,8 +135,26 @@ namespace SoLoud
 		mGapFadeInFrames = 0;
 		mGapFadeInLeft = 0;
 		mGapSilence = false;
+		// ###### flutter_soloud local patch (looping streams wait) ######
+		mWaitsForData = false;
 		mOverallVolume = 0;
 		mOverallRelativePlaySpeed = 1;
+	}
+
+	// ###### flutter_soloud local patch (filter tail) ######
+	bool AudioSourceInstance::hasFilters(time &aHeldFrames) const
+	{
+		bool found = false;
+		aHeldFrames = 0;
+		for (unsigned int i = 0; i < FILTERS_PER_STREAM; i++)
+		{
+			if (mFilter[i])
+			{
+				found = true;
+				aHeldFrames += mFilter[i]->heldFrames();
+			}
+		}
+		return found;
 	}
 
 	AudioSourceInstance::~AudioSourceInstance()

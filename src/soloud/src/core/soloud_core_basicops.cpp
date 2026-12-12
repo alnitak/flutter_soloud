@@ -24,6 +24,8 @@ freely, subject to the following restrictions:
 
 #include <string.h>
 #include "soloud_internal.h"
+// ###### flutter_soloud local patch (source filters) ######
+#include "../../../device_lifecycle_test_hooks.h"
 
 // Core "basic" operations - play, stop, etc
 
@@ -58,13 +60,19 @@ namespace SoLoud
 		{
 			for (int i = 0; i < FILTERS_PER_STREAM; i++)
 			{
-				if (aSound.mFilter[i])
+				// ###### flutter_soloud local patch (source filters) ######
+				// The source's filters change under this mutex too, with
+				// the voices that play it (addSourceFilter() and the
+				// others).
+				Filter *filter = aSound.mFilter[i];
+				if (filter)
 				{
-					filters[i] = aSound.mFilter[i]->createInstance();
+					SOLOUD_TEST_BARRIER(voiceFilterInstancing);
+					filters[i] = filter->createInstance();
 					// ###### flutter_soloud local patch (filter fade) ######
 					// The filter is fading out to be removed: this voice
 					// starts without it.
-					if (filters[i] && aSound.mFilter[i]->mFadedOut)
+					if (filters[i] && filter->mFadedOut)
 					{
 						filters[i]->mFadeGain = 0.0f;
 						filters[i]->mFadeTarget = 0.0f;
@@ -154,7 +162,8 @@ namespace SoLoud
 
 		// Creation of an audio instance may take significant amount of time,
 		// so let's not do it inside the audio thread mutex.
-		aSound.mSoloud = this;
+		// ###### flutter_soloud local patch (source engine pointer) ######
+		bindSourceEngine_internal(*this, aSound);
 		SoLoud::AudioSourceInstance *instance = aSound.createInstance();
 
 		lockAudioMutex_internal();
@@ -324,7 +333,8 @@ namespace SoLoud
 			{
 				aSound.stop();
 			}
-			aSound.mSoloud = this;
+			// ###### flutter_soloud local patch (source engine pointer) ######
+			bindSourceEngine_internal(*this, aSound);
 			SoLoud::AudioSourceInstance *instance = aSound.createInstance();
 			lockAudioMutex_internal();
 			int ch = insertVoice_internal(aSound, instance, aVolume, aPan, 1, aBus);
@@ -418,10 +428,17 @@ namespace SoLoud
 
 	time Soloud::getEngineTime()
 	{
+		// ###### flutter_soloud local patch (published voice state) ######
+		// mStreamTime as it was when the audio mutex was last released (see
+		// PublishedVoiceState).
+#if SOLOUD_PUBLISHED_VOICE_STATE
+		return mPublishedEngineTime.load(std::memory_order_acquire);
+#else
 		lockAudioMutex_internal();
 		time t = mStreamTime;
 		unlockAudioMutex_internal();
 		return t;
+#endif
 	}
 
 	unsigned int Soloud::getScheduledDelaySamples(time aEngineTime)
@@ -476,7 +493,8 @@ namespace SoLoud
 			{
 				aSound.stop();
 			}
-			aSound.mSoloud = this;
+			// ###### flutter_soloud local patch (source engine pointer) ######
+			bindSourceEngine_internal(*this, aSound);
 			SoLoud::AudioSourceInstance *instance = aSound.createInstance();
 			lockAudioMutex_internal();
 			int ch = insertVoice_internal(aSound, instance, aVolume, aPan, 1, aBus);
@@ -604,6 +622,11 @@ namespace SoLoud
 			// The rest of the block the mixer has read is audio from
 			// before the seek.
 			dropResampleBlock_internal(mVoice[ch]);
+			// ###### flutter_soloud local patch (seek drops the delay) ######
+			// So is what the voice's filters hold.
+			for (unsigned int slot = 0; slot < FILTERS_PER_STREAM; slot++)
+				if (mVoice[ch]->mFilter[slot])
+					mVoice[ch]->mFilter[slot]->dropDelayedAudio();
 		}
 		// ###### flutter_soloud local patch (retroactive re-mix) ######
 		// A rollback restores the source position from before the seek.
@@ -640,10 +663,13 @@ namespace SoLoud
 
 	void Soloud::stopAudioSource(AudioSource &aSound)
 	{
+		// ###### flutter_soloud local patch (source id under the mutex) ######
+		// The first play of the source sets its id, with the audio mutex
+		// held, and may be running on another thread: read it under the
+		// mutex too.
+		lockAudioMutex_internal();
 		if (aSound.mAudioSourceID)
 		{
-			lockAudioMutex_internal();
-			
 			int i;
 			for (i = 0; i < (signed)mHighestVoice; i++)
 			{
@@ -662,8 +688,8 @@ namespace SoLoud
 			// The instances kept after their voice ended read the source
 			// too, and the source may be destroyed next.
 			releaseRetiredVoicesOfSource_internal(aSound.mAudioSourceID);
-			unlockAudioMutex_internal();
 		}
+		unlockAudioMutex_internal();
 	}
 
 	void Soloud::stopAll()

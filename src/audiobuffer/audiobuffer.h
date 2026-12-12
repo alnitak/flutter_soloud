@@ -12,6 +12,7 @@
 #include "buffer.h"
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <thread>
 #include <stdio.h>
 #if !defined(NO_XIPH_LIBS)
@@ -93,8 +94,11 @@ public:
   /// before it relies on that format.
   uint64_t mFormatGeneration{0};
   unsigned int mMaxBufferSize;
-  // The counters and the end flag are updated by a delivery (under
-  // sounds_mutex), by the background decode thread and, for a RELEASED
+  // Serialize access to the incoming bytes and decoder independently of
+  // the sound list. Only producers take this lock, before sounds_mutex.
+  std::recursive_mutex mDeliveryMutex;
+  // The counters and the end flag are updated by a delivery,
+  // by the background decode thread and, for a RELEASED
   // stream, by the mixer, and read by all of them: atomic.
   std::atomic<int64_t> mSampleCount{0};
   std::atomic<uint64_t> mBytesConsumed{0};
@@ -104,6 +108,8 @@ public:
   uint64_t mBytesReceived;
   std::atomic<uint64_t> mUncompressedBytesReceived{0};
   std::atomic<bool> dataIsEnded{false};
+  // End of input can precede the decoder's last block of output.
+  std::atomic<bool> mDecodePending{false};
   std::atomic<bool> mIsBuffering{true};
   int mIcyMetaInt;
   
@@ -139,11 +145,11 @@ public:
   /// Player::sounds_mutex, so it takes that mutex (before
   /// check_buffer_mutex, as a delivery holds them).
   void checkBuffering(unsigned int afterAddingBytesCount);
-  /// checkBuffering() for the background decode thread, which a reset or a
-  /// disposal stops and joins while holding sounds_mutex: it only tries the
-  /// mutex, and gives up once the thread is being stopped. Returns false,
-  /// having checked nothing, when it is.
-  bool checkBufferingFromDecodeThread(unsigned int afterAddingBytesCount);
+  /// checkBufferingAndCount() for the background decode thread, which a
+  /// reset or a disposal stops and joins while holding sounds_mutex: it only
+  /// tries the mutex, and gives up once the thread is being stopped. Returns
+  /// false, having checked and counted nothing, when it is.
+  bool checkBufferingAndCountFromDecodeThread(size_t bytesWritten);
   /// Whether the mixer paused voice [aHandle] for running out of data since
   /// this was last asked, clearing the mark. Each buffering check asks: the
   /// voice was then playing, so a user pause no longer holds it, but the
@@ -180,6 +186,16 @@ public:
 private:
   /// The body of checkBuffering(), run with sounds_mutex held.
   void checkBufferingHoldingSoundsLock(unsigned int afterAddingBytesCount);
+  /// Checks the buffering with [bytesWritten] added to the buffer, then
+  /// counts them in the stream's length (getLength()), in one hold of
+  /// sounds_mutex: a play() checks its new voice under that mutex, and
+  /// between the two would read the length without them, pause the voice
+  /// to buffer, and leave it to a later delivery to wake.
+  void checkBufferingAndCount(size_t bytesWritten);
+  /// Counts [bytesWritten] in the stream's length.
+  void countAdded(size_t bytesWritten);
+  /// Runs [work] with sounds_mutex held, or as it is with no Player.
+  void withSoundsLock(const std::function<void()> &work);
 };
 }; // namespace SoLoud
 

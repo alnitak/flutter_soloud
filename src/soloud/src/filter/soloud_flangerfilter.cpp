@@ -86,22 +86,40 @@ namespace SoLoud
 			for (unsigned int j = 0; j < aSamples; j++)
 			{
 				unsigned int delay = (unsigned int)((int)floor(maxsamples * (1.0 + c)) / 2);
-				if (delay >= len)
+				// ###### flutter_soloud local patch (full flanger delay) ######
+				if (delay > len)
 					delay %= len;
 				const double nextC = c * cosInc - s * sinInc;
 				s = s * cosInc + c * sinInc;
 				c = nextC;
 
 				const float in = aBuf[j];
-				dBuf[wrOfs] = in;
+				// ###### flutter_soloud local patch (full flanger delay) ######
+				// Zero and a full revolution name the same slot. Only the
+				// latter needs its old sample before we overwrite it.
 				const unsigned int rdOfs = (wrOfs >= delay) ? (wrOfs - delay) : (wrOfs + len - delay);
-				aBuf[j] = in + (dBuf[rdOfs] - in) * wetHalf;
+				const float delayed = delay == 0 ? in : dBuf[rdOfs];
+				dBuf[wrOfs] = in;
+				aBuf[j] = in + (delayed - in) * wetHalf;
 				if (++wrOfs >= len)
 					wrOfs = 0;
 			}
 		}
 		mIndex += inc * (double)aSamples;
 		mOffset = (startOffset + aSamples) % len;
+	}
+
+	// ###### flutter_soloud local patch (seek drops the delay) ######
+	void FlangerFilterInstance::dropDelayedAudio()
+	{
+		if (mBuffer)
+			memset(mBuffer, 0, sizeof(float) * (size_t)mBufferLength * (size_t)mBufferChannels);
+	}
+
+	// ###### flutter_soloud local patch (filter tail) ######
+	unsigned int FlangerFilterInstance::heldFrames() const
+	{
+		return mBuffer ? mBufferLength : 0;
 	}
 
 	struct FlangerFilterSnapshot : public FilterStateSnapshot

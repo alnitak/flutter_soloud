@@ -46,6 +46,12 @@ std::mutex check_buffer_mutex;
 // (ReferenceError: window is not defined). The callers route through
 // emscripten_audio_worklet_post_function_* so these run on the main
 // browser thread.
+//
+// The posts carry the engine session (getEngineGeneration() in bindings.cpp)
+// as the worklet raised them, last, and the web binding drops what an engine
+// torn down since posted: a request of a stream that is gone, which a stream
+// set up later under the same hash would otherwise take for its own.
+extern "C" unsigned int getEngineGeneration();
 
 // Static slot for the metadata struct: heap-allocating it on the audio
 // thread could take the contended heap lock, and a futex wait there aborts
@@ -53,33 +59,34 @@ std::mutex check_buffer_mutex;
 // last-wins static slot is fine.
 static AudioMetadataFFI gBsMetadataSlot;
 
-static void bsOnMetadataMainThread(int metadataPtr, int soundHash)
+static void bsOnMetadataMainThread(int metadataPtr, int soundHash,
+                                   int generation)
 {
   EM_ASM(
       {
         var functionName = "dartOnMetadataCallback_" + $1;
         if (typeof window[functionName] === "function") {
-          window[functionName]($0); // Call it with the pointer
+          window[functionName]($0, $2); // Call it with the pointer
         } else {
         }
       },
-      metadataPtr, soundHash);
+      metadataPtr, soundHash, generation);
 }
 
 static void bsOnBufferingMainThread(int isBuffering, int handle, double time,
-                                    int soundHash)
+                                    int soundHash, int generation)
 {
   EM_ASM(
       {
         var functionName = "dartOnBufferingCallback_" + $3;
         if (typeof window[functionName] === "function") {
           var buffering = $0 == 1 ? true : false;
-          window[functionName](buffering, $1, $2); // Call it
+          window[functionName](buffering, $1, $2, $4); // Call it
         } else {
           console.log("EM_ASM 'dartOnBufferingCallback_$hash' not found.");
         }
       },
-      isBuffering, handle, time, soundHash);
+      isBuffering, handle, time, soundHash, generation);
 }
 #endif // MA_ENABLE_AUDIO_WORKLETS
 
@@ -315,16 +322,22 @@ unsigned int BufferStreamInstance::getAudio(float *aBuffer,
     }
 
     if (!mParent->dataIsEnded && mParent->mBufferingTimeNeeds > 0) {
-      const bool wasPaused = (mFlags & AudioSourceInstance::PAUSED) != 0;
-      mFlags |= AudioSourceInstance::PAUSED;
-      mPauseScheduler.mActive = 0;
+      // A pause the user asked for with a fade may still be fading
+      // (DECLICK_PAUSE): it stays the user's, and data that arrives must not
+      // resume the voice.
+      const bool pausing =
+          mDeclickAction == SoLoud::AudioSourceInstance::DECLICK_PAUSE;
+      // False when the voice is paused already, or fades out to be stopped.
+      bool startsToWait = false;
+      if (mParent->mThePlayer != nullptr) {
+        startsToWait =
+            mParent->mThePlayer->soloud.pauseStarvedVoice_internal(this);
+      } else {
+        startsToWait = (mFlags & AudioSourceInstance::PAUSED) == 0;
+        mFlags |= AudioSourceInstance::PAUSED;
+      }
 
-      if (!wasPaused) {
-        if (mParent->mThePlayer != nullptr) {
-          mParent->mThePlayer->soloud.mActiveVoiceDirty = true;
-          mParent->mThePlayer->soloud.mVoiceInactiveCallbackPending = true;
-        }
-
+      if (startsToWait) {
         mParent->mIsBuffering = true;
 
         // The mixer leaves the sound's handle list alone: sounds_mutex
@@ -333,10 +346,7 @@ unsigned int BufferStreamInstance::getAudio(float *aBuffer,
         // the list's user-paused flag, which a user pause can leave set on a
         // voice unpaused through its group, is cleared by the next buffering
         // check (BufferStream::takeBufferingPause()).
-        // A pause the user asked for with a fade may still be fading
-        // (DECLICK_PAUSE): the pause is the user's then, and data that
-        // arrives must not resume the voice.
-        if (mDeclickAction != SoLoud::AudioSourceInstance::DECLICK_PAUSE)
+        if (!pausing)
           mPausedForBuffering.store(true);
         mParent->callOnBufferingCallback(true, findOwnHandleLocked(),
                                          mStreamPosition);
@@ -453,7 +463,7 @@ bool BufferStreamInstance::hasEnded() {
   if (mRepeat.isRepeating()) {
     return mRepeat.hasEnded();
   }
-  if (!mParent->dataIsEnded) {
+  if (!mParent->dataIsEnded || mParent->mDecodePending) {
     return false;
   }
   if (mParent->mBuffer.bufferingType == BufferingType::PRESERVED) {
@@ -596,6 +606,7 @@ void BufferStream::resetBuffer() {
     mUncompressedBytesReceived = 0;
     mBytesConsumed = 0;
     dataIsEnded = false;
+    mDecodePending = false;
     mIsBuffering = true;
     autoTypeChannels = 0;
     autoTypeSamplerate = 0.f;
@@ -606,13 +617,21 @@ void BufferStream::resetBuffer() {
     streamDecoder->setBufferIcyMetaInt(mIcyMetaInt);
   }
 
-  for (int i = 0; i < mParent->handle.size(); i++) {
-    mThePlayer->soloud.seek(mParent->handle[i].handle, 0.0f);
-    mParent->handle[i].bufferingTime = 0.0f;
+  // The times first, then the seeks, by handle: a seek takes the audio
+  // mutex, and releasing it can dispatch a voice's end on this thread, which
+  // takes the voice out of the list (see checkBufferingHoldingSoundsLock()).
+  std::vector<SoLoud::handle> handles;
+  handles.reserve(mParent->handle.size());
+  for (ActiveHandle &h : mParent->handle) {
+    h.bufferingTime = 0.0f;
+    handles.push_back(h.handle);
   }
+  for (const SoLoud::handle handle : handles)
+    mThePlayer->soloud.seek(handle, 0.0f);
 }
 
 void BufferStream::setDataIsEnded() {
+  if (dataIsEnded) return;
   // Signal the decoder that no more data will be added.
   // This must happen BEFORE the final addData call so the decoder
   // knows to flush all remaining audio from its internal buffers.
@@ -624,6 +643,9 @@ void BufferStream::setDataIsEnded() {
   addData(nullptr, 0, true);
 
   buffer.clear();
+  // Wake buffering voices on end of input, but do not let the mixer
+  // mistake the first bounded decode for the entire stream.
+  mDecodePending = streamDecoder && streamDecoder->hasPendingData();
   dataIsEnded = true;
   checkBuffering(0);
 
@@ -645,20 +667,29 @@ void BufferStream::setDataIsEnded() {
                                        decoded.size(), &allDataAdded) *
                        sizeof(float);
       }
-      checkBuffering(static_cast<unsigned int>(bytesWritten));
-      mUncompressedBytesReceived += bytesWritten;
-      mSampleCount += static_cast<unsigned int>(bytesWritten / sizeof(float));
+      checkBufferingAndCount(bytesWritten);
+      // A full preserved buffer takes no more (see the drain below).
+      if (!allDataAdded && mBuffer.bufferingType == BufferingType::PRESERVED)
+        break;
     } else {
       break;
     }
   }
+  mDecodePending = false;
 #else
   // If the decoder has remaining buffered data (e.g. Android MediaCodec with
   // unthrottled incoming chunks), decode them in a background worker thread
   // so Flutter's main UI thread is NEVER blocked!
-  if (streamDecoder && streamDecoder->hasPendingData()) {
+  if (mDecodePending) {
     stopBackgroundDecode();
-    mBackgroundDecodeThread = std::thread([this]() {
+    auto drain = [this]() {
+      // The voices wait for this drain to end (mDecodePending), so it gives
+      // up on a decoder that fails, or that keeps reporting pending data
+      // and yields none for this many passes in a row: 500 waits of 2 ms,
+      // at least a second for a slow codec, and longer with one whose
+      // decode() waits for output itself, as MediaCodec's does.
+      constexpr int kMaxEmptyPasses = 500;
+      int emptyPasses = 0;
       while (!mIsDestroyed.load() && !mStopBackgroundDecode.load() &&
              streamDecoder && streamDecoder->hasPendingData()) {
         int sampleRate = (mThePlayer != nullptr) ? mThePlayer->mSampleRate : 44100;
@@ -668,6 +699,7 @@ void BufferStream::setDataIsEnded() {
             emptyBuf, &sampleRate, &channels, nullptr, 4096 * 4);
 
         if (!decoded.empty()) {
+          emptyPasses = 0;
           bool allDataAdded = false;
           size_t bytesWritten = 0;
           {
@@ -677,23 +709,40 @@ void BufferStream::setDataIsEnded() {
                            sizeof(float);
           }
           SOLOUD_TEST_BARRIER(bufferStreamBackgroundDecoded);
-          if (!checkBufferingFromDecodeThread(
-                  static_cast<unsigned int>(bytesWritten)))
+          if (!checkBufferingAndCountFromDecodeThread(bytesWritten))
             break;
-          mUncompressedBytesReceived += bytesWritten;
-          mSampleCount += static_cast<unsigned int>(bytesWritten / sizeof(float));
 
           if (!allDataAdded) {
+            // A preserved buffer keeps what it holds: playing it frees no
+            // room, and what is left to decode would only be dropped while
+            // the voices wait for this drain to end.
+            if (mBuffer.bufferingType == BufferingType::PRESERVED)
+              break;
             // Buffer capacity reached; wait for playback to read and free space
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
           }
-        } else {
+        }
+        // What a failing decoder returned with its error still plays.
+        if (error != DecoderError::NoError)
+          break;
+        if (decoded.empty()) {
+          if (++emptyPasses >= kMaxEmptyPasses)
+            break;
           // If decoder didn't produce samples in this pass (waiting on codec output),
           // yield briefly to avoid busy-spinning
           std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
       }
-    });
+      // Also when the drain gives up: the voices then end where the
+      // decoded audio does.
+      mDecodePending = false;
+    };
+    try {
+      mBackgroundDecodeThread = std::thread(drain);
+    } catch (...) {
+      mDecodePending = false;
+      throw;
+    }
   }
 #endif
 }
@@ -749,6 +798,7 @@ PlayerErrors BufferStream::addData(const void *aData, unsigned int aDataLen,
     // AudioSource will impose the mp3 settings (the engine will convert to its
     // settings).
     const size_t maxSamples = dontAdd ? (4096 * 4) : 0;
+    SOLOUD_TEST_BARRIER(bufferStreamDecoding);
     auto [decoded, error] = streamDecoder->decode(
         buffer, &sampleRate, &channels, [&](AudioMetadata meta) {
           //   meta.debug();
@@ -779,8 +829,11 @@ PlayerErrors BufferStream::addData(const void *aData, unsigned int aDataLen,
 
     if (!decoded.empty()) {
       if (autoTypeSamplerate == 0.f) {
-        // Under the buffer mutex, which the mixer holds while it reads them
-        // (BufferStreamInstance::getAudio()).
+        // Publish the format only after decoding. Buffering checks read
+        // it under sounds_mutex, voice initialization under the audio
+        // mutex and stream readers under the buffer mutex.
+        std::lock_guard<std::recursive_mutex> sounds(mThePlayer->sounds_mutex);
+        AudioMutexLock audioLock(mThePlayer->soloud);
         std::lock_guard<std::recursive_mutex> lock(mBuffer.bufferMutex);
         if (sampleRate != -1) {
           mPCMformat.sampleRate = sampleRate;
@@ -816,19 +869,43 @@ PlayerErrors BufferStream::addData(const void *aData, unsigned int aDataLen,
     }
   }
 
-  checkBuffering(static_cast<unsigned int>(bytesWritten));
-  mUncompressedBytesReceived += bytesWritten;
-
-  mSampleCount += static_cast<unsigned int>(bytesWritten / sizeof(float));
+  if (allDataAdded) {
+    checkBufferingAndCount(bytesWritten);
+    return PlayerErrors::noError;
+  }
 
   // data has been added to the buffer, but not all because reached its full
   // capacity. So mark this stream as ended and no more data can be added.
-  if (!allDataAdded) {
+  // Like setDataIsEnded(), drain even a buffer shorter than the threshold.
+  // Publish the final sample count before waking the mixer, in the same
+  // hold of sounds_mutex as the check (see checkBufferingAndCount()).
+  withSoundsLock([&] {
+    countAdded(bytesWritten);
     dataIsEnded = true;
-    return PlayerErrors::pcmBufferFull;
-  }
+    checkBufferingHoldingSoundsLock(0);
+  });
+  return PlayerErrors::pcmBufferFull;
+}
 
-  return PlayerErrors::noError;
+void BufferStream::countAdded(size_t bytesWritten) {
+  mUncompressedBytesReceived += bytesWritten;
+  mSampleCount += static_cast<unsigned int>(bytesWritten / sizeof(float));
+}
+
+void BufferStream::withSoundsLock(const std::function<void()> &work) {
+  if (mThePlayer == nullptr)
+    work();
+  else
+    mThePlayer->runWithSoundsLock(work);
+}
+
+void BufferStream::checkBufferingAndCount(size_t bytesWritten) {
+  // The check adds [bytesWritten] to the length it reads: count them after.
+  withSoundsLock([&] {
+    checkBufferingHoldingSoundsLock(static_cast<unsigned int>(bytesWritten));
+    SOLOUD_TEST_BARRIER(bufferStreamChecked);
+    countAdded(bytesWritten);
+  });
 }
 
 void BufferStream::checkBuffering(unsigned int afterAddingBytesCount) {
@@ -837,13 +914,16 @@ void BufferStream::checkBuffering(unsigned int afterAddingBytesCount) {
       [&] { checkBufferingHoldingSoundsLock(afterAddingBytesCount); });
 }
 
-bool BufferStream::checkBufferingFromDecodeThread(
-    unsigned int afterAddingBytesCount) {
+bool BufferStream::checkBufferingAndCountFromDecodeThread(
+    size_t bytesWritten) {
 #ifdef __EMSCRIPTEN__
-  checkBuffering(afterAddingBytesCount);
+  checkBufferingAndCount(bytesWritten);
   return true;
 #else
-  if (mThePlayer == nullptr) return true;
+  if (mThePlayer == nullptr) {
+    countAdded(bytesWritten);
+    return true;
+  }
   // A reset or a disposal holds sounds_mutex while it stops this thread and
   // waits for it, so the thread only tries the mutex, and gives up once it
   // is being stopped. A disposal marks the stream destroyed under the mutex,
@@ -853,7 +933,11 @@ bool BufferStream::checkBufferingFromDecodeThread(
     return mIsDestroyed.load() || mStopBackgroundDecode.load();
   };
   return mThePlayer->runWithSoundsLock(
-      [&] { checkBufferingHoldingSoundsLock(afterAddingBytesCount); },
+      [&] {
+        checkBufferingHoldingSoundsLock(
+            static_cast<unsigned int>(bytesWritten));
+        countAdded(bytesWritten);
+      },
       stopping);
 #endif
 }
@@ -869,6 +953,7 @@ bool BufferStream::takeBufferingPause(SoLoud::handle aHandle) {
     taken = static_cast<BufferStreamInstance *>(soloud.mVoice[voice])
                 ->mPausedForBuffering.exchange(false);
   }
+  SOLOUD_TEST_BARRIER(bufferingPauseTaken);
   soloud.unlockAudioMutex_internal();
   return taken;
 }
@@ -885,22 +970,56 @@ void BufferStream::checkBufferingHoldingSoundsLock(
   // If a handle reaches the end and data is not ended, we have to wait for it
   // to have enough data to reach [mBufferingTimeNeeds] and restart playing it.
   SoLoud::time currBufferTime = getLength();
+  SOLOUD_TEST_BARRIER(bufferCheckLengthRead);
   SoLoud::time addedDataTime =
       (afterAddingBytesCount / sizeof(float)) /
       (mBaseSamplerate * mChannels);
   SoLoud::time totalDataTime = currBufferTime + addedDataTime;
 
-  for (size_t i = 0; i < mParent->handle.size(); i++) {
-    SoLoud::handle handle = mParent->handle[i].handle;
+  // The voices by handle, each looked up again in the list after every call
+  // below that takes the audio mutex: releasing it can dispatch a voice's
+  // end on this thread, and the removeHandle() of that erases the voice
+  // from mParent->handle (sounds_mutex is recursive). An index or a
+  // reference into the list kept across such a call can point past its
+  // end, or at the next voice.
+  std::vector<SoLoud::handle> handles;
+  handles.reserve(mParent->handle.size());
+  for (const ActiveHandle &h : mParent->handle) handles.push_back(h.handle);
+  const auto entryOf = [this](SoLoud::handle handle) -> ActiveHandle * {
+    for (ActiveHandle &h : mParent->handle)
+      if (h.handle == handle) return &h;
+    return nullptr;
+  };
+
+  for (const SoLoud::handle handle : handles) {
     if (!mThePlayer->isValidHandle(handle)) continue;
     // Paused by the mixer for running out of data, so it was playing: a
     // pause by the user no longer holds it.
-    if (takeBufferingPause(handle)) mParent->handle[i].isUserPaused = false;
+    const bool pauseTaken = takeBufferingPause(handle);
+    ActiveHandle *entry = entryOf(handle);
+    if (entry == nullptr) continue; // Ended meanwhile.
+    if (pauseTaken) entry->isUserPaused = false;
 
+    SOLOUD_TEST_BARRIER(bufferCheckReadingPosition);
+    // Under the audio mutex, as the pause below: getPosition() returns the
+    // position from before the mix block under way, which may carry the
+    // voice past the end of the data buffered before this delivery. Read
+    // from before the block with the pause from after it, the voice would
+    // seem further from that end than it is, and play on into an underrun
+    // instead of pausing to buffer.
     SoLoud::time pos = mBuffer.bufferingType == BufferingType::RELEASED
                            ? getStreamTimeConsumed()
-                           : mThePlayer->getPosition(handle);
-    bool isPaused = mThePlayer->getPause(handle);
+                           : mThePlayer->getPositionLocked(handle);
+    SOLOUD_TEST_BARRIER(bufferCheckPositionRead);
+    // Under the audio mutex, as in PullBufferStream::checkBuffering():
+    // getPause() returns the state from before the mix block under way, in
+    // which the mixer may pause the voice to wait for data. (The mixer does
+    // that under the buffer mutex, which a delivery takes too, and
+    // takeBufferingPause() above waits for the block; this read does not
+    // depend on either.)
+    bool isPaused = mThePlayer->getPauseLocked(handle);
+    entry = entryOf(handle);
+    if (entry == nullptr) continue;
     SoLoud::time availableAhead =
         totalDataTime >= pos ? (totalDataTime - pos) : 0.0;
 
@@ -916,10 +1035,10 @@ void BufferStream::checkBufferingHoldingSoundsLock(
         (pos >= currBufferTime || mIsBuffering);
 
     if (needsBuffering && !isPaused) {
-      mParent->handle[i].bufferingTime = totalDataTime;
+      entry->bufferingTime = totalDataTime;
       // This is an automatic buffering pause, so the user-paused flag should
       // not prevent a future buffering unpause.
-      mParent->handle[i].isUserPaused = false;
+      entry->isUserPaused = false;
       mThePlayer->setPause(handle, true, false);
       isPaused = true;
       mIsBuffering = true;
@@ -929,15 +1048,15 @@ void BufferStream::checkBufferingHoldingSoundsLock(
       // paused by the buffering mechanism.
       // Also respect a user-initiated pause: if the user pressed pause, do not
       // automatically resume even when enough data is buffered.
-      if (isPaused && !mParent->handle[i].isUserPaused) {
-        mParent->handle[i].bufferingTime = totalDataTime;
+      if (isPaused && !entry->isUserPaused) {
+        entry->bufferingTime = totalDataTime;
         mThePlayer->setPause(handle, false, false);
         isPaused = false;
         mIsBuffering = false;
         callOnBufferingCallback(false, handle, totalDataTime);
-      } else if (isPaused && mParent->handle[i].isUserPaused) {
+      } else if (isPaused && entry->isUserPaused) {
         if (mIsBuffering) {
-          mParent->handle[i].bufferingTime = totalDataTime;
+          entry->bufferingTime = totalDataTime;
           mIsBuffering = false;
           callOnBufferingCallback(false, handle, totalDataTime);
         }
@@ -949,10 +1068,13 @@ void BufferStream::checkBufferingHoldingSoundsLock(
     // If data is ended and the handle is paused, unpause it to listen to the
     // rest of the data. This also clears the user-paused flag so that a
     // user-paused stream drains its remaining buffer when the stream ends.
-    if (dataIsEnded && isPaused && !mParent->handle[i].isUserPaused) {
+    // The pauses above take the audio mutex.
+    entry = entryOf(handle);
+    if (entry == nullptr) continue;
+    if (dataIsEnded && isPaused && !entry->isUserPaused) {
+      entry->bufferingTime = MAX_DOUBLE;
       mThePlayer->setPause(handle, false, false);
       isPaused = false;
-      mParent->handle[i].bufferingTime = MAX_DOUBLE;
       callOnBufferingCallback(false, handle, totalDataTime);
     }
   }
@@ -980,11 +1102,13 @@ void BufferStream::callOnMetadataCallback(AudioMetadata &metadata) {
       // No heap allocation on the audio thread (see gBsMetadataSlot).
       gBsMetadataSlot = ffi;
       emscripten_audio_worklet_post_function_sig(
-          EMSCRIPTEN_AUDIO_MAIN_THREAD, (void *)bsOnMetadataMainThread, "ii",
-          (int)(uintptr_t)&gBsMetadataSlot, (int)mParent->soundHash);
+          EMSCRIPTEN_AUDIO_MAIN_THREAD, (void *)bsOnMetadataMainThread, "iii",
+          (int)(uintptr_t)&gBsMetadataSlot, (int)mParent->soundHash,
+          (int)getEngineGeneration());
       return;
     }
-    bsOnMetadataMainThread((int)(uintptr_t)&ffi, (int)mParent->soundHash);
+    bsOnMetadataMainThread((int)(uintptr_t)&ffi, (int)mParent->soundHash,
+                           (int)getEngineGeneration());
 #else
     // Single-threaded build: everything runs on the main browser thread.
     auto *ffiPtr = static_cast<AudioMetadataFFI *>(malloc(sizeof(ffi)));
@@ -1035,12 +1159,13 @@ void BufferStream::callOnBufferingCallback(bool isBuffering,
       // `window` does not exist. All arguments are passed by value.
       emscripten_audio_worklet_post_function_sig(
           EMSCRIPTEN_AUDIO_MAIN_THREAD, (void *)bsOnBufferingMainThread,
-          "iidi", (int)isBuffering, (int)handle, time,
-          (int)mParent->soundHash);
+          "iidii", (int)isBuffering, (int)handle, time,
+          (int)mParent->soundHash, (int)getEngineGeneration());
       return;
     }
     bsOnBufferingMainThread((int)isBuffering, (int)handle, time,
-                            (int)mParent->soundHash);
+                            (int)mParent->soundHash,
+                            (int)getEngineGeneration());
 #else
     MAIN_THREAD_ASYNC_EM_ASM(
         {
@@ -1073,6 +1198,7 @@ void BufferStream::clearDartCallbacks() {
 BufferingType BufferStream::getBufferingType() { return mBuffer.bufferingType; }
 
 SoLoud::time BufferStream::getLength() {
+  std::lock_guard<std::recursive_mutex> lock(mBuffer.bufferMutex);
   if (mBaseSamplerate == 0 || mUncompressedBytesReceived == 0)
     return 0;
   // the internal buffer always stores float samples

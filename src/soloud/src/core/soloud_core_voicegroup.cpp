@@ -24,6 +24,12 @@ freely, subject to the following restrictions:
 
 #include "soloud.h"
 
+// ###### flutter_soloud local patch (voice group lifetime) ######
+#include "../../../device_lifecycle_test_hooks.h"
+
+// ###### flutter_soloud local patch (voice group allocation) ######
+#include <new>
+
 // Voice group operations
 
 namespace SoLoud
@@ -32,27 +38,38 @@ namespace SoLoud
 	handle Soloud::createVoiceGroup()
 	{
 		lockAudioMutex_internal();
+		// ###### flutter_soloud local patch (published voice state) ######
+		// See mVoiceGroup: released before the audio mutex, whose release
+		// may run the voice-ended callbacks.
+		lockVoiceGroups_internal();
 
+		// ###### flutter_soloud local patch (voice group allocation) ######
+		// Every allocation below is nothrow, so the NULL checks after them
+		// work: a std::bad_alloc would leave both mutexes locked, and leave
+		// the export that called this through FFI, which aborts the app.
 		unsigned int i;
 		// Check if there's any deleted voice groups and re-use if found
 		for (i = 0; i < mVoiceGroupCount; i++)
 		{
 			if (mVoiceGroup[i] == NULL)
 			{
-				mVoiceGroup[i] = new unsigned int[17];
+				mVoiceGroup[i] = new (std::nothrow) unsigned int[17];
 				if (mVoiceGroup[i] == NULL)
 				{
+					unlockVoiceGroups_internal();
 					unlockAudioMutex_internal();
 					return 0;
 				}
 				mVoiceGroup[i][0] = 16;
 				mVoiceGroup[i][1] = 0;
+				unlockVoiceGroups_internal();
 				unlockAudioMutex_internal();
 				return 0xfffff000 | i;
 			}		
 		}
 		if (mVoiceGroupCount == 4096)
 		{
+			unlockVoiceGroups_internal();
 			unlockAudioMutex_internal();
 			return 0;
 		}
@@ -62,10 +79,11 @@ namespace SoLoud
 			mVoiceGroupCount = 4;
 		}
 		mVoiceGroupCount *= 2;
-		unsigned int **vg = new unsigned int * [mVoiceGroupCount];
+		unsigned int **vg = new (std::nothrow) unsigned int * [mVoiceGroupCount];
 		if (vg == NULL)
 		{
 			mVoiceGroupCount = oldcount;
+			unlockVoiceGroups_internal();
 			unlockAudioMutex_internal();
 			return 0;
 		}
@@ -82,14 +100,16 @@ namespace SoLoud
 		delete[] mVoiceGroup;
 		mVoiceGroup = vg;
 		i = oldcount;
-		mVoiceGroup[i] = new unsigned int[17];
+		mVoiceGroup[i] = new (std::nothrow) unsigned int[17];
 		if (mVoiceGroup[i] == NULL)
 		{
+			unlockVoiceGroups_internal();
 			unlockAudioMutex_internal();
 			return 0;
 		}
 		mVoiceGroup[i][0] = 16;
 		mVoiceGroup[i][1] = 0;
+		unlockVoiceGroups_internal();
 		unlockAudioMutex_internal();
 		return 0xfffff000 | i;
 	}
@@ -97,13 +117,18 @@ namespace SoLoud
 	// Destroy a voice group. 
 	result Soloud::destroyVoiceGroup(handle aVoiceGroupHandle)
 	{
-		if (!isVoiceGroup(aVoiceGroupHandle))
-			return INVALID_PARAMETER;
+		// ###### flutter_soloud local patch (voice group lifetime) ######
 		int c = aVoiceGroupHandle & 0xfff;
-		
 		lockAudioMutex_internal();
+		if (!voiceGroupHandleToArray_internal(aVoiceGroupHandle))
+		{
+			unlockAudioMutex_internal();
+			return INVALID_PARAMETER;
+		}
+		lockVoiceGroups_internal();
 		delete[] mVoiceGroup[c];
 		mVoiceGroup[c] = NULL;
+		unlockVoiceGroups_internal();
 		unlockAudioMutex_internal();
 		return SO_NO_ERROR;
 	}
@@ -111,24 +136,32 @@ namespace SoLoud
 	// Add a voice handle to a voice group
 	result Soloud::addVoiceToGroup(handle aVoiceGroupHandle, handle aVoiceHandle)
 	{
-		if (!isVoiceGroup(aVoiceGroupHandle))
+		// ###### flutter_soloud local patch (voice group lifetime) ######
+		// Keep the audio mutex from lookup through trim and insertion.
+		// A concurrent destroy could otherwise free the group in between.
+		lockAudioMutex_internal();
+		if (!voiceGroupHandleToArray_internal(aVoiceGroupHandle))
+		{
+			unlockAudioMutex_internal();
 			return INVALID_PARAMETER;
-		
-		// Don't consider adding invalid voice handles as an error, since the voice may just have ended.
-		if (!isValidVoiceHandle(aVoiceHandle))
+		}
+		SOLOUD_TEST_BARRIER(voiceGroupFound);
+		// As before, silently ignore a voice that has already ended.
+		if ((aVoiceHandle & 0xfffff000) == 0xfffff000 || getVoiceFromHandle_internal(aVoiceHandle) < 0)
+		{
+			unlockAudioMutex_internal();
 			return SO_NO_ERROR;
-
-		trimVoiceGroup_internal(aVoiceGroupHandle);
-		
+		}
 		int c = aVoiceGroupHandle & 0xfff;
 		unsigned int i;
-
-		lockAudioMutex_internal();
+		lockVoiceGroups_internal();
+		trimVoiceGroup_internal(aVoiceGroupHandle);
 
 		for (i = 1; i < mVoiceGroup[c][0]; i++)
 		{
 			if (mVoiceGroup[c][i] == aVoiceHandle)
 			{
+				unlockVoiceGroups_internal();
 				unlockAudioMutex_internal();
 				return SO_NO_ERROR; // already there
 			}
@@ -138,15 +171,19 @@ namespace SoLoud
 				mVoiceGroup[c][i] = aVoiceHandle;
 				mVoiceGroup[c][i + 1] = 0;
 				
+				unlockVoiceGroups_internal();
 				unlockAudioMutex_internal();
 				return SO_NO_ERROR;
 			}
 		}
 		
 		// Full group, allocate more memory
-		unsigned int * n = new unsigned int[mVoiceGroup[c][0] * 2 + 1];
+		// ###### flutter_soloud local patch (voice group allocation) ######
+		// Nothrow, see createVoiceGroup().
+		unsigned int * n = new (std::nothrow) unsigned int[mVoiceGroup[c][0] * 2 + 1];
 		if (n == NULL)
 		{
+			unlockVoiceGroups_internal();
 			unlockAudioMutex_internal();
 			return OUT_OF_MEMORY;
 		}
@@ -157,6 +194,7 @@ namespace SoLoud
 		n[0] *= 2;
 		delete[] mVoiceGroup[c];
 		mVoiceGroup[c] = n;
+		unlockVoiceGroups_internal();
 		unlockAudioMutex_internal();
 		return SO_NO_ERROR;
 	}
@@ -167,84 +205,68 @@ namespace SoLoud
 		if ((aVoiceGroupHandle & 0xfffff000) != 0xfffff000)
 			return 0;
 		unsigned int c = aVoiceGroupHandle & 0xfff;
-		if (c >= mVoiceGroupCount)
-			return 0;
-
+		// ###### flutter_soloud local patch (published voice state) ######
+		// Under the voice groups' own mutex, not the audio mutex (see
+		// mVoiceGroup).
+#if SOLOUD_PUBLISHED_VOICE_STATE
+		std::lock_guard<std::mutex> groupLock(mVoiceGroupMutex);
+		return c < mVoiceGroupCount && mVoiceGroup[c] != NULL;
+#else
+		// ###### flutter_soloud local patch (voice group lifetime) ######
 		lockAudioMutex_internal();
-		bool res = mVoiceGroup[c] != NULL;		
+		bool res = c < mVoiceGroupCount && mVoiceGroup[c] != NULL;
 		unlockAudioMutex_internal();
 
 		return res;
+#endif
 	}
 
 	// Is this voice group empty?
 	bool Soloud::isVoiceGroupEmpty(handle aVoiceGroupHandle)
 	{
-		// If not a voice group, yeah, we're empty alright..
-		if (!isVoiceGroup(aVoiceGroupHandle))
-			return 1;
-		trimVoiceGroup_internal(aVoiceGroupHandle);
-		int c = aVoiceGroupHandle & 0xfff;
-
+		// ###### flutter_soloud local patch (voice group lifetime) ######
 		lockAudioMutex_internal();
-		bool res = mVoiceGroup[c][1] == 0;
+		handle *members = voiceGroupHandleToArray_internal(aVoiceGroupHandle);
+		if (members)
+		{
+			SOLOUD_TEST_BARRIER(voiceGroupFound);
+			lockVoiceGroups_internal();
+			trimVoiceGroup_internal(aVoiceGroupHandle);
+			unlockVoiceGroups_internal();
+		}
+		bool res = !members || members[0] == 0;
 		unlockAudioMutex_internal();
-
 		return res;
 	}
 
-	// Remove all non-active voices from group
+	// ###### flutter_soloud local patch (voice group lifetime) ######
+	// Both locks held, group validated. Use the live slots directly so
+	// checking a member never drops the lock protecting the group array.
 	void Soloud::trimVoiceGroup_internal(handle aVoiceGroupHandle)
 	{
-		if (!isVoiceGroup(aVoiceGroupHandle))
-			return;
-		int c = aVoiceGroupHandle & 0xfff;
-
-		lockAudioMutex_internal();
-		// empty group
-		if (mVoiceGroup[c][1] == 0)
+		handle *members = voiceGroupHandleToArray_internal(aVoiceGroupHandle);
+		unsigned int live = 0;
+		for (unsigned int i = 0; members[i] != 0; i++)
 		{
-			unlockAudioMutex_internal();
-			return;
+			if (getVoiceFromHandle_internal(members[i]) >= 0)
+				members[live++] = members[i];
 		}
+		members[live] = 0;
+	}
 
-		unsigned int i;
-		// first item in voice group is number of allocated indices
-		for (i = 1; i < mVoiceGroup[c][0]; i++)
-		{
-			// If we hit a voice in the group that's not set, we're done
-			if (mVoiceGroup[c][i] == 0) 
-			{
-				unlockAudioMutex_internal();
-				return;
-			}
-			
-			unlockAudioMutex_internal();
-			while (!isValidVoiceHandle(mVoiceGroup[c][i])) // function locks mutex, so we need to unlock it before the call
-			{
-				lockAudioMutex_internal();
-				// current index is an invalid handle, move all following handles backwards
-				unsigned int j;
-				for (j = i; j < mVoiceGroup[c][0] - 1; j++)
-				{
-					mVoiceGroup[c][j] = mVoiceGroup[c][j + 1];
-					// not a full group, we can stop copying
-					if (mVoiceGroup[c][j] == 0)
-						break;
-				}
-				// be sure to mark the last one as unused in any case
-				mVoiceGroup[c][mVoiceGroup[c][0] - 1] = 0;
-				// did we end up with an empty group? we're done then
-				if (mVoiceGroup[c][i] == 0)
-				{
-					unlockAudioMutex_internal();
-					return;
-				}
-				unlockAudioMutex_internal();
-			}
-			lockAudioMutex_internal();
-		}
-		unlockAudioMutex_internal();
+	// ###### flutter_soloud local patch (published voice state) ######
+	void Soloud::lockVoiceGroups_internal()
+	{
+#if SOLOUD_PUBLISHED_VOICE_STATE
+		mVoiceGroupMutex.lock();
+#endif
+	}
+
+	void Soloud::unlockVoiceGroups_internal()
+	{
+#if SOLOUD_PUBLISHED_VOICE_STATE
+		mVoiceGroupMutex.unlock();
+#endif
 	}
 
 	handle *Soloud::voiceGroupHandleToArray_internal(handle aVoiceGroupHandle) const

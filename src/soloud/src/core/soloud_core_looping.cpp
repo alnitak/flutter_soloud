@@ -180,6 +180,13 @@ namespace SoLoud
 	unsigned int Soloud::readSourceSamples_internal(AudioSourceInstance *aVoice,
 		float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize)
 	{
+		// ###### flutter_soloud local patch (starved voice) ######
+		// A voice that plays what its filters hold on the way to its pause
+		// does not read, as once it is paused: data that arrives meanwhile
+		// waits for the voice to be resumed.
+		if (aVoice->mDeclickAction == AudioSourceInstance::DECLICK_STARVED)
+			return 0;
+
 		unsigned int readCount = 0;
 		bool restartedWithoutProgress = false;
 
@@ -260,6 +267,12 @@ namespace SoLoud
 			}
 
 			if (!looping || (decoded == 0 && restartedWithoutProgress))
+				break;
+
+			// ###### flutter_soloud local patch (looping streams wait) ######
+			// The data ran out before the end of the source: wrapping here
+			// would lose the place, or the seek the data is awaited for.
+			if (aVoice->mWaitsForData && !aVoice->hasEnded())
 				break;
 
 			const double seekTime = (aVoice->mLoopStartFrame >= 0 && aVoice->mBaseSamplerate > 0)
