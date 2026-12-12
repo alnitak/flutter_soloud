@@ -17,6 +17,9 @@
 
 namespace soloud_test
 {
+  /// Exercise the AudioWorklet getter on a native test thread under TSan.
+  inline thread_local bool useWebGlobalVolumeGetter = false;
+
   /// Points a test can park production code at. Each names the instant
   /// *after* a decision has been made but *before* it has been acted on --
   /// that is the window every one of these races lives in.

@@ -1583,6 +1583,10 @@ int main(int argc, char **argv)
     if (run("global-volume"))
     {
         testGlobalVolume();
+        // Run the same reads against the non-published AudioWorklet path.
+        soloud_test::useWebGlobalVolumeGetter = true;
+        testGlobalVolume();
+        soloud_test::useWebGlobalVolumeGetter = false;
         testGlobalVolumeReplacedMidBlock();
     }
     if (run("paused-birth"))

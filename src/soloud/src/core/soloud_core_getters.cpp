@@ -23,6 +23,9 @@ freely, subject to the following restrictions:
 */
 
 #include "soloud.h"
+// ###### flutter_soloud local patch (worklet global volume) ######
+#include "../../../device_lifecycle_test_hooks.h"
+#include "soloud_thread.h"
 #include <cstdint>
 #include <cstring>
 #include <thread>
@@ -53,10 +56,18 @@ namespace SoLoud
 		// mutex: read the copy its last release published, as the voice
 		// getters do.
 #if SOLOUD_PUBLISHED_VOICE_STATE
-		return mPublishedGlobalVolume.load(std::memory_order_acquire);
-#else
-		return mGlobalVolume;
+		// ###### flutter_soloud local patch (worklet global volume) ######
+#if defined(SOLOUD_LIFECYCLE_TEST_HOOKS)
+		if (!soloud_test::useWebGlobalVolumeGetter)
 #endif
+			return mPublishedGlobalVolume.load(std::memory_order_acquire);
+#endif
+		// The worklet does not publish a copy. Its audio mutex is recursive
+		// so the mixer itself can still read the live value mid-block.
+		Thread::lockMutex(mAudioThreadMutex);
+		const float volume = mGlobalVolume;
+		Thread::unlockMutex(mAudioThreadMutex);
+		return volume;
 	}
 
 	handle Soloud::getHandleFromVoice_internal(unsigned int aVoice) const
