@@ -38,7 +38,10 @@
 //                    read only what the mutex's releases published (meant
 //                    for ThreadSanitizer: the mixer writes the volume during
 //                    a fade); a read right after a set returns the value
-//                    set, and a fade ends at its target.
+//                    set, and a fade ends at its target. A fade that
+//                    replaces a running one while a block that has moved the
+//                    volume on is stalled starts from the volume the block
+//                    reached, not the one published before it.
 //   stale-handle     A handle whose slot holds another voice now reads as no
 //                    voice, never as the other one.
 //   bit-exact        A paused voice's volume and pan set from 0 to -0 read
@@ -918,6 +921,57 @@ void testGlobalVolume()
     soloud.deinit();
 }
 
+// A fade that replaces a running one while a block is under way. The block
+// moves the volume on (mix_internal()) before it mixes the voices, and a
+// source then stalls in getAudio(): the volume published before the block
+// is stale. The replacement waits for the block and must start from the
+// volume the block reached.
+void testGlobalVolumeReplacedMidBlock()
+{
+    std::printf("global-volume: a fade replaced while a block is under way\n");
+    SoLoud::Soloud soloud;
+    if (!initEngine(soloud, false))
+        return;
+    Stall stall;
+    Tone slowTone(0.25f, 0, &stall);
+    soloud.play(slowTone);
+    Mixer mixer(soloud, false);
+    // Slow enough that a block moves the volume by about 0.001.
+    soloud.fadeGlobalVolume(0.0f, 10.0);
+    mixer.request(4);
+    EXPECT(mixer.waitIdle(), "the mixer did not mix");
+    const float published = soloud.getGlobalVolume();
+
+    stall.armed.store(true);
+    mixer.request(1);
+    EXPECT(waitFor([&] { return stall.inside.load(); }, 5000), "the mix never reached the stalled source");
+    std::atomic<bool> replaced{false};
+    std::thread replacing([&]
+                          {
+                              soloud.fadeGlobalVolume(1.0f, 10.0);
+                              replaced.store(true);
+                          });
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    EXPECT(stall.inside.load() && !replaced.load(),
+           "setup: the replacing fade must be made while the block is under way, and wait for it");
+    EXPECT(mixer.waitIdle(), "the stalled block never ended");
+    replacing.join();
+
+    soloud.lockAudioMutex_internal();
+    const float reached = soloud.mGlobalVolume;
+    const SoLoud::Fader fader = soloud.mGlobalVolumeFader;
+    soloud.unlockAudioMutex_internal();
+    EXPECT(reached < published, "setup: the block must move the volume on (%.9g, %.9g before it)", reached,
+           published);
+    EXPECT(fader.mActive == 1 && fader.mTo == 1.0f, "the replacing fade is not running (active %d, to %.9g)",
+           fader.mActive, fader.mTo);
+    EXPECT(fader.mFrom == reached,
+           "the replacing fade starts from %.9g, not from %.9g, the volume the block reached (%.9g was "
+           "published before it)",
+           fader.mFrom, reached, published);
+    soloud.deinit();
+}
+
 // ---- stale-handle ---------------------------------------------------------------
 
 void testStaleHandle()
@@ -1267,7 +1321,10 @@ int main(int argc, char **argv)
     if (run("read-after-set"))
         testReadAfterSet();
     if (run("global-volume"))
+    {
         testGlobalVolume();
+        testGlobalVolumeReplacedMidBlock();
+    }
     if (run("stale-handle"))
         testStaleHandle();
     if (run("bit-exact"))
