@@ -713,6 +713,28 @@ void countDuringDispatch()
     expectNothingLeft("count during dispatch");
 }
 
+void deliveryDuringPause()
+{
+    Target target;
+    if (!prepareStreamTarget("delivery during pause", target))
+        endRun("could not start stream");
+    soloud_test::armBarrier(DeviceBarrier::soundUseLookedUp);
+    PlayerErrors result = noError;
+    BackgroundCall pausing([&] { result = setPause(target.voice, true); });
+    if (!waitBarrierReachedFor(DeviceBarrier::soundUseLookedUp, kProgressMs))
+        endRun("pause never looked up the stream");
+    const float frame[2] = {};
+    EXPECT(addAudioDataStream(target.hash,
+                              reinterpret_cast<const unsigned char *>(frame),
+                              sizeof(frame)) == noError,
+           "delivery failed");
+    soloud_test::releaseBarrier(DeviceBarrier::soundUseLookedUp);
+    pausing.join();
+    EXPECT(result == noError && getPause(target.voice),
+           "the delivery resumed a voice the user paused");
+    disposeSound(target.hash);
+}
+
 void racePausesAgainstDisposals()
 {
     for (const Disposal disposal : {Disposal::oneSound, Disposal::allSounds})
@@ -747,6 +769,7 @@ int main(int argc, char **argv)
         {"play", racePlaysAgainstDisposals},
         {"lookup", raceLookupsAgainstDisposals},
         {"pause", racePausesAgainstDisposals},
+        {"delivery", deliveryDuringPause},
         {"count", countDuringDispatch},
         {"stale", staleVoiceEnd},
         {"registration", endBeforeRegistration},

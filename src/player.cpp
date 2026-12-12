@@ -1827,6 +1827,17 @@ void Player::setWaveformSuperwave(unsigned int soundHash, bool superwave)
 void Player::applyPauseState(unsigned int handle, bool pause, bool isUserAction,
                              double fadeTime)
 {
+    // A delivery checks the engine pause and the user's flag under
+    // sounds_mutex. Do not let it see a user pause as a buffering pause
+    // between the two updates. Pin before locking, as disposal may race us.
+    const bool groupPause = soloud.isVoiceGroup(handle);
+    const SoundUse sound = groupPause ? SoundUse() : useSoundByHandle(handle);
+    std::unique_lock<std::recursive_mutex> streams(sounds_mutex, std::defer_lock);
+    if (groupPause || (sound != nullptr &&
+                       (sound->soundType == SoundType::TYPE_BUFFER_STREAM ||
+                        sound->soundType == SoundType::TYPE_PULL_BUFFER_STREAM)))
+        streams.lock();
+
     // A fade out is the work of the mixer: while the audio device is not
     // running it would not advance, and the pause at its end would wait for
     // the device. Nothing is heard then, so the voice can be paused at once.
@@ -1837,45 +1848,27 @@ void Player::applyPauseState(unsigned int handle, bool pause, bool isUserAction,
     else
         soloud.setPause(handle, pause);
 
-    // Track whether this handle was paused by the user, so the BufferStream
-    // buffering logic does not automatically unpause it when data becomes
-    // available. The user must explicitly unpause it again.
-    auto recordPause = [&](SoLoud::handle member) {
-        // Pinned: a disposal on another thread waits for this call to be done
-        // with the stream below.
-        const SoundUse s = useSoundByHandle(member);
-        SoLoud::BufferStream *bufferStream = nullptr;
-        if (s != nullptr)
+    auto recordPause = [&](SoLoud::handle member, ActiveSound *s) {
+        if (s == nullptr)
+            return;
+        for (auto &voice : s->handle)
         {
-            // The voice-ended dispatch erases from the handle list
-            // concurrently (removeHandle).
-            std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
-            for (size_t i = 0; i < s->handle.size(); i++)
+            if (voice.handle == member)
             {
-                if (s->handle[i].handle == member)
-                {
-                    s->handle[i].isUserPaused = pause && isUserAction;
-                    break;
-                }
+                voice.isUserPaused = pause && isUserAction;
+                break;
             }
-            if (s->soundType == SoundType::TYPE_BUFFER_STREAM)
-                bufferStream = static_cast<SoLoud::BufferStream *>(s->sound.get());
-            // The user decides over a buffering pause the mixer made before.
-            // Under sounds_mutex, which the buffering check holds: it must
-            // not take the pause for the mixer's after the user made it
-            // theirs.
-            if (isUserAction &&
-                s->soundType == SoundType::TYPE_PULL_BUFFER_STREAM)
-                static_cast<SoLoud::PullBufferStream *>(s->sound.get())
-                    ->takeBufferingPause();
         }
-        // The user decides over a buffering pause the mixer made before.
-        // Outside sounds_mutex: this takes the audio mutex.
-        if (isUserAction && bufferStream != nullptr)
-            bufferStream->takeBufferingPause(member);
+        // A mixer pause made before the user action no longer applies.
+        if (isUserAction && s->soundType == SoundType::TYPE_BUFFER_STREAM)
+            static_cast<SoLoud::BufferStream *>(s->sound.get())
+                ->takeBufferingPause(member);
+        if (isUserAction && s->soundType == SoundType::TYPE_PULL_BUFFER_STREAM)
+            static_cast<SoLoud::PullBufferStream *>(s->sound.get())
+                ->takeBufferingPause();
     };
 
-    if (soloud.isVoiceGroup(handle))
+    if (groupPause)
     {
         // A group has no ActiveSound of its own. Copy its members while
         // the array is stable, then use the same pause bookkeeping as for
@@ -1891,10 +1884,12 @@ void Player::applyPauseState(unsigned int handle, bool pause, bool isUserAction,
         }
         soloud.unlockAudioMutex_internal();
         for (unsigned int i = 0; i < count; ++i)
-            recordPause(members[i]);
+            recordPause(members[i], findByHandle(members[i]));
     }
-    else
-        recordPause(handle);
+    else if (streams.owns_lock())
+        recordPause(handle, sound);
+    if (streams.owns_lock())
+        streams.unlock();
 
     if (!pause)
     {
