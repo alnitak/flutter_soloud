@@ -34,9 +34,9 @@
 //                 voice plays again the last seek is applied.
 //   loop-during-decode
 //                 A looping voice waits for its first data while a delivery
-//                 parks in its decode. The mixer rewinds such a voice on
-//                 every block, and must not wait for the delivery; the
-//                 delivered data is then kept.
+//                 parks in its decode. The mixer reads such a voice on every
+//                 block, and must not wait for the delivery; the delivered
+//                 data is then kept.
 //   reset         The mixer parks while it decodes a queued chunk, and the
 //                 stream is reset. The reset must wait for the mixer; the
 //                 stream then asks for its data from 0.
@@ -72,10 +72,12 @@
 //                 to 0, and a looping one wraps. Each must ask for its data
 //                 from 0 again, accept it and play it: through to its end, or
 //                 round to its next wrap.
-//   stress        A PCM stream and an MP3 stream
-//                 (example/assets/audio/8_bit_mentality.mp3) are fed, seeked
-//                 (to 0 too), reset and read by four threads at once while
-//                 they play. Under ThreadSanitizer this reports any access to
+//   stress        A PCM stream, an MP3 stream
+//                 (example/assets/audio/8_bit_mentality.mp3) and an Ogg Vorbis
+//                 stream whose duration is never known, so that its seeks
+//                 decode on to their target, are fed, seeked (to 0 too), reset
+//                 and read by four threads at once while they play, the last
+//                 one looping. Under ThreadSanitizer this reports any access to
 //                 the decode state that the decode mutex does not order, and
 //                 under AddressSanitizer a decoder or buffer used after it
 //                 was replaced.
@@ -92,6 +94,8 @@
 #include "bindings.h"
 #include "device_lifecycle_test_hooks.h"
 #include "enums.h"
+
+#include "../support/ogg_stream_fixtures.h"
 
 #include <unistd.h>
 
@@ -385,8 +389,8 @@ void seekDuringDecode() {
     endStream(s);
 }
 
-/// A looping voice waits for its first data, so the mixer rewinds it on every
-/// block, while a delivery parks in its decode. Played paused until the
+/// A looping voice waits for its first data, which the mixer looks for on
+/// every block, while a delivery parks in its decode. Played paused until the
 /// delivery has parked, so that only the delivery can reach the barrier.
 void loopDuringDecode() {
     std::printf("loop-during-decode: a looping voice waits for a decode\n");
@@ -410,7 +414,7 @@ void loopDuringDecode() {
     setPause(voice, false);
     std::this_thread::sleep_for(std::chrono::milliseconds(150));
     EXPECT(returnsWithin(300, [voice] { (void)getPosition(voice); }),
-           "the mixer waits for the delivery's decode to rewind the voice");
+           "the mixer waits for the delivery's decode to read the voice");
 
     soloud_test::releaseBarrier(DeviceBarrier::pullDecoding);
     feeder.join();
@@ -870,7 +874,7 @@ void onStressData(uint64_t offset) {
 /// file; empty means raw PCM, any bytes at any offset.
 void stressStream(const char *what, BufferType format, unsigned int sampleRate,
                   uint64_t totalBytes, const std::vector<unsigned char> &source,
-                  float maxSeek, int ms) {
+                  float maxSeek, int ms, bool looping = false) {
     std::printf("stress: %s fed, seeked, reset and read at once\n", what);
     {
         std::lock_guard<std::mutex> lock(gStressMutex);
@@ -910,7 +914,7 @@ void stressStream(const char *what, BufferType format, unsigned int sampleRate,
     // A first chunk, as Dart sends once the stream exists.
     onStressData(0);
     unsigned int voice = 0;
-    err = play(hash, 0, 0.05f, 0.0f, false, false, 0.0, 0.0, -1, -1, 1.0f,
+    err = play(hash, 0, 0.05f, 0.0f, false, looping, 0.0, 0.0, -1, -1, 1.0f,
                &voice);
     EXPECT(err == PlayerErrors::noError && voice != 0, "play: %d", (int)err);
 
@@ -952,6 +956,22 @@ void stressStream(const char *what, BufferType format, unsigned int sampleRate,
 void stress() {
     stressStream("a PCM stream", BufferType::PCM_S16LE, kSampleRate,
                  kTotalBytes, {}, 900.0f, 1500);
+
+    // Without its last page: nothing tells the duration.
+    oggfx::VorbisOptions options;
+    options.rate = static_cast<int>(kSampleRate);
+    options.frames = kSampleRate * 20;
+    oggfx::VorbisFixture ogg;
+    EXPECT(oggfx::encodeVorbis(options, ogg), "Vorbis fixture");
+    size_t lastPage = ogg.file.size() - 4;
+    while (lastPage > 0 &&
+           std::memcmp(ogg.file.data() + lastPage, "OggS", 4) != 0)
+        --lastPage;
+    ogg.file.resize(lastPage);
+    stressStream("an Ogg stream of unknown duration", BufferType::AUTO,
+                 kSampleRate, ogg.file.size(), ogg.file, 15.0f, 1500,
+                 /*looping*/ true);
+
     if (gMp3.empty()) {
         std::printf("  (no MP3 file, the MP3 stream is skipped)\n");
         return;

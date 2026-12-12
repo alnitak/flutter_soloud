@@ -35,6 +35,18 @@
 //                 the data from 0 is back: the decoder, started over, must
 //                 read the header from that data before the seek asks for
 //                 its target, at the exact offset, and plays from there.
+//   loop-starve   starve with a looping voice: it must wait where it is, not
+//                 go back to its loop point and ask for the data from 0.
+//   loop-seek     seek-starve with a looping voice, which must not lose the
+//                 seek the same way.
+//   replay        The stream played again once it has played to its end: the
+//                 new voice must ask for the data again and play all of it,
+//                 also started paused. A voice that plays at the same time
+//                 is left alone.
+//   stop-play     The stream played again after a stop() before its end: the
+//                 new voice must play it from the start too, without the seek
+//                 the old one was waiting for. Data loaded before a play is
+//                 kept.
 //
 // The position is checked to the frame: it must stop where the audio did.
 //
@@ -201,8 +213,8 @@ struct Stream {
         while (takeRequest(offset)) deliver(offset);
     }
 
-    void play() {
-        EXPECT(::play(hash, 0, 0.2f, 0, false, false, 0, 0, -1, -1, 1,
+    void play(bool looping = false, bool paused = false) {
+        EXPECT(::play(hash, 0, 0.2f, 0, paused, looping, 0, 0, -1, -1, 1,
                       &voice) == PlayerErrors::noError &&
                    voice != 0,
                "play");
@@ -258,9 +270,9 @@ template <typename Scenario> void withEngine(Scenario scenario) {
 
 /// Plays the stream, fed, until it plays steadily, then stops answering for
 /// [starvedBlocks] blocks and checks what the voice does meanwhile.
-void starveFor(int starvedBlocks) {
+void starveFor(int starvedBlocks, bool looping = false) {
     Stream stream;
-    stream.play();
+    stream.play(looping);
     mixBlocks(stream, 60, true);
     EXPECT(getPause(stream.voice) == 0, "the fed voice should play");
     const double fedPosition = getPosition(stream.voice);
@@ -460,10 +472,18 @@ void fadeStop() {
     stream.voice = 0;
 }
 
-void seekStarve() {
-    std::printf("seek-starve: an out-of-buffer seek whose data is late\n");
+void loopStarve() {
+    std::printf("loop-starve: the data stops for 2 s while a looping voice "
+                "plays\n");
+    starveFor(static_cast<int>(2.0 / kBlockTime), /*looping*/ true);
+}
+
+void seekStarve(bool looping) {
+    std::printf("%s: an out-of-buffer seek%s whose data is late\n",
+                looping ? "loop-seek" : "seek-starve",
+                looping ? " of a looping voice" : "");
     Stream stream;
-    stream.play();
+    stream.play(looping);
     mixBlocks(stream, 60, true);
     const size_t mark = bufferingMark();
     // Well past the buffered audio: the data at the target is asked for.
@@ -627,6 +647,185 @@ void rewindSeek() {
     stream.deliver(wanted);
     playsFrom(stream, target);
 }
+
+/// Mixes [stream], fed, until its voice ends, and returns how many frames
+/// it was heard for.
+int framesToTheEnd(Stream &stream) {
+    float output[kBlock * 2] = {};
+    int first = -1, last = -1;
+    for (int i = 0; i < 2000 && getIsValidVoiceHandle(stream.voice); ++i) {
+        stream.feed();
+        keepTheDeviceStopped();
+        player->soloud.mix(output, kBlock);
+        for (unsigned int frame = 0; frame < kBlock; ++frame) {
+            if (std::fabs(output[frame * 2]) < 1e-3f) continue;
+            last = i * kBlock + frame;
+            if (first < 0) first = last;
+        }
+    }
+    EXPECT(getIsValidVoiceHandle(stream.voice) == 0, "the voice should end");
+    return first < 0 ? 0 : last - first + 1;
+}
+
+void replay() {
+    std::printf("replay: the stream is played again after its end\n");
+    constexpr int kSeconds = 4;
+    Stream stream(256 * 1024, kSeconds);
+    for (int pass = 0; pass < 3; ++pass) {
+        // The last one starts paused: its data comes before it plays.
+        const bool paused = pass == 2;
+        stream.play(/*looping*/ false, paused);
+        // The play starts the device, which would mix the first blocks.
+        keepTheDeviceStopped();
+        EXPECT(getPosition(stream.voice) == 0.0,
+               "play %d should start at 0, starts at %.3f s", pass,
+               getPosition(stream.voice));
+        if (paused) {
+            mixBlocks(stream, 20, true);
+            EXPECT(getPause(stream.voice) == 1 && stream.bufferedEnd() > 0.3,
+                   "the paused voice should have its data ready, buffered "
+                   "up to %.3f s",
+                   stream.bufferedEnd());
+            setPause(stream.voice, false);
+            keepTheDeviceStopped();
+        }
+        const int frames = framesToTheEnd(stream);
+        std::printf("  play %d: heard for %.3f s\n", pass,
+                    static_cast<double>(frames) / kRate);
+        // The tone crosses zero at both ends of the file.
+        EXPECT(std::abs(frames - static_cast<int>(kRate) * kSeconds) < 10,
+               "play %d should be heard for %d s, was for %.3f s", pass,
+               kSeconds, static_cast<double>(frames) / kRate);
+    }
+
+    // Another voice on the stream while one plays does not restart it.
+    stream.play();
+    mixBlocks(stream, 60, true);
+    const double position = getPosition(stream.voice);
+    const double end = stream.bufferedEnd();
+    unsigned int second = 0;
+    EXPECT(::play(stream.hash, 0, 0.0f, 0, true, false, 0, 0, -1, -1, 1,
+                  &second) == PlayerErrors::noError,
+           "a second voice");
+    EXPECT(position > 0.3 && stream.bufferedEnd() == end,
+           "a second voice should leave the stream where it is: buffered up "
+           "to %.3f s, then %.3f s",
+           end, stream.bufferedEnd());
+    stop(second);
+}
+
+/// Plays [stream], which an earlier voice has left somewhere, and checks that
+/// it is heard from its start to its end.
+void playsFromTheStart(Stream &stream, int seconds) {
+    stream.play();
+    // The play starts the device, which would mix the first blocks.
+    keepTheDeviceStopped();
+    EXPECT(getPosition(stream.voice) == 0.0,
+           "the new voice should start at 0, starts at %.3f s",
+           getPosition(stream.voice));
+    const int frames = framesToTheEnd(stream);
+    std::printf("  heard for %.3f s\n", static_cast<double>(frames) / kRate);
+    EXPECT(std::abs(frames - static_cast<int>(kRate) * seconds) < 10,
+           "the new voice should be heard for %d s, was for %.3f s", seconds,
+           static_cast<double>(frames) / kRate);
+}
+
+void stopPlay() {
+    std::printf("stop-play: the stream is played again after a stop before "
+                "its end\n");
+    constexpr int kSeconds = 4;
+    {
+        Stream stream(256 * 1024, kSeconds);
+        stream.play();
+        // Past the first buffer: the start of the stream is no longer held.
+        mixBlocks(stream, static_cast<int>(2.5 / kBlockTime), true);
+        stop(stream.voice);
+        playsFromTheStart(stream, kSeconds);
+    }
+
+    std::printf("  stopped while a seek waits for its data\n");
+    {
+        Stream stream(256 * 1024, kSeconds);
+        stream.play();
+        mixBlocks(stream, 60, true);
+        EXPECT(seek(stream.voice, 3.0f) == PlayerErrors::noError, "seek");
+        uint64_t late = 0;
+        EXPECT(stream.takeRequest(late) && late > 0,
+               "the seek should ask for its data");
+        stop(stream.voice);
+        stream.play();
+        keepTheDeviceStopped();
+        uint64_t offset = 1;
+        EXPECT(stream.takeRequest(offset) && offset == 0,
+               "the new voice should ask for the stream from offset 0, asked "
+               "for %llu",
+               static_cast<unsigned long long>(offset));
+        // The data of the old seek comes after all: it is no longer wanted.
+        stream.deliver(late);
+        EXPECT(stream.bufferedEnd() == 0.0,
+               "the data of the old seek should be dropped, buffered up to "
+               "%.3f s",
+               stream.bufferedEnd());
+        stream.deliver(offset);
+        const int frames = framesToTheEnd(stream);
+        EXPECT(std::abs(frames - static_cast<int>(kRate) * kSeconds) < 10,
+               "the new voice should be heard for %d s, was for %.3f s",
+               kSeconds, static_cast<double>(frames) / kRate);
+    }
+
+    std::printf("  stopped before the first data, with a seek\n");
+    {
+        Stream stream(256 * 1024, kSeconds);
+        stream.play();
+        keepTheDeviceStopped();
+        EXPECT(seek(stream.voice, 3.0f) == PlayerErrors::noError, "seek");
+        mixBlocks(stream, 2, false);
+        stop(stream.voice);
+        stream.play();
+        mixBlocks(stream, 2, false);
+        // The request made when the stream was set up is still to be
+        // answered, and what it brings is what the new voice needs.
+        uint64_t offset = 1, other = 0;
+        EXPECT(stream.takeRequest(offset) && offset == 0,
+               "the first request should be for offset 0");
+        EXPECT(!stream.takeRequest(other),
+               "that request should be the only one, another asks for %llu",
+               static_cast<unsigned long long>(other));
+        stream.deliver(offset);
+        const int frames = framesToTheEnd(stream);
+        // The voice was waiting, so its first 5 ms fade in.
+        EXPECT(std::abs(frames - static_cast<int>(kRate) * kSeconds) <
+                   static_cast<int>(0.005 * kRate),
+               "the new voice should be heard for %d s, was for %.3f s",
+               kSeconds, static_cast<double>(frames) / kRate);
+    }
+
+    std::printf("  data loaded before the play is kept\n");
+    {
+        Stream stream(256 * 1024, kSeconds);
+        for (int pass = 0; pass < 2; ++pass) {
+            stream.feed();
+            const double loaded = stream.bufferedEnd();
+            EXPECT(loaded > 0.3, "data should be loaded, up to %.3f s", loaded);
+            stream.play(/*looping*/ false, /*paused*/ true);
+            uint64_t offset = 0;
+            EXPECT(!stream.takeRequest(offset),
+                   "the play should not ask for data again, asked for %llu",
+                   static_cast<unsigned long long>(offset));
+            EXPECT(stream.bufferedEnd() == loaded,
+                   "the play should keep the data up to %.3f s, has it up to "
+                   "%.3f s",
+                   loaded, stream.bufferedEnd());
+            setPause(stream.voice, false);
+            keepTheDeviceStopped();
+            mixBlocks(stream, 60, true);
+            stop(stream.voice);
+            // Then the same after a reset.
+            EXPECT(resetPullBufferStream(stream.hash) == PlayerErrors::noError,
+                   "reset");
+        }
+    }
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -640,10 +839,14 @@ int main(int argc, char **argv) {
     if (want("user-pause")) withEngine(userPause);
     if (want("fade-pause")) withEngine(fadePause);
     if (want("fade-stop")) withEngine(fadeStop);
-    if (want("seek-starve")) withEngine(seekStarve);
+    if (want("seek-starve")) withEngine([] { seekStarve(false); });
     if (want("stale-chunk")) withEngine(staleChunk);
     if (want("stale-zero")) withEngine(staleZero);
     if (want("rewind-seek")) withEngine(rewindSeek);
+    if (want("loop-starve")) withEngine(loopStarve);
+    if (want("loop-seek")) withEngine([] { seekStarve(true); });
+    if (want("replay")) withEngine(replay);
+    if (want("stop-play")) withEngine(stopPlay);
 
     std::printf("\n%d assertions, %d failures\n", gAssertions, gFailures);
     return gFailures ? 1 : 0;

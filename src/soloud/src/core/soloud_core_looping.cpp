@@ -262,6 +262,12 @@ namespace SoLoud
 			if (!looping || (decoded == 0 && restartedWithoutProgress))
 				break;
 
+			// ###### flutter_soloud local patch (looping streams wait) ######
+			// The data ran out before the end of the source: wrapping here
+			// would lose the place, or the seek the data is awaited for.
+			if (aVoice->mWaitsForData && !aVoice->hasEnded())
+				break;
+
 			const double seekTime = (aVoice->mLoopStartFrame >= 0 && aVoice->mBaseSamplerate > 0)
 				? ((double)aVoice->mLoopStartFrame / aVoice->mBaseSamplerate)
 				: aVoice->mLoopPoint;

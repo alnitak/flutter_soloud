@@ -287,6 +287,59 @@ void main() {
     expect(soloud.getPosition(handle), greaterThan(position));
   });
 
+  test('a seek before the first data waits at its target', () async {
+    // Issue #650: the voice used to play the start of the file, at 0, until
+    // the data told where the target is.
+    final feeder = _PullFeeder(_wav(10), chunkSize: 64 * 1024)..feeding = false;
+    final handle = soloud.play(feeder.source);
+    const target = Duration(seconds: 6);
+    await soloud.seek(handle, target);
+    expect(_seconds(soloud.getPosition(handle)), closeTo(6, 0.001));
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(_seconds(soloud.getPosition(handle)), closeTo(6, 0.001));
+
+    feeder
+      ..feeding = true
+      .._onMoreData(0);
+    expect(
+      await waitUntil(
+        () => soloud.getPosition(handle) > target + const Duration(seconds: 1),
+      ),
+      isTrue,
+      reason: 'at ${soloud.getPosition(handle)}',
+    );
+    // The header, then the data at the target: nothing in between.
+    final next = feeder.requests.firstWhere((offset) => offset > 0);
+    expect(next, greaterThanOrEqualTo(44 + 6 * 44100 * 4));
+  });
+
+  test('play() after the end plays the stream again', () async {
+    final feeder = _PullFeeder(_wav(1), chunkSize: 32 * 1024);
+    await feeder.waitDuration();
+    await playToEnd(feeder.source, soloud.play(feeder.source));
+
+    feeder.requests.clear();
+    final again = soloud.play(feeder.source);
+    final elapsed = await playToEnd(feeder.source, again);
+    expect(feeder.requests, contains(0));
+    expect(_seconds(elapsed), greaterThan(0.7));
+  });
+
+  test('play() after a stop() plays the stream from its start', () async {
+    final feeder = _PullFeeder(_wav(2), chunkSize: 32 * 1024);
+    await feeder.waitDuration();
+    final handle = soloud.play(feeder.source);
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    expect(_seconds(soloud.getPosition(handle)), greaterThan(0.5));
+    await soloud.stop(handle);
+
+    feeder.requests.clear();
+    final again = soloud.play(feeder.source);
+    final elapsed = await playToEnd(feeder.source, again);
+    expect(feeder.requests, contains(0));
+    expect(_seconds(elapsed), greaterThan(1.7));
+  });
+
   test('seeks near the end keep the range inside the stream', () async {
     final feeder = _PullFeeder(_wav(4), bufferSizeBytes: 256 * 1024);
     await feeder.waitDuration();

@@ -175,6 +175,7 @@ void MP3DecoderWrapper::cleanup() {
   audioData.clear();
   mSeekPoints.clear();
   m_seekTableSampleRate = 0;
+  mDuration = -1.0;
   mAfterSeek = false;
   m_read_pos = 0;
   m_audioDataBaseOffset = 0;
@@ -326,6 +327,8 @@ MP3DecoderWrapper::decode(std::vector<unsigned char> &buffer, int *samplerate,
     }
     isInitialized = true;
     buildSeekTable();
+    // After a seek the data does not start with the first frame of the file.
+    if (!mAfterSeek) mDuration = durationFromFirstFrame();
 
     mCachedMp3Metadata.sampleRate = decoder.sampleRate;
     mCachedMp3Metadata.channels = decoder.channels;
@@ -637,7 +640,11 @@ bool MP3DecoderWrapper::checkForValidFrames(
 }
 
 double MP3DecoderWrapper::getDuration() const {
-  if (!isInitialized || decoder.sampleRate == 0) return -1.0;
+  return isInitialized ? mDuration : -1.0;
+}
+
+double MP3DecoderWrapper::durationFromFirstFrame() const {
+  if (decoder.sampleRate == 0) return -1.0;
   if (decoder.totalPCMFrameCount != DRMP3_UINT64_MAX) {
     return static_cast<double>(decoder.totalPCMFrameCount) /
            static_cast<double>(decoder.sampleRate);

@@ -69,6 +69,8 @@ struct OpusOptions {
   size_t commentBytes = 0;    ///< length of an extra LONGCOMMENT= value
   bool bigPages = false;      ///< pack up to 255 packets per audio page
   int bitrate = 0;            ///< 0 = libopus default
+  /// The audio to encode, [frames] interleaved frames; testSignal() if empty.
+  std::vector<float> signal;
 };
 
 struct OpusFixture {
@@ -144,7 +146,9 @@ inline bool encodeOpus(const OpusOptions &opt, OpusFixture &fx) {
   ogg_stream_packetin(&os, &op);
   while (ogg_stream_flush(&os, &og)) writePage(fx.file, og);
 
-  const std::vector<float> sig = testSignal(ch, 48000, opt.frames, opt.seed);
+  const std::vector<float> sig =
+      opt.signal.empty() ? testSignal(ch, 48000, opt.frames, opt.seed)
+                         : opt.signal;
   const int frameSize = 960;
   std::vector<float> frame(frameSize * ch);
   unsigned char pkt[4000 * 8];
@@ -203,6 +207,8 @@ struct VorbisOptions {
   size_t commentBytes = 0;    ///< length of an extra LONGCOMMENT= value
   bool flushHeaders = true;   ///< false: comment/setup headers share pages
   bool bigPages = false;      ///< audio pages of up to 255 segments
+  /// The audio to encode, [frames] interleaved frames; testSignal() if empty.
+  std::vector<float> signal;
 };
 
 struct VorbisFixture {
@@ -250,7 +256,9 @@ inline bool encodeVorbis(const VorbisOptions &opt, VorbisFixture &fx) {
   }
 
   const std::vector<float> sig =
-      testSignal(opt.channels, opt.rate, opt.frames, opt.seed);
+      opt.signal.empty()
+          ? testSignal(opt.channels, opt.rate, opt.frames, opt.seed)
+          : opt.signal;
   const size_t block = 1024;
   size_t pos = 0;
   bool eos = false;

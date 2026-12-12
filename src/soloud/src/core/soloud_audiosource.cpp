@@ -133,6 +133,8 @@ namespace SoLoud
 		mGapFadeInFrames = 0;
 		mGapFadeInLeft = 0;
 		mGapSilence = false;
+		// ###### flutter_soloud local patch (looping streams wait) ######
+		mWaitsForData = false;
 		mOverallVolume = 0;
 		mOverallRelativePlaySpeed = 1;
 	}

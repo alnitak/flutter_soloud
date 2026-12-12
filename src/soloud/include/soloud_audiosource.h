@@ -331,6 +331,13 @@ namespace SoLoud
 		// in place of audio that is not there yet (a source that must not
 		// come up short then): the read counts as a gap. Cleared when read.
 		bool mGapSilence;
+		// ###### flutter_soloud local patch (looping streams wait) ######
+		// Set by a source that asks for its data and waits for it: a read
+		// that comes up short before the source has ended is a gap, not its
+		// end. A looping voice then waits for the data where it is, instead
+		// of wrapping to its loop point. See
+		// Soloud::readSourceSamples_internal().
+		bool mWaitsForData;
 		// When looping, start playing from this time
 		time mLoopPoint;
 		// When looping, wrap before this time. Zero uses the natural source end.

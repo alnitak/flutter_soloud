@@ -2262,7 +2262,9 @@ interface class SoLoud {
   /// [onMoreDataIsNeeded] called when the engine needs more encoded audio data.
   /// The parameter is the byte offset in the original encoded stream. The user
   /// decides how many bytes to fetch and must call [addPullBufferDataStream]
-  /// to feed the data back.
+  /// to feed the data back. The same offset can be asked for again: the data
+  /// is not kept once it has been played, so a seek back, a looping sound and
+  /// a [play] after the sound has ended or was stopped need it once more.
   ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
   AudioSource setPullBufferStream({
@@ -4465,6 +4467,11 @@ interface class SoLoud {
   /// The returned future completes when the sound has been moved. Without
   /// [fade] that is before this method returns, as it was when it returned
   /// nothing: there is no need to await it.
+  ///
+  /// A pull stream ([setPullBufferStream]) can be moved to a part it has no
+  /// data for yet, also right after [play]. [getPosition] returns the new
+  /// position all the same, and the sound waits there, silent, until its data
+  /// arrives; `onBuffering` reports the wait.
   ///
   /// With [fade]:
   /// - the sound is moved after its fade out: until the future completes,

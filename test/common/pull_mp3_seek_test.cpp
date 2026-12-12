@@ -14,6 +14,10 @@
 //     estimated from the duration, also once all the data has been
 //     delivered, not mapped to the table's last entry.
 //
+// A seek made before the first data waits for that data, which tells the
+// duration, also when the first chunk is decoded past the point where the
+// decoder discards the first frame: the next request is for the target.
+//
 // The pull stream labels the first sample decoded after a seek with the
 // target time and does not discard any preroll, so the offset a seek
 // requests must be (within a frame or two) that of the MP3 frame holding the
@@ -40,6 +44,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
@@ -82,6 +87,8 @@ std::condition_variable gCv;
 std::deque<uint64_t> gRequests;
 std::vector<uint64_t> gLog;
 std::atomic<bool> gStop{false};
+std::atomic<size_t> gChunk{32768};
+std::atomic<double> gDuration{0};
 
 void onMoreData(uint64_t offset) {
     std::lock_guard<std::mutex> lock(gMutex);
@@ -89,6 +96,8 @@ void onMoreData(uint64_t offset) {
     gLog.push_back(offset);
     gCv.notify_all();
 }
+
+void onDuration(double duration) { gDuration.store(duration); }
 
 void feeder() {
     while (!gStop.load()) {
@@ -107,7 +116,7 @@ void feeder() {
         }
         if (offset >= gFile.size()) continue; // nothing there to give
         const size_t len =
-            std::min<size_t>(32768, gFile.size() - static_cast<size_t>(offset));
+            std::min<size_t>(gChunk, gFile.size() - static_cast<size_t>(offset));
         std::lock_guard<std::mutex> delivering(gDeliveryMutex);
         const unsigned int hash = gHash.load();
         if (hash != 0)
@@ -347,6 +356,62 @@ void seekPastTheTableAfterTheEnd(const char *path) {
     endStream(voice);
 }
 
+/// Seeks to 10 s before the first data arrives, with chunks of [chunk]
+/// bytes: the voice must wait at the target, and the request after the first
+/// must be for about the file's offset for it.
+void seekBeforeTheData(const char *path, size_t chunk) {
+    std::printf("seek before the first data, chunks of %zu KB (%s)\n",
+                chunk / 1024, path);
+    constexpr float kTarget = 10.0f;
+    gChunk.store(chunk);
+    gDuration.store(0);
+    unsigned int hash = 0, voice = 0;
+    {
+        // Nothing is delivered until the seek has been made.
+        std::lock_guard<std::mutex> delivering(gDeliveryMutex);
+        {
+            std::lock_guard<std::mutex> lock(gMutex);
+            gRequests.clear();
+            gLog.clear();
+        }
+        EXPECT(setPullBufferStream(&hash, 44100 * 2 * 4 * 4, 0.8, 44100, 2,
+                                   static_cast<int>(BufferType::AUTO),
+                                   gFile.size(), nullptr, nullptr, onMoreData,
+                                   onDuration) == PlayerErrors::noError,
+               "setPullBufferStream");
+        gHash.store(hash);
+        EXPECT(play(hash, 0, 0.05f, 0.0f, false, false, 0.0, 0.0, -1, -1, 1.0f,
+                    &voice) == PlayerErrors::noError,
+               "play");
+        seek(voice, kTarget);
+        EXPECT(std::fabs(getPosition(voice) - kTarget) < 1e-3,
+               "the position should be the target at once, is %.3f s",
+               getPosition(voice));
+    }
+    double start = 0, end = 0, lowest = kTarget;
+    const bool ready = waitFor([&] {
+        lowest = std::min(lowest, getPosition(voice));
+        getPullBufferTimeRange(hash, &start, &end);
+        return getPosition(voice) > kTarget + 0.2;
+    }, 5000);
+    EXPECT(ready && lowest > kTarget - 1e-3,
+           "the voice should play from %.0f s, went from %.3f s to %.3f s",
+           kTarget, lowest, getPosition(voice));
+    EXPECT(std::fabs(gDuration.load() - 12.0) < 0.1,
+           "the duration should be reported, got %.3f s", gDuration.load());
+    const uint64_t expected = frameOffsetOf(kTarget);
+    std::lock_guard<std::mutex> lock(gMutex);
+    const uint64_t second = gLog.size() > 1 ? gLog[1] : 0;
+    std::printf("  asked for 0, then %llu; the file map has the target's "
+                "frame at %llu; duration %.2f s\n",
+                (unsigned long long)second, (unsigned long long)expected,
+                gDuration.load());
+    EXPECT(gLog.size() > 1 && gLog[0] == 0 &&
+               distance(second, expected) <= 4 * kMaxFrameBytes,
+           "the request after the first should be for about %llu, is for %llu",
+           (unsigned long long)expected, (unsigned long long)second);
+}
+
 bool loadFile(const char *path) {
     std::ifstream in(path, std::ios::binary | std::ios::ate);
     ++gAssertions;
@@ -381,8 +446,13 @@ int main(int argc, char **argv) {
         seekMapSurvivesASeek();
         seekBackUsesTheFileMap(argv[1]);
     }
-    if (loadFile(argv[2]))
+    if (loadFile(argv[2])) {
         seekPastTheTableAfterTheEnd(argv[2]);
+        for (size_t chunk : {32u * 1024u, 128u * 1024u}) {
+            seekBeforeTheData(argv[2], chunk);
+            endStream(0);
+        }
+    }
 
     gStop.store(true);
     feed.join();
