@@ -662,6 +662,9 @@ void BufferStream::setDataIsEnded() {
                        sizeof(float);
       }
       checkBufferingAndCount(bytesWritten);
+      // A full preserved buffer takes no more (see the drain below).
+      if (!allDataAdded && mBuffer.bufferingType == BufferingType::PRESERVED)
+        break;
     } else {
       break;
     }
@@ -704,6 +707,11 @@ void BufferStream::setDataIsEnded() {
             break;
 
           if (!allDataAdded) {
+            // A preserved buffer keeps what it holds: playing it frees no
+            // room, and what is left to decode would only be dropped while
+            // the voices wait for this drain to end.
+            if (mBuffer.bufferingType == BufferingType::PRESERVED)
+              break;
             // Buffer capacity reached; wait for playback to read and free space
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
           }

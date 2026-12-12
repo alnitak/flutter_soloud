@@ -505,6 +505,81 @@ void stuckDecoder() {
     stuckDecoderEnds(DecoderError::CodecError, "failing decoder", 500);
 }
 
+/// Decodes any input to 0.1 s of PCM. Once the input has ended it has
+/// [pending] more passes of 0.1 s each to give.
+class PlentifulDecoder final : public IDecoderWrapper {
+public:
+    explicit PlentifulDecoder(int pending) : mPending(pending) {}
+    bool initializeDecoder(int, int) override { return true; }
+    std::pair<std::vector<float>, DecoderError>
+    decode(std::vector<unsigned char> &buffer, int *sampleRate, int *channels,
+           size_t) override {
+        ++passes;
+        *sampleRate = static_cast<int>(kSampleRate);
+        *channels = static_cast<int>(kChannels);
+        if (buffer.empty()) {
+            if (mPending.load() == 0)
+                return {{}, DecoderError::NoError};
+            --mPending;
+        }
+        buffer.clear();
+        return {std::vector<float>(kSampleRate / 10 * kChannels, 0.01f),
+                DecoderError::NoError};
+    }
+    void setDataEnded() override { mEnded = true; }
+    bool hasPendingData() const override { return mEnded && mPending.load() > 0; }
+
+    std::atomic<int> passes{0};
+
+private:
+    std::atomic<int> mPending;
+    std::atomic<bool> mEnded{false};
+};
+
+/// The input ends with far more pending in the decoder than a preserved
+/// buffer has room for. A preserved buffer frees no room as it plays: once
+/// it is full, what the drain decodes is dropped, and it must end there
+/// rather than hold the voice until the decoder runs dry (20 s of audio
+/// here, 200 passes of 20 ms). The voice must end once it has played the
+/// 0.3 s the buffer holds.
+void fullPreservedDrain() {
+    std::printf("full-drain: the input ends with more pending than a "
+                "preserved buffer holds\n");
+    unsigned int hash = 0;
+    const unsigned int capacity = kSampleRate * kChannels * sizeof(float) * 3 / 10;
+    EXPECT(setBufferStream(&hash, capacity, kPreserved, 0.05, kSampleRate,
+                           kChannels, kAuto, onBuffering, nullptr) == noError,
+           "stream setup");
+    ActiveSound *sound = player->findByHash(hash);
+    if (sound == nullptr) {
+        EXPECT(false, "no stream to give the decoder to");
+        return;
+    }
+    auto decoder = std::make_unique<PlentifulDecoder>(200);
+    PlentifulDecoder *plentiful = decoder.get();
+    static_cast<SoLoud::BufferStream *>(sound->sound.get())
+        ->streamDecoder->useWrapperForTest(std::move(decoder));
+    const std::vector<unsigned char> bytes(8192, 0x55);
+    EXPECT(addAudioDataStream(hash, bytes.data(), bytes.size()) == noError,
+           "delivery");
+    gLastEnded.store(0);
+    const auto voice = playVoice(hash);
+    EXPECT(voice != 0, "play");
+    const auto start = std::chrono::steady_clock::now();
+    EXPECT(setDataIsEnded(hash) == noError, "ending the input");
+    for (int i = 0; i < 1000 && gLastEnded.load() != voice; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - start)
+                        .count();
+    std::printf("  the voice ended %lld ms after the input (%d decode passes)\n",
+                static_cast<long long>(ms), plentiful->passes.load());
+    EXPECT(gLastEnded.load() == voice && ms < 1500,
+           "the voice did not end within 1500 ms (%d decode passes)",
+           plentiful->passes.load());
+    disposeSound(hash);
+}
+
 /// The decode thread parks right before a buffering check that will unpause
 /// a voice, while a reset of the stream holds sounds_mutex and waits for the
 /// thread to stop. The check pauses and unpauses voices through the Player,
@@ -921,6 +996,7 @@ int main(int argc, char **argv) {
     if (want("advance-check")) advanceDuringCheck();
     if (want("end-during-decode")) endDuringDecode();
     if (want("stuck-decoder")) stuckDecoder();
+    if (want("full-drain")) fullPreservedDrain();
     if (want("play-during-delivery")) playDuringDelivery();
     if (want("end-in-check")) endDuringCheck();
     if (want("stress")) stress();
