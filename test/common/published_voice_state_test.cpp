@@ -42,6 +42,9 @@
 //                    replaces a running one while a block that has moved the
 //                    volume on is stalled starts from the volume the block
 //                    reached, not the one published before it.
+//   voice-limit      getMaxActiveVoiceCount() read while the limit changes
+//                    reads one of the limits set (meant for ThreadSanitizer),
+//                    and returns at once while the audio mutex is held.
 //   stale-handle     A handle whose slot holds another voice now reads as no
 //                    voice, never as the other one.
 //   bit-exact        A paused voice's volume and pan set from 0 to -0 read
@@ -1143,6 +1146,25 @@ void testVoiceLimitReads()
     done = true;
     reader.join();
     EXPECT(!wrong && soloud.getMaxActiveVoiceCount() == 1, "inconsistent voice limit");
+
+    // A mix block holds the audio mutex: a read made meanwhile returns at
+    // once.
+    std::atomic<bool> holding{false};
+    std::atomic<bool> read{false};
+    std::thread holder([&] {
+        soloud.lockAudioMutex_internal();
+        holding = true;
+        waitFor([&] { return read.load(); }, kStallMs);
+        soloud.unlockAudioMutex_internal();
+    });
+    EXPECT(waitFor([&] { return holding.load(); }, 5000), "setup: the mutex was not taken");
+    const auto start = Clock::now();
+    const unsigned int held = soloud.getMaxActiveVoiceCount();
+    const double ms = msSince(start);
+    read = true;
+    holder.join();
+    EXPECT(held == 1 && ms < kMaxReadMs,
+           "getMaxActiveVoiceCount() read %u in %.1f ms while the audio mutex was held", held, ms);
     soloud.deinit();
 }
 

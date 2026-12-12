@@ -1185,6 +1185,10 @@ namespace SoLoud
 
 		// Max. number of active voices. Busses and tickable inaudibles also count against this.
 		unsigned int mMaxActiveVoices;
+		// ###### flutter_soloud local patch (voice limit reads) ######
+		// mMaxActiveVoices, stored with it under the audio mutex:
+		// getMaxActiveVoiceCount() reads it without waiting for a mix block.
+		std::atomic<unsigned int> mPublishedMaxActiveVoices;
 		// Highest voice in use so far
 		unsigned int mHighestVoice;
 		// Scratch buffer, used for resampling.

@@ -156,6 +156,8 @@ namespace SoLoud
 		// When shrinking, give the voices selected for the next mix priority
 		// over those paused or virtual. Do not remap the old pool first.
 		mMaxActiveVoices = aVoiceCount;
+		// ###### flutter_soloud local patch (voice limit reads) ######
+		mPublishedMaxActiveVoices.store(aVoiceCount, std::memory_order_release);
 		calcActiveVoices_internal(false);
 		bool active[VOICE_COUNT] = {};
 		unsigned int kept = 0;

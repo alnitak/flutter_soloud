@@ -235,6 +235,8 @@ namespace SoLoud
 		m3dVelocity[2] = 0;		
 		m3dSoundSpeed = 343.3f;
 		mMaxActiveVoices = 16;
+		// ###### flutter_soloud local patch (voice limit reads) ######
+		mPublishedMaxActiveVoices.store(16, std::memory_order_relaxed);
 		mHighestVoice = 0;
 		mResampleData = NULL;
 		mResampleDataOwner = NULL;
