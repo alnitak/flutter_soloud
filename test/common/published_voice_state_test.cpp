@@ -1118,6 +1118,34 @@ void testUnmixedBirth(bool onBus)
     soloud.deinit();
 }
 
+// A concurrent play checks the limit when deciding whether to make room.
+void testVoiceLimitReads()
+{
+    SoLoud::Soloud soloud;
+    if (!initEngine(soloud, false))
+        return;
+    soloud.setMaxActiveVoiceCount(1);
+    std::atomic<bool> done{false};
+    std::atomic<unsigned> reads{0};
+    unsigned wrong = 0;
+    std::thread reader([&] {
+        while (!done.load())
+        {
+            const auto limit = soloud.getMaxActiveVoiceCount();
+            if (limit != 1 && limit != 2)
+                ++wrong;
+            ++reads;
+        }
+    });
+    EXPECT(waitFor([&] { return reads.load() > 0; }, 5000), "limit reader did not start");
+    for (int i = 0; i < 200; ++i)
+        soloud.setMaxActiveVoiceCount(i % 2 ? 1 : 2);
+    done = true;
+    reader.join();
+    EXPECT(!wrong && soloud.getMaxActiveVoiceCount() == 1, "inconsistent voice limit");
+    soloud.deinit();
+}
+
 // ---- group-destroy --------------------------------------------------------------
 
 void testGroupDestruction()
@@ -1636,6 +1664,8 @@ int main(int argc, char **argv)
         testBusReplay();
     if (run("group-destroy"))
         testGroupDestruction();
+    if (run("voice-limit"))
+        testVoiceLimitReads();
     if (run("stale-handle"))
         testStaleHandle();
     if (run("bit-exact"))

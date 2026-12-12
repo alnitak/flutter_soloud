@@ -104,7 +104,12 @@ namespace SoLoud
 
 	unsigned int Soloud::getMaxActiveVoiceCount() const
 	{
-		return mMaxActiveVoices;
+		// ###### flutter_soloud local patch (voice limit reads) ######
+		// A play can check the limit while another thread resizes the pool.
+		Thread::lockMutex(mAudioThreadMutex);
+		const unsigned int count = mMaxActiveVoices;
+		Thread::unlockMutex(mAudioThreadMutex);
+		return count;
 	}
 
 	unsigned int Soloud::getActiveVoiceCount()
