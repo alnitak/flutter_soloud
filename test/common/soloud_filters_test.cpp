@@ -358,6 +358,20 @@ void lofiSemantic(SoLoud::Filter &f) {
         if (std::fabs(held.at(0, i) - held.at(0, i - 1)) > 1e-4f) changes++;
     // 0.2 s at 1 kHz is ~200 updates.
     CHECK(changes >= 150 && changes <= 230, "lofi 1000 Hz: %u value changes in 0.2 s", changes);
+
+    // A target above a source's rate should pass each sample without
+    // accumulating missed updates to spend when the target drops again.
+    std::unique_ptr<SoLoud::FilterInstance> lofi(f.createInstance());
+    lofi->setFilterParameter(L::SAMPLERATE, 16000);
+    Signal warm(1, 512);
+    lofi->filter(warm.data.data(), 512, 512, 1, 8000, 0);
+    lofi->setFilterParameter(L::SAMPLERATE, 1000);
+    Signal step(1, 16);
+    step.at(0, 0) = 0.5f;
+    lofi->filter(step.data.data(), 16, 16, 1, 8000, 512.0 / 8000);
+    CHECK(step.at(0, 7) == 0.5f && step.at(0, 8) == 0.f,
+          "lofi failed to hold the first sample for 8 frames: %f, %f",
+          step.at(0, 7), step.at(0, 8));
 }
 
 void flangerSemantic(SoLoud::Filter &f) {
