@@ -713,6 +713,34 @@ void countDuringDispatch()
     expectNothingLeft("count during dispatch");
 }
 
+void restartReleasedStream()
+{
+    unsigned int hash = 0;
+    if (setBufferStream(&hash, 1u << 20, /*released*/ 1, 0, 44100, 2,
+                        PCM_F32LE, nullptr, nullptr) != noError)
+        endRun("failed to create released stream");
+    const float frame[2] = {};
+    EXPECT(addAudioDataStream(hash, reinterpret_cast<const unsigned char *>(frame),
+                              sizeof(frame)) == noError, "delivery failed");
+    auto start = [&](unsigned int &h) {
+        return play(hash, 0, 1, 0, true, false, 0, 0, -1, -1, 1, &h);
+    };
+    unsigned int first = 0, next = 0;
+    EXPECT(start(first) == noError, "first stream voice failed");
+    EXPECT(start(next) == bufferStreamCanBePlayedOnlyOnce,
+           "two live voices were allowed on a released stream");
+    soloud_test::armBarrier(DeviceBarrier::voiceEndedBeforeRemoval);
+    BackgroundCall stopping([&] { stop(first); });
+    if (!waitBarrierReachedFor(DeviceBarrier::voiceEndedBeforeRemoval, kProgressMs))
+        endRun("stop did not reach voice-ended dispatch");
+    EXPECT(!soloudTestVoiceIsValid(first), "old voice still alive");
+    EXPECT(start(next) == noError, "the ended voice blocked a released stream restart");
+    soloud_test::releaseBarrier(DeviceBarrier::voiceEndedBeforeRemoval);
+    stopping.join();
+    EXPECT(next && soloudTestVoiceIsValid(next), "lost the restarted stream");
+    disposeSound(hash);
+}
+
 void deliveryDuringPause()
 {
     Target target;
@@ -770,6 +798,7 @@ int main(int argc, char **argv)
         {"lookup", raceLookupsAgainstDisposals},
         {"pause", racePausesAgainstDisposals},
         {"delivery", deliveryDuringPause},
+        {"released", restartReleasedStream},
         {"count", countDuringDispatch},
         {"stale", staleVoiceEnd},
         {"registration", endBeforeRegistration},

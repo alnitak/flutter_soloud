@@ -2783,9 +2783,12 @@ static PlayerErrors checkStreamedFile(const ActiveSound &sound)
 
 size_t Player::voiceCount(ActiveSound &sound)
 {
-    // The voice-ended dispatch erases from the list concurrently.
+    // An ended voice waiting for removeHandle no longer consumes the
+    // released stream. Only a live reader prevents a new play.
     std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
-    return sound.handle.size();
+    return std::count_if(sound.handle.begin(), sound.handle.end(),
+                         [&](const ActiveHandle &voice)
+                         { return soloud.isValidVoiceHandle(voice.handle); });
 }
 
 bool Player::makeRoomForVoice(ActiveSound &sound)
