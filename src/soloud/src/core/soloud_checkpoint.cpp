@@ -1062,7 +1062,8 @@ namespace SoLoud
 			}
 		}
 		mStreamTime = cp.mTime;
-		mGlobalVolume = cp.mGlobalVolume;
+		// ###### flutter_soloud local patch (worklet global volume) ######
+		storeGlobalVolume_internal(cp.mGlobalVolume);
 		mGlobalVolumeFader = cp.mGlobalVolumeFader;
 		// Voices created after the checkpoint are left running (Phase 2
 		// policy), so the voice table must stay at least as tall as it is.

@@ -38,7 +38,9 @@
 //                    read only what the mutex's releases published (meant
 //                    for ThreadSanitizer: the mixer writes the volume during
 //                    a fade); a read right after a set returns the value
-//                    set, and a fade ends at its target. A fade that
+//                    set, and a fade ends at its target. The same with the
+//                    AudioWorklet's getter, whose read also returns at once
+//                    while the audio mutex is held. A fade that
 //                    replaces a running one while a block that has moved the
 //                    volume on is stalled starts from the volume the block
 //                    reached, not the one published before it.
@@ -973,6 +975,36 @@ void testGlobalVolume()
     soloud.deinit();
 }
 
+// The AudioWorklet's getter (useWebGlobalVolumeGetter on this thread): the
+// worklet's callback outputs a block of silence when it finds the audio
+// mutex held, so a read made while another thread holds it returns at once,
+// with the volume last set, instead of holding the mutex itself.
+void testWebGlobalVolumeWhileHeld()
+{
+    std::printf("global-volume: the worklet's read while the audio mutex is held\n");
+    SoLoud::Soloud soloud;
+    if (!initEngine(soloud, false))
+        return;
+    soloud.setGlobalVolume(0.75f);
+    std::atomic<bool> holding{false};
+    std::atomic<bool> read{false};
+    std::thread holder([&] {
+        soloud.lockAudioMutex_internal();
+        holding = true;
+        waitFor([&] { return read.load(); }, kStallMs);
+        soloud.unlockAudioMutex_internal();
+    });
+    EXPECT(waitFor([&] { return holding.load(); }, 5000), "setup: the mutex was not taken");
+    const auto start = Clock::now();
+    const float held = soloud.getGlobalVolume();
+    const double ms = msSince(start);
+    read = true;
+    holder.join();
+    EXPECT(held == 0.75f && ms < kMaxReadMs,
+           "the worklet's getGlobalVolume() read %g in %.1f ms while the audio mutex was held", held, ms);
+    soloud.deinit();
+}
+
 // A fade that replaces a running one while a block is under way. The block
 // moves the volume on (mix_internal()) before it mixes the voices, and a
 // source then stalls in getAudio(): the volume published before the block
@@ -1716,6 +1748,7 @@ int main(int argc, char **argv)
         // Run the same reads against the non-published AudioWorklet path.
         soloud_test::useWebGlobalVolumeGetter = true;
         testGlobalVolume();
+        testWebGlobalVolumeWhileHeld();
         soloud_test::useWebGlobalVolumeGetter = false;
         testGlobalVolumeReplacedMidBlock();
     }

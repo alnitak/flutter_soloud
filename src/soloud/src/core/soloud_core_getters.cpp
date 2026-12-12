@@ -62,12 +62,11 @@ namespace SoLoud
 #endif
 			return mPublishedGlobalVolume.load(std::memory_order_acquire);
 #endif
-		// The worklet does not publish a copy. Its audio mutex is recursive
-		// so the mixer itself can still read the live value mid-block.
-		Thread::lockMutex(mAudioThreadMutex);
-		const float volume = mGlobalVolume;
-		Thread::unlockMutex(mAudioThreadMutex);
-		return volume;
+		// The web publishes no copy. Nor does it take the audio mutex: an
+		// AudioWorklet callback that finds it held outputs a block of
+		// silence, so a read polled from the UI would drop blocks. The value
+		// the last write left, the mixer's own mid-block too.
+		return mGlobalVolumeNow.load(std::memory_order_relaxed);
 	}
 
 	handle Soloud::getHandleFromVoice_internal(unsigned int aVoice) const

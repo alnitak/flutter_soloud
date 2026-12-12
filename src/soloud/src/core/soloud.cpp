@@ -144,7 +144,8 @@ namespace SoLoud
 		mSamplerate = 0;
 		mBufferSize = 0;
 		mFlags = 0;
-		mGlobalVolume = 0;
+		// ###### flutter_soloud local patch (worklet global volume) ######
+		storeGlobalVolume_internal(0);
 		mPlayIndex = 0;
 		mBackendData = NULL;
 		mAudioThreadMutex = NULL;
@@ -744,7 +745,8 @@ namespace SoLoud
 		// ###### flutter_soloud local patch (render-ahead worker) ######
 		// The ring is reallocated below; nothing may be mixing into it.
 		stopRenderWorker_internal();
-		mGlobalVolume = 1;
+		// ###### flutter_soloud local patch (worklet global volume) ######
+		storeGlobalVolume_internal(1);
 		// ###### flutter_soloud local patch (published voice state) ######
 		mPublishedGlobalVolume.store(1, std::memory_order_release);
 		mChannels = aChannels;
@@ -971,7 +973,8 @@ namespace SoLoud
 		globalVolume[0] = mGlobalVolume;
 		if (mGlobalVolumeFader.mActive)
 		{
-			mGlobalVolume = mGlobalVolumeFader.get(mStreamTime);
+			// ###### flutter_soloud local patch (worklet global volume) ######
+			storeGlobalVolume_internal(mGlobalVolumeFader.get(mStreamTime));
 		}
 		globalVolume[1] = mGlobalVolume;
 
@@ -4111,7 +4114,8 @@ namespace SoLoud
 		globalVolume[0] = mGlobalVolume;
 		if (mGlobalVolumeFader.mActive)
 		{
-			mGlobalVolume = mGlobalVolumeFader.get(mStreamTime);
+			// ###### flutter_soloud local patch (worklet global volume) ######
+			storeGlobalVolume_internal(mGlobalVolumeFader.get(mStreamTime));
 		}
 		globalVolume[1] = mGlobalVolume;
 
@@ -4223,7 +4227,8 @@ namespace SoLoud
 		globalVolume[0] = mGlobalVolume;
 		if (mGlobalVolumeFader.mActive)
 		{
-			mGlobalVolume = mGlobalVolumeFader.get(mStreamTime);
+			// ###### flutter_soloud local patch (worklet global volume) ######
+			storeGlobalVolume_internal(mGlobalVolumeFader.get(mStreamTime));
 		}
 		globalVolume[1] = mGlobalVolume;
 

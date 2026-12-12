@@ -1357,6 +1357,17 @@ namespace SoLoud
 		unsigned int mFlags;
 		// Global volume. Applied before clipping.
 		float mGlobalVolume;
+		// ###### flutter_soloud local patch (worklet global volume) ######
+		// mGlobalVolume as last written: every write goes through
+		// storeGlobalVolume_internal(). The web's getGlobalVolume() reads it
+		// without the audio mutex, which an AudioWorklet callback that finds
+		// it held outputs a block of silence for.
+		std::atomic<float> mGlobalVolumeNow;
+		void storeGlobalVolume_internal(float aVolume)
+		{
+			mGlobalVolume = aVolume;
+			mGlobalVolumeNow.store(aVolume, std::memory_order_relaxed);
+		}
 		// Post-clip scaler. Applied after clipping.
 		// ###### flutter_soloud local patch ######
 		// Atomic: clip_internal() runs on the audio thread *after*

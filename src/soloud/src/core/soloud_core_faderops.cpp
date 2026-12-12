@@ -813,7 +813,8 @@ namespace SoLoud
 		{
 			// As setGlobalVolume().
 			mGlobalVolumeFader.mActive = 0;
-			mGlobalVolume = aTo;
+			// ###### flutter_soloud local patch (worklet global volume) ######
+			storeGlobalVolume_internal(aTo);
 		}
 		else
 		{

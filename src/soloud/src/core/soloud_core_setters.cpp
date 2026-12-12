@@ -49,7 +49,8 @@ namespace SoLoud
 		// them.
 		lockAudioMutex_internal();
 		mGlobalVolumeFader.mActive = 0;
-		mGlobalVolume = aVolume;
+		// ###### flutter_soloud local patch (worklet global volume) ######
+		storeGlobalVolume_internal(aVolume);
 		engineStateChanged_internal();
 		unlockAudioMutex_internal();
 	}		
