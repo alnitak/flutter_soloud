@@ -1081,6 +1081,43 @@ void testPausedBirth()
     soloud.deinit();
 }
 
+void testUnmixedBirth(bool onBus)
+{
+    SoLoud::Soloud soloud;
+    Tone source, silent(0);
+    SoLoud::Bus bus;
+    if (!initEngine(soloud, true))
+        return;
+    if (!onBus)
+        soloud.setMaxActiveVoiceCount(1);
+    const auto parent = onBus ? soloud.play(bus, 1, 0, true) : 0;
+    soloud.renderRingTopUp_internal();
+    mixBlock(soloud, true);
+    // A scheduled voice born at the write head has not ticked yet. Replay
+    // that window while the voice cannot mix or consume its start delay.
+    const unsigned int delay = onBus ? 32 : 0;
+    const auto start = soloud.getEngineTime() + double(delay) / kSampleRate;
+    const auto child = onBus ? bus.playScheduled(start, source, 0.25f)
+                             : soloud.playScheduled(start, source, 0.25f);
+    const auto other = soloud.play(silent);
+    EXPECT(child && soloud.getStreamTime(other) > 0, "expected a re-mix");
+    EXPECT(std::fabs(soloud.getStreamPosition(child)) < 1e-9,
+           "%s position %.9f", onBus ? "paused bus" : "virtual", soloud.getStreamPosition(child));
+    std::vector<float> output(kRenderAhead * 2);
+    soloud.mRenderRing.read(output.data(), kRenderAhead);
+    if (onBus)
+        soloud.setPause(parent, false);
+    else
+        soloud.stop(other);
+    soloud.renderRingTopUp_internal();
+    soloud.mRenderRing.read(output.data(), kQuantum);
+    if (delay)
+        EXPECT(output[(delay - 1) * 2] == 0, "lost the requested start delay");
+    EXPECT(output[(kQuantum - 1) * 2] > 0.001f, "%s voice inherited delay",
+           onBus ? "paused bus" : "virtual");
+    soloud.deinit();
+}
+
 // ---- group-destroy --------------------------------------------------------------
 
 void testGroupDestruction()
@@ -1590,7 +1627,11 @@ int main(int argc, char **argv)
         testGlobalVolumeReplacedMidBlock();
     }
     if (run("paused-birth"))
+    {
         testPausedBirth();
+        testUnmixedBirth(false);
+        testUnmixedBirth(true);
+    }
     if (run("bus-replay"))
         testBusReplay();
     if (run("group-destroy"))

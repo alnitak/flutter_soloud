@@ -3941,6 +3941,19 @@ namespace SoLoud
 				// resumes.
 				if (mVoice[i] && mixed[i] && !isHeldByBus_internal(i))
 					mVoice[i]->mStreamPosition += positionStep[i];
+				// ###### flutter_soloud local patch (unmixed voice replay) ######
+				// replayJournal_internal winds the clocks back and adds delay
+				// for whole quanta before a voice was inserted. Even when a
+				// virtual voice or a paused bus prevents mixBus from running,
+				// undo that shift up to clock zero. Any requested start delay
+				// after insertion still waits until the voice can play.
+				else if (mRemixing && mVoice[i] && positionStep[i] > 0 &&
+				         mVoice[i]->mStreamTime < 0.5 / mSamplerate)
+				{
+					mVoice[i]->mStreamPosition += positionStep[i];
+					unsigned int &delay = mVoice[i]->mDelaySamples;
+					delay = delay > aSamples ? delay - aSamples : 0;
+				}
 			}
 			for (i = 0; i < (signed)mHighestVoice; i++)
 			{
