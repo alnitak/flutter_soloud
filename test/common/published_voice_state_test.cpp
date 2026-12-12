@@ -50,7 +50,10 @@
 //   mid-block-pause  A source pauses its own voice inside getAudio() and
 //                    tells another thread, as a pull stream that runs out of
 //                    data does. A read made on its word, before the block
-//                    ends, reads the voice paused, and at once.
+//                    ends, reads the voice paused, and at once. A test
+//                    source, and the plugin's BufferStream and
+//                    PullBufferStream running dry, whose word is their
+//                    buffering callback.
 //   stress           Plays, stops, sets and voice groups on one thread, the
 //                    mixer on another (direct; ring with its device-thread
 //                    top-up), and readers that check every value they read
@@ -58,13 +61,18 @@
 //                    ThreadSanitizer.
 //
 // Null backend, no audio device, no assets: the tests mix by hand, from a
-// mixer thread where they need one. The render worker is held with a test
-// barrier (device_lifecycle_test_hooks.h). Build and run from the
-// flutter_soloud repository root with:
+// mixer thread where they need one. The cases on the plugin's streams start
+// its engine (bindings.cpp) on miniaudio's null backend, and stop its
+// device. The render worker is held with a test barrier
+// (device_lifecycle_test_hooks.h). Build and run from the flutter_soloud
+// repository root with:
 //
 //   ./test/common/published_voice_state_test.sh [--asan|--tsan] [case]
 
+#include "bindings.h"
 #include "device_lifecycle_test_hooks.h"
+#include "enums.h"
+#include "player.h"
 #include "soloud.h"
 #include "soloud_audiosource.h"
 
@@ -72,6 +80,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -82,6 +91,9 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+// The plugin's Player (bindings.cpp), for the cases on its streams.
+extern "C" std::unique_ptr<Player> &player;
 
 namespace {
 
@@ -313,6 +325,7 @@ public:
         mFree = aFree;
     }
     unsigned int blocks() const { return mBlocks.load(); }
+    std::thread::id threadId() const { return mThread.get_id(); }
 
 private:
     void run()
@@ -1166,6 +1179,119 @@ void testMidBlockPause()
     soloud.deinit();
 }
 
+// The plugin's streams do the same when their data runs out in the mix: a
+// BufferStream in its getAudio(), a PullBufferStream in pauseForBuffering().
+// Their word is their buffering callback, made from getAudio() right after
+// the pause; here it stalls the rest of the block. Made on the mixer's
+// thread only: a delivery's buffering check calls it too.
+struct StreamWord
+{
+    std::atomic<std::thread::id> mixer;
+    std::atomic<bool> told{false};
+    std::atomic<bool> stalling{false};
+    std::atomic<unsigned int> handle{0};
+};
+StreamWord gStreamWord;
+
+void onStreamBuffering(bool aIsBuffering, unsigned int aHandle, double)
+{
+    if (!aIsBuffering || std::this_thread::get_id() != gStreamWord.mixer.load() || gStreamWord.told.load())
+        return;
+    gStreamWord.handle.store(aHandle);
+    gStreamWord.stalling.store(true);
+    gStreamWord.told.store(true);
+    std::this_thread::sleep_for(std::chrono::milliseconds(kStallMs));
+    gStreamWord.stalling.store(false);
+}
+
+void onVoiceEnded(unsigned int *aHandle) { std::free(aHandle); }
+void onFileLoaded(enum PlayerErrors *, char *, unsigned int *, uint64_t *) {}
+void onStateChanged(enum PlayerStateEvents *aState) { std::free(aState); }
+void onMoreData(uint64_t) {}
+
+// A stream of 0.2 s of mono float PCM, its data not ended, played on the
+// plugin's engine (its device stopped) and mixed by hand until it runs dry.
+void testMidBlockPauseOfStream(bool aPull)
+{
+    const char *name = aPull ? "PullBufferStream" : "BufferStream";
+    std::printf("mid-block-pause (%s): a stream that runs dry pauses its voice inside getAudio()\n", name);
+    const std::vector<float> pcm(kSampleRate / 5, 0.25f);
+    const unsigned char *bytes = reinterpret_cast<const unsigned char *>(pcm.data());
+    const unsigned int size = static_cast<unsigned int>(pcm.size() * sizeof(float));
+    unsigned int hash = 0;
+    PlayerErrors err;
+    if (aPull)
+    {
+        // A minute long, with 0.2 s of it delivered.
+        err = setPullBufferStream(&hash, 1u << 20, 0.5, kSampleRate, 1, PCM_F32LE,
+                                  uint64_t(kSampleRate) * sizeof(float) * 60, onStreamBuffering, nullptr,
+                                  onMoreData, nullptr);
+        if (err == PlayerErrors::noError)
+            err = addPullBufferDataStream(hash, bytes, size, 0);
+    }
+    else
+    {
+        // Preserved (0), waiting for 0.1 s of data when it runs dry.
+        err = setBufferStream(&hash, 64u << 20, 0, 0.1, kSampleRate, 1, PCM_F32LE, onStreamBuffering, nullptr);
+        if (err == PlayerErrors::noError)
+            err = addAudioDataStream(hash, bytes, size);
+    }
+    EXPECT(err == PlayerErrors::noError, "setup: the %s and its data: error %d", name, static_cast<int>(err));
+    unsigned int h = 0;
+    if (err == PlayerErrors::noError)
+        err = ::play(hash, 0, 1.0f, 0.0f, false, false, 0.0, 0.0, -1, -1, 1.0f, &h);
+    EXPECT(err == PlayerErrors::noError && h != 0, "setup: the %s plays: error %d", name, static_cast<int>(err));
+    if (h == 0)
+    {
+        disposeSound(hash);
+        return;
+    }
+    // The play asked the device to start: stopped again, the test is the
+    // engine's only mixer until its next call into the plugin.
+    EXPECT(stopAudioDevice(1) == PlayerErrors::noError && getAudioDeviceState() == audioDeviceStopped,
+           "setup: the device must stop for the test to mix alone");
+    SoLoud::Soloud &soloud = player->soloud;
+    EXPECT(!soloud.getPause(h), "setup: the %s's voice must play", name);
+    {
+        Mixer mixer(soloud, false);
+        gStreamWord.told.store(false);
+        gStreamWord.mixer.store(mixer.threadId());
+        // 0.46 s: it runs dry in the 18th.
+        mixer.request(40);
+        EXPECT(waitFor([] { return gStreamWord.told.load(); }, 5000), "%s: the voice never ran dry", name);
+        const auto start = Clock::now();
+        const bool paused = soloud.getPause(h);
+        const double ms = msSince(start);
+        EXPECT(gStreamWord.handle.load() == h, "%s: the buffering callback named 0x%08x, the voice is 0x%08x",
+               name, gStreamWord.handle.load(), h);
+        EXPECT(paused, "%s: getPause read the voice playing after its buffering callback said it paused", name);
+        EXPECT(ms < kMaxReadMs, "%s: getPause took %.1f ms: it waited for the block", name, ms);
+        EXPECT(gStreamWord.stalling.load(), "%s: the read outlasted the block: it waited for it", name);
+        mixer.requireIdle("the block never ended");
+        gStreamWord.mixer.store(std::thread::id());
+        EXPECT(soloud.getPause(h), "%s: the voice is not paused after the block", name);
+    }
+    ::stop(h);
+    disposeSound(hash);
+}
+
+void testMidBlockPauseOfStreams()
+{
+    constexpr int64_t kEngineId = 4031;
+    prepareEngineInit(kEngineId);
+    // The last argument, the render-ahead depth: 0 keeps the direct mix
+    // that mix() drives.
+    if (::initEngine(-1, kSampleRate, 2048, 2, 1, 0, 0) != PlayerErrors::noError)
+    {
+        EXPECT(false, "the plugin's engine did not start");
+        return;
+    }
+    setDartEventCallback(onVoiceEnded, onFileLoaded, onStateChanged, kEngineId);
+    testMidBlockPauseOfStream(false);
+    testMidBlockPauseOfStream(true);
+    dispose();
+}
+
 // ---- stress ---------------------------------------------------------------------
 
 // Every voice the controller plays gets a volume and a pan of its own,
@@ -1371,7 +1497,10 @@ int main(int argc, char **argv)
     if (run("bit-exact"))
         testBitExact();
     if (run("mid-block-pause"))
+    {
         testMidBlockPause();
+        testMidBlockPauseOfStreams();
+    }
     if (run("stress"))
     {
         testStress(false);
