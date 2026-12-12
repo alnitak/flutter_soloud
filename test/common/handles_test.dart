@@ -56,4 +56,83 @@ void main() {
       reason: '${sound.handles.length} handles left after the sound ended',
     );
   });
+
+  // getPosition() gives 0 for a handle that has ended: its event carries the
+  // position, for a seek bar to stay where the sound ended (#650).
+  group('the position of an ended handle', () {
+    const second = Duration(seconds: 1);
+
+    Future<StreamSoundEvent> ended(AudioSource sound, SoundHandle handle) =>
+        sound.soundEvents
+            .firstWhere(
+              (e) =>
+                  e.event == SoundEventType.handleIsNoMoreValid &&
+                  e.handle == handle,
+            )
+            .timeout(const Duration(seconds: 3));
+
+    Matcher about(Duration expected, {int withinMs = 60}) =>
+        predicate<Duration>(
+          (d) => (d - expected).inMilliseconds.abs() <= withinMs,
+          'within $withinMs ms of $expected',
+        );
+
+    test('played to its end: the length of the sound', () async {
+      const duration = Duration(milliseconds: 310);
+      final sound = await loadSine(duration: duration);
+      final handle = SoLoud.instance.play(sound);
+      final event = await ended(sound, handle);
+      expect(event.position, about(duration, withinMs: 1));
+      expect(
+        event.position,
+        lessThanOrEqualTo(SoLoud.instance.getLength(sound)),
+      );
+      expect(SoLoud.instance.getPosition(handle), Duration.zero);
+    });
+
+    test('stopped: where it was', () async {
+      final sound = await loadSine(duration: second * 5);
+      final handle = SoLoud.instance.play(sound);
+      SoLoud.instance.seek(handle, second * 2).ignore();
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      final event = ended(sound, handle);
+      final before = SoLoud.instance.getPosition(handle);
+      await SoLoud.instance.stop(handle);
+      expect(before, greaterThan(second * 2));
+      expect((await event).position, about(before));
+    });
+
+    test('paused, then stopped: where it was paused', () async {
+      final sound = await loadSine(duration: second * 5);
+      final handle = SoLoud.instance.play(sound, paused: true);
+      SoLoud.instance.seek(handle, second * 3).ignore();
+      final event = ended(sound, handle);
+      await SoLoud.instance.stop(handle);
+      expect((await event).position, about(second * 3, withinMs: 1));
+    });
+
+    test('each handle of a sound has its own', () async {
+      final sound = await loadSine(duration: second * 5);
+      final first = SoLoud.instance.play(sound, paused: true);
+      final last = SoLoud.instance.play(sound, paused: true);
+      SoLoud.instance.seek(first, second).ignore();
+      SoLoud.instance.seek(last, second * 4).ignore();
+      final events = Future.wait([ended(sound, first), ended(sound, last)]);
+      SoLoud.instance.stopAudioSource(sound);
+      expect(
+        [for (final e in await events) e.position.inMilliseconds],
+        [1000, 4000],
+      );
+    });
+
+    test('a disposed sound: zero, with no handle', () async {
+      final sound = await loadSine();
+      final event = sound.soundEvents.firstWhere(
+        (e) => e.event == SoundEventType.soundDisposed,
+      );
+      await SoLoud.instance.disposeSource(sound);
+      expect((await event).handle.isError, isTrue);
+      expect((await event).position, Duration.zero);
+    });
+  });
 }

@@ -115,7 +115,7 @@ void clearRequests() {
   gRequests.clear();
 }
 
-void onVoiceEnded(unsigned int *h) { std::free(h); }
+void onVoiceEnded(unsigned int, double) {}
 void onFileLoaded(enum PlayerErrors *, char *, unsigned int *, uint64_t *) {}
 void onStateChanged(enum PlayerStateEvents *s) { std::free(s); }
 

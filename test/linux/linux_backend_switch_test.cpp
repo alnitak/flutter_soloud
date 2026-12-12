@@ -57,7 +57,7 @@ extern "C"
     int getIsValidVoiceHandle(unsigned int handle);
     double getEngineTime();
     enum AudioDeviceState getAudioDeviceState();
-    void setDartEventCallback(void (*voice_ended)(unsigned int *),
+    void setDartEventCallback(void (*voice_ended)(unsigned int, double),
                               void (*file_loaded)(enum PlayerErrors *, char *,
                                                   unsigned int *, uint64_t *),
                               void (*state_changed)(enum PlayerStateEvents *),
@@ -144,7 +144,7 @@ static const char *backendName(unsigned b)
     }
 }
 
-static void onVoiceEnded(unsigned int *h) { std::free(h); }
+static void onVoiceEnded(unsigned int, double) {}
 static void onFileLoaded(enum PlayerErrors *e, char *n, unsigned int *h,
                          uint64_t *c)
 {

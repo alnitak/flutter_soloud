@@ -151,6 +151,21 @@ namespace SoLoud
 		}
 	}
 
+	// ###### flutter_soloud local patch (position of an ended voice) ######
+	time Soloud::endedPosition_internal(const AudioSourceInstance *aVoice) const
+	{
+		time position = aVoice->mStreamPosition;
+		// Nothing left to read: the end of the source is where the last read
+		// ended. Not hasEnded(), which may look at a source being destroyed.
+		if (aVoice->mSourceDrained && aVoice->mBaseSamplerate > 0)
+		{
+			const time end = (time)aVoice->mSourceSamplePosition / (time)aVoice->mBaseSamplerate;
+			if (position > end)
+				position = end;
+		}
+		return position > 0 ? position : 0;
+	}
+
 	void Soloud::stopVoice_internal(unsigned int aVoice)
 	{
 		SOLOUD_ASSERT(aVoice < VOICE_COUNT);
@@ -231,7 +246,7 @@ namespace SoLoud
 			if (mEndedVoiceCount < VOICE_COUNT)
 			{
 				handle endedHandle = (aVoice + 1) | (playIndex << 12);
-				mEndedVoiceQueue[mEndedVoiceCount++] = endedHandle;
+				mEndedVoiceQueue[mEndedVoiceCount++] = {endedHandle, endedPosition_internal(v)};
 			}
 
 			// ###### flutter_soloud local patch (retired voices) ######

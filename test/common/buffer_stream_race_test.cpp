@@ -124,10 +124,7 @@ void clearBufferingEvents() {
 }
 
 std::atomic<unsigned int> gLastEnded{0};
-void onVoiceEnded(unsigned int *h) {
-    gLastEnded.store(*h);
-    std::free(h);
-}
+void onVoiceEnded(unsigned int h, double) { gLastEnded.store(h); }
 void onFileLoaded(enum PlayerErrors *e, char *n, unsigned int *h,
                   uint64_t *t) {
     (void)e; (void)n; (void)h; (void)t;

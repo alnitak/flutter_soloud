@@ -1490,7 +1490,7 @@ void onStreamBuffering(bool aIsBuffering, unsigned int aHandle, double)
     gStreamWord.stalling.store(false);
 }
 
-void onVoiceEnded(unsigned int *aHandle) { std::free(aHandle); }
+void onVoiceEnded(unsigned int, double) {}
 void onFileLoaded(enum PlayerErrors *, char *, unsigned int *, uint64_t *) {}
 void onStateChanged(enum PlayerStateEvents *aState) { std::free(aState); }
 void onMoreData(uint64_t) {}

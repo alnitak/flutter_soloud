@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -204,6 +205,7 @@ struct Rig {
 struct CallbackState {
     SoLoud::Soloud* engine = nullptr;
     std::vector<unsigned int> handles;
+    std::vector<double> positions;
     std::mutex handlesMutex;
     // Set if the callback ever ran while the engine believed it was inside the
     // audio mutex. This is exactly the condition the fix rules out.
@@ -227,7 +229,7 @@ struct CallbackState {
 
 CallbackState* gState = nullptr;
 
-void recordVoiceEnded(unsigned int* handle) {
+void recordVoiceEnded(unsigned int* handle, double position) {
     CallbackState* state = gState;
     if (state == nullptr)
         return;
@@ -247,6 +249,7 @@ void recordVoiceEnded(unsigned int* handle) {
     {
         std::lock_guard<std::mutex> lock(state->handlesMutex);
         state->handles.push_back(*handle);
+        state->positions.push_back(position);
     }
 
     // Take the embedder lock the way flutter_soloud's callback takes
@@ -607,9 +610,86 @@ void testLockOrderInversionDoesNotDeadlock() {
     gState = nullptr;
 }
 
+// The position that comes with the event: getStreamPosition() gives 0 for the
+// handle by then (#650).
+void testCallbackGetsThePositionTheVoiceEndedAt() {
+    std::printf("Test: voice-ended callback gets the position the voice ended "
+                "at\n");
+    Watchdog watchdog(__func__, std::chrono::seconds(10));
+
+    Rig rig;
+    CallbackState state;
+    gState = &state;
+    rig.engine.setVoiceEndedCallback(recordVoiceEnded);
+    const double block = static_cast<double>(kBufferSize) / kSampleRate;
+    const auto expectLast = [&](const char* what, double expected) {
+        EXPECT(!state.positions.empty() &&
+                   std::fabs(state.positions.back() - expected) < 1e-6,
+               "%s: ended at %f instead of %f", what,
+               state.positions.empty() ? -1.0 : state.positions.back(),
+               expected);
+        state.positions.clear();
+    };
+
+    // Stopped: where it was.
+    SoLoud::handle handle = rig.startVoice(rig.source);
+    rig.mix();
+    rig.mix();
+    rig.mix();
+    const double before = rig.engine.getStreamPosition(handle);
+    rig.engine.stop(handle);
+    expectLast("stop()", before);
+    EXPECT(std::fabs(before - 3 * block) < 1e-6, "position before the stop: %f",
+           before);
+
+    // Played to its end, which is inside a block: the position advances by
+    // whole blocks, and the voice outlives its last sample.
+    SilenceSource shortSource(700);
+    rig.startVoice(shortSource);
+    for (int i = 0; i < 8 && state.positions.empty(); ++i)
+        rig.mix();
+    expectLast("natural end", 700.0 / kSampleRate);
+
+    // The same at another speed: the position is the one in the source.
+    handle = rig.startVoice(shortSource);
+    rig.engine.setRelativePlaySpeed(handle, 0.5f);
+    for (int i = 0; i < 12 && state.positions.empty(); ++i)
+        rig.mix();
+    expectLast("natural end at half speed", 700.0 / kSampleRate);
+
+    // A scheduled stop inside a block, at normal and at double speed.
+    for (const float speed : {1.0f, 2.0f}) {
+        handle = rig.startVoice(rig.source);
+        rig.engine.setRelativePlaySpeed(handle, speed);
+        rig.mix();
+        rig.engine.scheduleStopAt(
+            handle, rig.engine.getEngineTime() + 100.0 / kSampleRate);
+        rig.mix();
+        expectLast("scheduled stop",
+                   (kBufferSize + 100) * static_cast<double>(speed) /
+                       kSampleRate);
+    }
+
+    // Never mixed.
+    handle = rig.engine.play(rig.source, 1.0f, 0.0f, true);
+    rig.engine.stop(handle);
+    expectLast("stopped while paused at the start", 0);
+
+    // Moved, then stopped before the next block.
+    handle = rig.startVoice(shortSource);
+    rig.mix();
+    rig.mix();
+    EXPECT(rig.engine.seek(handle, 0.25) == SoLoud::SO_NO_ERROR, "seek failed");
+    rig.engine.stop(handle);
+    expectLast("stopped after a seek", 0.25);
+
+    gState = nullptr;
+}
+
 }  // namespace
 
 int main() {
+    testCallbackGetsThePositionTheVoiceEndedAt();
     testCallbackRunsWithAudioMutexReleased();
     testNaturalEndOfStreamDispatchesOutsideMutex();
     testMultipleEndedVoicesArriveInQueueOrder();

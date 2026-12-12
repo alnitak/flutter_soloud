@@ -683,7 +683,7 @@ std::atomic<unsigned int> gEndedHandle{0};
 std::atomic<int> gEndedCalls{0};
 std::atomic<int> gInactiveCalls{0};
 
-void recordVoiceEnded(unsigned int* handle)
+void recordVoiceEnded(unsigned int* handle, double)
 {
     gEndedHandle.store(*handle);
     gEndedThread.store(std::this_thread::get_id());

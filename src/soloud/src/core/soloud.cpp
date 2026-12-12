@@ -3315,6 +3315,10 @@ namespace SoLoud
 				if (stopAfterProduce)
 				{
 					voice->mStopSamplesLeft = -1;
+					// ###### flutter_soloud local patch (position of an ended voice) ######
+					// It has advanced by the whole block: back to the stop.
+					voice->mStreamPosition -= (time)(aSamplesToRead - samplesToProduce) /
+						(time)aSamplerate * (time)voice->mOverallRelativePlaySpeed;
 					stopVoice_internal(mActiveVoice[i]);
 				}
 				// ###### flutter_soloud local patch (voice tail) ######
@@ -3373,6 +3377,10 @@ namespace SoLoud
 				{
 					if (voice->mStopSamplesLeft <= (long long)aSamplesToRead)
 					{
+						// ###### flutter_soloud local patch (position of an ended voice) ######
+						// As in the audible branch.
+						voice->mStreamPosition -= (time)((long long)aSamplesToRead - voice->mStopSamplesLeft) /
+							(time)aSamplerate * (time)voice->mOverallRelativePlaySpeed;
 						voice->mStopSamplesLeft = -1;
 						stopVoice_internal(mActiveVoice[i]);
 						continue;
@@ -4539,7 +4547,7 @@ namespace SoLoud
 		SOLOUD_ASSERT(mInsideAudioThreadMutex);
 		SOLOUD_ASSERT(!mDispatchingEndedVoices);
 
-		unsigned int endedVoices[VOICE_COUNT];
+		EndedVoice endedVoices[VOICE_COUNT];
 		unsigned int endedVoiceCount;
 		unsigned int i;
 
@@ -4576,8 +4584,8 @@ namespace SoLoud
 				if (voiceEndedCallback == nullptr)
 					break;
 
-				unsigned int handle = endedVoices[i];
-				voiceEndedCallback(&handle);
+				unsigned int handle = endedVoices[i].mHandle;
+				voiceEndedCallback(&handle, endedVoices[i].mPosition);
 			}
 
 			// Re-acquire to look for handles queued during the dispatch. No

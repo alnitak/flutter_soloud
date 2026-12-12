@@ -85,7 +85,7 @@ public:
   static std::vector<PlaybackDevice> listPlaybackDevices();
 
   /// @brief Set a function callback triggered when a voice is stopped/ended.
-  void setVoiceEndedCallback(void (*voiceEndedCallback)(unsigned int *));
+  void setVoiceEndedCallback(void (*voiceEndedCallback)(unsigned int *, double));
 
   /// @brief Set a function callback triggered after a voice stops or becomes
   /// paused and the SoLoud audio mutex has been released. It runs on the

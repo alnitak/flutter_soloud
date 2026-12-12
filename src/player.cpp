@@ -348,7 +348,7 @@ void Player::dispose()
     soloud.deinit();
 }
 
-void Player::setVoiceEndedCallback(void (*voiceEndedCallback)(unsigned int *))
+void Player::setVoiceEndedCallback(void (*voiceEndedCallback)(unsigned int *, double))
 {
     soloud.setVoiceEndedCallback(voiceEndedCallback);
 }

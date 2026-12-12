@@ -99,7 +99,7 @@ extern "C"
                                  unsigned int renderAheadFrames);
     void dispose();
     int isInited();
-    void setDartEventCallback(void (*voice_ended)(unsigned int *),
+    void setDartEventCallback(void (*voice_ended)(unsigned int, double),
                               void (*file_loaded)(enum PlayerErrors *, char *,
                                                   unsigned int *, uint64_t *),
                               void (*state_changed)(enum PlayerStateEvents *),
@@ -272,11 +272,7 @@ std::atomic<unsigned int> gLastFileLoadedHash{0};
 
 // Stand-ins for the Dart trampolines. Native code owns the pointers it hands
 // over, exactly as the real callables do.
-void onVoiceEnded(unsigned int *handle)
-{
-    std::free(handle);
-    ++gVoiceEndedCalls;
-}
+void onVoiceEnded(unsigned int, double) { ++gVoiceEndedCalls; }
 
 void onFileLoaded(enum PlayerErrors *error, char *name, unsigned int *hash,
                   uint64_t *counter)
