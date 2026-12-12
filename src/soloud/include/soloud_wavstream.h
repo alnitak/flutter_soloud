@@ -163,8 +163,8 @@ namespace SoLoud
 		unsigned int mHeadStart;
 		unsigned int mHeadEnd;
 		// The file's length when it opened: what the head and the reader
-		// hold. And its length as last seen: more once a read past it found
-		// the file grown (length() reports it).
+		// hold. And its length as last seen: more once a read past it, or
+		// length(), found the file grown (length() reports it).
 		unsigned int mLength;
 		unsigned int mSeenLength;
 		unsigned int mPos;

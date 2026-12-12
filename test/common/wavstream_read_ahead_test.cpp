@@ -47,6 +47,8 @@
 
 #include "soloud.h"
 #include "soloud_file.h"
+// Before soloud_wavstream.h, which declares drflac only without it.
+#include "dr_flac.h"
 #include "soloud_wavstream.h"
 
 #include "../support/temp_dir.h"
@@ -86,6 +88,13 @@
 #ifndef SANITIZED
 #define SANITIZED 0
 #endif
+
+// The callback a voice's FLAC decoder seeks its file with
+// (soloud_wavstream.cpp). Like dr_mp3's and dr_wav's, it refuses an offset
+// past the file's length().
+namespace SoLoud {
+drflac_bool32 drflac_seek_func(void *pUserData, int offset, drflac_seek_origin origin);
+}
 
 namespace {
 
@@ -549,6 +558,44 @@ void testGrowingFileReadAhead() {
     file.seek(0);
     std::vector<unsigned char> again(bytes.size());
     CHECK(file.read(again.data(), (unsigned int)again.size()) == bytes.size() && again == bytes, "growing ahead: again");
+}
+
+// A file still being written grows while its voice plays from the head and
+// the ring, and the voice seeks into what was appended (a FLAC's seek table
+// points there) before any read reached the length at open: the decoder's
+// seek goes there, as through a DiskFile, which asks the file its length.
+void testGrowingFileSeek() {
+    std::printf("with a head and a reader, a decoder seeks into what a growing file appended, as a DiskFile\n");
+    const std::string path = gDir + "/growing_seek.bin";
+    std::vector<unsigned char> bytes = randomBytes(300 * 1024, 37);
+    writeFile(path, bytes);
+    SoLoud::ReadAheadFile file;
+    CHECK(file.open(path.c_str(), headOf(path, 64 * 1024), 64 * 1024) == SoLoud::SO_NO_ERROR, "growing seek: open");
+    CHECK(file.isReadingAhead(), "growing seek: a reader");
+    // Its start from the head, as a decoder reads its header.
+    std::vector<unsigned char> got(4096);
+    CHECK(file.read(got.data(), 4096) == 4096 && std::memcmp(got.data(), bytes.data(), 4096) == 0,
+          "growing seek: its start");
+    CHECK(file.length() == bytes.size(), "growing seek: length %u at open", file.length());
+    const std::vector<unsigned char> more = randomBytes(100 * 1024, 38);
+    appendToFile(path, more);
+    const unsigned int atOpen = (unsigned int)bytes.size();
+    bytes.insert(bytes.end(), more.begin(), more.end());
+
+    const unsigned int target = atOpen + 50 * 1024 + 7;
+    CHECK(SoLoud::drflac_seek_func(&file, (int)target, DRFLAC_SEEK_SET) == DRFLAC_TRUE,
+          "growing seek: a seek to %u, past the length at open (%u), refused", target, atOpen);
+    CHECK(file.pos() == target, "growing seek: at %u, not %u", file.pos(), target);
+    unsigned int n = file.read(got.data(), 4096);
+    CHECK(n == 4096 && std::memcmp(got.data(), bytes.data() + target, n) == 0,
+          "growing seek: read %u bytes, not those appended", n);
+    CHECK(file.length() == bytes.size(), "growing seek: length %u of %zu", file.length(), bytes.size());
+    // From the end, as a decoder looks for a tag there: the end now.
+    CHECK(SoLoud::drflac_seek_func(&file, -1000, DRFLAC_SEEK_END) == DRFLAC_TRUE && file.pos() == bytes.size() - 1000,
+          "growing seek: 1000 bytes from the end at %u, not %zu", file.pos(), bytes.size() - 1000);
+    n = file.read(got.data(), 4096);
+    CHECK(n == 1000 && std::memcmp(got.data(), bytes.data() + bytes.size() - 1000, n) == 0 && file.eof(),
+          "growing seek: read %u bytes up to its end", n);
 }
 
 void testFileGoneUnderHead() {
@@ -1483,6 +1530,7 @@ int main(int argc, char **argv) {
     testTouchedFile();
     testGrowingFileDirect();
     testGrowingFileReadAhead();
+    testGrowingFileSeek();
     testFileGoneUnderHead();
     testSteadyState();
     testSeekWakesReader();

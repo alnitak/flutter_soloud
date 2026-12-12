@@ -682,6 +682,16 @@ namespace SoLoud
 		// file's own too (the next read from it seeks first).
 		mEof = false;
 		mDiskAtPos = false;
+		// And, as DiskFile's, the file's length now: a file still being
+		// written (a download) may have grown since a read last reached its
+		// end, and the decoders check every seek against this, so a seek into
+		// what was appended since would fail. One fstat, on the voice's
+		// thread (the audio thread at a decoder's seek): no more than
+		// DiskFile::length()'s fseek and ftell there, which a voice made
+		// before the read-ahead. It never shrinks: what a read saw stays.
+		ReadAheadFileIdentity id;
+		if (readAheadFileIdentity(mDisk.mFileHandle, id) && id.size > mSeenLength)
+			mSeenLength = id.size < kLargestReadAheadFile ? (unsigned int)id.size : (unsigned int)kLargestReadAheadFile;
 		return mSeenLength;
 	}
 
@@ -849,7 +859,7 @@ namespace SoLoud
 		// Past the file's length when it opened, all the head and the reader
 		// hold. A file still being written (a download) grows past it, and a
 		// DiskFile reads on: so does this, from the file, if the file is
-		// longer now. Only here does the voice ask the file its length.
+		// longer now (here, and in length()).
 		bool atEnd = done < aBytes && mPos >= mLength;
 		if (atEnd && mPos >= mSeenLength)
 		{
