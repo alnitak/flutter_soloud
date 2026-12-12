@@ -654,9 +654,7 @@ void BufferStream::setDataIsEnded() {
                                        decoded.size(), &allDataAdded) *
                        sizeof(float);
       }
-      checkBuffering(static_cast<unsigned int>(bytesWritten));
-      mUncompressedBytesReceived += bytesWritten;
-      mSampleCount += static_cast<unsigned int>(bytesWritten / sizeof(float));
+      checkBufferingAndCount(bytesWritten);
     } else {
       break;
     }
@@ -695,11 +693,8 @@ void BufferStream::setDataIsEnded() {
                            sizeof(float);
           }
           SOLOUD_TEST_BARRIER(bufferStreamBackgroundDecoded);
-          if (!checkBufferingFromDecodeThread(
-                  static_cast<unsigned int>(bytesWritten)))
+          if (!checkBufferingAndCountFromDecodeThread(bytesWritten))
             break;
-          mUncompressedBytesReceived += bytesWritten;
-          mSampleCount += static_cast<unsigned int>(bytesWritten / sizeof(float));
 
           if (!allDataAdded) {
             // Buffer capacity reached; wait for playback to read and free space
@@ -853,23 +848,43 @@ PlayerErrors BufferStream::addData(const void *aData, unsigned int aDataLen,
     }
   }
 
-  if (allDataAdded)
-    checkBuffering(static_cast<unsigned int>(bytesWritten));
-  mUncompressedBytesReceived += bytesWritten;
-
-  mSampleCount += static_cast<unsigned int>(bytesWritten / sizeof(float));
+  if (allDataAdded) {
+    checkBufferingAndCount(bytesWritten);
+    return PlayerErrors::noError;
+  }
 
   // data has been added to the buffer, but not all because reached its full
   // capacity. So mark this stream as ended and no more data can be added.
-  if (!allDataAdded) {
+  // Like setDataIsEnded(), drain even a buffer shorter than the threshold.
+  // Publish the final sample count before waking the mixer, in the same
+  // hold of sounds_mutex as the check (see checkBufferingAndCount()).
+  withSoundsLock([&] {
+    countAdded(bytesWritten);
     dataIsEnded = true;
-    // Like setDataIsEnded(), drain even a buffer shorter than the
-    // threshold. Publish the final sample count before waking the mixer.
-    checkBuffering(0);
-    return PlayerErrors::pcmBufferFull;
-  }
+    checkBufferingHoldingSoundsLock(0);
+  });
+  return PlayerErrors::pcmBufferFull;
+}
 
-  return PlayerErrors::noError;
+void BufferStream::countAdded(size_t bytesWritten) {
+  mUncompressedBytesReceived += bytesWritten;
+  mSampleCount += static_cast<unsigned int>(bytesWritten / sizeof(float));
+}
+
+void BufferStream::withSoundsLock(const std::function<void()> &work) {
+  if (mThePlayer == nullptr)
+    work();
+  else
+    mThePlayer->runWithSoundsLock(work);
+}
+
+void BufferStream::checkBufferingAndCount(size_t bytesWritten) {
+  // The check adds [bytesWritten] to the length it reads: count them after.
+  withSoundsLock([&] {
+    checkBufferingHoldingSoundsLock(static_cast<unsigned int>(bytesWritten));
+    SOLOUD_TEST_BARRIER(bufferStreamChecked);
+    countAdded(bytesWritten);
+  });
 }
 
 void BufferStream::checkBuffering(unsigned int afterAddingBytesCount) {
@@ -878,13 +893,16 @@ void BufferStream::checkBuffering(unsigned int afterAddingBytesCount) {
       [&] { checkBufferingHoldingSoundsLock(afterAddingBytesCount); });
 }
 
-bool BufferStream::checkBufferingFromDecodeThread(
-    unsigned int afterAddingBytesCount) {
+bool BufferStream::checkBufferingAndCountFromDecodeThread(
+    size_t bytesWritten) {
 #ifdef __EMSCRIPTEN__
-  checkBuffering(afterAddingBytesCount);
+  checkBufferingAndCount(bytesWritten);
   return true;
 #else
-  if (mThePlayer == nullptr) return true;
+  if (mThePlayer == nullptr) {
+    countAdded(bytesWritten);
+    return true;
+  }
   // A reset or a disposal holds sounds_mutex while it stops this thread and
   // waits for it, so the thread only tries the mutex, and gives up once it
   // is being stopped. A disposal marks the stream destroyed under the mutex,
@@ -894,7 +912,11 @@ bool BufferStream::checkBufferingFromDecodeThread(
     return mIsDestroyed.load() || mStopBackgroundDecode.load();
   };
   return mThePlayer->runWithSoundsLock(
-      [&] { checkBufferingHoldingSoundsLock(afterAddingBytesCount); },
+      [&] {
+        checkBufferingHoldingSoundsLock(
+            static_cast<unsigned int>(bytesWritten));
+        countAdded(bytesWritten);
+      },
       stopping);
 #endif
 }

@@ -37,6 +37,13 @@
 //   stuck-decoder Once the input has ended, the decoder keeps reporting data
 //                 that it never yields, or fails. The voice must still end
 //                 after the audio decoded before.
+//   play-during-delivery
+//                 A delivery that brings the stream all the audio it needs
+//                 ahead parks after its buffering check, which found no
+//                 voice, and before it counts that audio in the stream's
+//                 length; a play() is made meanwhile. Once the delivery has
+//                 returned, the new voice must be playing, not paused to
+//                 buffer with nothing left to wake it.
 //
 // A scenario that deadlocks cannot be cleaned up after: the run then prints
 // its counts and exits with failure.
@@ -775,6 +782,40 @@ void endDuringDecode() {
     disposeSound(hash);
 }
 
+/// A play() made while a delivery is between its buffering check and the
+/// count of what it added: the new voice must not stay paused to buffer.
+void playDuringDelivery() {
+    std::printf("play-during-delivery: a play between a delivery's check and its count\n");
+    unsigned int hash = 0;
+    EXPECT(setBufferStream(&hash, 64u << 20, kPreserved, 0.5, kSampleRate,
+                           kChannels, kPcmF32, onBuffering, nullptr) == noError,
+           "stream setup");
+    soloud_test::armBarrier(DeviceBarrier::bufferStreamChecked);
+    std::thread delivery([hash] { deliverSeconds(hash, 1.0); });
+    if (!barrierReached(DeviceBarrier::bufferStreamChecked, 5000))
+        deadlocked("the delivery never reached its count");
+    // The play takes sounds_mutex, which the delivery may hold there: it
+    // can wait for the delivery's count, never for longer.
+    auto voice = std::make_shared<std::atomic<unsigned int>>(0);
+    auto played = std::make_shared<std::atomic<bool>>(false);
+    std::thread([hash, voice, played] {
+        voice->store(playVoice(hash));
+        played->store(true);
+    }).detach();
+    for (int i = 0; i < 60 && !played->load(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    soloud_test::releaseBarrier(DeviceBarrier::bufferStreamChecked);
+    delivery.join();
+    for (int i = 0; i < 1000 && !played->load(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    if (!played->load())
+        deadlocked("the play never returned");
+    const unsigned int v = voice->load();
+    EXPECT(v != 0 && getIsValidVoiceHandle(v), "the play made no voice");
+    EXPECT(!getPause(v), "the new voice is paused to buffer with a second of audio ahead");
+    disposeSound(hash);
+}
+
 void stress() {
     stressPreserved();
     stressReleased();
@@ -803,6 +844,7 @@ int main(int argc, char **argv) {
     if (want("advance-check")) advanceDuringCheck();
     if (want("end-during-decode")) endDuringDecode();
     if (want("stuck-decoder")) stuckDecoder();
+    if (want("play-during-delivery")) playDuringDelivery();
     if (want("stress")) stress();
 
     dispose();

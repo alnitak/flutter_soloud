@@ -150,6 +150,10 @@ namespace soloud_test
     voiceGroupBeforeLock,
     /// A push stream delivery is about to decode its encoded bytes.
     bufferStreamDecoding,
+    /// A BufferStream delivery has checked its voices' buffering with the
+    /// data it added and is about to count that data in the stream's
+    /// length. A play() made meanwhile must not read the length without it.
+    bufferStreamChecked,
     barrierCount
   };
 
