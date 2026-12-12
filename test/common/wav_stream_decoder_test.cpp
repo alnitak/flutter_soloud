@@ -23,8 +23,9 @@
 //   seek         prepareForSeek(target interleaved sample, timeToByteOffset)
 //                then the data from that offset: the output starts at the
 //                target; also when another seek comes before any data
-//   adpcm-seek   the same on an IMA ADPCM file, whose frames are in blocks of
-//                4-bit samples (KNOWN BUG P15)
+//   adpcm        IMA and Microsoft ADPCM, whose frames are in blocks of 4-bit
+//                samples: in pieces, and after a seek into a block, the same
+//                samples as the file decoded at once
 //
 // Needs no audio device and no assets. The script builds it with the whole
 // stream decoder set (so it needs the Xiph libraries too, and skips without).
@@ -468,57 +469,137 @@ static void testSeek() {
   }
 }
 
-static void testAdpcmSeek() {
-  std::printf("case: adpcm-seek\n");
-  // Each block holds one value: its header has it as the first sample, and
-  // codes of 0 at the smallest step do not move from it.
-  const int rate = 8000, blockBytes = 256, blockFrames = (256 - 4) * 2 + 1;
-  const int blocks = 4 * rate / blockFrames;
-  const auto valueOf = [](int block) { return (int16_t)(1000 + block * 100); };
+// ADPCM: 4-bit samples in blocks of [blockBytes], each with a header that
+// holds the state of the decoder. Any bytes decode to something, so the blocks
+// are random ones and the reference is the file decoded in one piece.
+struct AdpcmSpec {
+  bool ima = true; ///< IMA (DVI) ADPCM, or Microsoft's
+  int channels = 1;
+  int blockBytes = 256;
+  int blocks = 70;
+};
+
+static int adpcmFramesPerBlock(const AdpcmSpec &s) {
+  const int header = (s.ima ? 4 : 7) * s.channels;
+  return (s.blockBytes - header) * 2 / s.channels + (s.ima ? 1 : 2);
+}
+
+// [dropped]: the frames of the last block the header says are not audio.
+static Bytes makeAdpcm(const AdpcmSpec &s, int rate, int dropped) {
+  uint32_t lcg = 4242;
+  const auto next = [&lcg]() {
+    lcg = lcg * 1664525u + 1013904223u;
+    return (int)((lcg >> 16) & 0xff);
+  };
+  const int perBlock = adpcmFramesPerBlock(s);
   Bytes body;
   tag(body, "WAVE");
   tag(body, "fmt ");
   le32(body, 20);
-  le16(body, 0x11); // IMA (DVI) ADPCM
-  le16(body, 1);
+  le16(body, s.ima ? 0x11 : 0x02);
+  le16(body, s.channels);
   le32(body, rate);
-  le32(body, rate * blockBytes / blockFrames);
-  le16(body, blockBytes);
+  le32(body, (uint32_t)((int64_t)rate * s.blockBytes / perBlock));
+  le16(body, s.blockBytes);
   le16(body, 4);
   le16(body, 2);
-  le16(body, blockFrames);
+  le16(body, perBlock);
   tag(body, "fact");
   le32(body, 4);
-  le32(body, blocks * blockFrames);
+  le32(body, s.blocks * perBlock - dropped);
   tag(body, "data");
-  le32(body, blocks * blockBytes);
-  for (int b = 0; b < blocks; ++b) {
-    le16(body, (uint16_t)valueOf(b));
-    le16(body, 0);
-    body.insert(body.end(), blockBytes - 4, 0);
+  le32(body, s.blocks * s.blockBytes);
+  for (int b = 0; b < s.blocks; ++b) {
+    const size_t start = body.size();
+    if (s.ima) {
+      for (int c = 0; c < s.channels; ++c) {
+        le16(body, next() * 64);
+        le16(body, next() % 60); // step index
+      }
+    } else {
+      for (int c = 0; c < s.channels; ++c) body.push_back(next() % 7);
+      for (int c = 0; c < s.channels; ++c) le16(body, 16 + next());
+      for (int c = 0; c < s.channels * 2; ++c) le16(body, next() * 64);
+    }
+    while (body.size() < start + s.blockBytes) body.push_back(next());
   }
+  // What follows the data is not audio.
+  tag(body, "LIST");
+  le32(body, 4000);
+  for (int i = 0; i < 4000; ++i) body.push_back(next());
   Bytes file;
   tag(file, "RIFF");
   le32(file, (uint32_t)body.size());
   file.insert(file.end(), body.begin(), body.end());
+  return file;
+}
 
-  WavDecoderWrapper wr;
-  Out first = decodeWrapper(wr, file, 4096);
-  CHECK(first.pcm.size() >= (size_t)blockFrames &&
-            first.pcm[0] == valueOf(0) / 32768.0f,
-        "%zu samples from the start", first.pcm.size());
-  const int frame = 2 * rate;
-  const uint64_t off = wr.timeToByteOffset(2.0);
-  wr.prepareForSeek(frame, off);
-  Bytes in(file.begin() + off, file.end());
-  int sr = 0, ch = 0;
-  auto r = wr.decode(in, &sr, &ch);
-  const float want = valueOf(frame / blockFrames) / 32768.0f;
-  KNOWN_BUG("P15", !r.first.empty() && r.first[0] == want,
-            "an ADPCM file plays from offset %llu after a seek to 2 s: "
-            "the first sample is %f, want %f",
-            (unsigned long long)off, r.first.empty() ? 0.0f : r.first[0],
-            want);
+static void testAdpcm() {
+  std::printf("case: adpcm\n");
+  const int rate = 8000;
+  for (const bool ima : {true, false})
+    for (const int channels : {1, 2}) {
+      AdpcmSpec s;
+      s.ima = ima;
+      s.channels = channels;
+      const std::string what = std::string(ima ? "IMA" : "MS") +
+                               (channels == 1 ? " mono" : " stereo");
+      // dr_wav reads the number of frames of Microsoft's only.
+      const int dropped = ima ? 0 : 100;
+      const Bytes file = makeAdpcm(s, rate, dropped);
+      const size_t frames = s.blocks * adpcmFramesPerBlock(s) - dropped;
+      WavDecoderWrapper whole;
+      const Out ref = decodeWrapper(whole, file, file.size());
+      CHECK(ref.pcm.size() == frames * channels, "%s: %zu samples, want %zu",
+            what.c_str(), ref.pcm.size(), frames * channels);
+      // In pieces that end inside a block, inside the bytes of one channel.
+      for (size_t piece : {(size_t)7, (size_t)333, (size_t)2000}) {
+        WavDecoderWrapper wr;
+        const Out o = decodeWrapper(wr, file, piece);
+        const long d = firstDiff(o.pcm, ref.pcm, 0,
+                                 std::min(o.pcm.size(), ref.pcm.size()));
+        CHECK(o.pcm.size() == ref.pcm.size() && d < 0,
+              "%s in pieces of %zu: %zu samples, want %zu, differs at %ld",
+              what.c_str(), piece, o.pcm.size(), ref.pcm.size(), d);
+      }
+      // Seeks: inside a block, to the first frame of one, into the first one.
+      for (const size_t frame :
+           {(size_t)(1.3 * rate), (size_t)adpcmFramesPerBlock(s) * 9, (size_t)40})
+        for (size_t piece : {file.size(), (size_t)333}) {
+          WavDecoderWrapper wr;
+          const Out first = decodeWrapper(wr, file, 4096);
+          // Half a frame on, so that the target does not depend on rounding.
+          const uint64_t off = wr.timeToByteOffset((frame + 0.5) / rate);
+          CHECK(off > 0 && off < file.size(), "%s: offset %llu", what.c_str(),
+                (unsigned long long)off);
+          if (off == 0 || off >= file.size()) continue;
+          wr.prepareForSeek(frame * channels, off);
+          Out o;
+          for (size_t p = off; p < file.size(); p += piece) {
+            Bytes in(file.begin() + p,
+                     file.begin() + std::min(file.size(), p + piece));
+            int sr = 0, ch = 0;
+            auto r = wr.decode(in, &sr, &ch);
+            collect(o, r, sr, ch);
+          }
+          wr.setDataEnded();
+          for (int i = 0; i < kMaxDrainCalls && wr.hasPendingData(); ++i) {
+            Bytes none;
+            int sr = 0, ch = 0;
+            auto r = wr.decode(none, &sr, &ch);
+            collect(o, r, sr, ch);
+          }
+          const std::vector<float> want(ref.pcm.begin() + frame * channels,
+                                        ref.pcm.end());
+          const long d = firstDiff(o.pcm, want, 0,
+                                   std::min(o.pcm.size(), want.size()));
+          CHECK(o.pcm.size() == want.size() && d < 0,
+                "%s, seek to frame %zu, pieces of %zu: %zu samples from "
+                "offset %llu, want %zu, differs at %ld",
+                what.c_str(), frame, piece, o.pcm.size(),
+                (unsigned long long)off, want.size(), d);
+        }
+    }
 }
 
 int main(int argc, char **argv) {
@@ -530,6 +611,6 @@ int main(int argc, char **argv) {
   testTruncated();
   testBounded();
   testSeek();
-  testAdpcmSeek();
+  testAdpcm();
   return finish("wav_stream_decoder_test");
 }

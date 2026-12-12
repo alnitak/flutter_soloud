@@ -9,10 +9,9 @@
 # libvorbis flac, or the distribution's -dev packages). It mixes a real engine
 # on miniaudio's null backend by hand: no audio device, no assets.
 #
-#   ./test/common/pull_stream_early_seek_test.sh [--asan] [--strict] [scenario]
+#   ./test/common/pull_stream_early_seek_test.sh [--asan] [scenario]
 #
 # --asan builds with AddressSanitizer and UndefinedBehaviorSanitizer.
-# --strict makes the checks marked KNOWN BUG fail the run.
 #
 # Verified on macOS arm64.
 

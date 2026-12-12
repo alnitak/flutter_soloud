@@ -51,6 +51,7 @@ public:
     double getDuration() const override;
     int preSkip() const override { return static_cast<int>(opusInfo.pre_skip); }
     int granuleSampleRate() const override { return 48000; }
+    double seekPreRoll() const override;
     void prepareForSeek(uint64_t targetSample, uint64_t byteOffset) override;
 
 private:
@@ -106,7 +107,8 @@ private:
 
     /// After prepareForSeek(): the first page with a granule tells where
     /// decoding resumes, and the samples before [mSeekTarget] (output rate,
-    /// from the start of the file) are dropped.
+    /// from the start of the file) are dropped, with the first ones decoded
+    /// in any case (see kPreRoll).
     bool mSeekResync = false;
     int64_t mSeekTarget = 0;
 

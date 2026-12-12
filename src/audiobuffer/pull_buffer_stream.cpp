@@ -2042,9 +2042,13 @@ uint64_t PullBufferStream::timeToEncodedByteOffsetLocked(double seconds) {
       // This lets out-of-buffer seeks resolve quickly for formats like Ogg
       // without waiting for the full seek table to be built.
       if (mProbedDuration > 0.0 && mAudioSizeBytes > 0) {
-        const double ratio = seconds / mProbedDuration;
-        const uint64_t estimated = static_cast<uint64_t>(
-            ratio * static_cast<double>(mAudioSizeBytes));
+        const double from =
+            std::max(0.0, seconds - mStreamDecoder->seekPreRoll());
+        const double ratio = from / mProbedDuration;
+        // Never 0, which means unknown.
+        const uint64_t estimated = std::max<uint64_t>(
+            1, static_cast<uint64_t>(ratio *
+                                     static_cast<double>(mAudioSizeBytes)));
         return std::min(estimated, mAudioSizeBytes - 1);
       }
     }

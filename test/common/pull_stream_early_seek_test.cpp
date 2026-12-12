@@ -26,7 +26,10 @@
 //                 slider makes them: the data of the first ones has not come
 //                 when the last one is made. The offset asked for must be the
 //                 one of the target: a WAV decoded from between two frames is
-//                 noise at full scale.
+//                 noise at full scale. Also for a WAV in ADPCM, whose frames
+//                 are in blocks. The audio is at its level at once: a decoder
+//                 that starts in the middle of an Opus file fades in, and
+//                 needs data from before the target.
 //   past-the-end  A target past the end of the file: the voice ends, playing
 //                 nothing, also when the duration is never known.
 //
@@ -39,10 +42,7 @@
 // stopped and render-ahead off, so the test is the only mixer. Needs no audio
 // device and no assets.
 //
-//   ./test/common/pull_stream_early_seek_test.sh [--asan] [--strict] [scenario]
-//
-// --strict makes the checks marked KNOWN BUG (see test/KNOWN_BUGS.md) fail the
-// run.
+//   ./test/common/pull_stream_early_seek_test.sh [--asan] [scenario]
 #include "bindings.h"
 #include "enums.h"
 #include "player.h"
@@ -89,21 +89,6 @@ int gFailures = 0;
         if (!(cond)) {                                                         \
             ++gFailures;                                                       \
             std::printf("  FAIL: ");                                           \
-            std::printf(__VA_ARGS__);                                          \
-            std::printf("\n");                                                 \
-        }                                                                      \
-    } while (0)
-
-// A check that fails because of a bug in test/KNOWN_BUGS.md: reported, but it
-// fails the run only with --strict.
-bool gStrict = false;
-int gKnownBugs = 0;
-#define KNOWN_BUG(id, cond, ...)                                               \
-    do {                                                                       \
-        ++gAssertions;                                                         \
-        if (!(cond)) {                                                         \
-            ++(gStrict ? gFailures : gKnownBugs);                              \
-            std::printf("  %s %s: ", gStrict ? "FAIL" : "KNOWN BUG", id);      \
             std::printf(__VA_ARGS__);                                          \
             std::printf("\n");                                                 \
         }                                                                      \
@@ -188,6 +173,69 @@ File wavFile() {
     return {"WAV", data, 0.03};
 }
 
+/// The audio as stereo IMA ADPCM, 4 bits per sample in blocks of 2048 bytes.
+File adpcmFile() {
+    static const int kSteps[89] = {
+        7,     8,     9,     10,    11,    12,    13,    14,    16,    17,
+        19,    21,    23,    25,    28,    31,    34,    37,    41,    45,
+        50,    55,    60,    66,    73,    80,    88,    97,    107,   118,
+        130,   143,   157,   173,   190,   209,   230,   253,   279,   307,
+        337,   371,   408,   449,   494,   544,   598,   658,   724,   796,
+        876,   963,   1060,  1166,  1282,  1411,  1552,  1707,  1878,  2066,
+        2272,  2499,  2749,  3024,  3327,  3660,  4026,  4428,  4871,  5358,
+        5894,  6484,  7132,  7845,  8630,  9493,  10442, 11487, 12635, 13899,
+        15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767};
+    static const int kIndexes[8] = {-1, -1, -1, -1, 2, 4, 6, 8};
+    constexpr size_t kBlockBytes = 2048, kFrames = (kBlockBytes - 8) + 1;
+    const std::vector<float> samples = audio(kRate);
+    const size_t blocks = samples.size() / 2 / kFrames;
+    std::vector<unsigned char> data;
+    auto put = [&](uint32_t value, int count) {
+        for (int i = 0; i < count; ++i) data.push_back((value >> (8 * i)) & 255);
+    };
+    auto tag = [&](const char *name) { data.insert(data.end(), name, name + 4); };
+    tag("RIFF"); put(static_cast<uint32_t>(blocks * kBlockBytes + 40), 4);
+    tag("WAVE"); tag("fmt "); put(20, 4);
+    put(0x11, 2); put(2, 2); put(kRate, 4);
+    put(static_cast<uint32_t>(kRate * kBlockBytes / kFrames), 4);
+    put(kBlockBytes, 2); put(4, 2); put(2, 2); put(kFrames, 2);
+    tag("data"); put(static_cast<uint32_t>(blocks * kBlockBytes), 4);
+    int index[2] = {0, 0};
+    for (size_t block = 0; block < blocks; ++block) {
+        auto sample = [&](size_t frame, int c) {
+            return static_cast<int>(
+                samples[(block * kFrames + frame) * 2 + c] * 32767);
+        };
+        int predictor[2];
+        for (int c = 0; c < 2; ++c) {
+            predictor[c] = sample(0, c);
+            put(static_cast<uint32_t>(predictor[c]), 2);
+            put(static_cast<uint32_t>(index[c]), 2);
+        }
+        auto code = [&](size_t frame, int c) {
+            const int step = kSteps[index[c]];
+            int diff = sample(frame, c) - predictor[c];
+            int bits = diff < 0 ? 8 : 0;
+            diff = std::abs(diff);
+            int delta = step >> 3;
+            for (int bit = 4, part = step; bit; bit >>= 1, part >>= 1)
+                if (diff >= part) { bits |= bit; diff -= part; delta += part; }
+            predictor[c] = std::clamp(
+                predictor[c] + (bits & 8 ? -delta : delta), -32768, 32767);
+            index[c] = std::clamp(index[c] + kIndexes[bits & 7], 0, 88);
+            return bits;
+        };
+        // Eight samples of the left channel, then eight of the right.
+        for (size_t frame = 1; frame < kFrames; frame += 8)
+            for (int c = 0; c < 2; ++c)
+                for (size_t i = 0; i < 8; i += 2) {
+                    const int low = code(frame + i, c);
+                    put(static_cast<uint32_t>(low | code(frame + i + 1, c) << 4), 1);
+                }
+    }
+    return {"ADPCM WAV", data, 0.03};
+}
+
 File vorbisFile() {
     oggfx::VorbisOptions options;
     options.rate = kRate;
@@ -247,6 +295,16 @@ struct Heard {
     float peak = 0;            ///< the loudest sample
 };
 
+/// A play and a delivery that resumes the voice start the device, which would
+/// mix a buffer of its own before the test stops it. It never starts here, and
+/// the test is the only mixer.
+void mixAlone() {
+    stopAudioDevice(1);
+    player->soloud.mBackendResumeFunc = [](SoLoud::Soloud *) {
+        return static_cast<SoLoud::result>(SoLoud::SO_NO_ERROR);
+    };
+}
+
 /// An engine mixed by hand and a pull stream over [file] with its voice.
 struct Session {
     const File &file;
@@ -261,6 +319,7 @@ struct Session {
         prepareEngineInit(gEngineId);
         EXPECT(initEngine(-1, kRate, 2048, 2, 1, 0, 0) == PlayerErrors::noError,
                "engine init");
+        mixAlone();
         setDartEventCallback(onVoiceEnded, onFileLoaded, onStateChanged,
                              gEngineId++);
         {
@@ -284,8 +343,6 @@ struct Session {
                       &voice) == PlayerErrors::noError &&
                    voice != 0,
                "play");
-        // The play starts the device; the test mixes alone.
-        stopAudioDevice(1);
     }
 
     /// Answers the requests that are due.
@@ -304,8 +361,6 @@ struct Session {
             addPullBufferDataStream(hash, file.bytes.data() + request.offset,
                                     static_cast<unsigned int>(size),
                                     request.offset);
-            // The buffering check may resume the voice, which starts it.
-            stopAudioDevice(1);
         }
     }
 
@@ -316,7 +371,6 @@ struct Session {
         const int blocks = static_cast<int>(seconds / kBlockTime);
         for (int i = 0; i < blocks && getIsValidVoiceHandle(voice); ++i) {
             if (feeding) feed();
-            stopAudioDevice(1);
             player->soloud.mix(block, kBlock);
             {
                 std::lock_guard<std::mutex> lock(gMutex);
@@ -360,30 +414,16 @@ struct Session {
     }
 };
 
-/// Checks what was heard after a seek to kTarget. [resumed]: the decoder went
-/// on from data near the target, not from the start of the file.
+/// Checks what was heard after a seek to kTarget.
 void expectPlayedFromTheTarget(const std::string &what, const File &file,
-                               const Heard &heard, bool resumed = false) {
+                               const Heard &heard) {
     EXPECT(heard.startBlocks == 0,
            "%s: %.0f ms of the start of the file were heard", what.c_str(),
            heard.startBlocks * kBlockTime * 1000);
-    const bool onTime =
-        heard.blocks > 0 &&
-        std::fabs(heard.firstPosition - kTarget) < 3 * kBlockTime;
-    if (resumed && file.name == "Opus") {
-        EXPECT(heard.blocks > 0 &&
-                   std::fabs(heard.firstPosition - kTarget) < 0.1,
-               "%s: the audio should start at %.2f s, started at %.3f s",
-               what.c_str(), kTarget, heard.firstPosition);
-        KNOWN_BUG("P14", onTime,
-                  "%s: the audio fades in after the seek, it is heard from "
-                  "%.3f s",
-                  what.c_str(), heard.firstPosition);
-    } else {
-        EXPECT(onTime,
-               "%s: the audio should start at %.2f s, started at %.3f s",
-               what.c_str(), kTarget, heard.firstPosition);
-    }
+    EXPECT(heard.blocks > 0 &&
+               std::fabs(heard.firstPosition - kTarget) < 3 * kBlockTime,
+           "%s: the audio should start at %.2f s, started at %.3f s",
+           what.c_str(), kTarget, heard.firstPosition);
     EXPECT(heard.changeAt > 0 &&
                std::fabs(heard.changeAt - kEndStart) < file.tolerance,
            "%s: the tone of the last part starts at %.2f s in the file, was "
@@ -553,7 +593,9 @@ void replaced() {
 
 void inARow() {
     std::printf("in-a-row: seeks one right after the other\n");
-    for (const File &file : files()) {
+    std::vector<File> all = files();
+    all.push_back(adpcmFile());
+    for (const File &file : all) {
         for (const std::vector<float> &before :
              {std::vector<float>{},
               {16.0f},
@@ -574,7 +616,7 @@ void inARow() {
                    "%s: the position should be the target, is %.3f s",
                    what.c_str(), getPosition(session.voice));
             heard = session.listen(8);
-            expectPlayedFromTheTarget(what, file, heard, true);
+            expectPlayedFromTheTarget(what, file, heard);
             // The tones and their noise reach 0.44; a lossy file a bit more.
             EXPECT(heard.peak < 0.6f, "%s: the audio peaks at %.3f",
                    what.c_str(), heard.peak);
@@ -610,11 +652,7 @@ void pastTheEnd() {
 } // namespace
 
 int main(int argc, char **argv) {
-    std::string only;
-    for (int i = 1; i < argc; ++i) {
-        if (std::string(argv[i]) == "--strict") gStrict = true;
-        else only = argv[i];
-    }
+    const std::string only = argc > 1 ? argv[1] : "";
     const auto want = [&](const char *name) {
         return only.empty() || only == name;
     };
@@ -627,7 +665,6 @@ int main(int argc, char **argv) {
     if (want("replaced")) replaced();
     if (want("in-a-row")) inARow();
     if (want("past-the-end")) pastTheEnd();
-    std::printf("\n%d assertions, %d failures, %d known bugs\n", gAssertions,
-                gFailures, gKnownBugs);
+    std::printf("\n%d assertions, %d failures\n", gAssertions, gFailures);
     return gFailures ? 1 : 0;
 }
