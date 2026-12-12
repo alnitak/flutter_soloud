@@ -224,6 +224,26 @@ namespace
         return 2.0 * kPi * (double)(((num % den) + den) % den) / (double)den;
     }
 
+    // The top of the passband the converter designs for a device at [rate]
+    // behind an engine at [engineRate], in Hz: kPassband of the Nyquist, or,
+    // where its taps reach kMaxTaps, the Nyquist less the narrowest
+    // transition band those taps make (design() in
+    // soloud_miniaudio_resampler.h), 3399 Hz at 192 kHz into 8 kHz.
+    double passbandTop(ma_uint32 rate, ma_uint32 engineRate)
+    {
+        const double nyquist = 0.5 * (rate < engineRate ? rate : engineRate);
+        ma_resampler_config config =
+            ma_resampler_config_init(ma_format_f32, kChannels, engineRate, rate, ma_resample_algorithm_custom);
+        soloud_device_resampler::Layout layout;
+        if (soloud_device_resampler::layout(&config, &layout) != MA_SUCCESS)
+            return 0;
+        // The narrowest transition band the taps make, as design() has it
+        // in cycles per engine frame, here in Hz.
+        const double reach = (soloud_device_resampler::kStopbandDb - 7.95) / (14.36 * layout.taps) * engineRate;
+        const double top = nyquist - reach;
+        return top < soloud_device_resampler::kPassband * nyquist ? top : soloud_device_resampler::kPassband * nyquist;
+    }
+
     // The device at [rate] behind an engine at [engineRate]: tones up to its
     // passband come out at the gain they went in at with nothing else
     // kResidualDb near them, tones past its Nyquist don't come out, and the
@@ -234,8 +254,11 @@ namespace
         gEngineRate = engineRate;
         gDeviceRate = rate;
         gDevicePeriod = period;
-        std::printf("device at %u Hz, %u-frame period, engine at %u Hz\n", rate, period, engineRate);
         const double nyquist = 0.5 * (rate < engineRate ? rate : engineRate);
+        const double passband = passbandTop(rate, engineRate);
+        std::printf("device at %u Hz, %u-frame period, engine at %u Hz, passband to %.0f Hz\n", rate, period,
+                    engineRate, passband);
+        check(passband > 0, "the converter's design is known");
         for (ma_uint32 hz : tones)
         {
             const Played sinc = play(hz, true, kSkip + kFit);
@@ -255,7 +278,7 @@ namespace
                           hz, (unsigned long long)sinc.engineFrames, (unsigned long long)n,
                           (unsigned long long)expected);
             check(sinc.engineFrames == expected, what);
-            if (hz <= soloud_device_resampler::kPassband * nyquist)
+            if (hz <= passband)
             {
                 double gain, phase, residual, linearGain, linearPhase, linearResidual;
                 fit(sinc.left, kSkip, kFit, hz, rate, &gain, &phase, &residual);
@@ -416,9 +439,10 @@ int main()
     // Not a ratio of common rates: 5507 phases, so neighbours are interpolated.
     testRate(44056, 512, {1001, 10001, 16001, 20001, 23001});
     // Far under the engine's rate the taps reach their cap: the passband
-    // narrows (to 3.4 kHz here) so the stopband still starts at the
-    // device's Nyquist, and a tone just past it doesn't fold back.
-    testRate(8000, 512, {1001, 3001, 3301, 4004, 4101, 6001, 20001, 90001}, 192000);
+    // narrows (to 3399 Hz here, checked at its top too) so the stopband still
+    // starts at the device's Nyquist, and a tone 1 Hz past it doesn't fold
+    // back (to 3999 Hz). A cutoff 5 Hz higher lets it back at -91 dB.
+    testRate(8000, 512, {1001, 3001, 3301, 3391, 4001, 4004, 4101, 6001, 20001, 90001}, 192000);
     for (ma_uint32 rate : {44100u, 22050u, 88200u, 96000u, 44056u})
         testCounts(rate);
     testSeek();
