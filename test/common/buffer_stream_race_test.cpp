@@ -34,6 +34,9 @@
 //                 mixes, so its first decode sets the format the mixer reads.
 //                 Every buffering event must name a voice of the stream, and
 //                 under ThreadSanitizer nothing may race.
+//   stuck-decoder Once the input has ended, the decoder keeps reporting data
+//                 that it never yields, or fails. The voice must still end
+//                 after the audio decoded before.
 //
 // A scenario that deadlocks cannot be cleaned up after: the run then prints
 // its counts and exits with failure.
@@ -43,9 +46,12 @@
 // the points that matter.
 //
 //   ./test/common/buffer_stream_race_test.sh [--asan|--tsan] [scenario]
+#include "audiobuffer/audiobuffer.h"
+#include "audiobuffer/stream_decoder.h"
 #include "bindings.h"
 #include "device_lifecycle_test_hooks.h"
 #include "enums.h"
+#include "player.h"
 
 #include <unistd.h>
 
@@ -63,6 +69,9 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+// The plugin's global player, from bindings.cpp.
+extern "C" std::unique_ptr<Player> &player;
 
 namespace {
 using soloud_test::DeviceBarrier;
@@ -413,6 +422,72 @@ void playThroughFinalDecode() {
     disposeSound(hash);
 }
 
+/// Decodes any input to 0.1 s of PCM. Once the input has ended it reports
+/// pending data forever and yields none, as a platform codec that stops
+/// answering would, and returns [mError] from then on.
+class StuckDecoder final : public IDecoderWrapper {
+public:
+    explicit StuckDecoder(DecoderError error) : mError(error) {}
+    bool initializeDecoder(int, int) override { return true; }
+    std::pair<std::vector<float>, DecoderError>
+    decode(std::vector<unsigned char> &buffer, int *sampleRate, int *channels,
+           size_t) override {
+        ++passes;
+        *sampleRate = static_cast<int>(kSampleRate);
+        *channels = static_cast<int>(kChannels);
+        if (buffer.empty())
+            return {{}, mEnded ? mError : DecoderError::NoError};
+        buffer.clear();
+        return {std::vector<float>(kSampleRate / 10 * kChannels, 0.01f),
+                DecoderError::NoError};
+    }
+    void setDataEnded() override { mEnded = true; }
+    bool hasPendingData() const override { return mEnded; }
+
+    std::atomic<int> passes{0};
+
+private:
+    const DecoderError mError;
+    bool mEnded = false;
+};
+
+/// The input ends, and the decoder never yields its pending data, or
+/// fails. The voice must end once it has played what was decoded.
+void stuckDecoderEnds(DecoderError error, const char *what) {
+    unsigned int hash = 0;
+    EXPECT(setBufferStream(&hash, 1u << 20, kPreserved, 0.05, kSampleRate,
+                           kChannels, kAuto, onBuffering, nullptr) == noError,
+           "stream setup");
+    ActiveSound *sound = player->findByHash(hash);
+    if (sound == nullptr) {
+        EXPECT(false, "no stream to give the decoder to");
+        return;
+    }
+    auto decoder = std::make_unique<StuckDecoder>(error);
+    StuckDecoder *stuck = decoder.get();
+    static_cast<SoLoud::BufferStream *>(sound->sound.get())
+        ->streamDecoder->useWrapperForTest(std::move(decoder));
+    const std::vector<unsigned char> bytes(8192, 0x55);
+    EXPECT(addAudioDataStream(hash, bytes.data(), bytes.size()) == noError,
+           "%s: delivery", what);
+    gLastEnded.store(0);
+    const auto voice = playVoice(hash);
+    EXPECT(voice != 0, "%s: play", what);
+    EXPECT(setDataIsEnded(hash) == noError, "%s: ending the input", what);
+    // 0.1 s of audio, then at most about a second of empty decode passes.
+    for (int i = 0; i < 1000 && gLastEnded.load() != voice; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    EXPECT(gLastEnded.load() == voice,
+           "%s: the voice did not end within 5 s (%d decode passes)", what,
+           stuck->passes.load());
+    disposeSound(hash);
+}
+
+void stuckDecoder() {
+    stuckDecoderEnds(DecoderError::NoError, "decoder without output");
+    stuckDecoderEnds(DecoderError::CodecError, "failing decoder");
+}
+
 /// The decode thread parks right before a buffering check that will unpause
 /// a voice, while a reset of the stream holds sounds_mutex and waits for the
 /// thread to stop. The check pauses and unpauses voices through the Player,
@@ -727,6 +802,7 @@ int main(int argc, char **argv) {
     if (want("full")) fullWhileBuffering();
     if (want("advance-check")) advanceDuringCheck();
     if (want("end-during-decode")) endDuringDecode();
+    if (want("stuck-decoder")) stuckDecoder();
     if (want("stress")) stress();
 
     dispose();

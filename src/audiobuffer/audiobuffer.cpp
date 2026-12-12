@@ -669,6 +669,13 @@ void BufferStream::setDataIsEnded() {
   if (mDecodePending) {
     stopBackgroundDecode();
     auto drain = [this]() {
+      // The voices wait for this drain to end (mDecodePending), so it gives
+      // up on a decoder that fails, or that keeps reporting pending data
+      // and yields none for this many passes in a row: 500 waits of 2 ms,
+      // at least a second for a slow codec, and longer with one whose
+      // decode() waits for output itself, as MediaCodec's does.
+      constexpr int kMaxEmptyPasses = 500;
+      int emptyPasses = 0;
       while (!mIsDestroyed.load() && !mStopBackgroundDecode.load() &&
              streamDecoder && streamDecoder->hasPendingData()) {
         int sampleRate = (mThePlayer != nullptr) ? mThePlayer->mSampleRate : 44100;
@@ -678,6 +685,7 @@ void BufferStream::setDataIsEnded() {
             emptyBuf, &sampleRate, &channels, nullptr, 4096 * 4);
 
         if (!decoded.empty()) {
+          emptyPasses = 0;
           bool allDataAdded = false;
           size_t bytesWritten = 0;
           {
@@ -697,12 +705,20 @@ void BufferStream::setDataIsEnded() {
             // Buffer capacity reached; wait for playback to read and free space
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
           }
-        } else {
+        }
+        // What a failing decoder returned with its error still plays.
+        if (error != DecoderError::NoError)
+          break;
+        if (decoded.empty()) {
+          if (++emptyPasses >= kMaxEmptyPasses)
+            break;
           // If decoder didn't produce samples in this pass (waiting on codec output),
           // yield briefly to avoid busy-spinning
           std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
       }
+      // Also when the drain gives up: the voices then end where the
+      // decoded audio does.
       mDecodePending = false;
     };
     try {
