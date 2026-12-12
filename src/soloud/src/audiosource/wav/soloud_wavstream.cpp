@@ -423,30 +423,6 @@ namespace SoLoud
 			return step;
 		}
 
-#if !defined(__EMSCRIPTEN__)
-		// How long the reader sleeps with nothing to do before it looks
-		// again. Its voice wakes it whenever it makes room, seeks or goes, so
-		// this is only a safety net.
-		const std::chrono::milliseconds kReadAheadIdleWait(1000);
-		// How long it waits after a read that got nothing before it tries
-		// again.
-		const std::chrono::milliseconds kReadAheadRetryWait(100);
-
-		// Best effort: as urgent as the audio thread on Android
-		// (ANDROID_PRIORITY_AUDIO), so the reader of an app in the background
-		// keeps ahead of its voice; user initiated on Apple; as created
-		// elsewhere. Named for traces.
-		void setReaderThreadPriority()
-		{
-#if defined(__APPLE__)
-			pthread_setname_np("SoLoudReadAhead");
-			pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
-#elif !defined(_WIN32)
-			pthread_setname_np(pthread_self(), "SoLoudReadAhead");
-			setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), -16);
-#endif
-		}
-
 		// Opens aFile on aFilename, as DiskFile::open() does. On Windows the
 		// handle shares deleting (and renaming), which _wfopen's doesn't:
 		// the reader's handle outlives its voice's stop for as long as a read
@@ -487,6 +463,30 @@ namespace SoLoud
 			return SO_NO_ERROR;
 #else
 			return aFile.open(aFilename);
+#endif
+		}
+
+#if !defined(__EMSCRIPTEN__)
+		// How long the reader sleeps with nothing to do before it looks
+		// again. Its voice wakes it whenever it makes room, seeks or goes, so
+		// this is only a safety net.
+		const std::chrono::milliseconds kReadAheadIdleWait(1000);
+		// How long it waits after a read that got nothing before it tries
+		// again.
+		const std::chrono::milliseconds kReadAheadRetryWait(100);
+
+		// Best effort: as urgent as the audio thread on Android
+		// (ANDROID_PRIORITY_AUDIO), so the reader of an app in the background
+		// keeps ahead of its voice; user initiated on Apple; as created
+		// elsewhere. Named for traces.
+		void setReaderThreadPriority()
+		{
+#if defined(__APPLE__)
+			pthread_setname_np("SoLoudReadAhead");
+			pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+#elif !defined(_WIN32)
+			pthread_setname_np(pthread_self(), "SoLoudReadAhead");
+			setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), -16);
 #endif
 		}
 
