@@ -459,8 +459,10 @@ private:
 };
 
 /// The input ends, and the decoder never yields its pending data, or
-/// fails. The voice must end once it has played what was decoded.
-void stuckDecoderEnds(DecoderError error, const char *what) {
+/// fails. The voice must end once it has played what was decoded: within
+/// [limitMs] of the input's end. A decoder without output is given up on
+/// after 500 empty passes of 2 ms; one that fails, at once.
+void stuckDecoderEnds(DecoderError error, const char *what, int limitMs) {
     unsigned int hash = 0;
     EXPECT(setBufferStream(&hash, 1u << 20, kPreserved, 0.05, kSampleRate,
                            kChannels, kAuto, onBuffering, nullptr) == noError,
@@ -480,19 +482,27 @@ void stuckDecoderEnds(DecoderError error, const char *what) {
     gLastEnded.store(0);
     const auto voice = playVoice(hash);
     EXPECT(voice != 0, "%s: play", what);
+    const auto start = std::chrono::steady_clock::now();
     EXPECT(setDataIsEnded(hash) == noError, "%s: ending the input", what);
-    // 0.1 s of audio, then at most about a second of empty decode passes.
     for (int i = 0; i < 1000 && gLastEnded.load() != voice; ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    EXPECT(gLastEnded.load() == voice,
-           "%s: the voice did not end within 5 s (%d decode passes)", what,
-           stuck->passes.load());
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - start)
+                        .count();
+    std::printf("  %s: the voice ended %lld ms after the input (%d decode "
+                "passes)\n",
+                what, static_cast<long long>(ms), stuck->passes.load());
+    EXPECT(gLastEnded.load() == voice && ms < limitMs,
+           "%s: the voice did not end within %d ms (%d decode passes)", what,
+           limitMs, stuck->passes.load());
     disposeSound(hash);
 }
 
 void stuckDecoder() {
-    stuckDecoderEnds(DecoderError::NoError, "decoder without output");
-    stuckDecoderEnds(DecoderError::CodecError, "failing decoder");
+    // 0.1 s of audio, then at least a second of empty decode passes.
+    stuckDecoderEnds(DecoderError::NoError, "decoder without output", 5000);
+    // 0.1 s of audio: well under the empty passes' second.
+    stuckDecoderEnds(DecoderError::CodecError, "failing decoder", 500);
 }
 
 /// The decode thread parks right before a buffering check that will unpause
