@@ -384,14 +384,3 @@ inline void use_device_resampler(ma_device_config &config)
     config.resampling.pBackendVTable = soloud_device_resampler::vtable();
     config.resampling.pBackendUserData = NULL;
 }
-
-// ###### flutter_soloud local patch (device resampler restart) ######
-// ma_device_stop drops the queued playback frames, but leaves the converter's
-// history intact. Clear it too, with the callback stopped and before restart.
-inline ma_result stop_playback_device(ma_device *device)
-{
-    const ma_result result = ma_device_stop(device);
-    if (result != MA_SUCCESS)
-        return result;
-    return ma_data_converter_reset(&device->playback.converter);
-}
