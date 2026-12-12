@@ -23,6 +23,8 @@
 */
 
 #include <math.h> // fabs
+// ###### flutter_soloud local patch (voice snapshot allocation) ######
+#include <new>
 #include <stdio.h> // fprintf (debug log)
 #include <string.h> // memcpy, memset
 
@@ -1383,8 +1385,19 @@ namespace SoLoud
 				}
 				mSourceSnapshotSpares.give(e.mBirth.mSourceState);
 				e.mBirth.mSourceState = NULL;
-				fillCheckpointVoice(*this, e.mBirth, aVoice);
-				e.mRestorable = voiceSnapshotRestorable(e.mBirth);
+				// ###### flutter_soloud local patch (voice snapshot allocation) ######
+				// The voice has already changed. A failed snapshot must not
+				// unwind through its caller's audio lock or undo a live
+				// filter's ownership. Fall back to forward-only placement.
+				try
+				{
+					fillCheckpointVoice(*this, e.mBirth, aVoice);
+					e.mRestorable = voiceSnapshotRestorable(e.mBirth);
+				}
+				catch (const std::bad_alloc &)
+				{
+					e.mRestorable = false;
+				}
 				if (v->mDelaySamples != oldDelay && mSamplerate > 0)
 				{
 					// The first sounding sample moved with the delay; keep

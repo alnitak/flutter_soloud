@@ -686,13 +686,14 @@ void scenarioFilterOwner() {
 // Creating the second instance on a sound can fail after the first one
 // succeeded. No chain, including the source used for later plays, may change.
 enum class FilterTarget { global, sound, bus };
-void liveFilter(FilterTarget target, bool insert) {
+void liveFilter(FilterTarget target, bool insert, bool ring = false) {
   const Bytes data = makeWav(4096);
   for (long n = 0; n < kMaxN; ++n) {
     oom::clearTracked();
     bool injected;
     {
       SoLoud::Soloud engine;
+      if (ring) engine.setRenderAheadConfig(512, 2048);
       engine.init(0, SoLoud::Soloud::NULLDRIVER, 44100, 512, 2);
       ActiveSound sound;
       BusData bus(1, &engine);
@@ -704,11 +705,11 @@ void liveFilter(FilterTarget target, bool insert) {
         wav->loadMem(data.data(), static_cast<unsigned>(data.size()), true, false);
         sound.sound = std::move(wav);
         source = sound.sound->mFilter;
-        engine.play(*sound.sound);
-        engine.play(*sound.sound);
+        engine.play(*sound.sound, 1, 0, ring);
+        engine.play(*sound.sound, 1, 0, ring);
       } else if (target == FilterTarget::bus) {
         source = bus.bus.mFilter;
-        bus.handle = engine.play(bus.bus);
+        bus.handle = engine.play(bus.bus, 1, 0, ring);
       }
       CHECK(chain.addFilter(LofiFilter) == noError, "first filter");
       auto *original = source[0];
@@ -719,7 +720,18 @@ void liveFilter(FilterTarget target, bool insert) {
       injected = r.injected;
       if (!finishesWithin([&] { engine.getVoiceCount(); }, 1000))
         wedged("live filter", n);
-      if (injected) {
+      if (ring && injected && !r.threw && r.error == noError) {
+        // A failed snapshot after the update can leave the chain live,
+        // but it must not be replayed with incomplete filter state.
+        bool skipped = false;
+        for (const auto &e : engine.mRetroJournal)
+          if (e.mType == SoLoud::RetroJournalEntry::BIRTH && !e.mRestorable)
+            skipped = true;
+        CHECK(skipped, "incomplete snapshot still eligible at #%ld", n);
+        for (unsigned i = 0; i < engine.mHighestVoice; ++i)
+          CHECK(engine.mVoice[i]->mFilter[0] && engine.mVoice[i]->mFilter[1],
+                "incomplete live filter chain at #%ld", n);
+      } else if (injected) {
         CHECK(source[0] == original && !source[1], "changed filter chain at #%ld", n);
         CHECK(chain.isFilterActive(EchoFilter) < 0, "published failed filter at #%ld", n);
         auto *current = engine.mVoice[0] ? engine.mVoice[0]->mFilter[0] : engine.mFilterInstance[0];
@@ -967,6 +979,8 @@ const Scenario kScenarios[] = {
     {"filter_bus_add", [] { liveFilter(FilterTarget::bus, false); }},
     {"filter_bus_insert", [] { liveFilter(FilterTarget::bus, true); }},
     {"filter_owner", scenarioFilterOwner},
+    {"filter_sound_ring", [] { liveFilter(FilterTarget::sound, false, true); }},
+    {"filter_bus_ring", [] { liveFilter(FilterTarget::bus, true, true); }},
     {"stream_decoders", scenarioStreamDecoders},
     {"bindings", scenarioBindings},
 };
