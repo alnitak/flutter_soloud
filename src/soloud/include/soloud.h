@@ -1083,7 +1083,8 @@ namespace SoLoud
 		void mixVoicesLocked_internal(unsigned int aSamples, unsigned int aStride);
 
 		// Update list of active voices
-		void calcActiveVoices_internal();
+		// ###### flutter_soloud local patch (voice limit carry) ######
+		void calcActiveVoices_internal(bool aMapBuffers = true);
 		// ###### flutter_soloud local patch (paused bus position) ######
 		// Whether a bus aVoice plays through, at any depth, is paused or gone: nothing mixes the voice then, although the voice itself is not paused.
 		bool isHeldByBus_internal(unsigned int aVoice);

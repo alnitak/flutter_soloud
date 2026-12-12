@@ -3636,7 +3636,8 @@ namespace SoLoud
 		}
 	}
 
-	void Soloud::calcActiveVoices_internal()
+	// ###### flutter_soloud local patch (voice limit carry) ######
+	void Soloud::calcActiveVoices_internal(bool aMapBuffers)
 	{
 		// TODO: consider whether we need to re-evaluate the active voices all the time.
 		// It is a must when new voices are started, but otherwise we could get away
@@ -3669,7 +3670,9 @@ namespace SoLoud
 		{
 			// everything is audible, early out
 			mActiveVoiceCount = candidates;
-			mapResampleBuffers_internal();
+			// ###### flutter_soloud local patch (voice limit carry) ######
+			if (aMapBuffers)
+				mapResampleBuffers_internal();
 			return;
 		}
 
@@ -3751,7 +3754,9 @@ namespace SoLoud
 			mActiveVoice[k] &= 0xffffu;
 		}
 		// TODO: should the rest of the voices be flagged INAUDIBLE?
-		mapResampleBuffers_internal();
+		// ###### flutter_soloud local patch (voice limit carry) ######
+		if (aMapBuffers)
+			mapResampleBuffers_internal();
 	}
 
 	// ###### flutter_soloud local patch (paused bus position) ######

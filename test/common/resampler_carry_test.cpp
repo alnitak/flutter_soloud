@@ -136,6 +136,7 @@ struct Case {
     std::function<unsigned int(int)> chunkAt;   // frames per mix() call
     unsigned int resampler = SoLoud::Soloud::RESAMPLER_LINEAR;
     bool viaBus = false;
+    bool resizePool = false;
     unsigned int frames = 0;
     // Called before each mix() call, e.g. to flag the voice inaudible.
     std::function<void(SoLoud::AudioSourceInstance *, int)> beforeChunk;
@@ -181,6 +182,9 @@ Result render(const Case &c)
     std::vector<float> buffer;
     for (int chunk = 0; r.out.size() < c.frames; chunk++)
     {
+        if (c.resizePool && (chunk == 1 || chunk == 4))
+            EXPECT(soloud.setMaxActiveVoiceCount(chunk == 1 ? 32 : 1) == SoLoud::SO_NO_ERROR,
+                   "voice limit change failed");
         soloud.setRelativePlaySpeed(voice, c.speedAt(chunk));
         SoLoud::AudioSourceInstance *v =
             soloud.mVoice[soloud.getVoiceFromHandle_internal(voice)];
@@ -352,6 +356,17 @@ void testInaudibleTick()
            to - from, count, r.out.size(), first);
 }
 
+// The source has already advanced to the end of the block, but the mixer
+// has not played all of it when the app changes the voice limit.
+void testResizePool()
+{
+    Case c{"resize", 44100, 48000, constant(1.0f), [](int) { return 193u; }};
+    c.resizePool = true;
+    c.frames = 2048;
+    const auto [count, first] = countDiffering(c, render(c));
+    EXPECT(count == 0, "voice limit changes: %ld samples differ, first at %ld", count, first);
+}
+
 #ifndef _WIN32
 void onHang(int)
 {
@@ -390,6 +405,7 @@ int main()
     testPositions();
     testBus();
     testInaudibleTick();
+    testResizePool();
     testLargeStep();
 
     std::fprintf(stderr, "\n%d assertions, %d failures\n", gAssertions,

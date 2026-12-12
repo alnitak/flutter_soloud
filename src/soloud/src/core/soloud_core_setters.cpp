@@ -150,18 +150,43 @@ namespace SoLoud
 			return OUT_OF_MEMORY;
 		}
 
-		unsigned int i;
-		for (i = 0; i < mHighestVoice; i++)
-		{
-			if (mVoice[i] != NULL)
-			{
-				mVoice[i]->mResampleData[0] = NULL;
-				mVoice[i]->mResampleData[1] = NULL;
-				mVoice[i]->mSrcOffset = 0;
-				mVoice[i]->mLeftoverSamples = 0;
-			}
-		}
+		// ###### flutter_soloud local patch (voice limit carry) ######
+		// A source has already advanced past its two interpolation blocks.
+		// Move them in their current order, retaining the fractional offset.
+		// When shrinking, give the voices selected for the next mix priority
+		// over those paused or virtual. Do not remap the old pool first.
 		mMaxActiveVoices = aVoiceCount;
+		calcActiveVoices_internal(false);
+		bool active[VOICE_COUNT] = {};
+		unsigned int kept = 0;
+		auto carry = [&](AudioSourceInstance *voice)
+		{
+			if (!voice || !voice->mResampleData[0] || !voice->mResampleData[1])
+				return;
+			if (kept == aVoiceCount)
+			{
+				voice->mResampleData[0] = voice->mResampleData[1] = NULL;
+				voice->mLeftoverSamples = voice->mSrcOffset = 0;
+				return;
+			}
+			for (unsigned int k = 0; k < 2; ++k)
+			{
+				float *dest = data[2 * kept + k];
+				memcpy(dest, voice->mResampleData[k],
+				       sizeof(float) * SAMPLE_GRANULARITY * voice->mChannels);
+				voice->mResampleData[k] = dest;
+			}
+			owners[kept++] = voice;
+		};
+		unsigned int i;
+		for (i = 0; i < mActiveVoiceCount; ++i)
+		{
+			active[mActiveVoice[i]] = true;
+			carry(mVoice[mActiveVoice[i]]);
+		}
+		for (i = 0; i < mHighestVoice; ++i)
+			if (!active[i])
+				carry(mVoice[i]);
 		// ###### flutter_soloud local patch (voice limit allocation) ######
 		std::unique_ptr<float *[]> oldData(mResampleData);
 		std::unique_ptr<AudioSourceInstance *[]> oldOwners(mResampleDataOwner);
@@ -174,8 +199,7 @@ namespace SoLoud
 		{
 			// ###### flutter_soloud local patch (mix checkpoints) ######
 			// Every existing checkpoint refers to the old resample pool by
-			// block index (and the voices' pointers into it were cleared
-			// above). Restoring one would index the new, possibly smaller,
+			// block index. Restoring one would index the new, possibly smaller,
 			// arrays with stale indices, so none of them may be used again.
 			mCheckpointPool[i].mRestorable = false;
 		}
