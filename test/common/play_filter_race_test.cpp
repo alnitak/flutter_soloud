@@ -19,12 +19,15 @@
 // The filter call must not finish while the play is parked: it changes the
 // pointers under the audio mutex. Once the play is released, both return,
 // and the play's voice holds an instance of each of the sound's filters, in
-// the sound's order. Without the audio mutex the call finishes at once, and
-// the play, released, creates its instance of the filter the removal freed
-// (a heap-use-after-free under AddressSanitizer). A call that changes the
-// pointers under the mutex but only the voices in the handle list misses the
-// play's voice: it keeps an instance of the removed filter, whose parent is
-// freed, or lacks the added one.
+// the sound's order; so does the voice of a play made afterwards, which
+// reads the sound's pointers as the call left them. Without the audio mutex
+// the call finishes at once, and the play, released, creates its instance
+// of the filter the removal freed (a heap-use-after-free under
+// AddressSanitizer). A call that changes the pointers under the mutex but
+// only the voices in the handle list misses the play's voice: it keeps an
+// instance of the removed filter, whose parent is freed, or lacks the added
+// one. A call that changes the voices but not the sound's pointers leaves a
+// later play the old chain: the removed filter, freed, or no added one.
 //
 // Each scenario runs with play() and playScheduled().
 //
@@ -384,6 +387,19 @@ void raceFilterChangeAgainstParkedPlay(const Play &play,
            static_cast<int>(played));
     if (handle != 0)
         expectVoiceFilters(what, handle, change.after);
+
+    // A play made after the race creates its voice's filters from the
+    // sound's own pointers, which the call must have changed too: left as
+    // they were, a removed filter would be created from freed memory.
+    char later[128];
+    std::snprintf(later, sizeof(later), "%s, a play after it", what);
+    unsigned int laterHandle = 0;
+    const PlayerErrors playedLater = play.run(hash, &laterHandle);
+    EXPECT(playedLater == PlayerErrors::noError && laterHandle != 0,
+           "%s: the play should succeed, got %d", later,
+           static_cast<int>(playedLater));
+    if (laterHandle != 0)
+        expectVoiceFilters(later, laterHandle, change.after);
 
     disposeSound(hash);
     expectNothingLeft(what);
