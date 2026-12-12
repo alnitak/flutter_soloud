@@ -73,6 +73,7 @@
 #include <cstring>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <random>
 #include <string>
 #include <thread>
@@ -245,7 +246,9 @@ void mixBlock(SoLoud::Soloud &aSoloud, bool aRing)
 }
 
 // Mixes blocks on a thread of its own: a number of them on request, or
-// without pause.
+// without pause. The thread decides to mix a block and marks itself busy in
+// one hold of mMutex, so once setFree(false) has returned, waitIdle() either
+// sees that block or no block starts: the test may then deinit() the engine.
 class Mixer {
 public:
     Mixer(SoLoud::Soloud &aSoloud, bool aRing) : mSoloud(aSoloud), mRing(aRing)
@@ -259,12 +262,25 @@ public:
         mStop.store(true);
         mThread.join();
     }
-    void request(int aBlocks) { mPending.fetch_add(aBlocks); }
+    void request(int aBlocks)
+    {
+        std::lock_guard<std::mutex> lock(mMutex);
+        mPending += aBlocks;
+    }
     bool waitIdle(int aLimitMs = 5000)
     {
-        return waitFor([this] { return mPending.load() == 0 && !mBusy.load(); }, aLimitMs);
+        return waitFor([this]
+                       {
+                           std::lock_guard<std::mutex> lock(mMutex);
+                           return mPending == 0 && !mBusy;
+                       },
+                       aLimitMs);
     }
-    void setFree(bool aFree) { mFree.store(aFree); }
+    void setFree(bool aFree)
+    {
+        std::lock_guard<std::mutex> lock(mMutex);
+        mFree = aFree;
+    }
     unsigned int blocks() const { return mBlocks.load(); }
 
 private:
@@ -272,30 +288,40 @@ private:
     {
         while (!mStop.load())
         {
-            if (mFree.load() || mPending.load() > 0)
+            bool mix = false;
             {
-                mBusy.store(true);
-                mixBlock(mSoloud, mRing);
-                mBlocks.fetch_add(1);
-                if (mPending.load() > 0)
-                    mPending.fetch_sub(1);
-                mBusy.store(false);
-                if (mFree.load())
-                    std::this_thread::sleep_for(std::chrono::microseconds(300));
+                std::lock_guard<std::mutex> lock(mMutex);
+                mix = mFree || mPending > 0;
+                mBusy = mix;
             }
-            else
+            if (!mix)
             {
                 std::this_thread::sleep_for(std::chrono::microseconds(100));
+                continue;
             }
+            mixBlock(mSoloud, mRing);
+            mBlocks.fetch_add(1);
+            bool free = false;
+            {
+                std::lock_guard<std::mutex> lock(mMutex);
+                if (mPending > 0)
+                    mPending--;
+                mBusy = false;
+                free = mFree;
+            }
+            if (free)
+                std::this_thread::sleep_for(std::chrono::microseconds(300));
         }
     }
 
     SoLoud::Soloud &mSoloud;
     const bool mRing;
     std::atomic<bool> mStop{false};
-    std::atomic<bool> mFree{false};
-    std::atomic<bool> mBusy{false};
-    std::atomic<int> mPending{0};
+    // Whether to mix and whether a block is under way, under mMutex.
+    std::mutex mMutex;
+    bool mFree = false;
+    bool mBusy = false;
+    int mPending = 0;
     std::atomic<unsigned int> mBlocks{0};
     std::thread mThread;
 };
