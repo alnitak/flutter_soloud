@@ -89,43 +89,41 @@ namespace SoLoud
 		return fp->read((unsigned char*)pBufferOut, (unsigned int)bytesToRead);
 	}
 
+	// ###### flutter_soloud local patch (wavstream read-ahead) ######
+	// A decoder's seek to aOffset, from the file's start, from where it is
+	// (aFromCurrent) or from its end (aFromEnd): false, and no move, if that
+	// is before the start or past the end. The end is the file's length()
+	// (for a ReadAheadFile, what it knows, asking the file nothing: its
+	// decoder seeks on the audio thread at every loop and seek), asked of the
+	// file (currentLength()) only for a seek from the end or past what it
+	// knows: a file still being written (a download) may have grown.
+	static bool seekDecoderFile(File *aFile, int aOffset, bool aFromCurrent, bool aFromEnd)
+	{
+		if (aFromCurrent)
+			aOffset += (int)aFile->pos();
+		else if (aFromEnd)
+			aOffset += (int)aFile->currentLength();
+		if (aOffset < 0)
+			return false;
+		if ((unsigned int)aOffset > aFile->length() && (unsigned int)aOffset > aFile->currentLength())
+			return false;
+		aFile->seek(aOffset);
+		return true;
+	}
+
 	drflac_bool32 drflac_seek_func(void* pUserData, int offset, drflac_seek_origin origin)
 	{
-		File *fp = (File*)pUserData;
-		if (origin == DRFLAC_SEEK_CUR)
-			offset += (int)fp->pos();
-		else if (origin == DRFLAC_SEEK_END)
-			offset += (int)fp->length();
-		if (offset < 0 || (unsigned int)offset > fp->length())
-			return 0;
-		fp->seek(offset);
-		return 1;
+		return seekDecoderFile((File*)pUserData, offset, origin == DRFLAC_SEEK_CUR, origin == DRFLAC_SEEK_END) ? 1 : 0;
 	}
 
 	drmp3_bool32 drmp3_seek_func(void* pUserData, int offset, drmp3_seek_origin origin)
 	{
-		File *fp = (File*)pUserData;
-		if (origin == DRMP3_SEEK_CUR)
-			offset += (int)fp->pos();
-		else if (origin == DRMP3_SEEK_END)
-			offset += (int)fp->length();
-		if (offset < 0 || (unsigned int)offset > fp->length())
-			return 0;
-		fp->seek(offset);
-		return 1;
+		return seekDecoderFile((File*)pUserData, offset, origin == DRMP3_SEEK_CUR, origin == DRMP3_SEEK_END) ? 1 : 0;
 	}
 
 	drwav_bool32 drwav_seek_func(void* pUserData, int offset, drwav_seek_origin origin)
 	{
-		File *fp = (File*)pUserData;
-		if (origin == DRWAV_SEEK_CUR)
-			offset += (int)fp->pos();
-		else if (origin == DRWAV_SEEK_END)
-			offset += (int)fp->length();
-		if (offset < 0 || (unsigned int)offset > fp->length())
-			return 0;
-		fp->seek(offset);
-		return 1;
+		return seekDecoderFile((File*)pUserData, offset, origin == DRWAV_SEEK_CUR, origin == DRWAV_SEEK_END) ? 1 : 0;
 	}
 
 	drflac_bool32 drflac_tell_func(void* pUserData, drflac_int64* pCursor)
@@ -159,6 +157,7 @@ namespace SoLoud
 #if defined(SOLOUD_LIFECYCLE_TEST_HOOKS)
 	std::atomic<unsigned int> gWavStreamReadAheadTestDelayUs(0);
 	std::atomic<int> gWavStreamReadAheadTestDelaying(0);
+	std::atomic<unsigned long long> gWavStreamReadAheadSizeQueries(0);
 #endif
 
 	namespace
@@ -682,17 +681,34 @@ namespace SoLoud
 		// file's own too (the next read from it seeks first).
 		mEof = false;
 		mDiskAtPos = false;
-		// And, as DiskFile's, the file's length now: a file still being
-		// written (a download) may have grown since a read last reached its
-		// end, and the decoders check every seek against this, so a seek into
-		// what was appended since would fail. One fstat, on the voice's
-		// thread (the audio thread at a decoder's seek): no more than
-		// DiskFile::length()'s fseek and ftell there, which a voice made
-		// before the read-ahead. It never shrinks: what a read saw stays.
+		// The longest the file has been seen to be, asking the file nothing:
+		// the decoders check every seek against the length, on the audio
+		// thread at every loop and seek, and the voice asks the file nothing
+		// in the mix while what it reads is in memory. currentLength() asks.
+		return mSeenLength;
+	}
+
+	unsigned int ReadAheadFile::currentLength()
+	{
+		if (mDirect)
+			return mDisk.length();
+		mEof = false;
+		mDiskAtPos = false;
+		// As DiskFile's length(): the file's length now, one fstat. A file
+		// still being written (a download) may have grown since a read last
+		// reached its end. It never shrinks: what a read saw stays.
+		refreshLength_internal();
+		return mSeenLength;
+	}
+
+	void ReadAheadFile::refreshLength_internal()
+	{
+#if defined(SOLOUD_LIFECYCLE_TEST_HOOKS)
+		gWavStreamReadAheadSizeQueries.fetch_add(1, std::memory_order_relaxed);
+#endif
 		ReadAheadFileIdentity id;
 		if (readAheadFileIdentity(mDisk.mFileHandle, id) && id.size > mSeenLength)
 			mSeenLength = id.size < kLargestReadAheadFile ? (unsigned int)id.size : (unsigned int)kLargestReadAheadFile;
-		return mSeenLength;
 	}
 
 	unsigned int ReadAheadFile::pos()
@@ -859,14 +875,10 @@ namespace SoLoud
 		// Past the file's length when it opened, all the head and the reader
 		// hold. A file still being written (a download) grows past it, and a
 		// DiskFile reads on: so does this, from the file, if the file is
-		// longer now (here, and in length()).
+		// longer now (here, and in currentLength()).
 		bool atEnd = done < aBytes && mPos >= mLength;
 		if (atEnd && mPos >= mSeenLength)
-		{
-			ReadAheadFileIdentity id;
-			if (readAheadFileIdentity(mDisk.mFileHandle, id) && id.size > mSeenLength)
-				mSeenLength = id.size < kLargestReadAheadFile ? (unsigned int)id.size : (unsigned int)kLargestReadAheadFile;
-		}
+			refreshLength_internal();
 		if (atEnd && mPos < mSeenLength)
 		{
 			const unsigned int want = aBytes - done;

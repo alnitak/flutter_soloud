@@ -26,12 +26,15 @@
 //   an APE tag) plays its source's whole count and ends, reading nothing
 //   past its audio;
 // and, in the mixer (null backend, mixed by hand):
-// - a looping disk voice sounds as the same file from memory, with a loop
-//   fade, wrapping at its end and at a loop end point (Soloud::mix seeks it
-//   under the audio mutex), and its wrap to the start is served by the head;
+// - a looping disk voice (FLAC, WAV) sounds as the same file from memory,
+//   with a loop fade, wrapping at its end and at a loop end point
+//   (Soloud::mix seeks it under the audio mutex), its wrap to the start is
+//   served by the head, and its decoder's seek there asks the file nothing,
+//   not even its size;
 // - seeks (Soloud::seek, under the audio mutex) inside what the ring holds
-//   read nothing from the file, and seeks outside it read it directly, with
-//   the reader held back, and the voice sounds as from memory either way;
+//   read nothing from the file, nor ask its size, and seeks outside it read
+//   it directly, with the reader held back, and the voice sounds as from
+//   memory either way;
 // - with the render-ahead ring and a play() inside its window, a disk voice
 //   sounds as the same file from memory;
 // - a voice that ends in the mix, is stopped, or whose source is destroyed,
@@ -1177,12 +1180,17 @@ bool sameSamples(const std::vector<float> &a, const std::vector<float> &b) {
 // start) and then at a loop end point (to a loop point inside the head):
 // the mixer seeks it there under the audio mutex. From disk it sounds as
 // from memory, and each wrap to the start, with the reader held back, reads
-// nothing from the file: the head serves it.
-void testMixerLoops(const std::string &path) {
+// nothing from the file: the head serves it. Nor does a wrap ask the file
+// its size (a call into the file system in the mix): its decoder's seek is
+// checked against the length the voice knows. A read that reaches the
+// file's end does ask, once, whether it grew (a download): a FLAC's decoder
+// reads ahead to the end before the wrap (endQueriesPerWrap 1), a WAV's no
+// further than its audio (0).
+void testMixerLoops(const std::string &path, unsigned int endQueriesPerWrap) {
     std::printf("mixer: a looping disk voice with a loop fade, as from memory\n");
     std::vector<float> outputs[2];
-    unsigned long long wrapMisses = 0;
-    unsigned int wraps = 0;
+    unsigned long long wrapMisses = 0, endSizeQueries = 0, regionSizeQueries = 0;
+    unsigned int wraps = 0, endWraps = 0;
     for (int fromDisk = 0; fromDisk < 2; ++fromDisk) {
         MixRig rig(path, fromDisk != 0);
         const double length = rig.stream.getLength();
@@ -1199,26 +1207,31 @@ void testMixerLoops(const std::string &path) {
             if (fromDisk)
                 std::this_thread::sleep_for(std::chrono::milliseconds(300));
             const unsigned long long before = SoLoud::gWavStreamReadAheadMisses.load();
+            const unsigned long long queriesBefore = SoLoud::gWavStreamReadAheadSizeQueries.load();
             const unsigned int loopsBefore = rig.engine.getLoopCount(rig.voice);
             SoLoud::gWavStreamReadAheadTestDelayUs.store(50000);
             rig.mix(out, 80, 0); // the wrap, and a second from the start
             SoLoud::gWavStreamReadAheadTestDelayUs.store(0);
             if (fromDisk) {
                 wrapMisses += SoLoud::gWavStreamReadAheadMisses.load() - before;
-                wraps += rig.engine.getLoopCount(rig.voice) - loopsBefore;
+                endSizeQueries += SoLoud::gWavStreamReadAheadSizeQueries.load() - queriesBefore;
+                endWraps += rig.engine.getLoopCount(rig.voice) - loopsBefore;
             }
         }
+        wraps += endWraps;
         // A loop region inside the head, with a fade at its end point.
         rig.engine.setLoopPoint(rig.voice, 0.25);
         rig.engine.setLoopEndPoint(rig.voice, 0.75);
         rig.engine.seek(rig.voice, 0.5);
         const unsigned long long before = SoLoud::gWavStreamReadAheadMisses.load();
+        const unsigned long long queriesBefore = SoLoud::gWavStreamReadAheadSizeQueries.load();
         const unsigned int loopsBefore = rig.engine.getLoopCount(rig.voice);
         SoLoud::gWavStreamReadAheadTestDelayUs.store(50000);
         rig.mix(out, 200, 0); // 2.3 s: four wraps
         SoLoud::gWavStreamReadAheadTestDelayUs.store(0);
         if (fromDisk) {
             wrapMisses += SoLoud::gWavStreamReadAheadMisses.load() - before;
+            regionSizeQueries += SoLoud::gWavStreamReadAheadSizeQueries.load() - queriesBefore;
             wraps += rig.engine.getLoopCount(rig.voice) - loopsBefore;
         }
     }
@@ -1226,21 +1239,25 @@ void testMixerLoops(const std::string &path) {
     CHECK(sameSamples(outputs[0], outputs[1]), "loops: the disk voice (%zu samples) differs from memory (%zu)",
           outputs[1].size(), outputs[0].size());
     CHECK(wrapMisses == 0, "loops: %llu reads at the wraps missed the head", wrapMisses);
-    std::printf("  %-40s %u wraps, %llu reads from the file at them, the same as from memory\n", path.c_str(), wraps,
-                wrapMisses);
+    CHECK(endSizeQueries <= endQueriesPerWrap * endWraps, "loops: %llu size queries at %u wraps at the end",
+          endSizeQueries, endWraps);
+    CHECK(regionSizeQueries == 0, "loops: %llu size queries at the wraps of a loop region", regionSizeQueries);
+    std::printf("  %-40s %u wraps, %llu reads from the file at them, the same as from memory; %llu and %llu size "
+                "queries\n",
+                path.c_str(), wraps, wrapMisses, endSizeQueries, regionSizeQueries);
     waitForReaders("mixer loops");
 }
 
 // Seeks of a playing disk voice (Soloud::seek, under the audio mutex), with
 // the reader held back for a second after each: one past the head into what
 // the ring holds (its MP3's head is 64 KB, 4 s; its ring 256 KB, 15 s past
-// that) reads nothing from the file; one far ahead and one back (outside
-// it) read the file directly. The voice sounds as from memory through all of
+// that) reads nothing from the file, nor asks it its size; one far ahead and
+// one back (outside it) read the file directly. The voice sounds as from memory through all of
 // them.
 void testMixerSeeks(const std::string &path) {
     std::printf("mixer: seeks inside and outside what the ring holds, as from memory\n");
     std::vector<float> outputs[2];
-    unsigned long long insideMisses = 0, outsideMisses = 0;
+    unsigned long long insideMisses = 0, outsideMisses = 0, insideSizeQueries = 0;
     for (int fromDisk = 0; fromDisk < 2; ++fromDisk) {
         MixRig rig(path, fromDisk != 0);
         const double length = rig.stream.getLength();
@@ -1253,12 +1270,15 @@ void testMixerSeeks(const std::string &path) {
         const double targets[] = {10.0, length * 0.8, length * 0.1};
         for (int i = 0; i < 3; ++i) {
             const unsigned long long before = SoLoud::gWavStreamReadAheadMisses.load();
+            const unsigned long long queriesBefore = SoLoud::gWavStreamReadAheadSizeQueries.load();
             SoLoud::gWavStreamReadAheadTestDelayUs.store(1000000);
             rig.engine.seek(rig.voice, targets[i]);
             rig.mix(out, 40, 0);
             SoLoud::gWavStreamReadAheadTestDelayUs.store(0);
             if (fromDisk)
                 (i == 0 ? insideMisses : outsideMisses) += SoLoud::gWavStreamReadAheadMisses.load() - before;
+            if (fromDisk && i == 0)
+                insideSizeQueries += SoLoud::gWavStreamReadAheadSizeQueries.load() - queriesBefore;
             rig.mix(out, 40);
             if (fromDisk)
                 std::this_thread::sleep_for(std::chrono::milliseconds(300));
@@ -1269,6 +1289,8 @@ void testMixerSeeks(const std::string &path) {
     if (!SANITIZED)
         CHECK(insideMisses == 0, "seeks: %llu reads from the file after a seek inside the ring", insideMisses);
     CHECK(outsideMisses > 0, "seeks: no read from the file after the seeks outside the ring");
+    // Nor does its decoder's seek there ask the file its size.
+    CHECK(insideSizeQueries == 0, "seeks: %llu size queries at a seek inside the ring", insideSizeQueries);
     std::printf("  %-40s %llu reads from the file after a seek inside the ring, %llu outside\n", path.c_str(),
                 insideMisses, outsideMisses);
     waitForReaders("mixer seeks");
@@ -1569,7 +1591,8 @@ int main(int argc, char **argv) {
     testTrailingTags("example/assets/audio/sample-FLAC.flac");
     waitForReaders("trailing tags");
 
-    testMixerLoops("example/assets/audio/sample-FLAC.flac");
+    testMixerLoops("example/assets/audio/sample-FLAC.flac", 1);
+    testMixerLoops("example/assets/audio/sample-WAV.wav", 0);
     testMixerSeeks("example/assets/audio/8_bit_mentality.mp3");
     testRenderAhead("example/assets/audio/sample-FLAC.flac", "example/assets/audio/explosion.mp3");
     testGrowingVoice("example/assets/audio/sample-FLAC.flac");

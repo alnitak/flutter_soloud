@@ -46,6 +46,13 @@ namespace SoLoud
 		virtual unsigned int pos() = 0;
 		virtual FILE * getFilePtr() { return 0; }
 		virtual const unsigned char * getMemPtr() { return 0; }
+		// ###### flutter_soloud local patch (wavstream read-ahead) ######
+		// The file's length as the file system has it now: a file still
+		// being written (a download) grows while it is read. length() is
+		// that for a DiskFile, which asks the file each time. A ReadAheadFile
+		// (soloud_wavstream.h) asks nothing in its length(), as its voice
+		// reads in the mix: this asks the file.
+		virtual unsigned int currentLength() { return length(); }
 	};
 
 	class DiskFile : public File

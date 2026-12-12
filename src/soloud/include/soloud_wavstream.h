@@ -82,6 +82,9 @@ namespace SoLoud
 	extern std::atomic<unsigned int> gWavStreamReadAheadTestDelayUs;
 	// Readers in that wait now, holding their file. For tests.
 	extern std::atomic<int> gWavStreamReadAheadTestDelaying;
+	// The times a voice with a head or a reader asked its file its size (a
+	// call into the file system) once it had opened it. For tests.
+	extern std::atomic<unsigned long long> gWavStreamReadAheadSizeQueries;
 #endif
 
 	struct ReadAheadState;
@@ -124,11 +127,13 @@ namespace SoLoud
 	// true once a read came short at the end, until the next seek (or
 	// length()). The head and the reader hold the file as long as it was
 	// when it opened; a file still being written (a download) that grows
-	// past that is read on from the file, as a DiskFile reads it. With no
-	// head and no reader (the knob off, or a file of 2 GB or more) it is a
-	// DiskFile. Only one thread at a time may call it (the voice's, under the
-	// audio mutex). Its destructor never waits, and frees no ring: the reader
-	// lets go of the file and frees the ring by itself.
+	// past that is read on from the file, as a DiskFile reads it. length()
+	// is the longest the file has been seen to be, and asks the file
+	// nothing; currentLength(), and a read that reaches that length, ask it.
+	// With no head and no reader (the knob off, or a file of 2 GB or more)
+	// it is a DiskFile. Only one thread at a time may call it (the voice's,
+	// under the audio mutex). Its destructor never waits, and frees no ring:
+	// the reader lets go of the file and frees the ring by itself.
 	class ReadAheadFile : public File
 	{
 	public:
@@ -141,6 +146,7 @@ namespace SoLoud
 		virtual int eof();
 		virtual unsigned int read(unsigned char *aDst, unsigned int aBytes);
 		virtual unsigned int length();
+		virtual unsigned int currentLength();
 		virtual void seek(int aOffset);
 		virtual unsigned int pos();
 		// Whether a reader runs for it (one could be started, and the file
@@ -153,6 +159,8 @@ namespace SoLoud
 		void requestFrom_internal(unsigned int aOffset);
 		void publishReadPos_internal(unsigned int aOffset);
 		void kick_internal(unsigned int aEnd);
+		// Asks the file its size, and keeps it in mSeenLength if longer.
+		void refreshLength_internal();
 
 		DiskFile mDisk; // Reads the ring can't serve, on the caller's thread.
 		// No head and no reader: every call is mDisk's.
@@ -164,7 +172,7 @@ namespace SoLoud
 		unsigned int mHeadEnd;
 		// The file's length when it opened: what the head and the reader
 		// hold. And its length as last seen: more once a read past it, or
-		// length(), found the file grown (length() reports it).
+		// currentLength(), found the file grown (length() reports it).
 		unsigned int mLength;
 		unsigned int mSeenLength;
 		unsigned int mPos;
