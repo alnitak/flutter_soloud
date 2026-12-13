@@ -94,6 +94,11 @@ function Invoke-NativeBuild {
         # Default /MD: the DLL runtime, as CMake uses.
         $flags = @('/nologo', '/c', "/$Runtime", '/EHsc', '/utf-8', '/W3', '/Zc:inline', '/DNOMINMAX', '/D_CRT_SECURE_NO_WARNINGS')
         if ($Asan) { $flags += @('/fsanitize=address', '/Zi', '/Od') } else { $flags += @('/O2') }
+        # The compiler's PDB (/Zi), which cl would otherwise write as vc140.pdb
+        # in the current directory, usually the repository. The linker reads it
+        # into the PDB next to $Out, so it goes with the objects. A file name,
+        # not a directory: the trailing \ of a quoted path would escape the quote.
+        $flags += ('/Fd' + (Join-Path $objDir 'compiler.pdb'))
         foreach ($d in $Defines) { $flags += "/D$d" }
         # String-valued defines are easier to pass in a header than through
         # PowerShell's quoting of native arguments.
