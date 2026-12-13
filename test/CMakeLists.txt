@@ -45,6 +45,10 @@ set(SOLOUD_TEST_SANITIZE "" CACHE STRING "address, thread or empty")
 if(SOLOUD_TEST_SANITIZE STREQUAL "address")
   if(MSVC)
     add_compile_options(/fsanitize=address)
+    # The 8 MB main-thread stack of Linux and macOS: with ASan's redzones a
+    # test that keeps a SoLoud::Soloud (about 200 KB) on the stack overflows
+    # Windows' default 1 MB.
+    add_link_options(/STACK:8388608)
   else()
     add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
     add_link_options(-fsanitize=address,undefined)
