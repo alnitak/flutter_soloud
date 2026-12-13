@@ -528,6 +528,9 @@ interface class SoLoud {
   /// second. Typical sample rates are 8000Hz, 22050Hz, 44100Hz and 48000Hz.
   /// Higher the sample rates mean clearer sound, but also bigger files, more
   /// memory and higher processing power requirements.
+  /// When the output device works at another rate, the output is converted to
+  /// it: [getPlaybackDeviceSampleRate] gives the rate of the device, also
+  /// before the engine is initialized.
   ///
   /// [bufferSize] Audio latency generally means the time it takes from
   /// triggering a sound to the sound actually coming out of the speakers.
@@ -1012,6 +1015,55 @@ interface class SoLoud {
   List<PlaybackDevice> listPlaybackDevices() {
     try {
       return _controller.soLoudFFI.listPlaybackDevices();
+    } catch (e) {
+      _logNativeLibraryLoadError(e);
+      rethrow;
+    }
+  }
+
+  /// The sample rate, in Hz, an output device works at now, or `null` when
+  /// the system does not tell.
+  ///
+  /// [device] is one of [listPlaybackDevices]. When omitted, it is the system
+  /// default output device.
+  ///
+  /// The engine mixes at the `sampleRate` given to [init]. When the device
+  /// works at another rate, everything the engine plays is converted to it,
+  /// which costs some CPU and a little of the sound's quality. Initializing
+  /// the engine at the rate of the device avoids the conversion, and this
+  /// method can be called before [init] for that purpose:
+  ///
+  /// ```dart
+  /// final deviceRate = SoLoud.instance.getPlaybackDeviceSampleRate();
+  /// await SoLoud.instance.init(
+  ///   sampleRate: deviceRate == 48000 ? 48000 : 44100,
+  /// );
+  /// ```
+  ///
+  /// Choose among the rates the app is made for, as above, rather than
+  /// passing on whatever the device reports:
+  /// - a device can work at 96000 or 192000 Hz. An engine at that rate mixes
+  ///   two or four times the samples, and the same `bufferSize` lasts half or
+  ///   a quarter of the time.
+  /// - a sound whose rate is not the engine's is resampled while it plays,
+  ///   one voice at a time. With sounds made at 44100 Hz, an engine at 48000
+  ///   Hz moves the conversion from the output to every voice.
+  /// - the rate of the device can change later, when the output moves to
+  ///   another device or the user changes it in the system settings. The
+  ///   engine keeps the rate it was initialized with and converts again.
+  ///
+  /// It is `null` when the device is not found and where the system opens
+  /// the device at whatever rate is asked for: on Linux with ALSA, and on
+  /// Android 10 and older.
+  ///
+  /// On Android and on the web the rate is read by opening an output for a
+  /// moment, so call this once, not repeatedly.
+  int? getPlaybackDeviceSampleRate({PlaybackDevice? device}) {
+    try {
+      final sampleRate = _controller.soLoudFFI.getPlaybackDeviceSampleRate(
+        device?.id ?? -1,
+      );
+      return sampleRate > 0 ? sampleRate : null;
     } catch (e) {
       _logNativeLibraryLoadError(e);
       rethrow;

@@ -368,6 +368,7 @@ void Player::setStateChangedCallback(void (*stateChangedCallback)(unsigned int))
 namespace SoLoud { void miniaudio_setLowLatency(bool aLowLatency); }
 namespace SoLoud { void miniaudio_setLinuxAudioBackend(int aBackend); }
 namespace SoLoud { ma_result miniaudio_listPlaybackDevices(std::vector<ma_device_info> &aDevices); }
+namespace SoLoud { unsigned int miniaudio_getPlaybackDeviceSampleRate(const ma_device_id *aDeviceID); }
 namespace SoLoud { SoLoud::result miniaudio_stopAudioDevice(); }
 namespace SoLoud { SoLoud::result miniaudio_startAudioDevice(); }
 namespace SoLoud { unsigned int miniaudio_getAudioDeviceState(); }
@@ -696,6 +697,23 @@ std::vector<PlaybackDevice> Player::listPlaybackDevices()
         ret.push_back(cd);
     }
     return ret;
+}
+
+// The sample rate a playback device works at now, or 0 when it is not known.
+unsigned int Player::getPlaybackDeviceSampleRate(int deviceID)
+{
+    // -1 is the OS default device, which needs no enumeration.
+    if (deviceID == -1)
+        return SoLoud::miniaudio_getPlaybackDeviceSampleRate(nullptr);
+    if (deviceID < -1)
+        return 0;
+
+    // As in `init()` and `changeDevice()`: the ID is an index into the list.
+    const std::vector<PlaybackDevice> devices = listPlaybackDevices();
+    size_t const index = (size_t)deviceID;
+    if (index >= devices.size())
+        return 0;
+    return SoLoud::miniaudio_getPlaybackDeviceSampleRate(&devices[index].deviceId);
 }
 
 bool Player::isInited()

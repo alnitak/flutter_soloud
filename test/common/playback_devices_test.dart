@@ -1,10 +1,15 @@
 // Output devices with the real engine: listPlaybackDevices (before and after
-// init: not empty, one default, unique ids) and changeDevice (to the default,
-// to the listed default device, to ids that do not exist, while a sound
-// plays). Tests that need a listed device are skipped on hosts with none.
+// init: not empty, one default, unique ids), getPlaybackDeviceSampleRate
+// (before and after init, for the default and for every listed device, for
+// ids that do not exist) and changeDevice (to the default, to the listed
+// default device, to ids that do not exist, while a sound plays). Tests that
+// need a listed device are skipped on hosts with none.
 @Tags(['device'])
 library;
 
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -55,6 +60,92 @@ void main() {
       expect(
         after.map((d) => (d.id, d.name, d.isDefault)),
         before.map((d) => (d.id, d.name, d.isDefault)),
+      );
+    });
+  });
+
+  group('getPlaybackDeviceSampleRate', () {
+    /// A rate an output device can work at.
+    final isDeviceRate = allOf(
+      greaterThanOrEqualTo(8000),
+      lessThanOrEqualTo(768000),
+    );
+
+    test('works before init', () {
+      expect(soloud.isInitialized, isFalse);
+      if (devicesOrSkip() == null) return;
+      expect(soloud.getPlaybackDeviceSampleRate(), anyOf(isNull, isDeviceRate));
+    });
+
+    test('is known where the system runs the device at its own rate', () {
+      if (devicesOrSkip() == null) return;
+      // CoreAudio, WASAPI and Web Audio. On Linux it depends on the backend.
+      final known = kIsWeb || Platform.isMacOS || Platform.isWindows;
+      if (!known) {
+        markTestSkipped('this host may not report a rate');
+        return;
+      }
+      expect(soloud.getPlaybackDeviceSampleRate(), isDeviceRate);
+    });
+
+    test(
+      'is the same before and after init, whatever the engine rate',
+      () async {
+        if (devicesOrSkip() == null) return;
+        final before = soloud.getPlaybackDeviceSampleRate();
+        for (final engineRate in [44100, 48000]) {
+          await soloud.init(sampleRate: engineRate);
+          expect(soloud.sampleRate, engineRate);
+          expect(
+            soloud.getPlaybackDeviceSampleRate(),
+            before,
+            reason: 'engine at $engineRate Hz',
+          );
+          deinitTestEngine();
+        }
+      },
+    );
+
+    test('of every listed device is null or a rate', () async {
+      await initTestEngine();
+      final devices = devicesOrSkip();
+      if (devices == null) return;
+      for (final d in devices) {
+        expect(
+          soloud.getPlaybackDeviceSampleRate(device: d),
+          anyOf(isNull, isDeviceRate),
+          reason: '$d',
+        );
+      }
+    });
+
+    test('of the listed default device is the one of the default', () {
+      final devices = devicesOrSkip();
+      if (devices == null) return;
+      final defaults = devices.where((d) => d.isDefault);
+      if (defaults.isEmpty) {
+        markTestSkipped('no listed device is the default');
+        return;
+      }
+      expect(
+        soloud.getPlaybackDeviceSampleRate(device: defaults.first),
+        soloud.getPlaybackDeviceSampleRate(),
+      );
+    });
+
+    test('of a device that is not listed is null', () {
+      final count = soloud.listPlaybackDevices().length;
+      expect(
+        soloud.getPlaybackDeviceSampleRate(
+          device: PlaybackDevice(count + 100, false, 'nope'),
+        ),
+        isNull,
+      );
+      expect(
+        soloud.getPlaybackDeviceSampleRate(
+          device: const PlaybackDevice(-5, false, 'x'),
+        ),
+        isNull,
       );
     });
   });

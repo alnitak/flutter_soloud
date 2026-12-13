@@ -371,6 +371,14 @@ CASE("listPlaybackDevices") {
   CALL((listPlaybackDevicesBounded(&names, &ids, &defs, &n, -5), 0));
   CALL((listPlaybackDevices(nullptr, nullptr, nullptr, nullptr), 0));
 }
+CASE("getPlaybackDeviceSampleRate") {
+  // The default device and the first listed one: whether they have a rate to
+  // report is up to the backend.
+  CALL(getPlaybackDeviceSampleRate(-1));
+  CALL(getPlaybackDeviceSampleRate(0));
+  ZERO(getPlaybackDeviceSampleRate(-2));
+  ZERO(getPlaybackDeviceSampleRate(0x7FFFFFFF));
+}
 CASE("changeDevice") {
   ERR(changeDevice(-2));
   ERR(changeDevice(0x7FFFFFFF));

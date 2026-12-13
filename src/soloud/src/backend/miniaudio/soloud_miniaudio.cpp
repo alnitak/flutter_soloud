@@ -1509,6 +1509,91 @@ namespace SoLoud
         return result;
     }
 
+    // The sample rate the playback device `aDeviceID` of `aContext` works at
+    // now, or 0 when the backend does not report a single one. A null ID is
+    // the OS default device.
+    static unsigned int playback_device_sample_rate(ma_context *aContext,
+                                                    const ma_device_id *aDeviceID)
+    {
+#if defined(MA_HAS_COREAUDIO) && defined(MA_APPLE_DESKTOP)
+        // On macOS miniaudio's device info lists every rate the device could
+        // be switched to. The one it runs at, which is the one miniaudio
+        // opens it with, is the nominal rate of the device object.
+        if (aContext->backend == ma_backend_coreaudio)
+        {
+            AudioObjectID deviceObjectID;
+            if (ma_find_AudioObjectID(aContext, ma_device_type_playback,
+                                      aDeviceID, &deviceObjectID) != MA_SUCCESS)
+                return 0;
+            AudioObjectPropertyAddress propAddress;
+            propAddress.mSelector = kAudioDevicePropertyNominalSampleRate;
+            propAddress.mScope = kAudioObjectPropertyScopeGlobal;
+            propAddress.mElement = AUDIO_OBJECT_PROPERTY_ELEMENT;
+            Float64 nominalRate = 0;
+            UInt32 dataSize = sizeof(nominalRate);
+            const OSStatus status =
+                ((ma_AudioObjectGetPropertyData_proc)
+                     aContext->coreaudio.AudioObjectGetPropertyData)(
+                    deviceObjectID, &propAddress, 0, NULL, &dataSize,
+                    &nominalRate);
+            if (status != noErr || !(nominalRate >= 1.0) ||
+                nominalRate > 4294967295.0)
+                return 0;
+            return (unsigned int)(nominalRate + 0.5);
+        }
+#endif
+        // Elsewhere the native formats tell: one rate where the system runs
+        // the device at a rate of its own (WASAPI's shared mix format,
+        // PulseAudio, JACK, AAudio, AVAudioSession, Web Audio), several where
+        // the device takes whatever rate it is opened with (ALSA, OpenSL|ES),
+        // and then there is no rate to report. Formats of WASAPI's exclusive
+        // mode do not count: the engine opens the device in shared mode.
+        ma_device_info info;
+        if (ma_context_get_device_info(aContext, ma_device_type_playback,
+                                       aDeviceID, &info) != MA_SUCCESS)
+            return 0;
+        unsigned int sampleRate = 0;
+        for (ma_uint32 i = 0; i < info.nativeDataFormatCount; i++)
+        {
+            if ((info.nativeDataFormats[i].flags &
+                 MA_DATA_FORMAT_FLAG_EXCLUSIVE_MODE) != 0)
+                continue;
+            const unsigned int formatRate = info.nativeDataFormats[i].sampleRate;
+            if (formatRate == 0)
+                return 0; // Any rate.
+            if (sampleRate != 0 && sampleRate != formatRate)
+                return 0;
+            sampleRate = formatRate;
+        }
+        return sampleRate;
+    }
+
+    unsigned int miniaudio_getPlaybackDeviceSampleRate(const ma_device_id *aDeviceID)
+    {
+        // As in miniaudio_listPlaybackDevices(): on the engine's context while
+        // it exists, else on a temporary one built the same way, and never
+        // both at once.
+        std::lock_guard<std::recursive_mutex> operationLock(gDeviceOperationMutex);
+
+        if (gEngineContextInitialized)
+            return playback_device_sample_rate(&context, aDeviceID);
+
+        ma_context probeContext;
+        if (init_platform_context(&probeContext) != MA_SUCCESS)
+            return 0;
+        unsigned int sampleRate;
+        {
+#if defined(MA_HAS_AAUDIO)
+            // AAudio tells the rate of a stream it opens for the purpose,
+            // which must be closed the way enumeration closes its own.
+            const ScopedEnumerationAAudioClose closeHook(probeContext);
+#endif
+            sampleRate = playback_device_sample_rate(&probeContext, aDeviceID);
+        }
+        ma_context_uninit(&probeContext);
+        return sampleRate;
+    }
+
     void soloud_miniaudio_audiomixer(ma_device* pDevice, void* pOutput, const void* pInput, ma_uint32 frameCount)
     {
         // Per callback thread, not per process: a device re-opened after

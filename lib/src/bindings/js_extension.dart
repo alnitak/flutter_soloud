@@ -285,6 +285,9 @@ external void wasmListPlaybackDevices(
   int nDevicePtr,
 );
 
+@JS('Module_soloud._getPlaybackDeviceSampleRate')
+external int wasmGetPlaybackDeviceSampleRate(int deviceId);
+
 @JS('Module_soloud._freeListPlaybackDevices')
 external void wasmFreeListPlaybackDevices(
   int namesPtr,

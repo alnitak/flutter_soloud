@@ -712,6 +712,11 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
     }
   }
 
+  @override
+  int getPlaybackDeviceSampleRate(int deviceId) {
+    return native.getPlaybackDeviceSampleRate(deviceId);
+  }
+
   void freeListPlaybackDevices(
     ffi.Pointer<ffi.Pointer<ffi.Char>> devicesName,
     ffi.Pointer<ffi.Pointer<ffi.Int>> deviceId,

@@ -308,6 +308,12 @@ extern "C"
                                                     int *n_devices,
                                                     int capacity);
 
+  /// The sample rate, in Hz, the playback device [deviceID] works at now, or
+  /// 0 when the device is not found or the audio backend does not report a
+  /// single rate for it. -1 is the default OS output device. Can be called
+  /// before the engine is initialized.
+  FFI_PLUGIN_EXPORT unsigned int getPlaybackDeviceSampleRate(int deviceID);
+
   /// Change the playback device.
   ///
   /// [deviceID] the device ID. -1 for default OS output device.

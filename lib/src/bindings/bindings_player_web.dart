@@ -693,6 +693,11 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
   }
 
   @override
+  int getPlaybackDeviceSampleRate(int deviceId) {
+    return wasmGetPlaybackDeviceSampleRate(deviceId);
+  }
+
+  @override
   void deinit() {
     // Synchronous when no engine op is in flight. Deferred only while an
     // ASYNCIFY-suspended initEngine holds init_deinit_mutex, or a suspended

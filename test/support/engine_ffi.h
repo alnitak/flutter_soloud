@@ -51,6 +51,7 @@ void setAudioDeviceIdleTimeout(int64_t timeoutMs);
 void debugTriggerAudioInterruption(unsigned int began);
 void listPlaybackDevicesBounded(char **devicesName, int **deviceId, int **isDefault, int *n_devices, int capacity);
 void freeListPlaybackDevices(char **devicesName, int **deviceId, int **isDefault, int n_devices);
+unsigned int getPlaybackDeviceSampleRate(int deviceID);
 }
 
 namespace enginetest {

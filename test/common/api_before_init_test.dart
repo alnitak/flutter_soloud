@@ -196,6 +196,7 @@ const _exempt = {
   'setAudioDeviceIdleTimeout': 'documented: callable before init',
   'getAudioDeviceState': 'documented: safe before init (uninitialized)',
   'listPlaybackDevices': 'documented: safe before init',
+  'getPlaybackDeviceSampleRate': 'documented: callable before init',
   // Dart-side lookups and no-ops.
   'findAudioSourceByHandle': 'Dart-side lookup, null before init',
   'isValidAudioSource': 'Dart-side lookup, false before init',
@@ -425,6 +426,7 @@ void main() {
       soloud.setAudioDeviceIdleTimeout(const Duration(milliseconds: 500));
       if (!kIsWeb) await soloud.setLinuxAudioBackend(LinuxAudioBackend.auto);
       expect(soloud.listPlaybackDevices, returnsNormally);
+      expect(soloud.getPlaybackDeviceSampleRate, returnsNormally);
       final samples = await soloud.readSamplesFromMem(wavBytes(), 64);
       expect(samples, isNotEmpty);
     });

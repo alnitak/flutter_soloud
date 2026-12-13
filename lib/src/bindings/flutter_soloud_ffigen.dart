@@ -1025,6 +1025,13 @@ external double getPan(int handle);
 @ffi.Native<ffi.Int Function(ffi.UnsignedInt)>()
 external int getPause(int handle);
 
+/// The sample rate, in Hz, the playback device [deviceID] works at now, or
+/// 0 when the device is not found or the audio backend does not report a
+/// single rate for it. -1 is the default OS output device. Can be called
+/// before the engine is initialized.
+@ffi.Native<ffi.UnsignedInt Function(ffi.Int)>()
+external int getPlaybackDeviceSampleRate(int deviceID);
+
 /// Engine time of the sample currently reaching the output device: the mix
 /// clock (see [getEngineTime]) minus the render-ahead ring depth. Equals
 /// [getEngineTime] when the render-ahead ring is disabled (the default).
