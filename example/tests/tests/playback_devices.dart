@@ -184,6 +184,12 @@ Future<OutputBuffer> testPlaybackDevices() async {
     for (final device in devices) {
       strBuf.writeln('Testing device: ${device.name}');
       debugPrint('Testing device: ${device.name}');
+      // KNOWN BUG M12 (test/KNOWN_BUGS.md): a JACK client of PipeWire crashes
+      // a Flutter app on Linux when it is closed.
+      if (someMayFail && device.name.startsWith('JACK Audio Connection Kit')) {
+        strBuf.writeln('  KNOWN BUG M12: not opened');
+        continue;
+      }
       try {
         await _timeChangeDevice(
           'Switching to "${device.name}"',

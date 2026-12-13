@@ -36,6 +36,12 @@ L1, L2, L4, L5, L6, M1–M10.
 |---|---|---|---|
 | L3 | Android streaming of loud AC-3 in MP4 on Dolby's decoder (S22): PCM after seek differs from the sequential decode by ~0.03 (length, placement and quiet content are right) | the platform decoder: it adds ~6 dB and limits, and the limiter's state survives a flush and depends on what came long before; no exposed parameter turns it off | android/native_stream_decoder_android_test, android/native_stream_test (S22) |
 
+## Linux
+
+| ID | Bug | Where | Test |
+|---|---|---|---|
+| M12 | In a Flutter app on Linux with PipeWire, the process crashes (SIGSEGV) when a client of PipeWire's libjack is closed, also the one a failed `jack_client_open()` closes: with `LinuxAudioBackend.jack` already in `init()`, and with the ALSA device "JACK Audio Connection Kit" (the `jack` PCM of alsa-plugins) in `changeDevice()`. pipewire-jack stops its data loop with `pthread_cancel()`; glibc unwinds the thread with libgcc's `_Unwind_ForcedUnwind`, whose personality routine then calls the `_Unwind_*` functions that `libflutter_linux_gtk.so` exports (its own libunwind), and these read libgcc's context as theirs. A bare JACK client (open, activate, close) crashes the same way with `LD_PRELOAD=libflutter_linux_gtk.so`, and does not without it; `flutter test` does not load that library and is not affected. Not a plugin bug, so it may be fixed only upstream | `libflutter_linux_gtk.so` (Flutter 3.47.9) exporting `_Unwind_*`, with pipewire-jack 1.6.11; no plugin frame on the crashing thread | example/tests/tests/playback_devices (`PlaybackDevices`, Linux: the device is not opened) |
+
 ## Windows
 
 | ID | Bug | Where | Test |
