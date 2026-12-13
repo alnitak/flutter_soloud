@@ -109,7 +109,7 @@ static long long heapInUse(const char **how)
 #endif
 }
 
-static void onVoiceEnded(unsigned int *h) { std::free(h); }
+static void onVoiceEnded(unsigned int, double) {}
 static void onFileLoaded(enum PlayerErrors *e, char *n, unsigned int *h,
                          uint64_t *c)
 {

@@ -148,11 +148,11 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
     }
   };
 
-  void _voiceEndedCallback(ffi.Pointer<ffi.UnsignedInt> handle) {
-    voiceEndedEventController.add(handle.value);
-    // Must free a pointer made on cpp. On Windows this must be freed
-    // there and cannot use `calloc.free(...)`
-    nativeFree(handle.cast<ffi.Void>());
+  void _voiceEndedCallback(int handle, double position) {
+    voiceEndedEventController.add((
+      handle: handle,
+      position: position.toDuration(),
+    ));
   }
 
   ///

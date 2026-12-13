@@ -1859,7 +1859,7 @@ namespace SoLoud
 		unsigned int q = 0;
 		while (q < mEndedVoiceCount)
 		{
-			handle h = mEndedVoiceQueue[q];
+			handle h = mEndedVoiceQueue[q].mHandle;
 			unsigned int slot = (h & 0xfff) - 1;
 			// Only a voice the restore will actually bring back -- live slot
 			// with a matching play index -- may have its queued event
@@ -1886,7 +1886,7 @@ namespace SoLoud
 			{
 				mEndedVoiceCount--;
 				memmove(&mEndedVoiceQueue[q], &mEndedVoiceQueue[q + 1],
-					(mEndedVoiceCount - q) * sizeof(handle));
+					(mEndedVoiceCount - q) * sizeof(mEndedVoiceQueue[0]));
 			}
 			else
 			{
@@ -2166,7 +2166,8 @@ namespace SoLoud
 				mRetiredVoice[r].mHeld = false;
 				mVoiceInactiveCallbackPending = true;
 				if (mEndedVoiceCount < VOICE_COUNT)
-					mEndedVoiceQueue[mEndedVoiceCount++] = (aSlot + 1) | (newPlayIndex << 12);
+					mEndedVoiceQueue[mEndedVoiceCount++] = {(aSlot + 1) | (newPlayIndex << 12),
+						endedPosition_internal(mRetiredVoice[r].mInstance)};
 				if (!mRetiredVoice[r].mInstance->canBeRetired())
 					releaseRetiredVoice_internal((unsigned int)r);
 			}

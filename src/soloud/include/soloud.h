@@ -266,8 +266,11 @@ namespace SoLoud
 		// strand the audio mutex and wedge every later SoLoud call, including
 		// deinit(). Ended voices are queued instead and dispatched by
 		// unlockAudioMutex_internal() once the mutex is released.
-		std::atomic<void (*)(unsigned int*)> _voiceEndedCallback{nullptr};
-		void setVoiceEndedCallback(void (*voiceEndedCallback)(unsigned int*)) {
+		//
+		// The second argument is the position the voice ended at, in seconds:
+		// getStreamPosition() gives 0 for its handle by then.
+		std::atomic<void (*)(unsigned int*, double)> _voiceEndedCallback{nullptr};
+		void setVoiceEndedCallback(void (*voiceEndedCallback)(unsigned int*, double)) {
 			_voiceEndedCallback.store(voiceEndedCallback,
 				std::memory_order_release);
 		}
@@ -291,9 +294,16 @@ namespace SoLoud
 		// mutex not held.
 		void reportVoiceInactive_internal(bool aDue);
 
-		// Handles of voices that ended while the audio mutex was held, pending
-		// dispatch. All three members are only touched with the audio mutex held.
-		unsigned int mEndedVoiceQueue[VOICE_COUNT];
+		// ###### flutter_soloud local patch (position of an ended voice) ######
+		// A voice that ended, and where (see endedPosition_internal()).
+		struct EndedVoice
+		{
+			unsigned int mHandle;
+			time mPosition;
+		};
+		// Voices that ended while the audio mutex was held, pending dispatch.
+		// All three members are only touched with the audio mutex held.
+		EndedVoice mEndedVoiceQueue[VOICE_COUNT];
 		unsigned int mEndedVoiceCount = 0;
 		// True while a thread is draining mEndedVoiceQueue. A callback that
 		// stops another voice re-enters SoLoud and would otherwise start a
@@ -1139,6 +1149,10 @@ namespace SoLoud
 		handle getHandleFromVoice_internal(unsigned int aVoice) const;
 		// Stop voice (not handle).
 		void stopVoice_internal(unsigned int aVoice);
+		// ###### flutter_soloud local patch (position of an ended voice) ######
+		// The position [aVoice] ended at, in seconds. Its stream position
+		// advances by whole blocks, so at the end of the source it is past it.
+		time endedPosition_internal(const AudioSourceInstance *aVoice) const;
 		// Set voice (not handle) pan.
 		void setVoicePan_internal(unsigned int aVoice, float aPan);
 		// Set voice (not handle) relative play speed.

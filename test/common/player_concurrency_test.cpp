@@ -84,10 +84,7 @@ std::string gWavPath;
 
 // ---- Dart callbacks (NativeCallable.listener: Dart frees the arguments) --
 std::atomic<int> gVoiceEnded{0}, gFileLoaded{0}, gStateChanged{0};
-void onVoiceEnded(unsigned int *handle) {
-  ++gVoiceEnded;
-  nativeFree(handle);
-}
+void onVoiceEnded(unsigned int, double) { ++gVoiceEnded; }
 void onFileLoaded(enum PlayerErrors *error, char *name, unsigned int *hash,
                   uint64_t *counter) {
   ++gFileLoaded;

@@ -7,10 +7,19 @@ import 'package:flutter_soloud/src/sound_hash.dart';
 import 'package:meta/meta.dart';
 
 /// the type sent back to the user when a sound event occurs
+///
+/// With [SoundEventType.handleIsNoMoreValid], `handle` is the one that ended
+/// and `position` is where it ended, as `SoLoud.getPosition()` would have
+/// returned it: the end of the sound if it was played to its end, otherwise
+/// where it was stopped. `SoLoud.getPosition(handle)` no longer knows it.
+///
+/// With [SoundEventType.soundDisposed] there is no single handle: `handle` is
+/// not a valid one and `position` is [Duration.zero].
 typedef StreamSoundEvent = ({
   SoundEventType event,
   AudioSource sound,
   SoundHandle handle,
+  Duration position,
 });
 
 /// sound event types

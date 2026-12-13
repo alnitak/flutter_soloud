@@ -100,7 +100,7 @@ static std::mutex gMutex;
 static PlayerErrors gLoadError = noError;
 static unsigned gLoadHash = 0;
 static bool gLoadDone = false;
-static void onVoiceEnded(unsigned int *h) { std::free(h); }
+static void onVoiceEnded(unsigned int, double) {}
 static void onFileLoaded(enum PlayerErrors *e, char *n, unsigned int *h, uint64_t *c)
 {
     {

@@ -71,7 +71,7 @@ static bool gStrict = false;
         }                                                                      \
     } while (0)
 
-static void onVoiceEnded(unsigned int *h) { std::free(h); }
+static void onVoiceEnded(unsigned int, double) {}
 static void onFileLoaded(enum PlayerErrors *e, char *n, unsigned int *h, uint64_t *c)
 {
     std::free(e);
