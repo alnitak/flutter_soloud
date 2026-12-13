@@ -77,6 +77,19 @@ String _stripCComments(String s) => s
   return (visible: visible.toString(), hidden: hidden.toString());
 }
 
+/// The resource directory of the clang on the PATH, where its own headers
+/// (`stdbool.h`, `stddef.h`, ...) are, or null without one.
+String? _clangResourceDir() {
+  try {
+    final result = Process.runSync('clang', ['-print-resource-dir']);
+    if (result.exitCode != 0) return null;
+    final dir = (result.stdout as String).trim();
+    return File(p.join(dir, 'include', 'stdbool.h')).existsSync() ? dir : null;
+  } on ProcessException {
+    return null;
+  }
+}
+
 /// Number of top-level, comma-separated items in a C or Dart parameter list.
 int _paramCount(String params) {
   final trimmed = params.trim();
@@ -264,12 +277,32 @@ void main() {
             );
       final before = File(_generatedPath).lastModifiedSync();
 
-      final result = await Process.run(dart, [
-        'run',
-        'ffigen',
-        '--config',
-        configFile.path,
-      ], workingDirectory: root);
+      Future<ProcessResult> runFfigen([List<String> extra = const []]) =>
+          Process.run(dart, [
+            'run',
+            'ffigen',
+            '--config',
+            configFile.path,
+            ...extra,
+          ], workingDirectory: root);
+
+      var result = await runFfigen();
+      // Some libclang builds (Arch Linux's, for one) do not find their
+      // resource directory when a program loads them, and then not the
+      // compiler's own headers either: `'stdbool.h' file not found`. Give
+      // them the directory of the clang on the PATH.
+      if (result.exitCode != 0 &&
+          '${result.stdout}${result.stderr}'.contains(
+            RegExp(r"'\w+\.h' file not found"),
+          )) {
+        final resourceDir = _clangResourceDir();
+        if (resourceDir != null) {
+          result = await runFfigen([
+            '--compiler-opts',
+            '-resource-dir "$resourceDir"',
+          ]);
+        }
+      }
 
       expect(
         File(_generatedPath).lastModifiedSync(),
