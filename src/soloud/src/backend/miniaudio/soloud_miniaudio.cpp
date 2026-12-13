@@ -2363,6 +2363,40 @@ namespace SoLoud
         return 0;
     }
 
+    // Call on the thread of a successful ma_device_init(NULL, ...) of gDevice.
+    //
+    // miniaudio's context calls CoInitializeEx() on the thread that creates it
+    // and CoUninitialize() on the thread that uninitializes it, and a device
+    // opened without a context owns one. On Windows the device is opened on a
+    // helper thread (miniaudio_init_thread_func) or on whatever thread
+    // replaces it (miniaudio_changeDevice_impl), and closed on the caller of
+    // deinit() or changeDevice(): that thread then lost a COM reference it
+    // never gave, and the one opening the device kept one it never asked
+    // for. On Flutter's platform thread, an OLE single-threaded apartment,
+    // COM was torn down under the host.
+    //
+    // So the reference is given back right away on the thread that took it,
+    // and the context is told it holds none: ma_device_uninit() then leaves
+    // every thread's COM alone. The device's WASAPI objects live on: they are
+    // free-threaded, and miniaudio's worker thread, in the MTA from before
+    // ma_device_init() returns until ma_device_uninit() joins it, keeps the
+    // MTA alive.
+    static void release_device_com_reference()
+    {
+#if defined(MA_WIN32) && !defined(MA_XBOX) && (defined(MA_WIN32_DESKTOP) || defined(MA_WIN32_GDK))
+        ma_context *deviceContext = gDevice.pContext;
+        if (deviceContext == nullptr || !gDevice.isOwnerOfContext)
+            return;
+        // What ma_context_uninit() checks before its CoUninitialize().
+        long &coInitializeResult = deviceContext->win32.CoInitializeResult;
+        if (coInitializeResult == S_OK || coInitializeResult == S_FALSE)
+        {
+            ma_CoUninitialize(deviceContext);
+            coInitializeResult = RPC_E_CHANGED_MODE;
+        }
+#endif
+    }
+
     // Background thread function to initialize the audio device
     static void miniaudio_init_thread_func()
     {
@@ -2374,6 +2408,7 @@ namespace SoLoud
 
         if (ma_device_init(NULL, &gDeferredConfig.config, &gDevice) == MA_SUCCESS)
         {
+            release_device_com_reference();
             gDeviceInitialized = true;
             // Start the device after initialization
             if (ma_device_get_state(&gDevice) != ma_device_state_started)
@@ -2517,6 +2552,8 @@ namespace SoLoud
 #else
         // On other platforms, use NULL context (default behavior)
         result = ma_device_init(NULL, &deviceConfig, &gDevice);
+        if (result == MA_SUCCESS)
+            release_device_com_reference();
 #endif
         if (result != MA_SUCCESS)
         {

@@ -21,7 +21,7 @@ How each kind of test marks a known bug:
 
 Line numbers are approximate. IDs already used and retired: E1–E9, F1–F5,
 O1–O3, S1–S9, K1–K2, P1–P12, P14, P15, A1–A35, B1–B26, C1–C7, H1–H2, J1–J18,
-L1, L2, L4, L5, L6, M1–M8.
+L1, L2, L4, L5, L6, M1–M9.
 
 ## All platforms
 
