@@ -1,4 +1,4 @@
-## 5.5.3 (unreleased)
+## 5.6.0 (unreleased)
 
 ### Added
 - **Stop without a click**: `stop(handle, fadeOut: ...)` fades the sound to silence before stopping it, so a sound stopped while it plays no longer clicks. 10 to 20 ms are enough. Off by default; the future completes when the fade has ended #643
