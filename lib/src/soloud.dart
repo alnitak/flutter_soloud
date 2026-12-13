@@ -1034,7 +1034,7 @@ interface class SoLoud {
   /// method can be called before [init] for that purpose:
   ///
   /// ```dart
-  /// final deviceRate = SoLoud.instance.getPlaybackDeviceSampleRate();
+  /// final deviceRate = await SoLoud.instance.getPlaybackDeviceSampleRate();
   /// await SoLoud.instance.init(
   ///   sampleRate: deviceRate == 48000 ? 48000 : 44100,
   /// );
@@ -1057,12 +1057,13 @@ interface class SoLoud {
   /// Android 10 and older.
   ///
   /// On Android and on the web the rate is read by opening an output for a
-  /// moment, so call this once, not repeatedly.
-  int? getPlaybackDeviceSampleRate({PlaybackDevice? device}) {
+  /// moment, so call this once, not repeatedly. On Android that takes more
+  /// than 100 milliseconds, which is why the call runs off the UI thread on
+  /// the native platforms and returns a future.
+  Future<int?> getPlaybackDeviceSampleRate({PlaybackDevice? device}) async {
     try {
-      final sampleRate = _controller.soLoudFFI.getPlaybackDeviceSampleRate(
-        device?.id ?? -1,
-      );
+      final sampleRate = await _controller.soLoudFFI
+          .getPlaybackDeviceSampleRate(device?.id ?? -1);
       return sampleRate > 0 ? sampleRate : null;
     } catch (e) {
       _logNativeLibraryLoadError(e);

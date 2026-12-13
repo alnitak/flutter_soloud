@@ -71,13 +71,16 @@ void main() {
       lessThanOrEqualTo(768000),
     );
 
-    test('works before init', () {
+    test('works before init', () async {
       expect(soloud.isInitialized, isFalse);
       if (devicesOrSkip() == null) return;
-      expect(soloud.getPlaybackDeviceSampleRate(), anyOf(isNull, isDeviceRate));
+      expect(
+        await soloud.getPlaybackDeviceSampleRate(),
+        anyOf(isNull, isDeviceRate),
+      );
     });
 
-    test('is known where the system runs the device at its own rate', () {
+    test('is known where the system runs the device at its own rate', () async {
       if (devicesOrSkip() == null) return;
       // CoreAudio, WASAPI and Web Audio. On Linux it depends on the backend.
       final known = kIsWeb || Platform.isMacOS || Platform.isWindows;
@@ -85,19 +88,19 @@ void main() {
         markTestSkipped('this host may not report a rate');
         return;
       }
-      expect(soloud.getPlaybackDeviceSampleRate(), isDeviceRate);
+      expect(await soloud.getPlaybackDeviceSampleRate(), isDeviceRate);
     });
 
     test(
       'is the same before and after init, whatever the engine rate',
       () async {
         if (devicesOrSkip() == null) return;
-        final before = soloud.getPlaybackDeviceSampleRate();
+        final before = await soloud.getPlaybackDeviceSampleRate();
         for (final engineRate in [44100, 48000]) {
           await soloud.init(sampleRate: engineRate);
           expect(soloud.sampleRate, engineRate);
           expect(
-            soloud.getPlaybackDeviceSampleRate(),
+            await soloud.getPlaybackDeviceSampleRate(),
             before,
             reason: 'engine at $engineRate Hz',
           );
@@ -112,14 +115,14 @@ void main() {
       if (devices == null) return;
       for (final d in devices) {
         expect(
-          soloud.getPlaybackDeviceSampleRate(device: d),
+          await soloud.getPlaybackDeviceSampleRate(device: d),
           anyOf(isNull, isDeviceRate),
           reason: '$d',
         );
       }
     });
 
-    test('of the listed default device is the one of the default', () {
+    test('of the listed default device is the one of the default', () async {
       final devices = devicesOrSkip();
       if (devices == null) return;
       final defaults = devices.where((d) => d.isDefault);
@@ -128,25 +131,41 @@ void main() {
         return;
       }
       expect(
-        soloud.getPlaybackDeviceSampleRate(device: defaults.first),
-        soloud.getPlaybackDeviceSampleRate(),
+        await soloud.getPlaybackDeviceSampleRate(device: defaults.first),
+        await soloud.getPlaybackDeviceSampleRate(),
       );
     });
 
-    test('of a device that is not listed is null', () {
+    test('of a device that is not listed is null', () async {
       final count = soloud.listPlaybackDevices().length;
       expect(
-        soloud.getPlaybackDeviceSampleRate(
+        await soloud.getPlaybackDeviceSampleRate(
           device: PlaybackDevice(count + 100, false, 'nope'),
         ),
         isNull,
       );
       expect(
-        soloud.getPlaybackDeviceSampleRate(
+        await soloud.getPlaybackDeviceSampleRate(
           device: const PlaybackDevice(-5, false, 'x'),
         ),
         isNull,
       );
+    });
+
+    test('asked several times at once gives one answer', () async {
+      if (devicesOrSkip() == null) return;
+      final rates = await Future.wait([
+        for (var i = 0; i < 4; i++) soloud.getPlaybackDeviceSampleRate(),
+      ]);
+      expect(rates.toSet(), hasLength(1));
+    });
+
+    test('can be asked while the engine is being initialized', () async {
+      if (devicesOrSkip() == null) return;
+      final initialized = soloud.init();
+      final during = await soloud.getPlaybackDeviceSampleRate();
+      await initialized;
+      expect(await soloud.getPlaybackDeviceSampleRate(), during);
     });
   });
 

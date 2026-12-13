@@ -426,7 +426,7 @@ void main() {
       soloud.setAudioDeviceIdleTimeout(const Duration(milliseconds: 500));
       if (!kIsWeb) await soloud.setLinuxAudioBackend(LinuxAudioBackend.auto);
       expect(soloud.listPlaybackDevices, returnsNormally);
-      expect(soloud.getPlaybackDeviceSampleRate, returnsNormally);
+      await soloud.getPlaybackDeviceSampleRate();
       final samples = await soloud.readSamplesFromMem(wavBytes(), 64);
       expect(samples, isNotEmpty);
     });
