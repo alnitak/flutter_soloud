@@ -74,7 +74,7 @@ constexpr int kBlocks = 8;
 std::mutex gEndedMutex;
 std::vector<unsigned int> gEnded;
 
-void onVoiceEnded(unsigned int *handle)
+void onVoiceEnded(unsigned int *handle, double)
 {
 	std::lock_guard<std::mutex> lock(gEndedMutex);
 	gEnded.push_back(*handle);

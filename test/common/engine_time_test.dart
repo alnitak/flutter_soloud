@@ -141,7 +141,7 @@ void main() {
       await initTestEngine();
       final ended = <int>[];
       final subscription = SoLoudController().soLoudFFI.voiceEndedEvents.listen(
-        ended.add,
+        (e) => ended.add(e.handle),
       );
       addTearDown(subscription.cancel);
       // Longer than the old sound would have played.
@@ -169,7 +169,7 @@ void main() {
       await initTestEngine();
       final ended = <int>[];
       final subscription = SoLoudController().soLoudFFI.voiceEndedEvents.listen(
-        ended.add,
+        (e) => ended.add(e.handle),
       );
       addTearDown(subscription.cancel);
       final sound = await loadTestSound(
@@ -196,7 +196,7 @@ void main() {
       await initTestEngine();
       final ended = <int>[];
       final subscription = SoLoudController().soLoudFFI.voiceEndedEvents.listen(
-        ended.add,
+        (e) => ended.add(e.handle),
       );
       addTearDown(subscription.cancel);
       soloud.play(await loadTestWaveform(), volume: 0.01);

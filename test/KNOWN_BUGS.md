@@ -27,6 +27,7 @@ L1, L2, L4, L5, L6, M1–M8.
 
 | ID | Bug | Where | Test |
 |---|---|---|---|
+| P13 | `getPosition` of a sound started with `playScheduled` (or held back with `setDelaySamples`) counts the wait before its start: 0.2 s after a start scheduled 0.4 s ahead it returns 0.6 s. The position of its `handleIsNoMoreValid` event too, when it is stopped | `Soloud::mixVoicesLocked_internal()` advances `mStreamPosition` while `mDelaySamples` runs out | common/scheduled_playback_test |
 | P16 | A seek in an Ogg Opus stream that resumes on the last page of the file plays up to one packet (20 ms) after its target, and as much of the padding that follows the end of the file | `pageStartGranule()` counts back from the granule of the page, but the one of the last page is where the audio ends, not where its last packet does (RFC 7845, 4.4): the page alone does not tell where it starts | common/opus_stream_decoder_test |
 
 ## Android

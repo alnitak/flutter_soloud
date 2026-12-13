@@ -18,6 +18,9 @@ typedef OnBufferingCallbackTFunction =
 /// Callback set in `setBufferStream` for the `onMetadata` closure.
 typedef OnMetadataCallbackTFunction = void Function(dynamic metadata);
 
+/// A voice that ended: its handle and the position it ended at.
+typedef VoiceEndedEvent = ({int handle, Duration position});
+
 /// Callback set in `setPullBufferStream` for the `onAudioDuration` closure.
 typedef OnAudioDurationCallbackTFunction = void Function(double duration);
 
@@ -66,11 +69,12 @@ List<Uint8List> splitStoppedMixerOutput(Uint8List bytes, int chunkBytes) {
 /// implementations.
 abstract class FlutterSoLoud {
   /// Controller to listen to voice ended events.
-  late final StreamController<int> voiceEndedEventController =
+  late final StreamController<VoiceEndedEvent> voiceEndedEventController =
       StreamController.broadcast();
 
   /// Listener for voices ended.
-  Stream<int> get voiceEndedEvents => voiceEndedEventController.stream;
+  Stream<VoiceEndedEvent> get voiceEndedEvents =>
+      voiceEndedEventController.stream;
 
   /// Controller to listen to file loaded events.
   /// Not used on the web.

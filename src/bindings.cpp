@@ -497,7 +497,7 @@ extern "C"
     Player *mPlayer = nullptr;
   };
 
-  typedef void (*dartVoiceEndedCallback_t)(unsigned int *);
+  typedef void (*dartVoiceEndedCallback_t)(unsigned int handle, double position);
   typedef void (*dartFileLoadedCallback_t)(enum PlayerErrors *, char *completeFileName, unsigned int *, uint64_t *counter);
   typedef void (*dartStateChangedCallback_t)(enum PlayerStateEvents *);
   // dartMixerOutputDataCallback_t and dartVisualizationCallback_t come from enums.h
@@ -584,6 +584,31 @@ extern "C"
           }
         },
         message, value, generation);
+  }
+
+  /// Posts the end of a voice to the web event worker: its [handle] and the
+  /// [position] it ended at. MUST run on the main browser thread, as
+  /// postMessageToEventWorker().
+  static void postVoiceEndedToEventWorker(int handle, double position,
+                                          int generation)
+  {
+    EM_ASM(
+        {
+          if (Module_soloud.wasmWorker)
+          {
+            Module_soloud.wasmWorker.postMessage({
+              message : 'voiceEndedCallback',
+              value : $0,
+              position : $1,
+              generation : $2,
+            });
+          }
+          else
+          {
+            console.error('flutter_soloud: the event worker is not created; dropping message "voiceEndedCallback"');
+          }
+        },
+        handle, position, generation);
   }
 
   /// Posts an event message to the web event worker with an explicit engine
@@ -696,7 +721,8 @@ extern "C"
   /// the main browser thread with the engine session [generation] captured
   /// on the thread that produced the event. It reads `player` unpinned: it
   /// runs on the audio thread or inside a pinned export (see PlayerPin).
-  static void voiceEndedBody(unsigned int *handle, unsigned int generation)
+  static void voiceEndedBody(unsigned int *handle, double position,
+                             unsigned int generation)
   {
     SOLOUD_TEST_BARRIER(voiceEndedBeforeRemoval);
     if (player != nullptr)
@@ -705,7 +731,7 @@ extern "C"
     }
 
 #ifdef __EMSCRIPTEN__
-    sendToWorkerGen("voiceEndedCallback", *handle, generation);
+    postVoiceEndedToEventWorker((int)*handle, position, (int)generation);
 #endif
 
     // The `dartVoiceEndedCallback` is not set on Web.
@@ -718,23 +744,21 @@ extern "C"
     auto voiceEndedCb = dartVoiceEndedCallback.load(std::memory_order_acquire);
     if (voiceEndedCb == nullptr)
       return;
-    // [n] pointer must be deleted in Dart.
-    unsigned int *n = (unsigned int *)malloc(sizeof(unsigned int));
-    *n = *handle;
-    voiceEndedCb(n);
+    voiceEndedCb(*handle, position);
   }
 
 #if (defined(__EMSCRIPTEN__) && defined(MA_ENABLE_AUDIO_WORKLETS)) || defined(SOLOUD_LIFECYCLE_TEST_HOOKS)
   /// Entry point posted from the AudioWorklet rendering thread to the main
   /// browser thread (see voiceEndedCallback).
-  static void voiceEndedForwardToMain(int handle, int generation)
+  static void voiceEndedForwardToMain(int handle, double position,
+                                      int generation)
   {
     // The handle may already belong to a new Player. Dart's generation
     // check comes too late to protect removeHandle() in voiceEndedBody.
     if ((unsigned int)generation != engineGeneration.load(std::memory_order_acquire))
       return;
     unsigned int h = (unsigned int)handle;
-    voiceEndedBody(&h, (unsigned int)generation);
+    voiceEndedBody(&h, position, (unsigned int)generation);
   }
 #endif
 
@@ -746,7 +770,7 @@ extern "C"
 
   void soloudTestForwardVoiceEnd(unsigned int handle, unsigned int generation)
   {
-    voiceEndedForwardToMain((int)handle, (int)generation);
+    voiceEndedForwardToMain((int)handle, 0, (int)generation);
   }
 #endif
 
@@ -755,7 +779,10 @@ extern "C"
   /// It is called by void `Soloud::stopVoice_internal(unsigned int aVoice)` when
   /// a voice ends and comes from the audio thread (so on the web, from a
   /// different web worker).
-  FFI_PLUGIN_EXPORT void voiceEndedCallback(unsigned int *handle)
+  ///
+  /// [position] is the one the voice ended at, in seconds: getPosition() gives
+  /// 0 for [handle] by now.
+  FFI_PLUGIN_EXPORT void voiceEndedCallback(unsigned int *handle, double position)
   {
     if (handle == nullptr)
       return;
@@ -773,13 +800,14 @@ extern "C"
       const unsigned int h = *handle;
       const unsigned int generation =
           engineGeneration.load(std::memory_order_acquire);
-      emscripten_audio_worklet_post_function_vii(
-          EMSCRIPTEN_AUDIO_MAIN_THREAD, voiceEndedForwardToMain,
-          (int)h, (int)generation);
+      emscripten_audio_worklet_post_function_sig(
+          EMSCRIPTEN_AUDIO_MAIN_THREAD, (void *)voiceEndedForwardToMain,
+          "idi", (int)h, position, (int)generation);
       return;
     }
 #endif
-    voiceEndedBody(handle, engineGeneration.load(std::memory_order_acquire));
+    voiceEndedBody(handle, position,
+                   engineGeneration.load(std::memory_order_acquire));
   }
   
   /// Requests a device-idle evaluation after SoLoud stops or pauses a voice.

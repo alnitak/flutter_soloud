@@ -61,7 +61,7 @@ extern "C"
     enum PlayerErrors stopAudioDevice(unsigned int force);
     enum PlayerErrors changeDevice(int deviceID);
     void setAudioDeviceIdleTimeout(int64_t timeoutMs);
-    void setDartEventCallback(void (*voice_ended)(unsigned int *),
+    void setDartEventCallback(void (*voice_ended)(unsigned int, double),
                               void (*file_loaded)(enum PlayerErrors *, char *,
                                                   unsigned int *, uint64_t *),
                               void (*state_changed)(enum PlayerStateEvents *),
@@ -107,7 +107,7 @@ static bool gStrict = false;
     } while (0)
 
 static std::atomic<int> gStateEvents[8];
-static void onVoiceEnded(unsigned int *h) { std::free(h); }
+static void onVoiceEnded(unsigned int, double) {}
 static void onFileLoaded(enum PlayerErrors *e, char *n, unsigned int *h,
                          uint64_t *c)
 {

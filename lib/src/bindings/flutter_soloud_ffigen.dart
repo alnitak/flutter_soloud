@@ -4640,8 +4640,11 @@ external void visualizationPacketDone(ffi.Pointer<ffi.Float> packet);
 /// It is called by void `Soloud::stopVoice_internal(unsigned int aVoice)`
 /// when a voice ends and comes from the audio thread (so on the web, from a
 /// different web worker).
-@ffi.Native<ffi.Void Function(ffi.Pointer<ffi.UnsignedInt>)>()
-external void voiceEndedCallback(ffi.Pointer<ffi.UnsignedInt> handle);
+@ffi.Native<ffi.Void Function(ffi.Pointer<ffi.UnsignedInt>, ffi.Double)>()
+external void voiceEndedCallback(
+  ffi.Pointer<ffi.UnsignedInt> handle,
+  double position,
+);
 
 /// Requests a device-idle evaluation after SoLoud stops or pauses a voice.
 /// SoLoud invokes this only after releasing its audio mutex.
@@ -5537,13 +5540,16 @@ typedef dartOnBufferingCallback_tFunction =
 typedef DartdartOnBufferingCallback_tFunction =
     void Function(bool isBuffering, int handle, double time);
 
-/// callback to tell dart the metadata
+/// callback to tell dart the metadata. [metadata] is allocated with malloc() and
+/// belongs to the receiver, which frees it with nativeFree(). A pointer, not
+/// the struct: in debug mode Dart takes seconds to make the first callback that
+/// receives a struct this large by value.
 typedef dartOnMetadataCallback_t =
     ffi.Pointer<ffi.NativeFunction<dartOnMetadataCallback_tFunction>>;
 typedef dartOnMetadataCallback_tFunction =
-    ffi.Void Function(AudioMetadataFFI metadata);
+    ffi.Void Function(ffi.Pointer<AudioMetadataFFI> metadata);
 typedef DartdartOnMetadataCallback_tFunction =
-    void Function(AudioMetadataFFI metadata);
+    void Function(ffi.Pointer<AudioMetadataFFI> metadata);
 
 /// callback to tell dart that more encoded data is needed
 typedef dartOnMoreDataIsNeededCallback_t =
@@ -5587,15 +5593,13 @@ typedef DartdartVisualizationCallback_tFunction =
       int fftSamples,
     );
 
-/// Callback typedefs owned by bindings.cpp (the mixer-output, visualization,
-/// buffering and metadata callback typedefs come from enums.h and
-/// audiobuffer/metadata_ffi.h).
+/// A voice ended: its [handle] and the [position], in seconds, it ended at.
 typedef dartVoiceEndedCallback_t =
     ffi.Pointer<ffi.NativeFunction<dartVoiceEndedCallback_tFunction>>;
 typedef dartVoiceEndedCallback_tFunction =
-    ffi.Void Function(ffi.Pointer<ffi.UnsignedInt>);
+    ffi.Void Function(ffi.UnsignedInt handle, ffi.Double position);
 typedef DartdartVoiceEndedCallback_tFunction =
-    void Function(ffi.Pointer<ffi.UnsignedInt>);
+    void Function(int handle, double position);
 
 /// Callback invoked when the user turns a knob inside the native VST3 GUI
 /// editor window (`IComponentHandler::performEdit`).

@@ -238,14 +238,13 @@ std::mutex gEndedMutex;
 std::condition_variable gEndedCv;
 std::vector<unsigned int> gEndedVoices;
 
-void onVoiceEnded(unsigned int *handle)
+void onVoiceEnded(unsigned int handle, double)
 {
     {
         std::lock_guard<std::mutex> lock(gEndedMutex);
-        gEndedVoices.push_back(*handle);
+        gEndedVoices.push_back(handle);
     }
     gEndedCv.notify_all();
-    std::free(handle);
 }
 
 /// Wait, at most [ms], for the end of [voice] to be reported to Dart.

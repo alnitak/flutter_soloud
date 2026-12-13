@@ -10,8 +10,10 @@
 - **Filters without a click**: `activate(fade: ...)` and `deactivate(fade: ...)` fade a filter in and out instead of switching it at once. `deactivate` removes the filter when the fade has ended, and `activate` during the fade keeps it. Every filter has it, custom ones included, and the `wet` parameter is not touched #643
 - **`fadeVolume`**: `fadeVolume(handle, to, time, thenStop: true)` stops the sound when the fade ends, as `fadeScheduled` does: a fade-out no longer needs a separate `scheduleStop`.
 - **`audioDeviceNotifications`**: a stream of every notification of the output device: started, stopped, rerouted, an interruption's start and end, unlocked, and an automatic start that failed. `getAudioDeviceState` only gives the latest state, and these notifications reached only the log. Not on the web; on Android only started and stopped are reported reliably.
+- **Where a sound ended**: the events of `AudioSource.soundEvents` have a `position`. When a sound ends or is stopped it is where that happened, so a seek bar can stay there: `getPosition` returns 0 for a handle that has ended. Thanks to @Zekfad #650
 
 ### Behaviour changes
+- **`StreamSoundEvent`** has a new `position` field. Code that only reads the events needs no change; code that creates one, or takes it apart with a pattern such as `(:event, :sound, :handle)`, must add `position`. #650
 - **`seek`** now returns a `Future<void>` instead of nothing. Without `fade` nothing else changes: the sound is moved before `seek` returns and the future needs no `await`. Projects that enable the `unawaited_futures` or `discarded_futures` lint get a warning on their `seek` calls: add `await`, or wrap the call in `unawaited(...)`.
 - **`Bus.dispose`** now returns a `Future<void>` instead of nothing, with the same lint warning. Without `fadeOut` nothing else changes: the bus is destroyed before `dispose` returns and the future needs no `await`.
 - **`deactivate`** of a filter now returns a `Future<void>` instead of nothing, with the same lint warning. Without `fade` nothing else changes: the filter is removed before `deactivate` returns and the future needs no `await`.
@@ -31,6 +33,7 @@
 - **Pull streams**: a stream that has ended or was stopped can be played again: it starts over, and asks for its data from the start. Before, a second `play` ended at once after the end, and after a `stop` it went on from where the sound was stopped, with a wrong position. Thanks to @Zekfad #650
 - **Pull streams**: a looping sound no longer goes back to its start when its data is late, or when it is moved with `seek` to a part that is not buffered yet.
 - **Pull streams**: `onAudioDuration` is now called also for an MP3 file without a Xing or Info header fed in chunks larger than about 100 KB. Seeks past the buffered audio did not work in such a file.
+- **Buffer and pull streams**: in debug mode, the first stream set up with `onMetadata` after a start or a hot restart no longer blocks the app for a few seconds. Thanks to @Zekfad #650
 - **iOS**: the app no longer freezes, sometimes for more than 2 seconds, when the audio route changes (headphones or a Bluetooth device connected or disconnected). Thanks to @AndrzejKaczynski #645
 - **Pull and buffer streams**: no more click, sometimes loud, in the right channel when a stream starts playing, or when its data turns out to have more channels than the stream was set up with #646. Thanks to @Zekfad #643
 - **Pull streams**: `setRelativePlaySpeed` now holds; before, the speed went back to normal after a few milliseconds #647. Thanks to @Zekfad #644

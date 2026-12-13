@@ -207,10 +207,12 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
               'VOICE ENDED EVENT handle: '
               '${(message['value'] as num).toInt()}\n',
         );
-        // Posted as a signed 32-bit number; handles are unsigned.
-        voiceEndedEventController.add(
-          (message['value'] as num).toInt().toUnsigned(32),
-        );
+        voiceEndedEventController.add((
+          // Posted as a signed 32-bit number; handles are unsigned.
+          handle: (message['value'] as num).toInt().toUnsigned(32),
+          // An older wasm build does not post it.
+          position: (message['position'] as num? ?? 0).toDouble().toDuration(),
+        ));
       case 'mixerOutputPacket':
         _takeMixerOutputPacket(
           (message['token'] as num).toInt(),

@@ -73,7 +73,7 @@ int gFailures = 0;
 PlayerErrors gLastFileLoadedError = PlayerErrors::noError;
 unsigned int gLastFileLoadedHash = 0;
 
-void onVoiceEnded(unsigned int *handle) { std::free(handle); }
+void onVoiceEnded(unsigned int, double) {}
 
 void onFileLoaded(enum PlayerErrors *error, char *name, unsigned int *hash,
                   uint64_t *counter)

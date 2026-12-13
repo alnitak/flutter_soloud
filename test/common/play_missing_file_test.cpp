@@ -96,7 +96,7 @@ void startHangGuard(int limitSeconds)
 unsigned int gLoadedHash = 0;
 PlayerErrors gLoadError = PlayerErrors::unknownError;
 
-void onVoiceEnded(unsigned int *handle) { std::free(handle); }
+void onVoiceEnded(unsigned int, double) {}
 
 void onFileLoaded(enum PlayerErrors *e, char *name, unsigned int *hash,
                   uint64_t *counter)

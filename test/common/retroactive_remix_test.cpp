@@ -376,7 +376,7 @@ void testEndedReconciliation()
     Rig rig;
     static std::atomic<int> endedCount{0};
     endedCount = 0;
-    rig.engine.setVoiceEndedCallback([](unsigned int*) { endedCount++; });
+    rig.engine.setVoiceEndedCallback([](unsigned int*, double) { endedCount++; });
 
     PulseSource a(1500, 0.5f, /*finite=*/true);  // ends mid-quantum 2
     PulseSource b(64, 1.0f);
@@ -574,7 +574,7 @@ void testRetroactiveStop()
     Rig rig;
     static std::atomic<int> endedCount{0};
     endedCount = 0;
-    rig.engine.setVoiceEndedCallback([](unsigned int*) { endedCount++; });
+    rig.engine.setVoiceEndedCallback([](unsigned int*, double) { endedCount++; });
 
     PulseSource a(8192, 0.5f);  // long pulse covering the whole window
     const SoLoud::handle h = rig.engine.play(a);
@@ -703,7 +703,7 @@ void testScheduledStopInWindow()
     Rig rig;
     static std::atomic<int> endedCount{0};
     endedCount = 0;
-    rig.engine.setVoiceEndedCallback([](unsigned int*) { endedCount++; });
+    rig.engine.setVoiceEndedCallback([](unsigned int*, double) { endedCount++; });
 
     PulseSource a(8192, 0.5f);
     const SoLoud::handle h = rig.engine.play(a);
@@ -1127,7 +1127,7 @@ void testScheduledStopWithFade()
     for (const Case& c : cases) {
         Rig rig;
         endedCount = 0;
-        rig.engine.setVoiceEndedCallback([](unsigned int*) { endedCount++; });
+        rig.engine.setVoiceEndedCallback([](unsigned int*, double) { endedCount++; });
         PulseSource dc(1u << 24, 0.5f);
         const SoLoud::handle h = rig.engine.play(dc, 1.0f, -1.0f);
         rig.topUp();
@@ -2111,7 +2111,7 @@ constexpr long kFadeFrames = RETRO_REWRITE_CROSSFADE_FRAMES;
 // the mix buffer.
 
 std::atomic<int> gEnded{0};
-void countEnded(unsigned int*) { gEnded.fetch_add(1); }
+void countEnded(unsigned int*, double) { gEnded.fetch_add(1); }
 
 // Mixes and plays `quanta` buffers.
 void run(Rig& rig, int quanta)
@@ -2121,6 +2121,41 @@ void run(Rig& rig, int quanta)
         rig.topUp();
     }
     rig.readAll();
+}
+
+double gEndedPosition = -1;
+void keepEndedPosition(unsigned int*, double position) { gEndedPosition = position; }
+
+// The position a voice ended at is the one the device plays when the window is
+// mixed again, not the one the mixer had reached ahead of it.
+void testThePositionOfAVoiceEndedInTheWindow()
+{
+    Rig rig;
+    rig.engine.setVoiceEndedCallback(keepEndedPosition);
+    PulseSource longPulse(kSampleRate, 0.5f, true, true);
+    const double frame = 1.0 / kSampleRate;
+
+    // Stopped at the playhead.
+    SoLoud::handle h = rig.engine.play(longPulse);
+    rig.topUp();
+    rig.discard(1000);
+    gEndedPosition = -1;
+    rig.engine.stop(h);
+    EXPECT(std::fabs(gEndedPosition - 1000 * frame) < 2 * frame,
+           "stopped at %f, the playhead was at %f", gEndedPosition, 1000 * frame);
+
+    // Started at the playhead, and over before the write head. The source
+    // gives whole blocks: it ends at the end of its first one.
+    PulseSource shortPulse(64, 0.5f, true, true);
+    rig.engine.play(longPulse);
+    rig.topUp();
+    rig.discard(300);
+    gEndedPosition = -1;
+    rig.engine.play(shortPulse);
+    const double length = SAMPLE_GRANULARITY * frame;
+    EXPECT(std::fabs(gEndedPosition - length) < 1e-9,
+           "ended at %f, the sound is %f long", gEndedPosition, length);
+    rig.engine.setVoiceEndedCallback(nullptr);
 }
 
 // A play() right after a voice ended in the window starts at the playhead,
@@ -2735,7 +2770,7 @@ void testScheduledStartsAndTheCrossfade()
 // RETRO_START_ATTEMPTS and the voice ends exactly once, with no leak and no
 // second ended event.
 std::atomic<int> gEndedEvents{0};
-void countEndedVoice(unsigned int*) { gEndedEvents.fetch_add(1); }
+void countEndedVoice(unsigned int*, double) { gEndedEvents.fetch_add(1); }
 
 void testAStartThatKeepsMissingEndsTheVoiceOnce()
 {
@@ -2867,6 +2902,7 @@ void runAll()
     testShortFiniteSoundEndsOnce();
     testLongSoundKeepsItsAttackAfterADeviceRead();
 #endif
+    testThePositionOfAVoiceEndedInTheWindow();
     testAStartAfterAVoiceEndedInTheWindow();
     testSoundsPlayedInARowKeepTheirSpacing();
     testSettingUpAVoiceAfterItsPlayKeepsTheSpacing();

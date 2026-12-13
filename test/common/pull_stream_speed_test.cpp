@@ -60,7 +60,7 @@ int gFailures = 0;
 
 int64_t gEngineId = 4041;
 
-void onVoiceEnded(unsigned int *h) { std::free(h); }
+void onVoiceEnded(unsigned int, double) {}
 void onFileLoaded(enum PlayerErrors *e, char *n, unsigned int *h,
                   uint64_t *t) {
     (void)e; (void)n; (void)h; (void)t;

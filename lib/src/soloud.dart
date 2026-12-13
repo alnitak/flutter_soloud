@@ -1185,7 +1185,8 @@ interface class SoLoud {
 
     // Listen when a handle becomes invalid because has been stopped/ended.
     if (!_controller.soLoudFFI.voiceEndedEventController.hasListener) {
-      _controller.soLoudFFI.voiceEndedEvents.listen((handle) {
+      _controller.soLoudFFI.voiceEndedEvents.listen((ended) {
+        final (:handle, :position) = ended;
         _log.finest('Voice ended event received. Handle: $handle');
         // Removing this UNIQUE [handle] from the `AudioSource` that owns it.
 
@@ -1196,6 +1197,7 @@ interface class SoLoud {
             event: SoundEventType.handleIsNoMoreValid,
             sound: soundHandleFound,
             handle: SoundHandle(handle),
+            position: position,
           ));
 
           /// Remove this handle from the list
@@ -3882,7 +3884,7 @@ interface class SoLoud {
         // An engine that is deinitialized sends no event.
         await _controller.soLoudFFI.voiceEndedEvents.first.timeout(
           left < _fadeOutPoll ? left : _fadeOutPoll,
-          onTimeout: () => 0,
+          onTimeout: () => _noVoiceEnded,
         );
       }
       if (!isInitialized) return;
@@ -4070,12 +4072,18 @@ interface class SoLoud {
       }
       await _controller.soLoudFFI.voiceEndedEvents.first.timeout(
         left < _fadeOutPoll ? left : _fadeOutPoll,
-        onTimeout: () => 0,
+        onTimeout: () => _noVoiceEnded,
       );
     }
   }
 
   static const _fadeOutPoll = Duration(milliseconds: 20);
+
+  /// What a wait for a voice-ended event gives when none came in time.
+  static const VoiceEndedEvent _noVoiceEnded = (
+    handle: 0,
+    position: Duration.zero,
+  );
 
   /// Throws, as for a sound that is no longer loaded, when [sound] is fading
   /// out to be disposed (see [disposeSource] and [disposeAllSources]).
@@ -4154,6 +4162,7 @@ interface class SoLoud {
         event: SoundEventType.soundDisposed,
         sound: source,
         handle: const SoundHandle.error(),
+        position: Duration.zero,
       ));
     }
     await source.soundEventsController.close();
@@ -4219,6 +4228,7 @@ interface class SoLoud {
         event: SoundEventType.soundDisposed,
         sound: sound,
         handle: const SoundHandle.error(),
+        position: Duration.zero,
       ));
       await sound.soundEventsController.close();
     }

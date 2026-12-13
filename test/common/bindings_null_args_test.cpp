@@ -195,7 +195,7 @@ struct Register {
 #define FOR_HASHES for (unsigned int s : kBadHashes) if ((ctx("hash=0x%x", s), true))
 #define FOR_BUSES for (unsigned int b : kBadBuses) if ((ctx("bus=0x%x", b), true))
 
-void noopVoiceEnded(unsigned int *) {}
+void noopVoiceEnded(unsigned int, double) {}
 void noopFileLoaded(enum PlayerErrors *, char *, unsigned int *, uint64_t *,
                     uint64_t *) {}
 void noopStateChanged(enum PlayerStateEvents *) {}
@@ -205,8 +205,8 @@ void noopStateChanged(enum PlayerStateEvents *) {}
 CASE("nativeFree") { CALL((nativeFree(nullptr), 0)); }
 CASE("voiceEndedCallback") {
   unsigned int h = 0x0BAD0BAD;
-  CALL((voiceEndedCallback(&h), 0));
-  CALL((voiceEndedCallback(nullptr), 0));
+  CALL((voiceEndedCallback(&h, 0), 0));
+  CALL((voiceEndedCallback(nullptr, 0), 0));
 }
 CASE("voiceInactiveCallback") { CALL((voiceInactiveCallback(), 0)); }
 CASE("setDartEventCallback") {

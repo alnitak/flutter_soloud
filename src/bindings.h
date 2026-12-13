@@ -47,7 +47,9 @@
 // Callback typedefs owned by bindings.cpp (the mixer-output, visualization,
 // buffering and metadata callback typedefs come from enums.h and
 // audiobuffer/metadata_ffi.h).
-typedef void (*dartVoiceEndedCallback_t)(unsigned int *);
+
+/// A voice ended: its [handle] and the [position], in seconds, it ended at.
+typedef void (*dartVoiceEndedCallback_t)(unsigned int handle, double position);
 typedef void (*dartFileLoadedCallback_t)(enum PlayerErrors *,
                                          char *completeFileName,
                                          unsigned int *, uint64_t *counter);
@@ -82,7 +84,8 @@ extern "C"
   /// It is called by void `Soloud::stopVoice_internal(unsigned int aVoice)`
   /// when a voice ends and comes from the audio thread (so on the web, from a
   /// different web worker).
-  FFI_PLUGIN_EXPORT void voiceEndedCallback(unsigned int *handle);
+  FFI_PLUGIN_EXPORT void voiceEndedCallback(unsigned int *handle,
+                                            double position);
 
   /// Requests a device-idle evaluation after SoLoud stops or pauses a voice.
   /// SoLoud invokes this only after releasing its audio mutex.
