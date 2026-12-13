@@ -35,3 +35,9 @@ L1, L2, L4, L5, L6, M1–M10.
 | ID | Bug | Where | Test |
 |---|---|---|---|
 | L3 | Android streaming of loud AC-3 in MP4 on Dolby's decoder (S22): PCM after seek differs from the sequential decode by ~0.03 (length, placement and quiet content are right) | the platform decoder: it adds ~6 dB and limits, and the limiter's state survives a flush and depends on what came long before; no exposed parameter turns it off | android/native_stream_decoder_android_test, android/native_stream_test (S22) |
+
+## Windows
+
+| ID | Bug | Where | Test |
+|---|---|---|---|
+| M11 | Built with `/fsanitize=address`, the process crashes (read of address 0) on a thread of `dsound.dll` when the engine is up on DirectSound: miniaudio falls back to it while another client holds the default device in exclusive mode. The crash comes after `startAudioDevice()` with the device busy and before the recovery once it is free. The same build without ASan passes, and the crash happens with and without the fix of M10, so it may be an incompatibility of ASan with dsound rather than a plugin bug | a thread that `IDirectSoundBuffer::Play()` creates (`ma_device_data_loop__dsound`, miniaudio.h:26936); no plugin frame on the crashing thread | windows/wasapi_device_change_test (`-Asan -Strict`; without `-Strict` the case does not run under ASan) |

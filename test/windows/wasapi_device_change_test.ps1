@@ -20,9 +20,11 @@
 #                        few seconds.
 # Changes the default output device for a few seconds when two endpoints are
 # present, and restores it.
-# Verification: NOT VERIFIED ON WINDOWS. Cross-compiled with mingw-w64 and run
-# under Wine (test/docker/windows_native.sh), where only the no-device case
-# can run (Wine has no IPolicyConfig and no exclusive mode).
+# Verification: run on Windows 11 x64 with 3 render endpoints (the device
+# change and exclusive cases; the removal and no-device cases not run). Also
+# cross-compiled with mingw-w64 and run under Wine
+# (test/docker/windows_native.sh), where only the no-device case can run
+# (Wine has no IPolicyConfig and no exclusive mode).
 
 param([switch]$Asan, [switch]$Strict, [switch]$AllowDeviceDisable)
 $ErrorActionPreference = 'Stop'
