@@ -145,11 +145,31 @@ Future<OutputBuffer> testNativeM4aDecoding() async {
     for (final entry in malformed.entries) {
       final file = File('${dir.path}/bad_${entry.key.replaceAll('+', '_')}.m4a')
         ..writeAsBytesSync(entry.value);
+      // A cut-short M4A whose `moov` comes first may decode the frames it
+      // still has instead of failing, as AudioToolbox, Media Foundation and
+      // FFmpeg do (truncatedM4aMayDecode in test/support/os_decoder_checks.h).
+      // It must then be shorter than the whole file. Android fails.
+      final mayDecodePart = entry.key == 'truncated' && !Platform.isAndroid;
+      void expectRejected(Object? error, Duration? length, String label) {
+        if (error == null && mayDecodePart) {
+          final ms = length!.inMilliseconds;
+          strBuf.writeln('$label: decoded the $ms ms it has');
+          _expect(
+            ms > 0 && ms < 2000 - toleranceMs,
+            '$label: decoded $ms ms of a cut-short 2 s file',
+          );
+          return;
+        }
+        _expect(error != null, '$label: load succeeded');
+      }
+
       for (final mode in LoadMode.values) {
         final sw = Stopwatch()..start();
         Object? error;
+        Duration? length;
         try {
           final s = await SoLoud.instance.loadFile(file.path, mode: mode);
+          length = SoLoud.instance.getLength(s);
           await SoLoud.instance.disposeSource(s);
         } on SoLoudException catch (e) {
           error = e;
@@ -158,7 +178,7 @@ Future<OutputBuffer> testNativeM4aDecoding() async {
           'loadFile ${entry.key} ${mode.name}: ${error.runtimeType} '
           '(${sw.elapsedMilliseconds} ms)',
         );
-        _expect(error != null, '${entry.key} ${mode.name}: load succeeded');
+        expectRejected(error, length, '${entry.key} ${mode.name}');
         _expect(
           sw.elapsedMilliseconds < 15000,
           '${entry.key} ${mode.name}: took ${sw.elapsedMilliseconds} ms',
@@ -166,14 +186,16 @@ Future<OutputBuffer> testNativeM4aDecoding() async {
       }
       if (entry.value.isNotEmpty) {
         Object? error;
+        Duration? length;
         try {
           final s = await SoLoud.instance
               .loadMem('bad-${entry.key}', Uint8List.fromList(entry.value));
+          length = SoLoud.instance.getLength(s);
           await SoLoud.instance.disposeSource(s);
         } on SoLoudException catch (e) {
           error = e;
         }
-        _expect(error != null, '${entry.key} loadMem: load succeeded');
+        expectRejected(error, length, '${entry.key} loadMem');
       }
     }
 
