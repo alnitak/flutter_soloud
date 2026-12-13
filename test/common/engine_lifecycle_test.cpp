@@ -391,7 +391,11 @@ void onVisualization(int32_t sourceId, int32_t, float *data, int32_t, int32_t)
 }
 
 void onBuffering(bool, unsigned int, double) { ++gStreamCallbackCalls; }
-void onMetadata(struct AudioMetadataFFI) { ++gStreamCallbackCalls; }
+void onMetadata(struct AudioMetadataFFI *metadata)
+{
+    ++gStreamCallbackCalls;
+    free(metadata);
+}
 void onMoreDataIsNeeded(uint64_t) { ++gStreamCallbackCalls; }
 void onAudioDuration(double) { ++gStreamCallbackCalls; }
 

@@ -43,7 +43,7 @@ final class _BufferStreamNativeCallbacks {
 
   final ffi.NativeCallable<native.dartOnBufferingCallback_tFunction>?
   onBuffering;
-  final ffi.NativeCallable<ffi.Void Function(NativeAudioMetadata)>? onMetadata;
+  final ffi.NativeCallable<native.dartOnMetadataCallback_tFunction>? onMetadata;
   final ffi.NativeCallable<native.dartOnMoreDataIsNeededCallback_tFunction>?
   onMoreDataIsNeeded;
   final ffi.NativeCallable<native.dartOnAudioDurationCallback_tFunction>?
@@ -135,6 +135,18 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
     }
     _bufferStreamNativeCallables.clear();
   }
+
+  /// Wraps [onMetadata] for the native side, which passes a pointer to the
+  /// metadata that is freed here once [onMetadata] has read it.
+  void Function(ffi.Pointer<native.AudioMetadataFFI>) _metadataListener(
+    OnMetadataCallbackTFunction onMetadata,
+  ) => (metadata) {
+    try {
+      onMetadata(metadata.cast<NativeAudioMetadata>().ref);
+    } finally {
+      nativeFree(metadata.cast<ffi.Void>());
+    }
+  };
 
   void _voiceEndedCallback(ffi.Pointer<ffi.UnsignedInt> handle) {
     voiceEndedEventController.add(handle.value);
@@ -872,9 +884,9 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
             >.listener(onBuffering),
       onMetadata: onMetadata == null
           ? null
-          : ffi.NativeCallable<ffi.Void Function(NativeAudioMetadata)>.listener(
-              onMetadata,
-            ),
+          : ffi.NativeCallable<
+              native.dartOnMetadataCallback_tFunction
+            >.listener(_metadataListener(onMetadata)),
     );
 
     final ffi.Pointer<ffi.UnsignedInt> hash = calloc(
@@ -889,11 +901,7 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
       channels,
       format,
       nativeCallbacks.onBuffering?.nativeFunction ?? ffi.nullptr,
-      nativeCallbacks.onMetadata?.nativeFunction
-              .cast<
-                ffi.NativeFunction<native.dartOnMetadataCallback_tFunction>
-              >() ??
-          ffi.nullptr,
+      nativeCallbacks.onMetadata?.nativeFunction ?? ffi.nullptr,
     );
     final soundHash = SoundHash.fromValue(hash.value);
     final ret = (error: PlayerErrors.values[e.value], soundHash: soundHash);
@@ -1003,9 +1011,9 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
             >.listener(onBuffering),
       onMetadata: onMetadata == null
           ? null
-          : ffi.NativeCallable<ffi.Void Function(NativeAudioMetadata)>.listener(
-              onMetadata,
-            ),
+          : ffi.NativeCallable<
+              native.dartOnMetadataCallback_tFunction
+            >.listener(_metadataListener(onMetadata)),
       onMoreDataIsNeeded: onMoreDataIsNeeded == null
           ? null
           : ffi.NativeCallable<
@@ -1030,11 +1038,7 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
       format,
       audioSizeBytes,
       nativeCallbacks.onBuffering?.nativeFunction ?? ffi.nullptr,
-      nativeCallbacks.onMetadata?.nativeFunction
-              .cast<
-                ffi.NativeFunction<native.dartOnMetadataCallback_tFunction>
-              >() ??
-          ffi.nullptr,
+      nativeCallbacks.onMetadata?.nativeFunction ?? ffi.nullptr,
       nativeCallbacks.onMoreDataIsNeeded?.nativeFunction ?? ffi.nullptr,
       nativeCallbacks.onAudioDuration?.nativeFunction ?? ffi.nullptr,
     );

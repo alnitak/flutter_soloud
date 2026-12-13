@@ -5537,13 +5537,16 @@ typedef dartOnBufferingCallback_tFunction =
 typedef DartdartOnBufferingCallback_tFunction =
     void Function(bool isBuffering, int handle, double time);
 
-/// callback to tell dart the metadata
+/// callback to tell dart the metadata. [metadata] is allocated with malloc() and
+/// belongs to the receiver, which frees it with nativeFree(). A pointer, not
+/// the struct: in debug mode Dart takes seconds to make the first callback that
+/// receives a struct this large by value.
 typedef dartOnMetadataCallback_t =
     ffi.Pointer<ffi.NativeFunction<dartOnMetadataCallback_tFunction>>;
 typedef dartOnMetadataCallback_tFunction =
-    ffi.Void Function(AudioMetadataFFI metadata);
+    ffi.Void Function(ffi.Pointer<AudioMetadataFFI> metadata);
 typedef DartdartOnMetadataCallback_tFunction =
-    void Function(AudioMetadataFFI metadata);
+    void Function(ffi.Pointer<AudioMetadataFFI> metadata);
 
 /// callback to tell dart that more encoded data is needed
 typedef dartOnMoreDataIsNeededCallback_t =

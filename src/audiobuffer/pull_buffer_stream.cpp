@@ -1896,7 +1896,11 @@ void PullBufferStream::callOnMetadataCallback(AudioMetadata &metadata) {
       ffiPtr, mParent->soundHash);
 #endif
 #else
-  callback(ffi);
+  // The receiver frees it with nativeFree().
+  auto *ffiPtr = static_cast<AudioMetadataFFI *>(malloc(sizeof(ffi)));
+  if (ffiPtr == nullptr) return;
+  *ffiPtr = ffi;
+  callback(ffiPtr);
 #endif
 }
 

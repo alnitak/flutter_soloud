@@ -27,6 +27,7 @@
 - **Pull streams**: a stream that has ended or was stopped can be played again: it starts over, and asks for its data from the start. Before, a second `play` ended at once after the end, and after a `stop` it went on from where the sound was stopped, with a wrong position. Thanks to @Zekfad #650
 - **Pull streams**: a looping sound no longer goes back to its start when its data is late, or when it is moved with `seek` to a part that is not buffered yet.
 - **Pull streams**: `onAudioDuration` is now called also for an MP3 file without a Xing or Info header fed in chunks larger than about 100 KB. Seeks past the buffered audio did not work in such a file.
+- **Buffer and pull streams**: in debug mode, the first stream set up with `onMetadata` after a start or a hot restart no longer blocks the app for a few seconds. Thanks to @Zekfad #650
 - **iOS**: the app no longer freezes, sometimes for more than 2 seconds, when the audio route changes (headphones or a Bluetooth device connected or disconnected). Thanks to @AndrzejKaczynski #645
 - **Pull and buffer streams**: no more click, sometimes loud, in the right channel when a stream starts playing, or when its data turns out to have more channels than the stream was set up with #646. Thanks to @Zekfad #643
 - **Pull streams**: `setRelativePlaySpeed` now holds; before, the speed went back to normal after a few milliseconds #647. Thanks to @Zekfad #644
