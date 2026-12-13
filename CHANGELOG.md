@@ -68,6 +68,7 @@
 - **Web**: `disposeAllSources` during a `changeDevice` disposes the sounds before its future completes, and no longer disposes sounds loaded during the change. A `deinit()` from inside a stream's callback no longer hangs or crashes the page. Thanks to @Colton127 #653
 - **Crashes**: no more crash when a voice group is destroyed while another thread adds a voice to it or checks whether it is empty. Thanks to @Colton127 #653
 - **Windows**: `deinit()` and `changeDevice()` no longer uninitialize COM on the thread that calls them. Before, after `init()` and `deinit()` that thread was left without COM, and `changeDevice()` could leave a thread with no COM in the multithreaded apartment. Other code that uses COM on that thread could then fail: when Dart runs on Flutter's platform thread, drag and drop, the clipboard and file dialogs.
+- **Windows and Linux**: after the output device stopped by itself (another app took it in exclusive mode, or it failed), `stopAudioDevice()`, `changeDevice()`, `deinit()` and the idle stop return once the device has really stopped, and `startAudioDevice()` waits for it instead of leaving it stopped. Before, they could return while the device was still stopping, and a native build with assertions enabled aborted in `deinit()`.
 
 ## 5.5.2 (7 Dec 2026)
 

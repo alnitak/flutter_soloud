@@ -21,7 +21,7 @@ How each kind of test marks a known bug:
 
 Line numbers are approximate. IDs already used and retired: E1–E9, F1–F5,
 O1–O3, S1–S9, K1–K2, P1–P12, P14, P15, A1–A35, B1–B26, C1–C7, H1–H2, J1–J18,
-L1, L2, L4, L5, L6, M1–M9.
+L1, L2, L4, L5, L6, M1–M10.
 
 ## All platforms
 
@@ -35,9 +35,3 @@ L1, L2, L4, L5, L6, M1–M9.
 | ID | Bug | Where | Test |
 |---|---|---|---|
 | L3 | Android streaming of loud AC-3 in MP4 on Dolby's decoder (S22): PCM after seek differs from the sequential decode by ~0.03 (length, placement and quiet content are right) | the platform decoder: it adds ~6 dB and limits, and the limiter's state survives a flush and depends on what came long before; no exposed parameter turns it off | android/native_stream_decoder_android_test, android/native_stream_test (S22) |
-
-## Windows
-
-| ID | Bug | Where | Test |
-|---|---|---|---|
-| M10 | After another client held the default device in exclusive mode and let it go (the engine is started and plays, `startAudioDevice()` returns `noError`), `dispose()` stops a device that miniaudio does not see as started: a build without `NDEBUG` aborts on `MA_ASSERT(ma_device_get_state(pDevice) == ma_device_state_started)`, and the plugin's release build stops it anyway. Happens with and without the fix of M9, which hid it: the case could not enumerate the endpoints after the previous case's `dispose()` | `soloud_miniaudio_deinit()` -> `ma_device_stop()` (miniaudio.h:44553). Just before `dispose()`, `getAudioDeviceState()` says started; what moves the state is not known yet | windows/wasapi_device_change_test (`--strict`) |

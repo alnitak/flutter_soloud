@@ -1728,6 +1728,49 @@ namespace SoLoud
 #endif
     }
 
+    // Waits, for at most 2 s, while gDevice is stopping.
+    static void wait_while_device_stopping()
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (ma_device_get_state(&gDevice) == ma_device_state_stopping)
+        {
+            if (std::chrono::steady_clock::now() >= deadline)
+            {
+                soloud_platform_log("wait_while_device_stopping: the device is still stopping after 2 s\n");
+                return;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+
+    // ma_device_stop(&gDevice), returning only once the device has stopped.
+    //
+    // A backend driven by miniaudio's worker thread (WASAPI, ALSA, ...) stops
+    // through a handshake: ma_device_stop() sets the state to stopping, wakes
+    // the worker and waits on stopEvent, which the worker signals once it has
+    // stopped. But the worker signals it after every stop, also after one it
+    // makes by itself when the device fails (lost, or taken by another client
+    // in exclusive mode), when nobody waits. The event is auto-reset, so that
+    // signal stays pending and the next ma_device_stop() takes it at once: it
+    // returns while the device is still stopping, and every later stop is one
+    // signal behind. Another ma_device_stop() on the stopping device then
+    // fails miniaudio's assert that the device is started (a build without
+    // NDEBUG aborts): dispose() after soloud.pause() did.
+    //
+    // So a stopping device is not stopped again, and this waits until the
+    // worker has really stopped it. The pending signal itself stays, so
+    // miniaudio's own stops (those of its WASAPI rerouting) can still return
+    // early. Asynchronous backends (AAudio, CoreAudio, Web Audio) are stopped
+    // when ma_device_stop() returns.
+    static ma_result stop_device_and_wait()
+    {
+        ma_result result = MA_SUCCESS;
+        if (ma_device_get_state(&gDevice) != ma_device_state_stopping)
+            result = ma_device_stop(&gDevice);
+        wait_while_device_stopping();
+        return result;
+    }
+
     static void soloud_miniaudio_deinit(SoLoud::Soloud *aSoloud)
     {
         std::lock_guard<std::recursive_mutex> operationLock(gDeviceOperationMutex);
@@ -1766,8 +1809,8 @@ namespace SoLoud
             // if the device is in an unknown state
             if (ma_device_get_state(&gDevice) != ma_device_state_stopped)
             {
-                ma_device_stop(&gDevice);
-                
+                stop_device_and_wait();
+
                 // Wait for device to actually stop before uninitializing
                 // Timeout after 500ms to prevent infinite blocking
                 int timeoutMs = 0;
@@ -1808,6 +1851,9 @@ namespace SoLoud
             return 0; // No device to pause.
         const ScopedRerouteHold rerouteHold;
 
+        // A device miniaudio itself is stopping (see stop_device_and_wait()):
+        // return once it has stopped.
+        wait_while_device_stopping();
         if (ma_device_get_state(&gDevice) == ma_device_state_started)
         {
 #if defined(__EMSCRIPTEN__)
@@ -1821,7 +1867,7 @@ namespace SoLoud
             (void)aSoloud;
             return 0;
 #else
-            ma_result res = ma_device_stop(&gDevice);
+            ma_result res = stop_device_and_wait();
             if (res != MA_SUCCESS)
                 return UNKNOWN_ERROR;
 #endif
@@ -1859,6 +1905,8 @@ namespace SoLoud
             return UNKNOWN_ERROR;
 #endif
 
+        // As in miniaudio_startAudioDevice().
+        wait_while_device_stopping();
         if (ma_device_get_state(&gDevice) == ma_device_state_stopped)
         {
 #if defined(MA_APPLE_MOBILE)
@@ -1915,9 +1963,11 @@ namespace SoLoud
         std::lock_guard<std::recursive_mutex> operationLock(gDeviceOperationMutex);
         const ScopedRerouteHold rerouteHold;
 
+        // As in soloud_miniaudio_pause().
+        wait_while_device_stopping();
         if (ma_device_get_state(&gDevice) == ma_device_state_started)
         {
-            ma_result res = ma_device_stop(&gDevice);
+            ma_result res = stop_device_and_wait();
             if (res != MA_SUCCESS)
                 return UNKNOWN_ERROR;
         }
@@ -1932,6 +1982,9 @@ namespace SoLoud
         std::lock_guard<std::recursive_mutex> operationLock(gDeviceOperationMutex);
         const ScopedRerouteHold rerouteHold;
 
+        // A device miniaudio itself is stopping (see stop_device_and_wait())
+        // is not started yet: wait for it, or it would be left stopped.
+        wait_while_device_stopping();
         if (ma_device_get_state(&gDevice) == ma_device_state_stopped)
         {
             ma_result res = ma_device_start(&gDevice);
@@ -2482,7 +2535,7 @@ namespace SoLoud
         // Stop the device before uninitializing to ensure clean shutdown
         if (ma_device_get_state(&gDevice) != ma_device_state_stopped)
         {
-            ma_device_stop(&gDevice);
+            stop_device_and_wait();
         }
 
         // SoLoud's audio-thread mutex is deliberately NOT held across the swap
@@ -2595,7 +2648,7 @@ namespace SoLoud
 
         if (ma_device_get_state(&gDevice) != ma_device_state_stopped)
         {
-            ma_device_stop(&gDevice);
+            stop_device_and_wait();
         }
 
         ma_device_uninit(&gDevice);

@@ -376,17 +376,6 @@ static void testExclusiveBusy()
         std::printf("  not run: no render endpoint\n");
         return;
     }
-    if (!gStrict)
-    {
-        // The bug aborts the process (an assert of miniaudio's in
-        // ma_device_stop()), so it cannot be a KNOWN_BUG check: the case runs
-        // only with --strict.
-        ++gChecks;
-        ++gKnownBugs;
-        std::printf("  KNOWN BUG M10: not run, dispose() after the other client lets go stops a"
-                    " device that is not started (miniaudio asserts); --strict runs it\n");
-        return;
-    }
     IAudioClient *holder = openExclusive();
     if (holder == nullptr)
     {
