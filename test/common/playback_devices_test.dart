@@ -1,9 +1,10 @@
 // Output devices with the real engine: listPlaybackDevices (before and after
 // init: not empty, one default, unique ids), getPlaybackDeviceSampleRate
 // (before and after init, for the default and for every listed device, for
-// ids that do not exist) and changeDevice (to the default, to the listed
-// default device, to ids that do not exist, while a sound plays). Tests that
-// need a listed device are skipped on hosts with none.
+// ids that do not exist; on Linux also with the PulseAudio and JACK backends)
+// and changeDevice (to the default, to the listed default device, to ids
+// that do not exist, while a sound plays). Tests that need a listed device,
+// or a sound server, are skipped on hosts without one.
 @Tags(['device'])
 library;
 
@@ -82,7 +83,8 @@ void main() {
 
     test('is known where the system runs the device at its own rate', () async {
       if (devicesOrSkip() == null) return;
-      // CoreAudio, WASAPI and Web Audio. On Linux it depends on the backend.
+      // CoreAudio, WASAPI and Web Audio. On Linux it depends on the backend:
+      // the tests below.
       final known = kIsWeb || Platform.isMacOS || Platform.isWindows;
       if (!known) {
         markTestSkipped('this host may not report a rate');
@@ -90,6 +92,49 @@ void main() {
       }
       expect(await soloud.getPlaybackDeviceSampleRate(), isDeviceRate);
     });
+
+    // A sound server runs its devices at a rate of its own, ALSA opens them
+    // at the rate it is asked for (and reports null).
+    for (final backend in [
+      LinuxAudioBackend.pulseAudio,
+      LinuxAudioBackend.jack,
+    ]) {
+      test('is known on Linux with ${backend.name}', () async {
+        if (kIsWeb || !Platform.isLinux) {
+          markTestSkipped('Linux only');
+          return;
+        }
+        await soloud.setLinuxAudioBackend(backend);
+        addTearDown(() => soloud.setLinuxAudioBackend(LinuxAudioBackend.auto));
+        final devices = soloud.listPlaybackDevices();
+        if (devices.isEmpty) {
+          markTestSkipped('no ${backend.name} server');
+          return;
+        }
+
+        final rate = await soloud.getPlaybackDeviceSampleRate();
+        expect(rate, isDeviceRate);
+        for (final d in devices) {
+          expect(
+            await soloud.getPlaybackDeviceSampleRate(device: d),
+            isDeviceRate,
+            reason: '$d',
+          );
+        }
+        for (final d in devices.where((d) => d.isDefault)) {
+          expect(await soloud.getPlaybackDeviceSampleRate(device: d), rate);
+        }
+        for (final engineRate in [44100, 48000]) {
+          await soloud.init(sampleRate: engineRate, linuxAudioBackend: backend);
+          expect(
+            await soloud.getPlaybackDeviceSampleRate(),
+            rate,
+            reason: 'engine at $engineRate Hz',
+          );
+          deinitTestEngine();
+        }
+      });
+    }
 
     test(
       'is the same before and after init, whatever the engine rate',
