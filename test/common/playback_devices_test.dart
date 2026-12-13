@@ -2,9 +2,9 @@
 // init: not empty, one default, unique ids), getPlaybackDeviceSampleRate
 // (before and after init, for the default and for every listed device, for
 // ids that do not exist; on Linux also with the PulseAudio and JACK backends)
-// and changeDevice (to the default, to the listed default device, to ids
-// that do not exist, while a sound plays). Tests that need a listed device,
-// or a sound server, are skipped on hosts without one.
+// and changeDevice (to the default, to the listed default device, to every
+// listed device, to ids that do not exist, while a sound plays). Tests that
+// need a listed device, or a sound server, are skipped on hosts without one.
 @Tags(['device'])
 library;
 
@@ -231,13 +231,40 @@ void main() {
       expect(soloud.isInitialized, isTrue);
     });
 
-    test('to every listed device works', () async {
+    test('to every listed device works, or on Linux throws and the engine '
+        'recovers', () async {
       final devices = devicesOrSkip();
       if (devices == null) return;
+      // ALSA also lists devices that cannot be opened as they are: PCM
+      // plugins that need arguments (rate converters, upmix, OSS), hardware
+      // that a sound server holds, HDMI outputs with nothing connected.
+      // changeDevice then throws, as documented, and the engine stays up.
+      final someMayFail = !kIsWeb && Platform.isLinux;
+      final failed = <PlaybackDevice>[];
       for (final d in devices) {
-        await soloud.changeDevice(newDevice: d);
+        try {
+          await soloud.changeDevice(newDevice: d);
+        } on SoLoudAudioDeviceFailedToStartCppException {
+          if (!someMayFail) rethrow;
+          failed.add(d);
+        }
+        expect(soloud.isInitialized, isTrue, reason: '$d');
       }
+      expect(failed.where((d) => d.isDefault), isEmpty);
+
+      // Back on the default device, even after one that failed, the engine
+      // plays again.
       await soloud.changeDevice();
+      soloud.setGlobalVolume(0.05);
+      final h = soloud.play(await loadTestWaveform());
+      final before = soloud.getPosition(h);
+      expect(
+        await waitUntil(() => soloud.getPosition(h) > before),
+        isTrue,
+        reason: 'the voice advances on the default device',
+      );
+      final out = await captureOutput();
+      expect(out.rms(0), greaterThan(0.005));
     });
 
     test('to an id that is not listed throws', () async {
