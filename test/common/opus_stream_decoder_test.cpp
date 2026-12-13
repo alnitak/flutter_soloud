@@ -31,6 +31,10 @@
 //                PullBufferStream passes it) decodes from the target to the
 //                end of the file; a target before the resume page decodes
 //                from that page to the end
+//   preroll      the audio after a seek is right from its first sample, not
+//                faded in by a decoder that has just been reset: for targets
+//                all over the file, and from an offset past the target, as an
+//                estimated one can be (KNOWN BUG P16 on the last page)
 //
 // Needs no audio device and no assets. Needs libopus, libogg (and the other
 // Xiph libraries the stream decoder set links); the script skips without.
@@ -420,6 +424,78 @@ static void testSeek() {
         "at the target at sample %ld", d);
 }
 
+// The largest difference between [o], which ends with the file, and the end
+// of the reference, over the first 100 ms of [o].
+static float startError(const Out &o, const std::vector<float> &rp) {
+  if (o.pcm.empty() || o.pcm.size() > rp.size()) return 1e9f;
+  const size_t from = rp.size() - o.pcm.size();
+  const size_t end = std::min<size_t>(
+      4800 * 2, o.pcm.size() > kFade * 2 ? o.pcm.size() - kFade * 2 : 0);
+  float worst = 0;
+  for (size_t i = 0; i < end; ++i)
+    worst = std::max(worst, std::fabs(o.pcm[i] - rp[from + i]));
+  return worst;
+}
+
+static void testPreRoll() {
+  std::printf("case: preroll\n");
+  for (const bool bigPages : {false, true}) {
+    OpusOptions opt;
+    opt.frames = 48000 * 3;
+    opt.bigPages = bigPages;
+    OpusFixture fx;
+    if (!makeOpus(opt, fx)) return;
+    auto ref = oggfx::referenceOpus(fx.file);
+    if (ref.empty()) { CHECK(false, "no reference"); return; }
+    const char *pages = bigPages ? "big pages" : "small pages";
+    // Where the page before the last one starts: an offset past it resumes on
+    // the last one.
+    const std::string bytes(fx.file.begin(), fx.file.end());
+    const size_t lastPage = bytes.rfind("OggS");
+    const size_t pageBefore = bytes.rfind("OggS", lastPage - 1);
+    for (int ms = 10; ms < 2900; ms += 70) {
+      const double t = ms / 1000.0;
+      const uint64_t frame = (uint64_t)std::floor(t * 48000);
+      uint64_t off = 0;
+      const Out o = decodeAfterSeek(fx, t, frame * 2, &off);
+      const size_t want = (opt.frames - (size_t)frame) * 2;
+      CHECK(o.pcm.size() == want, "%s, seek to %.2f s: %zu samples, want %zu",
+            pages, t, o.pcm.size(), want);
+      const float error = startError(o, ref[0].pcm);
+      if (off > pageBefore) {
+        KNOWN_BUG("P16", error < 1e-3f,
+                  "%s, seek to %.2f s on the last page: the first samples are "
+                  "off by %f", pages, t, error);
+      } else {
+        CHECK(error < 1e-3f,
+              "%s, seek to %.2f s from offset %llu: the first samples are off "
+              "by %f", pages, t, (unsigned long long)off, error);
+      }
+    }
+    if (bigPages) continue; // Half the file is past all pages but the last.
+    // An offset whose first page starts past the target: the decoder has only
+    // its 80 ms of pre-roll, and the level is right within a tenth.
+    OpusDecoderWrapper w;
+    const Out first = decodeWrapper(w, fx.file, 4096);
+    const uint64_t off = fx.file.size() / 2;
+    w.prepareForSeek(48000 / 10 * 2, off);
+    Bytes in(fx.file.begin() + off, fx.file.end());
+    Out o;
+    int sr = 0, ch = 0;
+    w.setDataEnded();
+    for (int i = 0; i < kMaxDrainCalls && w.hasPendingData(); ++i) {
+      auto r = w.decode(in, &sr, &ch);
+      collect(o, r, sr, ch);
+    }
+    const float error = startError(o, ref[0].pcm);
+    CHECK(o.pcm.size() > 48000 && error < 0.1f &&
+              endsLikeReference(o, ref[0].pcm),
+          "%s, from a page past the target: %zu samples, the first ones are "
+          "off by %f",
+          pages, o.pcm.size(), error);
+  }
+}
+
 int main(int argc, char **argv) {
   parseArgs(argc, argv);
   testBasic();
@@ -432,5 +508,6 @@ int main(int argc, char **argv) {
   testBounded();
   testRate24k();
   testSeek();
+  testPreRoll();
   return finish("opus_stream_decoder_test");
 }

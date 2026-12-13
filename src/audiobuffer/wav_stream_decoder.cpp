@@ -12,6 +12,21 @@ drwav_uint32 bytesPerPcmFrame(const drwav &wav) {
   }
   return wav.fmt.blockAlign;
 }
+
+bool isAdpcm(const drwav &wav) {
+  return wav.translatedFormatTag == DR_WAVE_FORMAT_ADPCM ||
+         wav.translatedFormatTag == DR_WAVE_FORMAT_DVI_ADPCM;
+}
+
+// The frames dr_wav decodes from a whole ADPCM block: one or two in its
+// header, and two 4-bit samples per byte after it.
+drwav_uint32 adpcmFramesPerBlock(const drwav &wav) {
+  const bool ima = wav.translatedFormatTag == DR_WAVE_FORMAT_DVI_ADPCM;
+  const drwav_uint32 channels = wav.channels;
+  const drwav_uint32 header = (ima ? 4 : 7) * channels;
+  if (channels == 0 || wav.fmt.blockAlign <= header) return 1;
+  return (wav.fmt.blockAlign - header) * 2 / channels + (ima ? 1 : 2);
+}
 } // namespace
 
 size_t WavDecoderWrapper::on_read(void *pUserData, void *pBufferOut,
@@ -181,9 +196,7 @@ WavDecoderWrapper::decode(std::vector<unsigned char> &buffer, int *sampleRate,
                     ((uint32_t)sz[1] << 16) | ((uint32_t)sz[0] << 24);
       const drwav_uint32 bpf = bytesPerPcmFrame(decoder);
       if (rawSize == 0xFFFFFFFF && bpf > 0) {
-        const bool compressed =
-            decoder.translatedFormatTag == DR_WAVE_FORMAT_ADPCM ||
-            decoder.translatedFormatTag == DR_WAVE_FORMAT_DVI_ADPCM;
+        const bool compressed = isAdpcm(decoder);
         drwav_uint64 size = 0xFFFFFFFFull;
         if (!compressed) size -= size % bpf;
         decoder.dataChunkDataSize = size;
@@ -194,16 +207,40 @@ WavDecoderWrapper::decode(std::vector<unsigned char> &buffer, int *sampleRate,
       }
     }
 
+    mDataPos = decoder.dataChunkDataPos;
+    mSampleRate = decoder.sampleRate;
+    const bool adpcm = isAdpcm(decoder);
+    mBlockBytes = adpcm ? decoder.fmt.blockAlign : bytesPerPcmFrame(decoder);
+    mBlockFrames = adpcm ? adpcmFramesPerBlock(decoder) : 1;
+    mDuration = decoder.sampleRate == 0 || decoder.totalPCMFrameCount == 0 ||
+                        mUnknownLength
+                    ? -1.0
+                    : static_cast<double>(decoder.totalPCMFrameCount) /
+                          static_cast<double>(decoder.sampleRate);
+
     // After an out-of-buffer seek the data fed starts at the byte offset
     // given by timeToByteOffset(), right behind the re-prepended header: the
-    // decoder is already at the target frame. Account for the skipped bytes
-    // so the data chunk still ends where it does in the file.
+    // decoder is already at the target frame, or at the start of its ADPCM
+    // block. Account for the skipped bytes so the data chunk still ends where
+    // it does in the file.
+    mSkipFrames = 0;
     if (mPendingSeekTargetSample > 0 &&
         mPendingSeekByteOffset > decoder.dataChunkDataPos) {
       const drwav_uint64 skipped =
           std::min<drwav_uint64>(decoder.bytesRemaining,
                                  mPendingSeekByteOffset - decoder.dataChunkDataPos);
       decoder.bytesRemaining -= skipped;
+    }
+    if (adpcm && mPendingSeekTargetSample > 0 && mBlockBytes > 0) {
+      const uint64_t skippedFrames =
+          mPendingSeekByteOffset > mDataPos
+              ? (mPendingSeekByteOffset - mDataPos) / mBlockBytes * mBlockFrames
+              : 0;
+      // dr_wav ends ADPCM by the number of frames, not by the bytes.
+      decoder.readCursorInPCMFrames =
+          std::min<drwav_uint64>(skippedFrames, decoder.totalPCMFrameCount);
+      const uint64_t target = mPendingSeekTargetSample / decoder.channels;
+      mSkipFrames = target > skippedFrames ? target - skippedFrames : 0;
     }
     mPendingSeekTargetSample = 0;
     mPendingSeekByteOffset = 0;
@@ -236,9 +273,20 @@ WavDecoderWrapper::decode(std::vector<unsigned char> &buffer, int *sampleRate,
     // Request only the whole frames that are buffered (uncompressed formats),
     // so the read does not wait for a full chunk of input.
     const drwav_uint32 bytesPerFrame = bytesPerPcmFrame(decoder);
-    if (!mDataEnded && bytesPerFrame > 0 &&
-        decoder.translatedFormatTag != DR_WAVE_FORMAT_ADPCM &&
-        decoder.translatedFormatTag != DR_WAVE_FORMAT_DVI_ADPCM) {
+    if (!mDataEnded &&
+        decoder.translatedFormatTag == DR_WAVE_FORMAT_DVI_ADPCM) {
+      // dr_wav reads IMA 4 bytes per channel at a time, one channel after the
+      // other: with only the first one's buffered it would lose them, and take
+      // the second one's for the first. Each such read gives a frame or more.
+      const size_t bufferedReads =
+          (audioData.size() - m_read_pos) / (4 * decoder.channels);
+      const size_t frames = decoder.ima.cachedFrameCount + bufferedReads;
+      if (frames == 0) {
+        break;
+      }
+      framesToRequest =
+          static_cast<int>(std::min<size_t>(framesToRequest, frames));
+    } else if (!mDataEnded && bytesPerFrame > 0 && !isAdpcm(decoder)) {
       const size_t bufferedFrames =
           (audioData.size() - m_read_pos) / bytesPerFrame;
       if (bufferedFrames == 0) {
@@ -262,7 +310,11 @@ WavDecoderWrapper::decode(std::vector<unsigned char> &buffer, int *sampleRate,
     frames_read =
         drwav_read_pcm_frames_f32(&decoder, framesToRequest, pcm_frames);
     if (frames_read > 0) {
-      decodedData.insert(decodedData.end(), pcm_frames,
+      const drwav_uint64 dropped =
+          std::min<drwav_uint64>(mSkipFrames, frames_read);
+      mSkipFrames -= dropped;
+      decodedData.insert(decodedData.end(),
+                         pcm_frames + dropped * decoder.channels,
                          pcm_frames + frames_read * decoder.channels);
     } else {
       // Decoder returned 0 frames; no more data available.
@@ -319,25 +371,17 @@ bool WavDecoderWrapper::hasPendingData() const {
 }
 
 bool WavDecoderWrapper::canSeekToTime(double seconds) const {
-  return isInitialized && seconds >= 0.0;
+  return mSampleRate > 0 && seconds >= 0.0;
 }
 
 uint64_t WavDecoderWrapper::timeToByteOffset(double seconds) {
-  if (!isInitialized || seconds <= 0.0) return 0;
-  const uint64_t frame = static_cast<uint64_t>(
-      std::floor(seconds * decoder.sampleRate));
-  const uint32_t bitsPerSample =
-      decoder.bitsPerSample > 0 ? decoder.bitsPerSample : 16;
-  return decoder.dataChunkDataPos +
-         frame * decoder.channels * (bitsPerSample / 8);
+  if (mSampleRate == 0 || seconds <= 0.0) return 0;
+  const uint64_t frame =
+      static_cast<uint64_t>(std::floor(seconds * mSampleRate));
+  return mDataPos + frame / mBlockFrames * mBlockBytes;
 }
 
-double WavDecoderWrapper::getDuration() const {
-  if (!isInitialized || decoder.sampleRate == 0) return -1.0;
-  if (decoder.totalPCMFrameCount == 0 || mUnknownLength) return -1.0;
-  return static_cast<double>(decoder.totalPCMFrameCount) /
-         static_cast<double>(decoder.sampleRate);
-}
+double WavDecoderWrapper::getDuration() const { return mDuration; }
 
 void WavDecoderWrapper::prepareForSeek(uint64_t targetSample,
                                        uint64_t byteOffset) {

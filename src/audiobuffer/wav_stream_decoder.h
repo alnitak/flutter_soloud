@@ -50,6 +50,23 @@ private:
   /// mid-stream chunk.
   std::vector<unsigned char> mHeader;
 
+  /// What the header tells about the data chunk, 0 until it has been read.
+  /// Kept across out-of-buffer seeks, as [mHeader]: between one and its data
+  /// there is no decoder, and the offset of another seek must still be the
+  /// one of a frame. Data that starts between two frames decodes to noise.
+  uint64_t mDataPos = 0;
+  uint32_t mSampleRate = 0;
+  /// The smallest piece of data that can be decoded on its own: a frame, or
+  /// for ADPCM a block of them.
+  uint32_t mBlockBytes = 0;
+  uint32_t mBlockFrames = 1;
+  /// The duration in seconds, or -1 when the header does not tell it.
+  double mDuration = -1.0;
+
+  /// Frames still to drop: after a seek into an ADPCM block, the ones from
+  /// the start of the block to the target.
+  uint64_t mSkipFrames = 0;
+
   /// Target sample (interleaved samples) to seek to after the next decoder
   /// initialization.
   uint64_t mPendingSeekTargetSample = 0;

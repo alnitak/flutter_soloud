@@ -74,6 +74,17 @@ bool isOpusHead(const ogg_packet &p)
     return p.bytes >= 8 && std::memcmp(p.packet, "OpusHead", 8) == 0;
 }
 
+// Opus packets build on the ones before: a decoder that starts in the middle
+// of a file gives the right audio only after 80 ms (RFC 7845, 4.6). What it
+// gives before that fades in from silence, so it must not be heard. 48 kHz
+// samples.
+constexpr ogg_int64_t kPreRoll = 3840;
+
+// How long before the target the data of a seek should start. A page can
+// start with the end of a packet (120 ms at most), which is lost: the decoder
+// resumes after it, and needs its pre-roll from there.
+constexpr ogg_int64_t kSeekMargin = kPreRoll + 5760;
+
 // Granule (48 kHz) of the first sample of the first packet that starts on
 // [page]: the page's granule minus the durations of the packets that end on
 // it. A packet continued from the previous page is not decoded after a seek
@@ -691,22 +702,20 @@ void OpusDecoderWrapper::resyncAfterSeek(const ogg_page &page)
     // Decoding resumes at the first packet that starts on [page]: drop the
     // samples up to the target, and count from where decoding resumes.
     const int64_t rate = decodingSamplerate;
-    const int64_t start48 = pageStartGranule(page) - opusInfo.pre_skip;
+    const int64_t pageStart = pageStartGranule(page);
+    const int64_t start48 = pageStart - opusInfo.pre_skip;
     const int64_t startOut = start48 >= 0 ? start48 * rate / 48000
                                           : -((-start48 * rate + 47999) / 48000);
     const int64_t targetOut =
         std::max<int64_t>(0, mSeekTarget - mLinkStart * rate / 48000);
-    if (targetOut > startOut)
-    {
-        skipSamplesPending = static_cast<int>(
-            std::min<int64_t>(targetOut - startOut, INT32_MAX));
-        totalOutputSamples = targetOut;
-    }
-    else
-    {
-        skipSamplesPending = 0;
-        totalOutputSamples = startOut;
-    }
+    // The pre-roll is dropped also when the page is too near the target, or
+    // past it: the offset of a seek can be an estimate. The start of the
+    // stream needs none.
+    const int64_t preRoll = pageStart > 0 ? kPreRoll * rate / 48000 : 0;
+    const int64_t firstOut = std::max(targetOut, startOut + preRoll);
+    skipSamplesPending = static_cast<int>(
+        std::min<int64_t>(firstOut - startOut, INT32_MAX));
+    totalOutputSamples = firstOut;
 }
 
 bool OpusDecoderWrapper::hasPendingData() const
@@ -750,7 +759,19 @@ uint64_t OpusDecoderWrapper::timeToByteOffset(double seconds)
         return 0;
     const ogg_int64_t targetGranule = static_cast<ogg_int64_t>(
         std::floor(seconds * 48000.0));
-    return mSeekIndex.byteOffsetFor(targetGranule);
+    if (!mSeekIndex.covers(targetGranule))
+        return 0;
+    // From before the target, as far as the index goes back. Never 0, which
+    // means unknown: from byte 1 the first page is lost, and it is only the
+    // header, which the decoder has already.
+    const ogg_int64_t from =
+        std::max(targetGranule - kSeekMargin, mSeekIndex.entries.front().granule);
+    return std::max<uint64_t>(1, mSeekIndex.byteOffsetFor(from));
+}
+
+double OpusDecoderWrapper::seekPreRoll() const
+{
+    return static_cast<double>(kSeekMargin) / 48000.0;
 }
 
 double OpusDecoderWrapper::getDuration() const

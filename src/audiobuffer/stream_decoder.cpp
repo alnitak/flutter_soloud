@@ -421,6 +421,13 @@ int StreamDecoder::granuleSampleRate() const
     return 0;
 }
 
+double StreamDecoder::seekPreRoll() const
+{
+    if (mWrapper)
+        return mWrapper->seekPreRoll();
+    return 0.0;
+}
+
 void StreamDecoder::prepareForSeek(uint64_t targetSample, uint64_t byteOffset)
 {
     if (mWrapper)
