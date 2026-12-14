@@ -15,7 +15,7 @@
 # --asan builds with AddressSanitizer and UndefinedBehaviorSanitizer.
 # --strict (passed to the test) makes checks marked KNOWN BUG fail the run.
 #
-# Verified on macOS arm64 (plain and --asan).
+# Verified on macOS arm64 and Linux x86_64 (plain and --asan).
 
 set -e
 
@@ -28,6 +28,9 @@ OUT="${TMPDIR:-/tmp}/$NAME"
 if [ "${1:-}" == "--asan" ]; then
     SANITIZER=(-fsanitize=address,undefined -fno-omit-frame-pointer -g -O1)
     OUT="${OUT}_asan"
+    # libvorbisenc's own leak with > 2 channels (the fixtures encode up to 8),
+    # see test/support/lsan.supp.
+    export LSAN_OPTIONS="suppressions=$REPO_ROOT/test/support/lsan.supp${LSAN_OPTIONS:+:$LSAN_OPTIONS}"
     shift
 fi
 
