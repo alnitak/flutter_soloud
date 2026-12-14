@@ -9,6 +9,7 @@
 - **Start without a click**: `play(sound, fadeIn: ...)` and `play3d(..., fadeIn: ...)`, also on a bus, fade the sound in from silence. Useful when a sound does not start from silence: a loop region that starts in the middle, a sound moved with `seek` before it is resumed. The volume of the sound is not touched #643
 - **Filters without a click**: `activate(fade: ...)` and `deactivate(fade: ...)` fade a filter in and out instead of switching it at once. `deactivate` removes the filter when the fade has ended, and `activate` during the fade keeps it. Every filter has it, custom ones included, and the `wet` parameter is not touched #643
 - **`fadeVolume`**: `fadeVolume(handle, to, time, thenStop: true)` stops the sound when the fade ends, as `fadeScheduled` does: a fade-out no longer needs a separate `scheduleStop`.
+- **Sample rate of the output device**: `await getPlaybackDeviceSampleRate()` gives the rate the output device works at, also before `init`. Initialize the engine at that rate, as in `init(sampleRate: rate == 48000 ? 48000 : 44100)`, and its output is not converted. `null` where the system does not tell: Linux with ALSA, Android 10 and older
 - **`audioDeviceNotifications`**: a stream of every notification of the output device: started, stopped, rerouted, an interruption's start and end, unlocked, and an automatic start that failed. `getAudioDeviceState` only gives the latest state, and these notifications reached only the log. Not on the web; on Android only started and stopped are reported reliably.
 - **Where a sound ended**: the events of `AudioSource.soundEvents` have a `position`. When a sound ends or is stopped it is where that happened, so a seek bar can stay there: `getPosition` returns 0 for a handle that has ended. Thanks to @Zekfad #650
 
@@ -66,6 +67,8 @@
 - **Out of memory**: a failed allocation while changing the voice limit, adding a filter or creating a voice group returns an error instead of crashing or leaving the engine locked. Thanks to @Colton127 #653
 - **Web**: `disposeAllSources` during a `changeDevice` disposes the sounds before its future completes, and no longer disposes sounds loaded during the change. A `deinit()` from inside a stream's callback no longer hangs or crashes the page. Thanks to @Colton127 #653
 - **Crashes**: no more crash when a voice group is destroyed while another thread adds a voice to it or checks whether it is empty. Thanks to @Colton127 #653
+- **Windows**: `deinit()` and `changeDevice()` no longer uninitialize COM on the thread that calls them. Before, after `init()` and `deinit()` that thread was left without COM, and `changeDevice()` could leave a thread with no COM in the multithreaded apartment. Other code that uses COM on that thread could then fail: when Dart runs on Flutter's platform thread, drag and drop, the clipboard and file dialogs.
+- **Windows and Linux**: after the output device stopped by itself (another app took it in exclusive mode, or it failed), `stopAudioDevice()`, `changeDevice()`, `deinit()` and the idle stop return once the device has really stopped, and `startAudioDevice()` waits for it instead of leaving it stopped. Before, they could return while the device was still stopping, and a native build with assertions enabled aborted in `deinit()`.
 
 ## 5.5.2 (7 Dec 2026)
 

@@ -321,6 +321,15 @@ abstract class FlutterSoLoud {
   /// List available playback devices.
   List<PlaybackDevice> listPlaybackDevices();
 
+  /// The sample rate, in Hz, the playback device [deviceId] works at now, or
+  /// 0 when it is not known. -1 is the default OS output device.
+  ///
+  /// Reading the rate can open the device, which on Android takes more than
+  /// 100 ms, so native implementations run the call off the UI isolate. On
+  /// the web it waits for the engine operations in flight (see [initEngine]).
+  @mustBeOverridden
+  Future<int> getPlaybackDeviceSampleRate(int deviceId);
+
   /// Must be called when the player is no more needed or when closing the app.
   @mustBeOverridden
   void deinit();

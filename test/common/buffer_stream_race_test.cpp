@@ -456,10 +456,12 @@ private:
 };
 
 /// The input ends, and the decoder never yields its pending data, or
-/// fails. The voice must end once it has played what was decoded: within
-/// [limitMs] of the input's end. A decoder without output is given up on
-/// after 500 empty passes of 2 ms; one that fails, at once.
-void stuckDecoderEnds(DecoderError error, const char *what, int limitMs) {
+/// fails. The voice must end once it has played what was decoded, with the
+/// decoder asked at most [maxPasses] times: a decoder without output is given
+/// up on after 500 empty passes of 2 ms, one that fails at once. Counted in
+/// passes, not in time: on a loaded runner a 2 ms wait can take ten times as
+/// long, and 500 of them several seconds.
+void stuckDecoderEnds(DecoderError error, const char *what, int maxPasses) {
     unsigned int hash = 0;
     EXPECT(setBufferStream(&hash, 1u << 20, kPreserved, 0.05, kSampleRate,
                            kChannels, kAuto, onBuffering, nullptr) == noError,
@@ -481,25 +483,33 @@ void stuckDecoderEnds(DecoderError error, const char *what, int limitMs) {
     EXPECT(voice != 0, "%s: play", what);
     const auto start = std::chrono::steady_clock::now();
     EXPECT(setDataIsEnded(hash) == noError, "%s: ending the input", what);
-    for (int i = 0; i < 1000 && gLastEnded.load() != voice; ++i)
+    // Only against a hang: the passes tell whether the drain gave up.
+    const auto deadline = start + std::chrono::seconds(30);
+    while (gLastEnded.load() != voice &&
+           std::chrono::steady_clock::now() < deadline)
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::steady_clock::now() - start)
                         .count();
+    const int passes = stuck->passes.load();
     std::printf("  %s: the voice ended %lld ms after the input (%d decode "
                 "passes)\n",
-                what, static_cast<long long>(ms), stuck->passes.load());
-    EXPECT(gLastEnded.load() == voice && ms < limitMs,
-           "%s: the voice did not end within %d ms (%d decode passes)", what,
-           limitMs, stuck->passes.load());
+                what, static_cast<long long>(ms), passes);
+    EXPECT(gLastEnded.load() == voice,
+           "%s: the voice did not end within 30 s (%d decode passes)", what,
+           passes);
+    EXPECT(passes <= maxPasses,
+           "%s: the decoder was asked %d times, at most %d expected", what,
+           passes, maxPasses);
     disposeSound(hash);
 }
 
 void stuckDecoder() {
-    // 0.1 s of audio, then at least a second of empty decode passes.
-    stuckDecoderEnds(DecoderError::NoError, "decoder without output", 5000);
-    // 0.1 s of audio: well under the empty passes' second.
-    stuckDecoderEnds(DecoderError::CodecError, "failing decoder", 500);
+    // The delivery's passes, then the drain's 500 empty ones.
+    stuckDecoderEnds(DecoderError::NoError, "decoder without output", 510);
+    // The delivery's passes, then the drain's first, which fails: a drain
+    // that went on after the error would make 500 more.
+    stuckDecoderEnds(DecoderError::CodecError, "failing decoder", 10);
 }
 
 /// Decodes any input to 0.1 s of PCM. Once the input has ended it has
@@ -538,7 +548,8 @@ private:
 /// it is full, what the drain decodes is dropped, and it must end there
 /// rather than hold the voice until the decoder runs dry (20 s of audio
 /// here, 200 passes of 20 ms). The voice must end once it has played the
-/// 0.3 s the buffer holds.
+/// 0.3 s the buffer holds, with the decoder asked a few times, not 200
+/// (counted in passes, as in stuckDecoderEnds()).
 void fullPreservedDrain() {
     std::printf("full-drain: the input ends with more pending than a "
                 "preserved buffer holds\n");
@@ -564,16 +575,22 @@ void fullPreservedDrain() {
     EXPECT(voice != 0, "play");
     const auto start = std::chrono::steady_clock::now();
     EXPECT(setDataIsEnded(hash) == noError, "ending the input");
-    for (int i = 0; i < 1000 && gLastEnded.load() != voice; ++i)
+    // Only against a hang: the passes tell whether the drain ended.
+    const auto deadline = start + std::chrono::seconds(30);
+    while (gLastEnded.load() != voice &&
+           std::chrono::steady_clock::now() < deadline)
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::steady_clock::now() - start)
                         .count();
+    const int passes = plentiful->passes.load();
     std::printf("  the voice ended %lld ms after the input (%d decode passes)\n",
-                static_cast<long long>(ms), plentiful->passes.load());
-    EXPECT(gLastEnded.load() == voice && ms < 1500,
-           "the voice did not end within 1500 ms (%d decode passes)",
-           plentiful->passes.load());
+                static_cast<long long>(ms), passes);
+    EXPECT(gLastEnded.load() == voice,
+           "the voice did not end within 30 s (%d decode passes)", passes);
+    EXPECT(passes <= 20,
+           "the drain should end once the buffer is full, the decoder was "
+           "asked %d times", passes);
     disposeSound(hash);
 }
 

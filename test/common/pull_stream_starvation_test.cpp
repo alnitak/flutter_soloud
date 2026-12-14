@@ -51,9 +51,9 @@
 // The position is checked to the frame: it must stop where the audio did.
 //
 // Each scenario starts its own engine and mixes it by hand, with the device
-// stopped and render-ahead off, so the test is the only mixer. The data is a
-// mono WAV of a 1 kHz tone made in memory, fed in 16 KB chunks as the stream
-// asks for them. Needs no audio device and no assets.
+// stopped and kept from mixing, and render-ahead off, so the test is the only
+// mixer. The data is a mono WAV of a 1 kHz tone made in memory, fed in 16 KB
+// chunks as the stream asks for them. Needs no audio device and no assets.
 //
 //   ./test/common/pull_stream_starvation_test.sh [--asan] [scenario]
 #include "bindings.h"
@@ -229,9 +229,21 @@ struct Stream {
 };
 
 /// A play() and an unpause (a delivery's buffering check unpauses a voice)
-/// post a device start, which the scheduler thread runs later. Stopping the
-/// device again cancels a start still pending, or waits for one under way:
-/// the test is then the only mixer until its next call into the plugin.
+/// post a device start, which the scheduler thread runs later. A start that
+/// ran before the test stopped the device again would let it mix a period
+/// (2048 frames) of the voices first, which the test never hears: on a slow
+/// run (a CI runner, ThreadSanitizer) a voice was heard 46 ms short. The
+/// device starts and stops as usual, as fade-pause and fade-stop need it to,
+/// but its callback mixes nothing while the engine is not marked ready (see
+/// Soloud::mEngineReady), which mix() does not look at: the test is the only
+/// mixer.
+void mixAlone() {
+    player->soloud.mEngineReady.store(0);
+}
+
+/// Stopping the device again cancels a start still pending, or waits for one
+/// under way: the device is stopped while the test mixes, as the scenarios
+/// expect.
 void keepTheDeviceStopped() {
     EXPECT(stopAudioDevice(1) == PlayerErrors::noError &&
                getAudioDeviceState() == audioDeviceStopped,
@@ -264,6 +276,7 @@ template <typename Scenario> void withEngine(Scenario scenario) {
     }
     setDartEventCallback(onVoiceEnded, onFileLoaded, onStateChanged,
                          gEngineId - 1);
+    mixAlone();
     scenario();
     dispose();
 }

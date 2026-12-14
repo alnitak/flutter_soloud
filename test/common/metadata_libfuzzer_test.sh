@@ -24,7 +24,8 @@
 # --seconds N sets the fuzzing time (also FUZZ_SECONDS).
 # Artifacts and the grown corpus stay in $TMPDIR/metadata_libfuzzer_work.
 #
-# Verified on macOS (arm64) with Homebrew llvm@22.
+# Verified on macOS (arm64) with Homebrew llvm@22, and on Linux (x86_64) with
+# clang 23.1.
 
 set -e
 
@@ -141,13 +142,41 @@ rm -f "$WORK"/artifacts/*
 "$OUT" example/assets/audio --make-corpus "$WORK/corpus"
 
 echo "fuzzing for $SECONDS_BOX s (corpus $WORK/corpus)"
-set +e
-"$FUZZER" -fork=2 -ignore_crashes=1 -ignore_timeouts=1 -ignore_ooms=1 \
-    -max_total_time="$SECONDS_BOX" -max_len=70000 -timeout=25 -rss_limit_mb=4096 \
-    -detect_leaks=0 -print_final_stats=1 \
-    -artifact_prefix="$WORK/artifacts/" "$WORK/corpus" > "$WORK/fuzz.log" 2>&1
-STATUS=$?
-set -e
+# libFuzzer's fork-mode driver, the parent process, can crash in its own code
+# (clang 23.1 on Linux: a SEGV in fuzzer::GlobalEnv::secondsSinceProcessStartUp()
+# about once in three 30 s runs, also with an empty target). It then saves
+# the unit it holds, which is empty and was not run by the target. That unit
+# is dropped and fuzzing goes on for the rest of the time box. Crashes of the
+# target happen in the jobs, and are still saved and reported.
+: > "$WORK/fuzz.log"
+DEADLINE=$(( $(date +%s) + SECONDS_BOX ))
+DRIVER_CRASHES=0
+while :; do
+    LEFT=$(( DEADLINE - $(date +%s) ))
+    [ $LEFT -lt 1 ] && LEFT=1
+    set +e
+    "$FUZZER" -fork=2 -ignore_crashes=1 -ignore_timeouts=1 -ignore_ooms=1 \
+        -max_total_time="$LEFT" -max_len=70000 -timeout=25 -rss_limit_mb=4096 \
+        -detect_leaks=0 -print_final_stats=1 \
+        -artifact_prefix="$WORK/artifacts/" "$WORK/corpus" > "$WORK/fuzz_run.log" 2>&1
+    STATUS=$?
+    set -e
+    cat "$WORK/fuzz_run.log" >> "$WORK/fuzz.log"
+    if [ $STATUS -ne 0 ] &&
+        grep -qE "^SUMMARY: AddressSanitizer: [A-Za-z-]+ fuzzer\.o in fuzzer::" "$WORK/fuzz_run.log"; then
+        UNIT="$(sed -n 's/.*Test unit written to //p' "$WORK/fuzz_run.log" | tail -1)"
+        if [ -n "$UNIT" ] && [ -f "$UNIT" ] && [ ! -s "$UNIT" ]; then
+            rm -f "$UNIT"
+        fi
+        DRIVER_CRASHES=$((DRIVER_CRASHES + 1))
+        echo "libFuzzer's driver crashed in its own code ($DRIVER_CRASHES), fuzzing on for $(( DEADLINE - $(date +%s) )) s"
+        if [ $(( DEADLINE - $(date +%s) )) -gt 0 ] && [ $DRIVER_CRASHES -lt 20 ]; then
+            continue
+        fi
+        STATUS=0
+    fi
+    break
+done
 grep -E "^#[0-9]+.*(DONE|INITED)|stat::number_of_executed_units|cov:" "$WORK/fuzz.log" | tail -3 || true
 if [ $STATUS -ne 0 ] && ! ls "$WORK"/artifacts/* >/dev/null 2>&1; then
     echo "FAILED: libFuzzer exited with $STATUS and saved no input (see $WORK/fuzz.log)"

@@ -1509,6 +1509,91 @@ namespace SoLoud
         return result;
     }
 
+    // The sample rate the playback device `aDeviceID` of `aContext` works at
+    // now, or 0 when the backend does not report a single one. A null ID is
+    // the OS default device.
+    static unsigned int playback_device_sample_rate(ma_context *aContext,
+                                                    const ma_device_id *aDeviceID)
+    {
+#if defined(MA_HAS_COREAUDIO) && defined(MA_APPLE_DESKTOP)
+        // On macOS miniaudio's device info lists every rate the device could
+        // be switched to. The one it runs at, which is the one miniaudio
+        // opens it with, is the nominal rate of the device object.
+        if (aContext->backend == ma_backend_coreaudio)
+        {
+            AudioObjectID deviceObjectID;
+            if (ma_find_AudioObjectID(aContext, ma_device_type_playback,
+                                      aDeviceID, &deviceObjectID) != MA_SUCCESS)
+                return 0;
+            AudioObjectPropertyAddress propAddress;
+            propAddress.mSelector = kAudioDevicePropertyNominalSampleRate;
+            propAddress.mScope = kAudioObjectPropertyScopeGlobal;
+            propAddress.mElement = AUDIO_OBJECT_PROPERTY_ELEMENT;
+            Float64 nominalRate = 0;
+            UInt32 dataSize = sizeof(nominalRate);
+            const OSStatus status =
+                ((ma_AudioObjectGetPropertyData_proc)
+                     aContext->coreaudio.AudioObjectGetPropertyData)(
+                    deviceObjectID, &propAddress, 0, NULL, &dataSize,
+                    &nominalRate);
+            if (status != noErr || !(nominalRate >= 1.0) ||
+                nominalRate > 4294967295.0)
+                return 0;
+            return (unsigned int)(nominalRate + 0.5);
+        }
+#endif
+        // Elsewhere the native formats tell: one rate where the system runs
+        // the device at a rate of its own (WASAPI's shared mix format,
+        // PulseAudio, JACK, AAudio, AVAudioSession, Web Audio), several where
+        // the device takes whatever rate it is opened with (ALSA, OpenSL|ES),
+        // and then there is no rate to report. Formats of WASAPI's exclusive
+        // mode do not count: the engine opens the device in shared mode.
+        ma_device_info info;
+        if (ma_context_get_device_info(aContext, ma_device_type_playback,
+                                       aDeviceID, &info) != MA_SUCCESS)
+            return 0;
+        unsigned int sampleRate = 0;
+        for (ma_uint32 i = 0; i < info.nativeDataFormatCount; i++)
+        {
+            if ((info.nativeDataFormats[i].flags &
+                 MA_DATA_FORMAT_FLAG_EXCLUSIVE_MODE) != 0)
+                continue;
+            const unsigned int formatRate = info.nativeDataFormats[i].sampleRate;
+            if (formatRate == 0)
+                return 0; // Any rate.
+            if (sampleRate != 0 && sampleRate != formatRate)
+                return 0;
+            sampleRate = formatRate;
+        }
+        return sampleRate;
+    }
+
+    unsigned int miniaudio_getPlaybackDeviceSampleRate(const ma_device_id *aDeviceID)
+    {
+        // As in miniaudio_listPlaybackDevices(): on the engine's context while
+        // it exists, else on a temporary one built the same way, and never
+        // both at once.
+        std::lock_guard<std::recursive_mutex> operationLock(gDeviceOperationMutex);
+
+        if (gEngineContextInitialized)
+            return playback_device_sample_rate(&context, aDeviceID);
+
+        ma_context probeContext;
+        if (init_platform_context(&probeContext) != MA_SUCCESS)
+            return 0;
+        unsigned int sampleRate;
+        {
+#if defined(MA_HAS_AAUDIO)
+            // AAudio tells the rate of a stream it opens for the purpose,
+            // which must be closed the way enumeration closes its own.
+            const ScopedEnumerationAAudioClose closeHook(probeContext);
+#endif
+            sampleRate = playback_device_sample_rate(&probeContext, aDeviceID);
+        }
+        ma_context_uninit(&probeContext);
+        return sampleRate;
+    }
+
     void soloud_miniaudio_audiomixer(ma_device* pDevice, void* pOutput, const void* pInput, ma_uint32 frameCount)
     {
         // Per callback thread, not per process: a device re-opened after
@@ -1643,6 +1728,49 @@ namespace SoLoud
 #endif
     }
 
+    // Waits, for at most 2 s, while gDevice is stopping.
+    static void wait_while_device_stopping()
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (ma_device_get_state(&gDevice) == ma_device_state_stopping)
+        {
+            if (std::chrono::steady_clock::now() >= deadline)
+            {
+                soloud_platform_log("wait_while_device_stopping: the device is still stopping after 2 s\n");
+                return;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+
+    // ma_device_stop(&gDevice), returning only once the device has stopped.
+    //
+    // A backend driven by miniaudio's worker thread (WASAPI, ALSA, ...) stops
+    // through a handshake: ma_device_stop() sets the state to stopping, wakes
+    // the worker and waits on stopEvent, which the worker signals once it has
+    // stopped. But the worker signals it after every stop, also after one it
+    // makes by itself when the device fails (lost, or taken by another client
+    // in exclusive mode), when nobody waits. The event is auto-reset, so that
+    // signal stays pending and the next ma_device_stop() takes it at once: it
+    // returns while the device is still stopping, and every later stop is one
+    // signal behind. Another ma_device_stop() on the stopping device then
+    // fails miniaudio's assert that the device is started (a build without
+    // NDEBUG aborts): dispose() after soloud.pause() did.
+    //
+    // So a stopping device is not stopped again, and this waits until the
+    // worker has really stopped it. The pending signal itself stays, so
+    // miniaudio's own stops (those of its WASAPI rerouting) can still return
+    // early. Asynchronous backends (AAudio, CoreAudio, Web Audio) are stopped
+    // when ma_device_stop() returns.
+    static ma_result stop_device_and_wait()
+    {
+        ma_result result = MA_SUCCESS;
+        if (ma_device_get_state(&gDevice) != ma_device_state_stopping)
+            result = ma_device_stop(&gDevice);
+        wait_while_device_stopping();
+        return result;
+    }
+
     static void soloud_miniaudio_deinit(SoLoud::Soloud *aSoloud)
     {
         std::lock_guard<std::recursive_mutex> operationLock(gDeviceOperationMutex);
@@ -1681,8 +1809,8 @@ namespace SoLoud
             // if the device is in an unknown state
             if (ma_device_get_state(&gDevice) != ma_device_state_stopped)
             {
-                ma_device_stop(&gDevice);
-                
+                stop_device_and_wait();
+
                 // Wait for device to actually stop before uninitializing
                 // Timeout after 500ms to prevent infinite blocking
                 int timeoutMs = 0;
@@ -1723,6 +1851,9 @@ namespace SoLoud
             return 0; // No device to pause.
         const ScopedRerouteHold rerouteHold;
 
+        // A device miniaudio itself is stopping (see stop_device_and_wait()):
+        // return once it has stopped.
+        wait_while_device_stopping();
         if (ma_device_get_state(&gDevice) == ma_device_state_started)
         {
 #if defined(__EMSCRIPTEN__)
@@ -1736,7 +1867,7 @@ namespace SoLoud
             (void)aSoloud;
             return 0;
 #else
-            ma_result res = ma_device_stop(&gDevice);
+            ma_result res = stop_device_and_wait();
             if (res != MA_SUCCESS)
                 return UNKNOWN_ERROR;
 #endif
@@ -1774,6 +1905,8 @@ namespace SoLoud
             return UNKNOWN_ERROR;
 #endif
 
+        // As in miniaudio_startAudioDevice().
+        wait_while_device_stopping();
         if (ma_device_get_state(&gDevice) == ma_device_state_stopped)
         {
 #if defined(MA_APPLE_MOBILE)
@@ -1830,9 +1963,11 @@ namespace SoLoud
         std::lock_guard<std::recursive_mutex> operationLock(gDeviceOperationMutex);
         const ScopedRerouteHold rerouteHold;
 
+        // As in soloud_miniaudio_pause().
+        wait_while_device_stopping();
         if (ma_device_get_state(&gDevice) == ma_device_state_started)
         {
-            ma_result res = ma_device_stop(&gDevice);
+            ma_result res = stop_device_and_wait();
             if (res != MA_SUCCESS)
                 return UNKNOWN_ERROR;
         }
@@ -1847,6 +1982,9 @@ namespace SoLoud
         std::lock_guard<std::recursive_mutex> operationLock(gDeviceOperationMutex);
         const ScopedRerouteHold rerouteHold;
 
+        // A device miniaudio itself is stopping (see stop_device_and_wait())
+        // is not started yet: wait for it, or it would be left stopped.
+        wait_while_device_stopping();
         if (ma_device_get_state(&gDevice) == ma_device_state_stopped)
         {
             ma_result res = ma_device_start(&gDevice);
@@ -2278,6 +2416,40 @@ namespace SoLoud
         return 0;
     }
 
+    // Call on the thread of a successful ma_device_init(NULL, ...) of gDevice.
+    //
+    // miniaudio's context calls CoInitializeEx() on the thread that creates it
+    // and CoUninitialize() on the thread that uninitializes it, and a device
+    // opened without a context owns one. On Windows the device is opened on a
+    // helper thread (miniaudio_init_thread_func) or on whatever thread
+    // replaces it (miniaudio_changeDevice_impl), and closed on the caller of
+    // deinit() or changeDevice(): that thread then lost a COM reference it
+    // never gave, and the one opening the device kept one it never asked
+    // for. On Flutter's platform thread, an OLE single-threaded apartment,
+    // COM was torn down under the host.
+    //
+    // So the reference is given back right away on the thread that took it,
+    // and the context is told it holds none: ma_device_uninit() then leaves
+    // every thread's COM alone. The device's WASAPI objects live on: they are
+    // free-threaded, and miniaudio's worker thread, in the MTA from before
+    // ma_device_init() returns until ma_device_uninit() joins it, keeps the
+    // MTA alive.
+    static void release_device_com_reference()
+    {
+#if defined(MA_WIN32) && !defined(MA_XBOX) && (defined(MA_WIN32_DESKTOP) || defined(MA_WIN32_GDK))
+        ma_context *deviceContext = gDevice.pContext;
+        if (deviceContext == nullptr || !gDevice.isOwnerOfContext)
+            return;
+        // What ma_context_uninit() checks before its CoUninitialize().
+        long &coInitializeResult = deviceContext->win32.CoInitializeResult;
+        if (coInitializeResult == S_OK || coInitializeResult == S_FALSE)
+        {
+            ma_CoUninitialize(deviceContext);
+            coInitializeResult = RPC_E_CHANGED_MODE;
+        }
+#endif
+    }
+
     // Background thread function to initialize the audio device
     static void miniaudio_init_thread_func()
     {
@@ -2289,6 +2461,7 @@ namespace SoLoud
 
         if (ma_device_init(NULL, &gDeferredConfig.config, &gDevice) == MA_SUCCESS)
         {
+            release_device_com_reference();
             gDeviceInitialized = true;
             // Start the device after initialization
             if (ma_device_get_state(&gDevice) != ma_device_state_started)
@@ -2362,7 +2535,7 @@ namespace SoLoud
         // Stop the device before uninitializing to ensure clean shutdown
         if (ma_device_get_state(&gDevice) != ma_device_state_stopped)
         {
-            ma_device_stop(&gDevice);
+            stop_device_and_wait();
         }
 
         // SoLoud's audio-thread mutex is deliberately NOT held across the swap
@@ -2432,6 +2605,8 @@ namespace SoLoud
 #else
         // On other platforms, use NULL context (default behavior)
         result = ma_device_init(NULL, &deviceConfig, &gDevice);
+        if (result == MA_SUCCESS)
+            release_device_com_reference();
 #endif
         if (result != MA_SUCCESS)
         {
@@ -2473,7 +2648,7 @@ namespace SoLoud
 
         if (ma_device_get_state(&gDevice) != ma_device_state_stopped)
         {
-            ma_device_stop(&gDevice);
+            stop_device_and_wait();
         }
 
         ma_device_uninit(&gDevice);

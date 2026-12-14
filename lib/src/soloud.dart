@@ -528,6 +528,9 @@ interface class SoLoud {
   /// second. Typical sample rates are 8000Hz, 22050Hz, 44100Hz and 48000Hz.
   /// Higher the sample rates mean clearer sound, but also bigger files, more
   /// memory and higher processing power requirements.
+  /// When the output device works at another rate, the output is converted to
+  /// it: [getPlaybackDeviceSampleRate] gives the rate of the device, also
+  /// before the engine is initialized.
   ///
   /// [bufferSize] Audio latency generally means the time it takes from
   /// triggering a sound to the sound actually coming out of the speakers.
@@ -1012,6 +1015,56 @@ interface class SoLoud {
   List<PlaybackDevice> listPlaybackDevices() {
     try {
       return _controller.soLoudFFI.listPlaybackDevices();
+    } catch (e) {
+      _logNativeLibraryLoadError(e);
+      rethrow;
+    }
+  }
+
+  /// The sample rate, in Hz, an output device works at now, or `null` when
+  /// the system does not tell.
+  ///
+  /// [device] is one of [listPlaybackDevices]. When omitted, it is the system
+  /// default output device.
+  ///
+  /// The engine mixes at the `sampleRate` given to [init]. When the device
+  /// works at another rate, everything the engine plays is converted to it,
+  /// which costs some CPU and a little of the sound's quality. Initializing
+  /// the engine at the rate of the device avoids the conversion, and this
+  /// method can be called before [init] for that purpose:
+  ///
+  /// ```dart
+  /// final deviceRate = await SoLoud.instance.getPlaybackDeviceSampleRate();
+  /// await SoLoud.instance.init(
+  ///   sampleRate: deviceRate == 48000 ? 48000 : 44100,
+  /// );
+  /// ```
+  ///
+  /// Choose among the rates the app is made for, as above, rather than
+  /// passing on whatever the device reports:
+  /// - a device can work at 96000 or 192000 Hz. An engine at that rate mixes
+  ///   two or four times the samples, and the same `bufferSize` lasts half or
+  ///   a quarter of the time.
+  /// - a sound whose rate is not the engine's is resampled while it plays,
+  ///   one voice at a time. With sounds made at 44100 Hz, an engine at 48000
+  ///   Hz moves the conversion from the output to every voice.
+  /// - the rate of the device can change later, when the output moves to
+  ///   another device or the user changes it in the system settings. The
+  ///   engine keeps the rate it was initialized with and converts again.
+  ///
+  /// It is `null` when the device is not found and where the system opens
+  /// the device at whatever rate is asked for: on Linux with ALSA, and on
+  /// Android 10 and older.
+  ///
+  /// On Android and on the web the rate is read by opening an output for a
+  /// moment, so call this once, not repeatedly. On Android that takes more
+  /// than 100 milliseconds, which is why the call runs off the UI thread on
+  /// the native platforms and returns a future.
+  Future<int?> getPlaybackDeviceSampleRate({PlaybackDevice? device}) async {
+    try {
+      final sampleRate = await _controller.soLoudFFI
+          .getPlaybackDeviceSampleRate(device?.id ?? -1);
+      return sampleRate > 0 ? sampleRate : null;
     } catch (e) {
       _logNativeLibraryLoadError(e);
       rethrow;
@@ -2733,6 +2786,11 @@ interface class SoLoud {
   /// );
   /// ```
   ///
+  /// Removing the click is what [fadeIn] is for: 10 to 20 milliseconds are
+  /// enough (see [stop] for how to choose the time). How long it lasts is
+  /// up to the caller: a longer one is a fade in that is heard, as for
+  /// music that rises from silence.
+  ///
   /// The fade does not use the volume of the sound: [getVolume] gives
   /// [volume] all along, and [fadeVolume] can run at the same time. It is
   /// made once, when the sound starts and not when it loops. A sound started
@@ -3577,7 +3635,8 @@ interface class SoLoud {
   /// observe them.
   ///
   /// [fade] fades the sound out before it is paused and in when it resumes,
-  /// as in [setPause].
+  /// so that neither is heard as a click: 10 to 20 milliseconds are enough.
+  /// See [setPause] for how the fade behaves.
   ///
   /// Throws [ArgumentError] if [fade] is negative.
   void pauseSwitch(SoundHandle handle, {Duration fade = Duration.zero}) {
@@ -3623,6 +3682,10 @@ interface class SoLoud {
   /// // ...
   /// SoLoud.instance.setPause(handle, false, fade: fade);
   /// ```
+  ///
+  /// Removing the click is what [fade] is for, and how long it lasts is up
+  /// to the caller (see [stop] for how to choose the time). A longer one is
+  /// a fade out to the pause and a fade in from it that are heard.
   ///
   /// With [fade]:
   /// - [getPause] is true as soon as the pause is asked for, while the
@@ -3755,6 +3818,16 @@ interface class SoLoud {
   ///   fadeOut: const Duration(milliseconds: 20),
   /// );
   /// ```
+  ///
+  /// Removing the click is what [fadeOut] is for, and how long it lasts is
+  /// up to the caller:
+  /// - 10 to 20 milliseconds remove the click and are too short to be heard
+  ///   as a fade. 20 is a safe value for any sound.
+  /// - less is often enough, about 5 for a sound without much bass: the
+  ///   lower the sound, the longer the fade it needs. Use the shortest that
+  ///   does not click when the sound must end at once, as in a game.
+  /// - a longer time is a fade out that is heard, as at the end of a piece
+  ///   of music.
   ///
   /// With [fadeOut]:
   /// - the returned future completes when the sound has ended, after the
@@ -4004,11 +4077,11 @@ interface class SoLoud {
   /// on [source], like calling [stop] on each of its playing handles.
   ///
   /// With [fadeOut] greater than zero the voices fade to silence over that
-  /// time and stop at the end of the fade, so that they do not click (see
-  /// [stop], whose notes about the fade hold here too). This method does
-  /// not wait for them: it returns at once, and each voice emits its event
-  /// when it ends. A voice of [source] played during the fade is not
-  /// stopped.
+  /// time and stop at the end of the fade, so that they do not click: 10 to
+  /// 20 milliseconds are enough (see [stop], whose notes about the fade
+  /// hold here too). This method does not wait for them: it returns at
+  /// once, and each voice emits its event when it ends. A voice of [source]
+  /// played during the fade is not stopped.
   ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
   ///
@@ -4181,12 +4254,12 @@ interface class SoLoud {
   ///
   /// The voices that are playing are cut where they are, which is often
   /// heard as a click. With [fadeOut] greater than zero they fade to
-  /// silence over that time first (see [stop], whose notes about the fade
-  /// hold here too), and the sources are disposed when the voices have
-  /// ended: the returned future completes after that. During the fade no
-  /// sound can be played: `play()` and the other play methods throw as they
-  /// do for a disposed sound. A sound loaded during the fade is disposed
-  /// with the others.
+  /// silence over that time first (10 to 20 milliseconds are enough: see
+  /// [stop], whose notes about the fade hold here too), and the sources
+  /// are disposed when the voices have ended: the returned future completes
+  /// after that. During the fade no sound can be played: `play()` and the
+  /// other play methods throw as they do for a disposed sound. A sound
+  /// loaded during the fade is disposed with the others.
   ///
   /// No need to call this method when shutting down the engine.
   ///
@@ -4473,6 +4546,11 @@ interface class SoLoud {
   ///   fade: const Duration(milliseconds: 20),
   /// );
   /// ```
+  ///
+  /// Removing the click is what [fade] is for, and how long it lasts is up
+  /// to the caller (see [stop] for how to choose the time). A longer one is
+  /// heard: the sound sinks to silence before the seek and rises again
+  /// after it.
   ///
   /// The returned future completes when the sound has been moved. Without
   /// [fade] that is before this method returns, as it was when it returned
@@ -5711,8 +5789,9 @@ interface class SoLoud {
   /// mutually exclusive.
   ///
   /// With [fadeIn] greater than zero the sound fades in from silence over
-  /// that time instead of starting at its [volume] from the first sample
-  /// (see [play]).
+  /// that time instead of starting at its [volume] from the first sample,
+  /// so that a sound which does not start from silence does not click: 10
+  /// to 20 milliseconds are enough (see [play]).
   ///
   /// Returns the [SoundHandle] of this new sound.
   ///

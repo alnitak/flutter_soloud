@@ -135,7 +135,7 @@ std::vector<float> gains(const std::vector<float>& faded,
     return result;
 }
 
-bool near(float actual, float expected) {
+bool isNear(float actual, float expected) {
     return std::fabs(actual - expected) < 1e-4f;
 }
 
@@ -150,14 +150,14 @@ void testFadesOutBeforeAndInAfterEachWrap() {
         for (unsigned int i = 0; i < 5; ++i) {
             const float out = (5.0f - i) / 6.0f;
             const float in = (i + 1.0f) / 6.0f;
-            EXPECT(near(gain[wrap - 5 + i], out),
+            EXPECT(isNear(gain[wrap - 5 + i], out),
                    "frame %u before the wrap at %u: gain %f, expected %f", i,
                    wrap, gain[wrap - 5 + i], out);
-            EXPECT(near(gain[wrap + i], in),
+            EXPECT(isNear(gain[wrap + i], in),
                    "frame %u after the wrap at %u: gain %f, expected %f", i,
                    wrap, gain[wrap + i], in);
         }
-        EXPECT(near(gain[wrap - 6], 1) && near(gain[wrap + 5], 1),
+        EXPECT(isNear(gain[wrap - 6], 1) && isNear(gain[wrap + 5], 1),
                "the fades at %u take 5 frames each", wrap);
     }
 }
@@ -168,7 +168,7 @@ void testReachingTheRegionFromBeforeDoesNotFadeIn() {
     const auto gain = gains(render(400, 100, 300, 0.005, 300), plain);
 
     for (unsigned int frame = 0; frame < 295; ++frame) {
-        EXPECT(near(gain[frame], 1), "frame %u: gain %f before the first wrap",
+        EXPECT(isNear(gain[frame], 1), "frame %u: gain %f before the first wrap",
                frame, gain[frame]);
     }
 }
@@ -188,14 +188,14 @@ void testSeekingBeforeTheRegionAfterAWrapDoesNotFadeIn() {
     // The fade in after the wrap spans two blocks of source frames.
     for (unsigned int i = 0; i < 100; ++i) {
         const float in = (i + 1.0f) / 101.0f;
-        EXPECT(near(gain[3000 + i], in),
+        EXPECT(isNear(gain[3000 + i], in),
                "frame %u after the wrap at 3000: gain %f, expected %f", i,
                gain[3000 + i], in);
     }
     // The next fade out starts 1900 source frames after the loop point,
     // which is past the end of this render.
     for (unsigned int frame = 3500; frame < 6000; ++frame) {
-        EXPECT(near(gain[frame], 1), "frame %u: gain %f after the seek", frame,
+        EXPECT(isNear(gain[frame], 1), "frame %u: gain %f after the seek", frame,
                gain[frame]);
     }
 }
@@ -208,7 +208,7 @@ void testLoopEndPastTheSourceEndDoesNotFade() {
     const auto gain = gains(render(300, 100, 400, 0.005, 900), plain);
 
     for (unsigned int frame = 0; frame < 900; ++frame) {
-        EXPECT(near(gain[frame], 1), "frame %u: gain %f", frame, gain[frame]);
+        EXPECT(isNear(gain[frame], 1), "frame %u: gain %f", frame, gain[frame]);
     }
 }
 
@@ -232,15 +232,15 @@ void testLoopingTurnedOffInsideTheFadeOutFinishesIt() {
     for (unsigned int i = 0; i < 100; ++i) {
         const float out = (100.0f - i) / 101.0f;
         const float in = (i + 1.0f) / 101.0f;
-        EXPECT(near(gain[1500 + i], out),
+        EXPECT(isNear(gain[1500 + i], out),
                "frame %u of the fade out: gain %f, expected %f", i,
                gain[1500 + i], out);
-        EXPECT(near(gain[1600 + i], in),
+        EXPECT(isNear(gain[1600 + i], in),
                "frame %u after the loop end: gain %f, expected %f", i,
                gain[1600 + i], in);
     }
     for (unsigned int frame = 1700; frame < 2500; ++frame) {
-        EXPECT(near(gain[frame], 1), "frame %u: gain %f after the fades", frame,
+        EXPECT(isNear(gain[frame], 1), "frame %u: gain %f after the fades", frame,
                gain[frame]);
     }
 }
@@ -258,16 +258,16 @@ void testFadeTimeSetToZeroInsideTheFadeOutFinishesIt() {
     for (unsigned int i = 0; i < 100; ++i) {
         const float out = (100.0f - i) / 101.0f;
         const float in = (i + 1.0f) / 101.0f;
-        EXPECT(near(gain[1500 + i], out),
+        EXPECT(isNear(gain[1500 + i], out),
                "frame %u of the fade out: gain %f, expected %f", i,
                gain[1500 + i], out);
-        EXPECT(near(gain[1600 + i], in),
+        EXPECT(isNear(gain[1600 + i], in),
                "frame %u after the wrap: gain %f, expected %f", i,
                gain[1600 + i], in);
     }
     // The next wrap, at 3100, has no fade.
     for (unsigned int frame = 1700; frame < 3400; ++frame) {
-        EXPECT(near(gain[frame], 1), "frame %u: gain %f after the fades", frame,
+        EXPECT(isNear(gain[frame], 1), "frame %u: gain %f after the fades", frame,
                gain[frame]);
     }
 }
@@ -280,7 +280,7 @@ void testWithoutFadeTheWrapStaysExact() {
     // first one rather than kLevel.
     EXPECT(output[0] > 0, "the voice sounds: %f", output[0]);
     for (unsigned int frame = 0; frame < 900; ++frame) {
-        EXPECT(near(output[frame], output[0]), "frame %u: %f, not %f", frame,
+        EXPECT(isNear(output[frame], output[0]), "frame %u: %f, not %f", frame,
                output[frame], output[0]);
     }
 }
@@ -291,7 +291,7 @@ void testLoopingAtTheSourceEndDoesNotFade() {
     const auto gain = gains(render(300, 100, 0, 0.005, 900), plain);
 
     for (unsigned int frame = 0; frame < 900; ++frame) {
-        EXPECT(near(gain[frame], 1), "frame %u: gain %f", frame, gain[frame]);
+        EXPECT(isNear(gain[frame], 1), "frame %u: gain %f", frame, gain[frame]);
     }
 }
 
@@ -301,9 +301,9 @@ void testFadesTakeAQuarterOfAShortRegionAtMost() {
     const auto plain = render(100, 10, 30, 0, 200);
     const auto gain = gains(render(100, 10, 30, 0.05, 200), plain);
 
-    EXPECT(near(gain[25], 5.0f / 6.0f) && near(gain[29], 1.0f / 6.0f),
+    EXPECT(isNear(gain[25], 5.0f / 6.0f) && isNear(gain[29], 1.0f / 6.0f),
            "the fade out takes the last 5 frames: %f, %f", gain[25], gain[29]);
-    EXPECT(near(gain[24], 1), "frame 24 is not faded: %f", gain[24]);
+    EXPECT(isNear(gain[24], 1), "frame 24 is not faded: %f", gain[24]);
 }
 
 void testGetterReadsTheFadeTime() {
@@ -315,7 +315,7 @@ void testGetterReadsTheFadeTime() {
 
     EXPECT(engine.getLoopFadeTime(handle) == 0, "a voice has no fade by default");
     engine.setLoopFadeTime(handle, 0.005);
-    EXPECT(near(static_cast<float>(engine.getLoopFadeTime(handle)), 0.005f),
+    EXPECT(isNear(static_cast<float>(engine.getLoopFadeTime(handle)), 0.005f),
            "the getter reads 0.005, not %f", engine.getLoopFadeTime(handle));
     engine.setLoopFadeTime(handle, -1);
     EXPECT(engine.getLoopFadeTime(handle) == 0, "a negative fade time is zero");

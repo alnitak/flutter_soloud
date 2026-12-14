@@ -53,7 +53,9 @@ try {
         foreach ($f in $candidates) {
             if (-not (Select-String -Path $f -Pattern $ffiImport -Quiet)) {
                 # Relative to the repository (GetRelativePath is not in PowerShell 5.1).
-                $files.Add($f.Substring($RepoRoot.TrimEnd('\').Length + 1) -replace '\\', '/')
+                # In parentheses: inside the call's own, the comma of -replace
+                # would pass Add() two arguments.
+                $files.Add(($f.Substring($RepoRoot.TrimEnd('\').Length + 1) -replace '\\', '/'))
             }
         }
     }

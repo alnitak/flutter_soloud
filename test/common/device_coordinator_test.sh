@@ -53,4 +53,8 @@ c++ -std=c++17 -O2 -w -pthread "${SANITIZER[@]}" \
     "${PLUGIN_LIBS[@]}" \
     -ldl -lm
 
+if [ ${#SANITIZER[@]} -gt 0 ]; then
+    # Reports inside the system's audio libraries, see test/support/tsan.supp.
+    export TSAN_OPTIONS="suppressions=$REPO_ROOT/test/support/tsan.supp${TSAN_OPTIONS:+ $TSAN_OPTIONS}"
+fi
 "$OUT"

@@ -349,6 +349,21 @@ float lastSample(const Packet &packet) {
                                   : -1.0f;
 }
 
+/// Wait for the worker to send what the playhead published last, if it has
+/// a new window: wait out its 12 ms between packets, then for a pass that
+/// started after both, instead of trusting the scheduler (a loaded CI runner
+/// can leave the worker asleep for longer than several periods).
+void waitForWorkerPass() {
+    std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    const uint64_t passes = Analyzer::workerPassesForTest();
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (Analyzer::workerPassesForTest() - passes < 2 &&
+           std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
+
 void testRingWindowEndsAtThePlayhead() {
     std::printf("with the ring, a bus is analyzed up to the playhead\n");
     clearPackets();
@@ -382,17 +397,15 @@ void testRingWindowEndsAtThePlayhead() {
 
     // The device reads on: the sound shows up once the playhead reaches it,
     // within a period or two (it starts about one period after the play).
+    // After each period the worker is given the time to send its window: a
+    // worker still asleep would let the device read more periods meanwhile.
     unsigned int frames = 0;
     bool shown = false;
     while (frames < 8 * kBlockFrames && !shown) {
         engine.readPeriod();
         frames += RingEngine::kPeriod;
-        const auto deadline =
-            std::chrono::steady_clock::now() + std::chrono::milliseconds(40);
-        while (!shown && std::chrono::steady_clock::now() < deadline) {
-            shown = isNear(lastSample(lastPacket(13)), 0.354f, 0.02f);
-            if (!shown) std::this_thread::sleep_for(std::chrono::milliseconds(2));
-        }
+        waitForWorkerPass();
+        shown = isNear(lastSample(lastPacket(13)), 0.354f, 0.02f);
     }
     EXPECT(shown, "the sound shows up once it is heard");
     EXPECT(frames <= kWindow + 3 * RingEngine::kPeriod,
@@ -427,24 +440,11 @@ void testRingWindowEveryPeriod() {
     //
     // The worker sends only the latest window: if it runs late, once the
     // playhead has moved 384 or 512 frames, two windows make one packet. So
-    // after each period, once the 12 ms have passed, wait for a worker pass
-    // that started after it, instead of trusting the scheduler (a loaded CI
-    // runner under ThreadSanitizer can leave the worker asleep for longer than
-    // two periods).
-    auto waitForWorkerPass = [] {
-        const uint64_t passes = Analyzer::workerPassesForTest();
-        const auto deadline =
-            std::chrono::steady_clock::now() + std::chrono::seconds(2);
-        while (Analyzer::workerPassesForTest() - passes < 2 &&
-               std::chrono::steady_clock::now() < deadline) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-    };
+    // it is waited for after each period.
     waitForWorkerPass();
     const int before = packetCount(14);
     for (int i = 0; i < 48; i++) {
         engine.readPeriod();
-        std::this_thread::sleep_for(std::chrono::milliseconds(15));
         waitForWorkerPass();
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(40));

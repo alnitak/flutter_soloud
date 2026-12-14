@@ -21,7 +21,7 @@ How each kind of test marks a known bug:
 
 Line numbers are approximate. IDs already used and retired: E1–E9, F1–F5,
 O1–O3, S1–S9, K1–K2, P1–P12, P14, P15, A1–A35, B1–B26, C1–C7, H1–H2, J1–J18,
-L1, L2, L4, L5, L6, M1–M8.
+L1, L2, L4, L5, L6, M1–M10.
 
 ## All platforms
 
@@ -35,3 +35,15 @@ L1, L2, L4, L5, L6, M1–M8.
 | ID | Bug | Where | Test |
 |---|---|---|---|
 | L3 | Android streaming of loud AC-3 in MP4 on Dolby's decoder (S22): PCM after seek differs from the sequential decode by ~0.03 (length, placement and quiet content are right) | the platform decoder: it adds ~6 dB and limits, and the limiter's state survives a flush and depends on what came long before; no exposed parameter turns it off | android/native_stream_decoder_android_test, android/native_stream_test (S22) |
+
+## Linux
+
+| ID | Bug | Where | Test |
+|---|---|---|---|
+| M12 | In a Flutter app on Linux with PipeWire, the process crashes (SIGSEGV) when a client of PipeWire's libjack is closed, also the one a failed `jack_client_open()` closes: with `LinuxAudioBackend.jack` already in `init()`, and with the ALSA device "JACK Audio Connection Kit" (the `jack` PCM of alsa-plugins) in `changeDevice()`. pipewire-jack stops its data loop with `pthread_cancel()`; glibc unwinds the thread with libgcc's `_Unwind_ForcedUnwind`, whose personality routine then calls the `_Unwind_*` functions that `libflutter_linux_gtk.so` exports (its own libunwind), and these read libgcc's context as theirs. A bare JACK client (open, activate, close) crashes the same way with `LD_PRELOAD=libflutter_linux_gtk.so`, and does not without it; `flutter test` does not load that library and is not affected. Not a plugin bug, so it may be fixed only upstream | `libflutter_linux_gtk.so` (Flutter 3.47.9) exporting `_Unwind_*`, with pipewire-jack 1.6.11; no plugin frame on the crashing thread | example/tests/tests/playback_devices (`PlaybackDevices`, Linux: the device is not opened) |
+
+## Windows
+
+| ID | Bug | Where | Test |
+|---|---|---|---|
+| M11 | Built with `/fsanitize=address`, the process crashes (read of address 0) on a thread of `dsound.dll` when the engine is up on DirectSound: miniaudio falls back to it while another client holds the default device in exclusive mode. The crash comes after `startAudioDevice()` with the device busy and before the recovery once it is free. The same build without ASan passes, and the crash happens with and without the fix of M10, so it may be an incompatibility of ASan with dsound rather than a plugin bug | a thread that `IDirectSoundBuffer::Play()` creates (`ma_device_data_loop__dsound`, miniaudio.h:26936); no plugin frame on the crashing thread | windows/wasapi_device_change_test (`-Asan -Strict`; without `-Strict` the case does not run under ASan) |

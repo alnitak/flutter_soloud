@@ -176,16 +176,45 @@ Future<OutputBuffer> testPlaybackDevices() async {
   // On mobile and web, there's typically only the default device
   // Note: not all output devices can be heard.
   if (!kIsWeb && devices.length > 1) {
+    // ALSA also lists devices that cannot be opened as they are: PCM plugins
+    // that need arguments (rate converters, upmix, OSS), hardware that a sound
+    // server holds, HDMI outputs with nothing connected. changeDevice then
+    // throws, as documented, and the engine stays up.
+    final someMayFail = defaultTargetPlatform == TargetPlatform.linux;
     for (final device in devices) {
       strBuf.writeln('Testing device: ${device.name}');
       debugPrint('Testing device: ${device.name}');
-      await _timeChangeDevice(
-        'Switching to "${device.name}"',
-        newDevice: device,
-      );
+      // KNOWN BUG M12 (test/KNOWN_BUGS.md): a JACK client of PipeWire crashes
+      // a Flutter app on Linux when it is closed.
+      if (someMayFail && device.name.startsWith('JACK Audio Connection Kit')) {
+        strBuf.writeln('  KNOWN BUG M12: not opened');
+        continue;
+      }
+      try {
+        await _timeChangeDevice(
+          'Switching to "${device.name}"',
+          newDevice: device,
+        );
+      } on SoLoudAudioDeviceFailedToStartCppException {
+        if (!someMayFail || device.isDefault) rethrow;
+        strBuf.writeln('  cannot be opened here');
+        assert(
+          SoLoud.instance.isInitialized,
+          'The engine should stay initialized after "${device.name}" failed',
+        );
+        continue;
+      }
 
       await delay(3000);
     }
+
+    // Back on the default device, even after one that failed, the engine
+    // plays again.
+    await _timeChangeDevice('Switching back to the default device');
+    assert(
+      await _isPlaybackUsable(sound),
+      'The engine should play again on the default device',
+    );
   } else {
     strBuf.writeln(
       'Skipping device switching test (web/mobile or single device)',

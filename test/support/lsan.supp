@@ -9,3 +9,13 @@ leak:vorbis_encode_setup_init
 # Libraries FFmpeg pulls in (libaom, librsvg, libvdpau) leak while they
 # initialize during dlopen.
 leak:_dl_catch_exception
+
+# alsa-lib loads its PCM plug-in (here PipeWire's) with dlopen when a
+# device is opened, and the plug-in loads PipeWire's own modules. What they
+# keep in their globals is reported as leaked once they are unloaded, from
+# "<unknown module>": every report passes through the snd_pcm_open() call of
+# miniaudio's ALSA backend, or runs on PipeWire's loop thread (libspa-support).
+# With those libraries kept loaded (LD_PRELOAD) nothing is reported (Manjaro,
+# alsa-lib 1.2 with pipewire-alsa 1.6).
+leak:ma_context_open_pcm__alsa
+leak:libspa-support.so

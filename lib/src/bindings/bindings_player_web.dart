@@ -693,6 +693,16 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
   }
 
   @override
+  Future<int> getPlaybackDeviceSampleRate(int deviceId) {
+    // After the engine ops asked for before it (see [_engineOpQueue]): in the
+    // multi-threaded build an initEngine or a changeDevice suspended in the
+    // module is in the middle of opening the device, on this same thread.
+    return _enqueueEngineOp(
+      () async => wasmGetPlaybackDeviceSampleRate(deviceId),
+    );
+  }
+
+  @override
   void deinit() {
     // Synchronous when no engine op is in flight. Deferred only while an
     // ASYNCIFY-suspended initEngine holds init_deinit_mutex, or a suspended

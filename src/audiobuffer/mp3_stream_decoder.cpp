@@ -186,6 +186,8 @@ void MP3DecoderWrapper::cleanup() {
   ID3TagsFound = false;
   mDataEnded = false;
   mDrained = false;
+  mFailedInitSize = 0;
+  mInitAttempts = 0;
   mTotalAudioSizeBytes = 0;
   mCachedMp3Metadata = Mp3Metadata{};
   mMetadataEmitted = false;
@@ -304,10 +306,20 @@ MP3DecoderWrapper::decode(std::vector<unsigned char> &buffer, int *samplerate,
         return {{}, DecoderError::NoError};
     }
 
+    // A failed attempt scanned all the buffered bytes: try again once the
+    // buffer has grown by a quarter (at least 1 KB), or the data has ended.
+    // Retrying on every call costs quadratic time when the data comes in
+    // small pieces and does not sync.
+    if (!mDataEnded && mFailedInitSize > 0 &&
+        audioData.size() <
+            mFailedInitSize + std::max<size_t>(1024, mFailedInitSize / 4))
+      return {{}, DecoderError::NoError};
+
     // drmp3_init will read some initial data via the on_read callback to find
     // the first valid frame and initialize the decoder with stream info
     // (channels, sample rate).
     const size_t readPosBeforeInit = m_read_pos;
+    ++mInitAttempts;
     if (!drmp3_init(&decoder, MP3DecoderWrapper::on_read,
                     MP3DecoderWrapper::on_seek, nullptr,
                     MP3DecoderWrapper::on_meta, this, nullptr)) {
@@ -316,6 +328,7 @@ MP3DecoderWrapper::decode(std::vector<unsigned char> &buffer, int *samplerate,
       // The failed attempt has read the buffered bytes through on_read:
       // rewind, so the next attempt starts again from the same byte.
       m_read_pos = readPosBeforeInit;
+      mFailedInitSize = audioData.size();
       if (mDataEnded) {
         // No more data will come, so the decoder can never initialize: end
         // the stream, or a drain loop on hasPendingData() never ends.
@@ -508,6 +521,7 @@ void MP3DecoderWrapper::prepareForSeek(uint64_t targetSample,
   m_audioDataBaseOffset = byteOffset;
   mDataEnded = false;
   mDrained = false;
+  mFailedInitSize = 0;
   // Keep mSeekPoints, its base offset and its sample rate: they map times to
   // offsets in the whole file, which the data fed next does not start.
   mAfterSeek = true;

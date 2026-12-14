@@ -209,6 +209,10 @@ abstract class FilterBase {
   /// );
   /// ```
   ///
+  /// Removing the click is what [fade] is for: 10 to 20 milliseconds are
+  /// enough. How long it lasts is up to the caller: with a longer one the
+  /// filter is heard coming in.
+  ///
   /// The fade is a crossfade from the unfiltered to the filtered sound. It
   /// does not use the `wet` parameter of the filter, which keeps its value
   /// and can be set or faded at the same time. The sounds that start during
@@ -256,6 +260,10 @@ abstract class FilterBase {
   ///   fade: const Duration(milliseconds: 20),
   /// );
   /// ```
+  ///
+  /// Removing the click is what [fade] is for: 10 to 20 milliseconds are
+  /// enough. How long it lasts is up to the caller: with a longer one the
+  /// filter is heard going out.
   ///
   /// The fade is a crossfade from the filtered to the unfiltered sound, and
   /// does not use the `wet` parameter of the filter. During the fade the

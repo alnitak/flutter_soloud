@@ -712,6 +712,16 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
     }
   }
 
+  @override
+  Future<int> getPlaybackDeviceSampleRate(int deviceId) {
+    // Off the UI isolate: where the backend opens the device to read its
+    // rate the call blocks, on Android for 60 to 190 ms and for up to 500 ms
+    // with a listed device (Galaxy S22 Ultra). It only reads, so it does not
+    // wait in the queue of the device operations (see [_runDeviceOperation]):
+    // the native side serializes it with them.
+    return Isolate.run(() => native.getPlaybackDeviceSampleRate(deviceId));
+  }
+
   void freeListPlaybackDevices(
     ffi.Pointer<ffi.Pointer<ffi.Char>> devicesName,
     ffi.Pointer<ffi.Pointer<ffi.Int>> deviceId,

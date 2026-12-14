@@ -84,6 +84,17 @@ public:
   /// `init()` can hold for the whole audio-device startup).
   static std::vector<PlaybackDevice> listPlaybackDevices();
 
+  /// @brief The sample rate a playback device works at now.
+  ///
+  /// Static for the reason listPlaybackDevices() is: it is meant to be called
+  /// before the engine exists, to choose the rate to initialize it with.
+  ///
+  /// @param deviceID an ID from listPlaybackDevices(), or -1 for the OS
+  /// default output device.
+  /// @return the rate in Hz, or 0 when the device is not found or the audio
+  /// backend does not report a single rate for it.
+  static unsigned int getPlaybackDeviceSampleRate(int deviceID);
+
   /// @brief Set a function callback triggered when a voice is stopped/ended.
   void setVoiceEndedCallback(void (*voiceEndedCallback)(unsigned int *, double));
 
