@@ -1532,8 +1532,9 @@ void testMidBlockPauseOfStream(bool aPull)
         disposeSound(hash);
         return;
     }
-    // The play asked the device to start: stopped again, the test is the
-    // engine's only mixer until its next call into the plugin.
+    // The play asked the device to start: stopped again while the test
+    // mixes. A start that ran first mixes nothing (see
+    // testMidBlockPauseOfStreams()).
     EXPECT(stopAudioDevice(1) == PlayerErrors::noError && getAudioDeviceState() == audioDeviceStopped,
            "setup: the device must stop for the test to mix alone");
     SoLoud::Soloud &soloud = player->soloud;
@@ -1573,6 +1574,14 @@ void testMidBlockPauseOfStreams()
         return;
     }
     setDartEventCallback(onVoiceEnded, onFileLoaded, onStateChanged, kEngineId);
+    // A play() posts a device start, which the scheduler thread runs later. A
+    // start that ran before the test stopped the device again would let it mix
+    // the stream first, a period (2048 frames) at a time: on a slow run it
+    // could run the stream dry on the device's thread, not on the test's
+    // mixer. The device's callback mixes nothing while the engine is not
+    // marked ready (see Soloud::mEngineReady), which mix() does not look at:
+    // the test is the only mixer.
+    player->soloud.mEngineReady.store(0);
     testMidBlockPauseOfStream(false);
     testMidBlockPauseOfStream(true);
     dispose();

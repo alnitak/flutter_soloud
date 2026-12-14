@@ -153,9 +153,18 @@ struct Stream {
 };
 
 /// A play() and an unpause (a delivery's buffering check unpauses a voice)
-/// post a device start, which the scheduler thread runs later. Stopping the
-/// device again cancels a start still pending, or waits for one under way:
-/// the test is then the only mixer until its next call into the plugin.
+/// post a device start, which the scheduler thread runs later. A start that
+/// ran before the test stopped the device again would let it mix the voices
+/// first, a period (2048 frames) at a time, which the test never hears. The
+/// device's callback mixes nothing while the engine is not marked ready (see
+/// Soloud::mEngineReady), which mix() does not look at: the test is the only
+/// mixer.
+void mixAlone() {
+    player->soloud.mEngineReady.store(0);
+}
+
+/// Stopping the device again cancels a start still pending, or waits for one
+/// under way: the device is stopped while the test mixes.
 void keepTheDeviceStopped() {
     EXPECT(stopAudioDevice(1) == PlayerErrors::noError &&
                getAudioDeviceState() == audioDeviceStopped,
@@ -205,6 +214,7 @@ template <typename Scenario> void withEngine(Scenario scenario) {
     }
     setDartEventCallback(onVoiceEnded, onFileLoaded, onStateChanged,
                          gEngineId - 1);
+    mixAlone();
     scenario();
     dispose();
 }
