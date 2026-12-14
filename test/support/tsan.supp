@@ -13,3 +13,14 @@ race:libpulse.so
 race:libasound_module_pcm_pulse
 deadlock:pa_threaded_mainloop_wait
 mutex:pa_threaded_mainloop_wait
+
+# PipeWire's ALSA plug-in (pipewire-alsa), which ALSA's default PCM uses on a
+# PipeWire host, and PipeWire's JACK library (pipewire-jack). Every mutex in
+# these reports is created inside libasound, libspa-support (PipeWire's loop)
+# or libpipewire; the race is on the PCM's mmap buffer (snd_pcm_area_copy),
+# which miniaudio's audio thread fills and PipeWire's data thread reads,
+# synchronized by PipeWire's own ring buffer (Manjaro, PipeWire 1.6).
+race:libasound.so
+deadlock:libasound.so
+deadlock:libspa-support.so
+mutex:libpipewire-0.3.so
