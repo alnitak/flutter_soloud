@@ -21,6 +21,11 @@
 //                  installed) decodes to exactly N frames
 //   truncated      input cut mid-frame drains and ends with a prefix of the
 //                  reference
+//   junk first     16 KB that do not sync, then the frames, fed byte by
+//                  byte: drmp3_init() is retried a bounded number of times
+//                  (not once per byte, which scans the buffer every time),
+//                  and the output equals the one-shot decode of the same
+//                  bytes
 //
 // Needs no audio device. Uses the MP3 files in example/assets/audio (path
 // given by the script); prints SKIPPED if they are missing. The script builds
@@ -116,6 +121,7 @@ struct Out {
   DetectedType type = BUFFER_UNKNOWN;
   double duration = -1;
   std::vector<AudioMetadata> meta;
+  size_t initAttempts = 0;
 };
 
 // BufferStream model: bytes arrive in [chunk]-byte pieces and are appended to
@@ -181,6 +187,7 @@ static Out decodeWrapper(const Bytes &file, size_t chunk, DetectedType type) {
   }
   o.ended = !w.hasPendingData();
   o.duration = w.getDuration();
+  o.initAttempts = w.initAttempts();
   return o;
 }
 
@@ -452,6 +459,30 @@ static void testTruncated(Asset &a) {
   }
 }
 
+// Bytes that do not sync, then the frames, fed byte by byte.
+//
+// Regression (found by test/common/metadata_libfuzzer_test.sh): while
+// drmp3_init() failed, every decode() call retried it, and every attempt
+// read and scanned all the bytes buffered so far: quadratic time in the
+// bytes before the first frame (seconds for some 40 KB). An attempt is
+// retried once the buffer has grown by a quarter (at least 1 KB), so 16 KB
+// take about a dozen attempts, not one per byte.
+static void testJunkFirst(Asset &a) {
+  std::printf("case: junk first, 16 KB then %s, byte by byte\n", a.name);
+  Bytes stream(16384, 0);
+  stream.insert(stream.end(), a.file.begin() + id3Size(a.file), a.file.end());
+  Ref ref;
+  CHECK(referenceDecode(stream, ref), "dr_mp3 cannot decode the junk + %s",
+        a.name);
+  Out w = decodeWrapper(stream, 1, BUFFER_MP3_STREAM);
+  CHECK(w.initAttempts <= 64, "%zu drmp3_init() calls for %zu bytes",
+        w.initAttempts, stream.size());
+  CHECK(w.ended, "did not drain");
+  CHECK(w.pcm.size() == ref.pcm.size() &&
+            samePcm(w.pcm, ref.pcm, w.pcm.size()),
+        "%zu samples, one-shot %zu", w.pcm.size(), ref.pcm.size());
+}
+
 int main(int argc, char **argv) {
   lineBufferedStdout();
   // --write-raw <path> <frames>: write the PCM the script encodes with lame
@@ -520,6 +551,7 @@ int main(int argc, char **argv) {
     std::printf("case: gapless lame fixture SKIPPED: lame not installed\n");
   testTruncated(sample);
   testTruncated(explosion);
+  testJunkFirst(explosion);
 
   std::printf("%d checks, %d failures, %d known bugs\n", gChecks, gFailures,
               gKnownBugs);

@@ -53,6 +53,10 @@ public:
   /// channel the frame decodes to.
   static size_t mpegFrameBytes(const unsigned char *h, int *pcmFrames = nullptr);
 
+  /// The drmp3_init() calls made since the construction or the last
+  /// cleanup(), successful or not. For the tests.
+  size_t initAttempts() const { return mInitAttempts; }
+
   drmp3 decoder;
 
 private:
@@ -83,6 +87,13 @@ private:
   bool ID3TagsFound;
   bool mDataEnded; // Signals that no more data will be added
   bool mDrained;   // True when decoder has finished draining after mDataEnded
+  /// Size of audioData when drmp3_init() last failed, 0 when it has not
+  /// failed since the data restarted. A failed attempt reads all the
+  /// buffered bytes: the next one waits for the buffer to grow by a
+  /// quarter, or the data to end, so data fed in small pieces that does not
+  /// sync is not scanned again on every call (quadratic time).
+  size_t mFailedInitSize = 0;
+  size_t mInitAttempts = 0;
   uint64_t mTotalAudioSizeBytes;
 
   /// True when the bytes not decoded yet (in dr_mp3's buffer, then in
