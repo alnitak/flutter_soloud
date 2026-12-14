@@ -1,5 +1,6 @@
 #include <math.h>
 #include <stdlib.h>
+#include <stdint.h> // flutter_soloud local patch (klatt noise shift)
 #include "klatt.h"
 #include "darray.h"
 #include "resonator.h"
@@ -595,9 +596,11 @@ void klatt::parwave(short int *jwave)
 
 		mSeed &= 0xFFFFFFFF;
 
-		/* Shift top bits of seed up to top of int then back down to LS 14 bits */
-		/* Assumes 8 bits per sizeof unit i.e. a "byte" */
-		nrand = (((int) mSeed) << (8 * sizeof(int) - 32)) >> (8 * sizeof(int) - 14);
+		// ###### flutter_soloud local patch (klatt noise shift) ######
+		// The top 14 bits of the 32-bit seed, sign-extended, as before. The
+		// original shifted the seed to the top of an int first: a left shift
+		// of a negative value, undefined behaviour before C++20 even by 0 bits.
+		nrand = (int)((int32_t)mSeed >> 18);
 
 		/* Tilt down noise spectrum by soft ELM_FEATURE_LOW-pass filter having
 		*    a pole near the origin in the z-plane, i.e.
