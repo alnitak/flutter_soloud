@@ -653,13 +653,26 @@ void starvedWhileDelivering() {
            "the stream should hold the delivered data, buffered [%.2f, %.2f]",
            start, end);
 
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));
-    EXPECT(getPause(s.voice) == 0,
-           "the voice should play the delivered data, it waits paused");
-    const double position = getPosition(s.voice);
+    // Paused by the mixer and never resumed, the voice would stay at the end
+    // of its first chunk.
+    double position = getPosition(s.voice);
+    for (int i = 0; i < 600 && position <= chunkSeconds + 0.1; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        position = getPosition(s.voice);
+    }
     EXPECT(position > chunkSeconds + 0.1,
            "the voice should play on from %.2f s, it is at %.2f s",
            chunkSeconds, position);
+    // The null backend keeps time with the wall clock: once released, the
+    // mixer makes up for the time it was parked, at once. Parked longer than
+    // the 2.2 s delivered, as on a loaded runner, it plays all of them, and
+    // the voice waits again, paused, at the end of the data: what it was
+    // given has played.
+    const bool paused = getPause(s.voice) != 0;
+    position = getPosition(s.voice);
+    EXPECT(!paused || position > 3.9 * chunkSeconds,
+           "the voice should play the delivered data, it waits paused at "
+           "%.2f s", position);
     endStream(s);
 }
 
