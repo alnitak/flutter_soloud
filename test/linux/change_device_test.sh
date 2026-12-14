@@ -13,7 +13,8 @@
 # PipeWire-pulse server, headless CI) is reported as skipped; when none can,
 # the script prints SKIPPED and exits 0. No assets.
 #   --asan  build with AddressSanitizer and UBSan.
-# Verification: NOT YET VERIFIED ON LINUX (written on macOS; no Linux host).
+# Verification: Linux x86_64, Manjaro with PipeWire 1.6 (ALSA and pulse
+# through PipeWire), also with --asan.
 
 set -e
 
@@ -52,6 +53,12 @@ c++ -std=c++17 -O2 -Wall -Wextra -pthread "${SANITIZER[@]}" \
     src/mixeroutput/*.cpp \
     "$WORK_DIR/pffft.o" \
     -ldl -lm -lpthread
+
+if [ ${#SANITIZER[@]} -gt 0 ]; then
+    # What ALSA's plug-ins keep when they are unloaded, see
+    # test/support/lsan.supp.
+    export LSAN_OPTIONS="suppressions=$REPO_ROOT/test/support/lsan.supp${LSAN_OPTIONS:+:$LSAN_OPTIONS}"
+fi
 
 RAN=0
 FAILED=0
