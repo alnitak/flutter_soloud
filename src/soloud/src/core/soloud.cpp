@@ -3141,11 +3141,17 @@ namespace SoLoud
 						// holds nothing of them: whatever the slot had there (another
 						// voice's audio, or memory never written) would start each new
 						// channel with a click.
+						// Nor has the output of this pass before the read: there the
+						// scratch holds what was mixed in it before (the voice mixed
+						// before this one, or an earlier pass).
 						if (voice->mChannels > channelsBeforeRead)
 						{
 							unsigned int k;
 							for (k = channelsBeforeRead; k < voice->mChannels && k < MAX_CHANNELS; k++)
+							{
 								memset(voice->mResampleData[1] + SAMPLE_GRANULARITY * k, 0, sizeof(float) * SAMPLE_GRANULARITY);
+								memset(aScratch + k * aBufferSize, 0, sizeof(float) * outofs);
+							}
 						}
 						// ###### flutter_soloud local patch (voice tail) ######
 						// Nothing came back: everything read before this block has

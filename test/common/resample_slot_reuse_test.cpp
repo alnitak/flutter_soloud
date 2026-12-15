@@ -23,6 +23,13 @@
 //                        right channel, unused while the voice was mono, must
 //                        not bring back the first sound when the voice turns
 //                        stereo again.
+//   buffer-grow-mid-block
+//                        buffer-channels-grow at 1.3x: the source is read in
+//                        the middle of a mixed block, and the right channel
+//                        must be silent in the part of the block before too.
+//                        A stereo sound panned hard left is mixed before it
+//                        in each block, so the mixer's scratch holds audio in
+//                        the right channel there.
 //
 // Each scenario first plays a stereo sound of constant level and stops it, so
 // that the slot the next voice gets holds audio in every channel. The engine
@@ -269,6 +276,50 @@ void bufferStreamChannelsGrow() {
     disposeSound(hash);
 }
 
+void bufferStreamChannelsGrowMidBlock() {
+    std::printf("buffer-grow-mid-block: a mono buffer stream at 1.3x receives "
+                "stereo data\n");
+    std::vector<unsigned char> wav = constantWav(2, 44100 * 4, 0.5f);
+    char name[] = "left.wav";
+    unsigned int left = 0;
+    EXPECT(loadMem(name, wav.data(), static_cast<int>(wav.size()), 1, &left) ==
+               PlayerErrors::noError,
+           "loadMem");
+    const unsigned int leftVoice = playVoice(left);
+    setPan(leftVoice, -1.0f);
+    // The pan moves over the first block.
+    mix(2);
+    const std::vector<unsigned char> silence = constantWav(2, 44100, 0.0f);
+    unsigned int hash = 0;
+    EXPECT(setBufferStream(&hash, 1024 * 1024, kPreserved,
+                           /*bufferingTimeNeeds*/ 0.0, 44100, 1, kAuto,
+                           nullptr, nullptr) == PlayerErrors::noError,
+           "buffer stream setup");
+    const unsigned int voice = playVoice(hash);
+    // 512 source frames last 394 output frames: the reads fall inside the
+    // blocks of the mixer.
+    setRelativePlaySpeed(voice, 1.3f);
+    const Peaks before = mix(3);
+    EXPECT(before.right == 0.0f, "before the data: right peak %g", before.right);
+    EXPECT(before.left > 0.3f, "the sound on the left plays: left peak %g",
+           before.left);
+    EXPECT(addAudioDataStream(hash, silence.data(),
+                              static_cast<unsigned int>(silence.size())) ==
+               PlayerErrors::noError,
+           "delivery");
+    EXPECT(setDataIsEnded(hash) == PlayerErrors::noError, "data end");
+    const Peaks after = mix(4);
+    EXPECT(voiceChannels(voice) == 2, "the voice should turn stereo, has %u",
+           voiceChannels(voice));
+    EXPECT(after.right == 0.0f,
+           "the stereo silence should leave the right channel silent: peak %g",
+           after.right);
+    stop(voice);
+    stop(leftVoice);
+    disposeSound(hash);
+    disposeSound(left);
+}
+
 void bufferStreamResetChannelsGrow() {
     std::printf("buffer-reset-grow: a buffer stream goes stereo, mono, "
                 "stereo\n");
@@ -323,6 +374,7 @@ int main(int argc, char **argv) {
     if (want("pull-channels-grow")) withEngine(pullStreamChannelsGrow);
     if (want("buffer-channels-grow")) withEngine(bufferStreamChannelsGrow);
     if (want("buffer-reset-grow")) withEngine(bufferStreamResetChannelsGrow);
+    if (want("buffer-grow-mid-block")) withEngine(bufferStreamChannelsGrowMidBlock);
 
     std::printf("\n%d assertions, %d failures\n", gAssertions, gFailures);
     return gFailures ? 1 : 0;
