@@ -1,6 +1,7 @@
 // Standalone native tests for the plugin's PitchShift filter
 // (src/filters/pitch_shift_filter.cpp, built on signalsmith-stretch), driving
-// PitchShiftInstance::filter() directly on synthetic planar buffers.
+// PitchShiftInstance::filter() directly on synthetic planar buffers. Only the
+// case speed goes through the mixer.
 //
 // Cases (pass one name to run only that one):
 //
@@ -18,7 +19,10 @@
 //   params     out-of-range values are rejected; changing SHIFT while
 //              running takes effect;
 //   probes     a new instance takes the parent's WET; the SEMITONES range is
-//              the SHIFT range in semitones and each maps into the other.
+//              the SHIFT range in semitones and each maps into the other;
+//   speed      a voice with the filter goes on sounding while its speed
+//              changes, at once or with a fade, whatever the rate of its
+//              source.
 //
 // No audio device and no assets.
 //
@@ -348,12 +352,93 @@ void caseProbes() {
     CHECK(allFinite(out), "SEMITONES max produced NaN/Inf");
 }
 
+/// A 440 Hz tone that does not end.
+struct ToneInstance : SoLoud::AudioSourceInstance {
+    unsigned pos = 0;
+    unsigned int getAudio(float *buf, unsigned int frames, unsigned int) override {
+        for (unsigned i = 0; i < frames; i++, pos++)
+            buf[i] = 0.5f * (float)std::sin(2 * kPi * 440 * pos / mBaseSamplerate);
+        return frames;
+    }
+    bool hasEnded() override { return false; }
+};
+struct Tone : SoLoud::AudioSource {
+    explicit Tone(float rate) {
+        mBaseSamplerate = rate;
+        mChannels = 1;
+    }
+    ~Tone() override { stop(); }
+    SoLoud::AudioSourceInstance *createInstance() override { return new ToneInstance; }
+};
+
+/// The lowest level of 20 ms of the mix, relative to the level before, after
+/// the speed of a voice with the filter goes from 1.5 to [to]: at once, or
+/// with a fade of [seconds]. SHIFT goes with it, as in timeStretch().
+double lowestAfterSpeedChange(float sourceRate, float to, float seconds) {
+    constexpr unsigned blk = 512;
+    SoLoud::Soloud engine;
+    if (engine.init(0, SoLoud::Soloud::NULLDRIVER, (unsigned)kSr, blk, 2) != SoLoud::SO_NO_ERROR) {
+        CHECK(false, "engine init");
+        return 0;
+    }
+    Tone tone(sourceRate);
+    PitchShift f;
+    f.setParam(PitchShift::SHIFT, 1 / 1.5f);
+    tone.setFilter(0, &f);
+    const SoLoud::handle h = engine.play(tone, 1, 0, true);
+    engine.setRelativePlaySpeed(h, 1.5f);
+    engine.setPause(h, false);
+
+    const unsigned change = (unsigned)(kSr * 2) / blk * blk, total = (unsigned)(kSr * 5);
+    std::vector<float> out, buf(blk * 2);
+    for (unsigned pos = 0; pos < total; pos += blk) {
+        if (pos == change && seconds > 0) {
+            engine.fadeRelativePlaySpeed(h, to, seconds);
+            engine.fadeFilterParameter(h, 0, PitchShift::SHIFT, 1 / to, seconds);
+        } else if (pos == change) {
+            engine.setRelativePlaySpeed(h, to);
+            engine.setFilterParameter(h, 0, PitchShift::SHIFT, 1 / to);
+        }
+        engine.mix(buf.data(), blk);
+        for (unsigned i = 0; i < blk; i++) out.push_back(buf[i * 2]);
+    }
+    engine.deinit();
+
+    const double before = rms(out.data(), (unsigned)kSr, change);
+    const unsigned window = (unsigned)(kSr * 0.02f);
+    double lowest = before;
+    for (unsigned pos = change; pos + window <= out.size(); pos += window)
+        lowest = std::min(lowest, rms(out.data(), pos, pos + window));
+    CHECK(before > 0.15, "level before the change %f", before);
+    return lowest / before;
+}
+
+void caseSpeed() {
+    const struct { const char *what; float to, seconds; } changes[] = {
+        {"1.5 -> 1.5", 1.5f, 0.f},
+        {"1.5 -> 1.6 at once", 1.6f, 0.f},
+        {"1.5 -> 2 in 1 s", 2.f, 1.f},
+    };
+    for (float rate : {22050.f, 44100.f, 96000.f}) {
+        for (auto &c : changes) {
+            const double lowest = lowestAfterSpeedChange(rate, c.to, c.seconds);
+            std::printf("    source %5.0f Hz, speed %-18s lowest level %.3f of the one before\n",
+                        rate, c.what, lowest);
+            // A change at once leaves a dip of about 10 ms; a fade none.
+            const double least = c.to == 1.5f ? 0.9 : c.seconds > 0 ? 0.8 : 0.3;
+            CHECK(lowest > least, "source %.0f Hz, speed %s: the sound stops, level %f", rate,
+                  c.what, lowest);
+        }
+    }
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
     const struct { const char *name; void (*fn)(); } cases[] = {
         {"ratio", caseRatio}, {"semitones", caseSemitones}, {"wet", caseWet},
         {"blocks", caseBlocks}, {"params", caseParams}, {"probes", caseProbes},
+        {"speed", caseSpeed},
     };
     const char *only = argc > 1 ? argv[1] : nullptr;
     int ran = 0;

@@ -3084,6 +3084,8 @@ namespace SoLoud
 					{
 						if (voice->mFilter[j])
 						{
+							// ###### flutter_soloud local patch (source rate in the filters) ######
+							voice->mFilter[j]->mSourceSamplerate = voice->mBaseSamplerate;
 							// ###### flutter_soloud local patch (filter fade) ######
 							voice->mFilter[j]->filterFaded(
 								aScratch + outofs,
@@ -3183,6 +3185,8 @@ namespace SoLoud
 						{
 							if (voice->mFilter[j])
 							{
+								// ###### flutter_soloud local patch (source rate in the filters) ######
+								voice->mFilter[j]->mSourceSamplerate = voice->mBaseSamplerate;
 								// ###### flutter_soloud local patch (filter fade) ######
 								voice->mFilter[j]->filterFaded(
 									voice->mResampleData[0],

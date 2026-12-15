@@ -5,6 +5,7 @@
 
 ### Fixes
 - **Web**: filters on a single sound (`sound.filters`) now work, as on the other platforms. Before, every call threw `SoLoudFilterForSingleSoundOnWebDartException`.
+- **Pitch shift filter on a single sound**: changing the speed no longer silences the sound for about 110 ms, and a speed fade or a moving 3D sound (Doppler effect) no longer silences it for as long as the speed changes. Fast speech with `timeStretch` is clearer; chords at 1.5x and above are slightly less clean.
 
 ## 5.6.0 (14 Dec 2026)
 
