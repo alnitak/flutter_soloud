@@ -22,7 +22,6 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:logging/logging.dart';
@@ -246,7 +245,6 @@ void main() {
     test(
       'that runs out of data with a filter that plays late does the same',
       () => runOutOfData(filtered: true),
-      skip: kIsWeb ? 'no filters on a single sound on the web' : null,
     );
 
     test('that pauses to buffer while it plays fades out, and in when it '

@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter_soloud/flutter_soloud.dart';
 
 import 'common.dart';
@@ -88,14 +87,12 @@ Future<OutputBuffer> testMixingBus() async {
   );
 
   // Activate pitch shift filter on the bus BEFORE playing
-  if (!kIsWeb && !kIsWasm) {
-    bus2.filters.pitchShiftFilter.activate();
-    assert(
-      bus2.filters.pitchShiftFilter.isActive,
-      'Pitch shift filter should be active',
-    );
-    strBuf.writeln('Activated pitch shift filter on bus2');
-  }
+  bus2.filters.pitchShiftFilter.activate();
+  assert(
+    bus2.filters.pitchShiftFilter.isActive,
+    'Pitch shift filter should be active',
+  );
+  strBuf.writeln('Activated pitch shift filter on bus2');
 
   // Play bus on engine with louder volume
   final busHandle2 = bus2.playOnEngine(volume: 1.2);
@@ -105,15 +102,13 @@ Future<OutputBuffer> testMixingBus() async {
   assert(bus2.isActive, 'Bus2 should be active');
 
   // Set pitch shift parameters using the bus handle
-  if (!kIsWeb && !kIsWasm) {
-    bus2.filters.pitchShiftFilter.shift(soundHandle: busHandle2).value = 1.5;
+  bus2.filters.pitchShiftFilter.shift(soundHandle: busHandle2).value = 1.5;
 
-    // Verify pitch shift value
-    final shiftValue =
-        bus2.filters.pitchShiftFilter.shift(soundHandle: busHandle2).value;
-    assert(closeTo(shiftValue, 1.5, 0.01), 'Pitch shift should be 1.5');
-    strBuf.writeln('Set pitch shift to 1.5');
-  }
+  // Verify pitch shift value
+  final shiftValue =
+      bus2.filters.pitchShiftFilter.shift(soundHandle: busHandle2).value;
+  assert(closeTo(shiftValue, 1.5, 0.01), 'Pitch shift should be 1.5');
+  strBuf.writeln('Set pitch shift to 1.5');
 
   // Play sound through this bus
   final handle2 = bus2.play(background, volume: 0.6, looping: true);

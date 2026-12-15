@@ -102,10 +102,21 @@ class SoLoudCreateVoiceGroupDartException extends SoLoudDartException {
       ' a new voice group.';
 }
 
-/// An exception that is thrown when trying to set a filter for a single
+/// An exception that was thrown when trying to set a filter for a single
 /// [AudioSource] on the Web platform.
+///
+/// Filters on a single sound work on the Web too, and this exception is no
+/// longer thrown.
+@Deprecated(
+  'Filters on a single sound work on the Web too: this exception is no '
+  'longer thrown. It will be removed in 6.0.0.',
+)
 class SoLoudFilterForSingleSoundOnWebDartException extends SoLoudDartException {
   /// Creates a new [SoLoudFilterForSingleSoundOnWebDartException].
+  @Deprecated(
+    'Filters on a single sound work on the Web too: this exception is no '
+    'longer thrown. It will be removed in 6.0.0.',
+  )
   const SoLoudFilterForSingleSoundOnWebDartException([super.message]);
 
   @override

@@ -26,8 +26,6 @@ import 'package:flutter_soloud/src/sound_hash.dart';
 import 'package:logging/logging.dart';
 import 'package:meta/meta.dart';
 
-const bool _kIsWeb = bool.fromEnvironment('dart.library.js_interop');
-
 /// A filter that is fading out before it is removed.
 class _FilterFadeOut {
   _FilterFadeOut(Duration fade)
@@ -76,9 +74,6 @@ Future<void> deactivateFilter(
   required void Function() remove,
   int customFilterId = 0,
 }) {
-  if (_kIsWeb && soundHash != null) {
-    throw const SoLoudFilterForSingleSoundOnWebDartException();
-  }
   if (fade.isNegative) {
     throw ArgumentError.value(fade, 'fade', 'must not be negative');
   }
@@ -222,9 +217,6 @@ abstract class FilterBase {
   /// fades back in over [fade], or is back at once without it, and keeps
   /// its place and its parameter values. [index] is not used then.
   ///
-  /// Throws [SoLoudFilterForSingleSoundOnWebDartException] if trying to use
-  /// a filter for a single sound on the Web platform.
-  ///
   /// Throws [SoLoudCppException] if the filter is already active, if 8
   /// filters are already active, or if [index] is negative or greater than
   /// the number of active filters.
@@ -240,9 +232,6 @@ abstract class FilterBase {
   /// The whole change happens at once on the audio thread, so no audio is
   /// processed with a filter missing or twice. With the render-ahead ring,
   /// the audio a bus already mixed ahead keeps the old order.
-  ///
-  /// Throws [SoLoudFilterForSingleSoundOnWebDartException] if trying to use
-  /// a filter for a single sound on the Web platform.
   ///
   /// Throws [SoLoudCppException] if the filter is not active, or if [index]
   /// is not the index of an active filter.
@@ -279,9 +268,6 @@ abstract class FilterBase {
   /// The returned future completes when the filter has been removed, or
   /// when it has been activated again. Without [fade] that happens before
   /// this method returns, so the future does not need to be awaited.
-  ///
-  /// Throws [SoLoudFilterForSingleSoundOnWebDartException] if trying to use
-  /// a filter for a single sound on the Web platform.
   ///
   /// Throws [SoLoudCppException] if the filter is not active.
   ///
@@ -741,8 +727,6 @@ class FilterParam {
 
   /// Get the parameter value.
   ///
-  /// Throws [SoLoudFilterForSingleSoundOnWebDartException] if trying to use
-  /// [FiltersSingle] on the Web platform.
   /// Throws [SoLoudFilterNotFoundException] if the filter is not active.
   /// Throws [SoLoudInvalidParameterException] if the parameter index is not
   /// valid for the filter.
@@ -750,9 +734,6 @@ class FilterParam {
   /// different reason, for example an invalid voice handle.
   double get value {
     checkTarget();
-    if (_kIsWeb && _soundHandle != null) {
-      throw const SoLoudFilterForSingleSoundOnWebDartException();
-    }
     final ret = SoLoudController().soLoudFFI.getFilterParams(
       handle: _soundHandle,
       busId: _busId,
@@ -775,14 +756,8 @@ class FilterParam {
   ///
   /// A value outside [min]..[max], or NaN, is not applied: a warning is
   /// logged and the parameter keeps its value.
-  ///
-  /// Throws [SoLoudFilterForSingleSoundOnWebDartException] if trying to use
-  /// [FiltersSingle] on the Web platform.
   set value(double val) {
     checkTarget();
-    if (_kIsWeb && _soundHandle != null) {
-      throw const SoLoudFilterForSingleSoundOnWebDartException();
-    }
     if (val.isNaN || val < _min || val > _max) {
       Logger(
         'flutter_soloud.${_type.name}Filter',
@@ -820,9 +795,6 @@ class FilterParam {
 
   /// Fade a parameter value to a new value [to] in [time] time duration.
   ///
-  /// Throws [SoLoudFilterForSingleSoundOnWebDartException] if trying to use
-  /// [FiltersSingle] on the Web platform.
-  ///
   /// Throws [ArgumentError] if [to] is NaN or infinite.
   void fadeFilterParameter({required double to, required Duration time}) {
     checkTarget();
@@ -831,9 +803,6 @@ class FilterParam {
 
   /// Oscillate a parameter value from [from] value to a new value [to]
   /// in [time] time duration.
-  ///
-  /// Throws [SoLoudFilterForSingleSoundOnWebDartException] if trying to use
-  /// [FiltersSingle] on the Web platform.
   ///
   /// Throws [ArgumentError] if [from] or [to] is NaN or infinite.
   void oscillateFilterParameter({
@@ -940,9 +909,6 @@ enum FilterType {
   /// stack (see [FilterBase.activate]); null adds it last. [fade] is the
   /// time of its fade in.
   ///
-  /// Throws [SoLoudFilterForSingleSoundOnWebDartException] if trying to use
-  /// a filter for a single sound on the Web platform.
-  ///
   /// Throws [ArgumentError] if [fade] is negative.
   @internal
   void activate(
@@ -951,9 +917,6 @@ enum FilterType {
     int? index,
     Duration fade = Duration.zero,
   }) {
-    if (_kIsWeb && soundHash != null) {
-      throw const SoLoudFilterForSingleSoundOnWebDartException();
-    }
     if (fade.isNegative) {
       throw ArgumentError.value(fade, 'fade', 'must not be negative');
     }
@@ -976,9 +939,6 @@ enum FilterType {
 
   /// Moves this active filter to [index] in its stack (see
   /// [FilterBase.moveTo]). [customFilterId] is the slot of a custom filter.
-  ///
-  /// Throws [SoLoudFilterForSingleSoundOnWebDartException] if trying to use
-  /// a filter for a single sound on the Web platform.
   @internal
   void move(
     SoundHash? soundHash,
@@ -986,9 +946,6 @@ enum FilterType {
     int index, {
     int customFilterId = 0,
   }) {
-    if (_kIsWeb && soundHash != null) {
-      throw const SoLoudFilterForSingleSoundOnWebDartException();
-    }
     final error = SoLoudController().soLoudFFI.moveFilter(
       this,
       index,
@@ -1014,9 +971,6 @@ enum FilterType {
   /// Deactivate this filter. If [soundHash] is null this filter is removed
   /// globally, else from the given [soundHash]. With [fade] greater than
   /// zero it fades out first (see [FilterBase.deactivate]).
-  ///
-  /// Throws [SoLoudFilterForSingleSoundOnWebDartException] if trying to use
-  /// a filter for a single sound on the Web platform.
   ///
   /// Throws [ArgumentError] if [fade] is negative.
   @internal
@@ -1051,9 +1005,6 @@ enum FilterType {
   /// If [soundHandle] is null the fade is applied to this global filter else
   /// to the given sound handle.
   ///
-  /// Throws [SoLoudFilterForSingleSoundOnWebDartException] if trying to use
-  /// a filter for a single sound on the Web platform.
-  ///
   /// Throws [ArgumentError] if [to] is NaN or infinite.
   @internal
   void fadeFilterParameter(
@@ -1063,9 +1014,6 @@ enum FilterType {
     double to,
     Duration time,
   ) {
-    if (_kIsWeb && soundHandle != null) {
-      throw const SoLoudFilterForSingleSoundOnWebDartException();
-    }
     if (!SoLoud.instance.isInitialized) {
       throw const SoLoudNotInitializedException();
     }
@@ -1089,9 +1037,6 @@ enum FilterType {
   /// If [soundHandle] is null the fade is applied to this global filter else
   /// to the given sound handle.
   ///
-  /// Throws [SoLoudFilterForSingleSoundOnWebDartException] if trying to use
-  /// a filter for a single sound on the Web platform.
-  ///
   /// Throws [ArgumentError] if [from] or [to] is NaN or infinite.
   @internal
   void oscillateFilterParameter(
@@ -1102,9 +1047,6 @@ enum FilterType {
     double to,
     Duration time,
   ) {
-    if (_kIsWeb && soundHandle != null) {
-      throw const SoLoudFilterForSingleSoundOnWebDartException();
-    }
     if (!SoLoud.instance.isInitialized) {
       throw const SoLoudNotInitializedException();
     }

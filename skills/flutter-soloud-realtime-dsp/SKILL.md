@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-realtime-dsp
-version: 7
+version: 8
 description: Teaches flutter_soloud's real-time audio mixer injection, synchronous custom DSP callbacks, and desktop VST3 plugin hosting - setRealtimeStream (lock-free ring buffer with retroactive mixer injection, pushFloat32, pushInt16, pushClockedFloat32, pushScheduledFloat32, startFloat32Feeder, RealtimeStreamFeeder, RealtimeNativeBuffer), createCustomAudioSource (zero-latency C/Wasm/JS audio generator), customFilter(id) (up to 8 custom DSP filter slots per scope, each with a wet parameter and up to 15 modulatable user parameters), and Vst3Host / Vst3EffectPlugin / Vst3InstrumentPlugin (desktop .vst3 effect and synth hosting with native editor windows). Use when the user asks to feed low-latency live PCM into the mixer, build a custom synthesizer, piano/MIDI instrument, drum machine or emulator audio output, play voice-chat frames, write custom audio DSP effects or generators, host native C++/Rust/FAUST/Cmajor/VST3 plugins, or generate audio in a background Dart Isolate.
 ---
 
@@ -296,7 +296,7 @@ rewrite working code, and do not propose it when the simpler call is enough.
 - **Linux VST3 GUI hosting requires `GDK_BACKEND=x11`.** The standard VST3 windowing backend on Linux uses X11 (`Steinberg::kPlatformTypeX11EmbedWindowID`). On Linux Wayland sessions, the app must be run with `GDK_BACKEND=x11 flutter run -d linux`, otherwise the native editor window will not be displayed.
 - **Check `.vst3` bundle existence with `Directory(path).existsSync() || File(path).existsSync()`.** Standard `.vst3` plugins on macOS, Windows, and Linux are directory bundles, so `File(path).existsSync()` alone returns `false` for directory bundles.
 - **Multi-effects & dynamic VST3 plugins change parameters at runtime.** When a user selects a different sub-effect inside a multi-effect plugin (such as Surge XT Effects switching from EQ to Delay), the plugin calls Steinberg's `restartComponent`. `Vst3PluginBase` automatically updates its `parameters` list and emits `onRestartComponent` so UI widgets can re-render sliders. You can also re-query parameter metadata manually with `effect.refreshParameters()` or `synth.refreshParameters()` at any time.
-- **Per-sound `customFilter(id)` must be activated before `play(sound)`.** Just like built-in per-sound filters, voices started before `activate()` do not carry the filter. Per-sound filters are not available on Web: every call throws `SoLoudFilterForSingleSoundOnWebDartException` (use a global or bus slot).
+- **Per-sound `customFilter(id)` must be activated before `play(sound)`.** Just like built-in per-sound filters, voices started before `activate()` do not carry the filter.
 - **`activate()` first, then `setNativeCallback`.** `deactivate()` keeps the parameter definitions but clears the callback, so bind it again after re-activating. Reading or setting a parameter of a slot that is not active throws.
 - **Parameter values must be finite.** `fadeFilterParameter`/`oscillateFilterParameter` throw `ArgumentError` for NaN or infinite values; a NaN or out-of-range `.value` is ignored with a logged warning.
 - **A VST3 instrument is one voice.** `loadInstrument` creates a single-instance source: playing `synth.audioSource` again stops the voice already playing it. Polyphony comes from `noteOn`/`noteOff`, not from several `play()` calls.

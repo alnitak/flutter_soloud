@@ -1,3 +1,11 @@
+## 5.7.0 (unreleased)
+
+### Behaviour changes
+- **Web**: `SoLoudFilterForSingleSoundOnWebDartException` is deprecated and no longer thrown, because filters on a single sound now work on the web. Code that caught it to fall back to a global or bus filter no longer reaches the fallback.
+
+### Fixes
+- **Web**: filters on a single sound (`sound.filters`) now work, as on the other platforms. Before, every call threw `SoLoudFilterForSingleSoundOnWebDartException`.
+
 ## 5.6.0 (14 Dec 2026)
 
 ### Added

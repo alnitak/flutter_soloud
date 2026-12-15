@@ -92,8 +92,8 @@ the autoplay flag (otherwise the AudioContext never runs) and leaves out the
 files that cannot compile for the web (FFI, build hook). Cases that do not
 apply to the web are marked: `@TestOn('vm')` for whole files (FFI and
 isolates, VST3, the device idle lifecycle, checks that read the C/C++
-sources) and `skip: kIsWeb ? ...` for single tests (filters on single
-sounds, which the web does not support).
+sources) and `skip: kIsWeb ? ...` for single tests (the render-ahead ring,
+loading files).
 
 `test/common/stress_soak_test.dart` runs a randomized 8 s soak by default.
 Set `SOLOUD_STRESS_SECONDS=600` (or `--dart-define=SOLOUD_STRESS_SECONDS=600`

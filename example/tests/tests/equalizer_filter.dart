@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter_soloud/flutter_soloud.dart';
 
 import 'common.dart';
@@ -6,12 +5,6 @@ import 'common.dart';
 /// Test parametric equalizer filter as a single (per-sound) filter.
 Future<OutputBuffer> testEqualizerFilterSingle() async {
   final strBuf = OutputBuffer();
-
-  if (kIsWeb || kIsWasm) {
-    return strBuf
-      ..write('WARNING: Web does not support single sound filters.')
-      ..writeln();
-  }
 
   await initialize();
 
