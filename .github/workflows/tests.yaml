@@ -115,11 +115,11 @@ jobs:
         if: runner.os == 'Linux' && matrix.sanitize == 'thread'
         run: sudo sysctl vm.mmap_rnd_bits=28
       - name: Restore the ccache
-        # Each test target compiles its own copy of the plugin and SoLoud
-        # sources: about 4300 compiles of 217 files, two thirds of them a
-        # repeat of another one with the same flags. ccache compiles each
-        # once and keeps the objects for the next run. Not on Windows, where
-        # the suite is built with the Visual Studio generator.
+        # The suite is about 1400 compiles of 217 files, most of them a
+        # source of the plugin or of SoLoud compiled again with other flags.
+        # ccache keeps the objects for the next run, where it compiles only
+        # what changed. Not on Windows, where the suite is built with the
+        # Visual Studio generator.
         if: runner.os != 'Windows'
         id: ccache
         uses: actions/cache/restore@v6

@@ -138,6 +138,12 @@ The generator runs each script with fake compilers that only record their
 arguments. It then writes one target per test executable, replacing the
 Apple-only sources with the current platform's own sources.
 
+Most tests compile the same plugin and SoLoud sources. The generator puts
+the sources that several tests compile with the same flags in object
+libraries (`soloud_shared_objs_NN`) that those tests link, so each is
+compiled once: about 1400 compiles and not 4300. Every test is still built
+from the sources and with the flags of its script.
+
 The scripts that link the whole plugin take its sources from
 `support/plugin_sources.txt` (`plugin_sources` in
 `support/engine_sources.sh`, `Get-PluginSources` in

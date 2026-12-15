@@ -13,9 +13,15 @@ Run it after adding or changing a test script:
 
 Apple-only decoder sources and frameworks found in the recorded (macOS)
 commands are replaced with per-platform equivalents.
+
+Most tests compile the same plugin and SoLoud sources. A source that several
+tests compile with the same flags goes to an object library that those tests
+link, so it is compiled once and not once for each test: every test is still
+built from the sources and with the flags of its script.
 """
 
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -155,11 +161,51 @@ def emit_script_test(name, test_dir):
     ]
 
 
-def emit_target(name, link, objects, test_dir, run_args):
-    base = name.split("_scalar")[0]
-    if base in SCRIPT_ONLY:
-        return [] if name.endswith("_scalar") else emit_script_test(name, test_dir)
-    out = []
+def platform_expansions(header):
+    """The files each platform variable holds on each platform, read from the
+    header: {platform: {"${VAR}": [files]}}, for APPLE, WIN32 and "" (the
+    other platforms)."""
+    variables = sorted(set(PLATFORM_SOURCES.values()))
+    names = "|".join(v[2:-1] for v in variables)
+    # The branch of the top-level if() each position of the header is in.
+    branches = [(0, None)]
+    for m in re.finditer(r"^(if|elseif|else|endif)\(([^)\n]*)\)", header, re.M):
+        kind, cond = m.group(1), m.group(2)
+        branch = None if kind == "endif" else "else" if kind == "else" else cond
+        branches.append((m.start(), branch))
+    values = {}  # branch -> {variable: files}
+    for m in re.finditer(r"^\s*set\((" + names + r")\b([^)]*)\)", header, re.M):
+        branch = [b for pos, b in branches if pos <= m.start()][-1]
+        files = re.findall(r'\$\{REPO_ROOT\}/[^"\s)]+', m.group(2))
+        values.setdefault(branch, {})["${" + m.group(1) + "}"] = files
+    expansions = {}
+    for platform, branch in (("APPLE", "APPLE"), ("WIN32", "WIN32"), ("", "else")):
+        merged = dict(values.get(None, {}))
+        merged.update(values.get(branch, {}))
+        missing = [v for v in variables if v not in merged]
+        if missing:
+            sys.exit(f"gen_cmake: the header sets no {missing} for {platform or 'the other platforms'}")
+        expansions[platform] = merged
+    return expansions
+
+
+def flags_of(r):
+    """The compile flags a target gets in CMake: definitions, include
+    directories, options."""
+    incs = []
+    for i in r["includes"]:
+        p = cm_path(i)
+        incs.append(p if p else "${XIPH_INCLUDE_DIR}")
+    # CMake passes a target's definitions sorted, whatever their order here:
+    # two scripts that list the same ones in another order compile alike.
+    return (tuple(sorted(set(r["defines"]))), tuple(dict.fromkeys(incs)),
+            tuple(o for o in r["options"] if o not in ("-x",)))
+
+
+def plan_target(name, link, objects, test_dir, run_args, held):
+    """What a test executable is built from: its condition, and its units. A
+    unit is one or more sources and the flags they are compiled with. [held]
+    has, for each platform variable, the files it holds on any platform."""
     srcs = []
     platform_vars = []
     apple_only = False
@@ -184,19 +230,158 @@ def emit_target(name, link, objects, test_dir, run_args):
         conds.append("SOLOUD_XIPH_FOUND")
     if name in POSIX_ONLY:
         conds.append("NOT WIN32")
+    own = flags_of(link)
+    srcs = list(dict.fromkeys(srcs))
+    # A platform variable stays in one unit with the listed files that it
+    # holds on some platform. In two object libraries they would give the test
+    # the same object twice on that platform (m4a_gapless.cpp on Windows); in
+    # one target CMake compiles a source once however often it is listed.
+    tied = []
+    for v in [s for s in srcs if s in held]:
+        bundle = {v} | {s for s in srcs if s in held[v]}
+        for other in [b for b in tied if b & bundle]:
+            bundle |= other
+            tied.remove(other)
+        tied.append(bundle)
+    # (sources, flags, name of the test's own object library or None)
+    units = [((s,), own, None) for s in srcs if not any(s in b for b in tied)]
+    for bundle in tied:
+        units.append((tuple(s for s in srcs if s in bundle), own, None))
+    for oname, o in objects.items():
+        osrc = o["generated"] if o.get("generated") else cm_path(o["sources"][0])
+        units.append(((osrc,), flags_of(o), oname))
+    return dict(name=name, conds=tuple(conds), own=own, units=units, link=link,
+                label=os.path.basename(test_dir), run_args=run_args)
+
+
+def share_units(targets, maybe_empty):
+    """The object libraries for the units that several targets have.
+
+    Units with the same flags and the same targets make one library, so a
+    target gets from its libraries the sources of its script and no other.
+    Returns the libraries and, for each shared unit, its library's name.
+    """
+    users = {}  # (sources, flags) -> the targets with that unit
+    for t in targets:
+        for sources, flags, _ in t["units"]:
+            names = users.setdefault((sources, flags), [])
+            if t["name"] not in names:
+                names.append(t["name"])
+    groups = {}  # (flags, targets) -> units
+    for (sources, flags), names in users.items():
+        if len(names) > 1:
+            groups.setdefault((flags, tuple(names)), []).append(sources)
+    by_name = {t["name"]: t for t in targets}
+    libraries, library_of = [], {}
+    for (flags, names), units in groups.items():
+        sources = list(dict.fromkeys(s for unit in units for s in unit))
+        # A library must hold a source on every platform.
+        if all(s in maybe_empty for s in sources):
+            continue
+        name = f"soloud_shared_objs_{len(libraries) + 1:02d}"
+        libraries.append(dict(name=name, flags=flags, sources=sources, users=names,
+                              conds=[by_name[n]["conds"] for n in names]))
+        for unit in units:
+            library_of[(unit, flags)] = name
+    return libraries, library_of
+
+
+def target_parts(t, library_of):
+    """The sources a target compiles itself, the shared libraries it links
+    and its own object libraries."""
+    inline, shared, private = [], [], []
+    for sources, flags, oname in t["units"]:
+        lib = library_of.get((sources, flags))
+        if lib:
+            if lib not in shared:
+                shared.append(lib)
+        elif oname:
+            private.append((oname, sources[0], flags))
+        else:
+            inline += [s for s in sources if s not in inline]
+    return inline, shared, private
+
+
+def check_platforms(targets, libraries, library_of, expansions):
+    """Ends the run if, on some platform, a target would link the same source
+    from two places or a shared library would hold no source."""
+    by_name = {t["name"]: t for t in targets}
+    sources_of = {lib["name"]: lib["sources"] for lib in libraries}
+
+    def enabled(t, platform):
+        if "APPLE" in t["conds"] and platform != "APPLE":
+            return False
+        return not ("NOT WIN32" in t["conds"] and platform == "WIN32")
+
+    for platform, holds in expansions.items():
+        what = platform or "the other platforms"
+
+        def files(sources):
+            return {f for s in sources for f in holds.get(s, [s])}
+
+        for lib in libraries:
+            if any(enabled(by_name[n], platform) for n in lib["users"]) and not files(lib["sources"]):
+                sys.exit(f"gen_cmake: {lib['name']} holds no source on {what}")
+        for t in targets:
+            if not enabled(t, platform):
+                continue
+            inline, shared, private = target_parts(t, library_of)
+            places = [("its own sources", files(inline))]
+            places += [(lib, files(sources_of[lib])) for lib in shared]
+            places += [(oname, files([osrc])) for oname, osrc, _ in private]
+            seen = {}
+            for place, held in places:
+                for f in held:
+                    if f in seen:
+                        sys.exit(f"gen_cmake: on {what} {t['name']} would link {f} "
+                                 f"from {seen[f]} and from {place}")
+                    seen[f] = place
+
+
+def emit_library(lib):
+    # The library is there when one of the tests that link it is.
+    conds = list(dict.fromkeys(lib["conds"]))
+    if () in conds:
+        cond = ""
+    elif len(conds) == 1:
+        cond = " AND ".join(conds[0])
+    else:
+        cond = " OR ".join("(" + " AND ".join(c) + ")" for c in conds)
+    ind = "  " if cond else ""
+    count = len(lib["sources"])
+    out = ["", f"# {count} source{'s' if count > 1 else ''}, {len(lib['users'])} tests"]
+    if cond:
+        out.append(f"if({cond})")
+    out.append(f"{ind}add_library({lib['name']} OBJECT")
+    for s in lib["sources"]:
+        out.append(f"{ind}  {s}")
+    out.append(f"{ind})")
+    out += target_props(lib["name"], lib["flags"], ind)
+    if cond:
+        out.append("endif()")
+    return out
+
+
+def emit_target(t, library_of):
+    name, link, conds = t["name"], t["link"], t["conds"]
+    inline, shared, private = target_parts(t, library_of)
+    out = []
     ind = "  " if conds else ""
     if conds:
         out.append(f"if({' AND '.join(conds)})")
-    for oname, o in objects.items():
-        osrc = o["generated"] if o.get("generated") else cm_path(o["sources"][0])
+    for oname, osrc, flags in private:
         out.append(f"{ind}add_library({oname} OBJECT {osrc})")
-        out += target_props(oname, o, ind)
-        srcs.append(f"$<TARGET_OBJECTS:{oname}>")
+        out += target_props(oname, flags, ind)
     out.append(f"{ind}add_executable({name}")
-    for s in srcs:
+    for s in inline:
         out.append(f"{ind}  {s}")
+    for lib in shared + [oname for oname, _, _ in private]:
+        out.append(f"{ind}  $<TARGET_OBJECTS:{lib}>")
     out.append(f"{ind})")
-    out += target_props(name, link, ind)
+    out += target_props(name, t["own"], ind)
+    if not inline:
+        # Nothing to tell the linker's language from.
+        out.append(f"{ind}set_target_properties({name} PROPERTIES LINKER_LANGUAGE CXX)")
     libs = []
     for l in link["libs"]:
         if l == "dl":
@@ -211,27 +396,22 @@ def emit_target(name, link, objects, test_dir, run_args):
             libs.append(l)
     libs.append("Threads::Threads")
     out.append(f"{ind}target_link_libraries({name} PRIVATE {' '.join(libs)} ${{SOLOUD_PLATFORM_LIBS}})")
-    label = os.path.basename(test_dir)
-    args = " ".join(shlex.quote(a) for a in run_args if not a.startswith("/"))
+    args = " ".join(shlex.quote(a) for a in t["run_args"] if not a.startswith("/"))
     out.append(f"{ind}add_test(NAME {name} COMMAND {name} {args} WORKING_DIRECTORY ${{REPO_ROOT}})".replace("  ", " "))
-    out.append(f"{ind}set_tests_properties({name} PROPERTIES LABELS \"{label}\" "
+    out.append(f"{ind}set_tests_properties({name} PROPERTIES LABELS \"{t['label']}\" "
                f"SKIP_REGULAR_EXPRESSION \"^SKIPPED: ;\\nSKIPPED: \" TIMEOUT 900)")
     if conds:
         out.append("endif()")
     return out
 
 
-def target_props(name, r, ind):
+def target_props(name, flags, ind):
+    defines, incs, opts = flags
     out = []
-    if r["defines"]:
-        out.append(f"{ind}target_compile_definitions({name} PRIVATE {' '.join(r['defines'])})")
-    incs = []
-    for i in r["includes"]:
-        p = cm_path(i)
-        incs.append(p if p else "${XIPH_INCLUDE_DIR}")
+    if defines:
+        out.append(f"{ind}target_compile_definitions({name} PRIVATE {' '.join(defines)})")
     if incs:
-        out.append(f"{ind}target_include_directories({name} PRIVATE {' '.join(dict.fromkeys(incs))})")
-    opts = [o for o in r["options"] if o not in ("-x",)]
+        out.append(f"{ind}target_include_directories({name} PRIVATE {' '.join(incs)})")
     if opts:
         out.append(f"{ind}if(NOT MSVC)")
         out.append(f"{ind}  target_compile_options({name} PRIVATE {' '.join(opts)})")
@@ -240,6 +420,14 @@ def target_props(name, r, ind):
 
 
 def main():
+    header = open(os.path.join(os.path.dirname(__file__), "CMakeLists.header.cmake")).read()
+    expansions = platform_expansions(header)
+    variables = set(PLATFORM_SOURCES.values())
+    held = {v: {f for holds in expansions.values() for f in holds[v]} for v in variables}
+    maybe_empty = {v for v in variables if any(not holds[v] for holds in expansions.values())}
+
+    # Lines, and the test executables (planned first, written once the units
+    # they share are known).
     body = []
     for d in TEST_DIRS:
         for script in sorted(os.listdir(os.path.join(REPO, d))):
@@ -277,9 +465,26 @@ def main():
                         body.append(f'file(WRITE "{gen}" "{content}")')
                         ob["generated"] = gen
                     objs[oname] = ob
-                body += emit_target(name, link, objs, d, runs.get(name, []))
+                if name.split("_scalar")[0] in SCRIPT_ONLY:
+                    if not name.endswith("_scalar"):
+                        body += emit_script_test(name, d)
+                    continue
+                body.append(plan_target(name, link, objs, d, runs.get(name, []), held))
 
-    header = open(os.path.join(os.path.dirname(__file__), "CMakeLists.header.cmake")).read()
+    targets = [b for b in body if isinstance(b, dict)]
+    libraries, library_of = share_units(targets, maybe_empty)
+    check_platforms(targets, libraries, library_of, expansions)
+    lines = []
+    if libraries:
+        lines += ["",
+                  "# ---- Sources that several tests compile with the same flags: each is",
+                  "# compiled once, in an object library that those tests link."]
+        for lib in libraries:
+            lines += emit_library(lib)
+    for b in body:
+        lines += emit_target(b, library_of) if isinstance(b, dict) else [b]
+    body = lines
+
     FOOTER = """
 # Sanitizer runtime options for every test (see the header).
 if(SOLOUD_TEST_ENV)

@@ -1,5 +1,7 @@
 # Native test suite for flutter_soloud: one target and one ctest test per
-# executable built by the scripts in test/common/.
+# executable built by the scripts in test/common/. The sources that several
+# tests compile with the same flags are in object libraries
+# (soloud_shared_objs_NN) that those tests link: each is compiled once.
 #
 #   cmake -S test -B build/native_tests -DCMAKE_BUILD_TYPE=RelWithDebInfo
 #   cmake --build build/native_tests --parallel
