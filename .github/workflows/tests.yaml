@@ -114,6 +114,39 @@ jobs:
         # shadow memory layout does not accept ("unexpected memory mapping").
         if: runner.os == 'Linux' && matrix.sanitize == 'thread'
         run: sudo sysctl vm.mmap_rnd_bits=28
+      - name: Restore the ccache
+        # Each test target compiles its own copy of the plugin and SoLoud
+        # sources: about 4300 compiles of 217 files, two thirds of them a
+        # repeat of another one with the same flags. ccache compiles each
+        # once and keeps the objects for the next run. Not on Windows, where
+        # the suite is built with the Visual Studio generator.
+        if: runner.os != 'Windows'
+        id: ccache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/ccache
+          # The hash is of what the suite compiles: with no change there the
+          # cache is restored whole and not saved again.
+          key: ccache-${{ matrix.os }}-${{ matrix.sanitize || 'plain' }}-${{ hashFiles('src/**', 'test/CMakeLists.txt', 'test/common/**', 'test/support/**') }}
+          restore-keys: ccache-${{ matrix.os }}-${{ matrix.sanitize || 'plain' }}-
+      - name: ccache (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: |
+          if [ "$RUNNER_OS" == "macOS" ]; then
+            brew install ccache
+          else
+            sudo apt-get install -y ccache
+          fi
+          # CMake takes the compiler launchers from the environment.
+          {
+            echo "CCACHE_DIR=$RUNNER_TEMP/ccache"
+            echo "CCACHE_MAXSIZE=1G"
+            echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
+            echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+            echo "CMAKE_OBJCXX_COMPILER_LAUNCHER=ccache"
+          } >> "$GITHUB_ENV"
+          # The statistics printed after the build are then this run's only.
+          CCACHE_DIR="$RUNNER_TEMP/ccache" ccache --zero-stats
       - name: Configure
         shell: bash
         run: |
@@ -121,6 +154,17 @@ jobs:
             -DSOLOUD_TEST_SANITIZE=${{ matrix.sanitize || '' }}
       - name: Build
         run: cmake --build build/native_tests --config RelWithDebInfo --parallel 4
+      - name: ccache statistics
+        if: ${{ !cancelled() && steps.ccache.outputs.cache-primary-key }}
+        run: ccache --show-stats
+      - name: Save the ccache
+        # Here and not at the end of the job: a failing test must not lose
+        # what the build compiled.
+        if: ${{ !cancelled() && steps.ccache.outputs.cache-primary-key && steps.ccache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
       - name: ctest
         shell: bash
         env:
@@ -139,7 +183,23 @@ jobs:
       - name: Platform-specific native tests (Windows)
         if: runner.os == 'Windows' && !matrix.sanitize
         shell: pwsh
-        run: ./test/windows/all.ps1 -SkipCMake
+        # Every test\windows script but msvc_build_test, which the
+        # windows-asan job runs.
+        run: ./test/windows/all.ps1 -SkipCMake -Filter '^(?!msvc_build_test$)'
+
+  windows-asan:
+    # test\windows\msvc_build_test.ps1 alone: the plugin sources compiled
+    # with /WX, then the CMake suite built and run with MSVC's
+    # AddressSanitizer. That is a second build of the whole suite, about 30
+    # minutes: in a job of its own it runs beside the other Windows tests,
+    # not after them.
+    name: Native (windows-latest, address)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: MSVC warnings as errors, CMake suite with AddressSanitizer
+        shell: pwsh
+        run: ./test/windows/all.ps1 -SkipCMake -Filter '^msvc_build_test$'
 
   coverage:
     name: Coverage
@@ -149,9 +209,36 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - run: brew install libogg libvorbis opus flac lcov
+      - run: brew install libogg libvorbis opus flac lcov ccache
       - run: flutter pub get
+      - name: Restore the ccache
+        # As in the native job: the coverage build compiles the same suite.
+        id: ccache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-coverage-${{ hashFiles('src/**', 'test/CMakeLists.txt', 'test/common/**', 'test/support/**') }}
+          restore-keys: ccache-coverage-
+      - name: ccache
+        run: |
+          {
+            echo "CCACHE_DIR=$RUNNER_TEMP/ccache"
+            echo "CCACHE_MAXSIZE=1G"
+            echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
+            echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+            echo "CMAKE_OBJCXX_COMPILER_LAUNCHER=ccache"
+          } >> "$GITHUB_ENV"
+          CCACHE_DIR="$RUNNER_TEMP/ccache" ccache --zero-stats
       - run: ./test/support/coverage.sh -- -x device
+      - name: ccache statistics
+        if: ${{ !cancelled() && steps.ccache.outputs.cache-primary-key }}
+        run: ccache --show-stats
+      - name: Save the ccache
+        if: ${{ !cancelled() && steps.ccache.outputs.cache-primary-key && steps.ccache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v7
         with:
           name: coverage
