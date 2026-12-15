@@ -193,8 +193,8 @@ struct Stream {
     unsigned int voice = 0;
 };
 
-/// A playing stream holding its first chunk.
-Stream startStream() {
+/// A stream holding its first chunk, played.
+Stream playFirstChunk() {
     {
         std::lock_guard<std::mutex> lock(gRequestMutex);
         gRequests.clear();
@@ -211,14 +211,44 @@ Stream startStream() {
     err = play(s.hash, 0, 0.05f, 0.0f, false, false, 0.0, 0.0, -1, -1, 1.0f,
                &s.voice);
     EXPECT(err == PlayerErrors::noError && s.voice != 0, "play: %d", (int)err);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
-    EXPECT(getPause(s.voice) == 0, "the voice should be playing");
     return s;
 }
 
 void endStream(const Stream &s) {
     stop(s.voice);
     disposeSound(s.hash);
+}
+
+/// A playing stream holding its first chunk, 200 ms into it.
+///
+/// The device plays the chunk (0.74 s) by the wall clock while this thread
+/// sleeps. On a loaded machine (a CI runner, ThreadSanitizer) the thread can
+/// be kept from running for longer than the chunk lasts: it then finds the
+/// voice at the chunk's end, paused to wait for more data, as it should be.
+/// That is a late test, not a failure. A stream found with less than half of
+/// its chunk left is ended and another one started, so that the scenario gets
+/// the playing voice it expects; a voice paused with its data still to play
+/// fails at once.
+Stream startStream() {
+    constexpr int kAttempts = 10;
+    const double chunkSeconds = static_cast<double>(kChunkFrames) / kSampleRate;
+    for (int attempt = 1;; ++attempt) {
+        const Stream s = playFirstChunk();
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        const bool paused = getPause(s.voice) != 0;
+        const double position = getPosition(s.voice);
+        const bool late = position > chunkSeconds / 2;
+        if (late && attempt < kAttempts) {
+            endStream(s);
+            continue;
+        }
+        EXPECT(!late, "the test found the voice at %.2f s of its %.2f s, %d "
+                      "times: this machine is too slow for it",
+               position, chunkSeconds, kAttempts);
+        EXPECT(!paused, "the voice should be playing, it is paused at %.2f s",
+               position);
+        return s;
+    }
 }
 
 void deliverAt(const Stream &s, double seconds) {
