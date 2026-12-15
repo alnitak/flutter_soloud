@@ -1,0 +1,742 @@
+/*
+SoLoud audio engine - time stretch
+
+###### flutter_soloud local patch (time stretch) ######
+A file of flutter_soloud, not of SoLoud.
+
+Derived from Sonic (https://github.com/waywardgeek/sonic, commit b93885d),
+Copyright 2010 Bill Cox, licensed under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+License for the specific language governing permissions and limitations under
+the License.
+
+Changed by flutter_soloud: float and planar samples instead of 16-bit
+interleaved ones, buffers allocated once, the source read on demand, the
+rounding error of each step carried and corrected instead of dropped, the
+channels weighted differently in the pitch analysis, the state saved and
+restored, the format changed without allocating.
+*/
+
+#include <math.h>
+#include <string.h>
+#include <new>
+
+#include "soloud_timestretch.h"
+
+namespace SoLoud
+{
+	namespace
+	{
+		// The tag of TimeStretchSnapshot (FilterStateSnapshot::mKind).
+		const char gSnapshotKind = 0;
+
+		inline int imin(int a, int b) { return a < b ? a : b; }
+		inline int imax(int a, int b) { return a > b ? a : b; }
+		inline unsigned int umin(unsigned int a, unsigned int b) { return a < b ? a : b; }
+
+		// lround(aX) kept within [aLo, aHi], for any aX (NaN gives aLo).
+		int roundWithin(double aX, int aLo, int aHi)
+		{
+			if (!(aX > aLo))
+				return aLo;
+			if (aX >= aHi)
+				return aHi;
+			const int r = (int)lround(aX);
+			return r < aLo ? aLo : r > aHi ? aHi : r;
+		}
+
+		// The derived values of a rate: the shortest and the longest period,
+		// a pitch from 400 Hz down to 65 Hz.
+		int minPeriodOf(int aRate) { return imax(2, aRate / 400); }
+		int maxPeriodOf(int aRate) { return imax(minPeriodOf(aRate) + 1, aRate / 65); }
+
+		// Sum of the differences between a period and the next one.
+		float amdf(const float *aS, int aP)
+		{
+			const float *q = aS + aP;
+			float a[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+			int i = 0;
+			for (; i + 8 <= aP; i += 8)
+			{
+				int k;
+				for (k = 0; k < 8; k++)
+					a[k] += fabsf(aS[i + k] - q[i + k]);
+			}
+			float d = ((a[0] + a[1]) + (a[2] + a[3])) + ((a[4] + a[5]) + (a[6] + a[7]));
+			for (; i < aP; i++)
+				d += fabsf(aS[i] - q[i]);
+			return d;
+		}
+
+		// The period with the least difference for each sample. aMin and
+		// aMax: that difference, and the one of the worst period.
+		int search(const float *aS, int aLo, int aHi, float &aMin, float &aMax)
+		{
+			int best = aLo, worst = aLo;
+			float bd = amdf(aS, aLo), wd = bd;
+			int p;
+			for (p = aLo + 1; p <= aHi; p++)
+			{
+				const float d = amdf(aS, p);
+				if (d * best < bd * p)
+				{
+					best = p;
+					bd = d;
+				}
+				if (d * worst > wd * p)
+				{
+					worst = p;
+					wd = d;
+				}
+			}
+			aMin = bd / best;
+			aMax = wd / worst;
+			return best;
+		}
+
+		// The frames written before a change of format get silence in the
+		// channels the new format adds.
+		// memcpy() wants valid pointers even for no bytes, and a snapshot
+		// with no room has none.
+		void copyFloats(float *aDst, const float *aSrc, unsigned int aCount)
+		{
+			if (aCount > 0)
+				memcpy(aDst, aSrc, sizeof(float) * aCount);
+		}
+
+		void addChannels(float *aDst, unsigned int aStride, unsigned int aDone,
+			unsigned int &aWritten, unsigned int aChannels)
+		{
+			if (aChannels > MAX_CHANNELS)
+				aChannels = MAX_CHANNELS;
+			unsigned int c;
+			for (c = aWritten; c < aChannels && aDone > 0; c++)
+				memset(aDst + (size_t)c * aStride, 0, sizeof(float) * aDone);
+			aWritten = aChannels;
+		}
+	}
+
+	TimeStretchSnapshot::TimeStretchSnapshot()
+	{
+		mKind = &gSnapshotKind;
+		mCapacity = 0;
+		mData = 0;
+		mConfigured = false;
+		mSamplerate = 0;
+		mChannels = 0;
+		mNIn = 0;
+		mNOut = 0;
+		mPad = 0;
+		mPrevPeriod = 0;
+		mPrevMin = 0;
+		mErr = 0;
+		mPassFrames = 0;
+		mPassChannels = 0;
+	}
+
+	TimeStretchSnapshot::~TimeStretchSnapshot()
+	{
+		delete[] mData;
+	}
+
+	TimeStretch::TimeStretch()
+	{
+		mMaxSamplerate = 0;
+		mMaxChannels = 0;
+		mInStride = 0;
+		mOutStride = 0;
+		mIn = 0;
+		mOut = 0;
+		mDown = 0;
+		mRead = 0;
+		mConfigured = false;
+		mSamplerate = 0;
+		mChannels = 0;
+		mMinPeriod = 0;
+		mMaxPeriod = 0;
+		mRequired = 0;
+		mSkip = 1;
+		mInCapacity = 0;
+		mPassChannels = 0;
+		mSourceShort = false;
+		clearState();
+	}
+
+	TimeStretch::~TimeStretch()
+	{
+		delete[] mIn;
+		delete[] mOut;
+		delete[] mDown;
+		delete[] mRead;
+	}
+
+	bool TimeStretch::supports(float aSamplerate, unsigned int aChannels)
+	{
+		return aChannels >= 1 && aChannels <= MAX_CHANNELS &&
+			aSamplerate >= (float)MIN_SAMPLERATE && aSamplerate <= (float)MAX_SAMPLERATE;
+	}
+
+	result TimeStretch::init(float aMaxSamplerate, unsigned int aMaxChannels)
+	{
+		delete[] mIn;
+		delete[] mOut;
+		delete[] mDown;
+		delete[] mRead;
+		mIn = mOut = mDown = mRead = 0;
+		mMaxSamplerate = 0;
+		mMaxChannels = 0;
+		mConfigured = false;
+		mSamplerate = 0;
+		mChannels = 0;
+		mPassChannels = 0;
+		clearState();
+		if (!supports(aMaxSamplerate, aMaxChannels))
+			return INVALID_PARAMETER;
+
+		// The periods grow with the rate, so the buffers for the highest rate
+		// fit every lower one. At a supported rate one frame of the mix at
+		// about 4 kHz is at least two.
+		const int required = 2 * maxPeriodOf((int)aMaxSamplerate);
+		const unsigned int inStride = (unsigned int)(required + BLOCK);
+		const unsigned int outStride = (unsigned int)(BLOCK + required);
+		mIn = new (std::nothrow) float[(size_t)inStride * (aMaxChannels + 1)]();
+		mOut = new (std::nothrow) float[(size_t)outStride * aMaxChannels]();
+		mDown = new (std::nothrow) float[(size_t)(required / 2 + 1)]();
+		mRead = new (std::nothrow) float[(size_t)BLOCK * MAX_CHANNELS]();
+		if (mIn == 0 || mOut == 0 || mDown == 0 || mRead == 0)
+		{
+			delete[] mIn;
+			delete[] mOut;
+			delete[] mDown;
+			delete[] mRead;
+			mIn = mOut = mDown = mRead = 0;
+			return OUT_OF_MEMORY;
+		}
+		mMaxSamplerate = aMaxSamplerate;
+		mMaxChannels = aMaxChannels;
+		mInStride = inStride;
+		mOutStride = outStride;
+		return SO_NO_ERROR;
+	}
+
+	bool TimeStretch::fits(float aSamplerate, unsigned int aChannels) const
+	{
+		return mIn != 0 && supports(aSamplerate, aChannels) &&
+			aSamplerate <= mMaxSamplerate && aChannels <= mMaxChannels;
+	}
+
+	bool TimeStretch::configure(float aSamplerate, unsigned int aChannels)
+	{
+		clearState();
+		mPassChannels = 0;
+		if (!fits(aSamplerate, aChannels))
+		{
+			mConfigured = false;
+			mSamplerate = 0;
+			mChannels = 0;
+			return false;
+		}
+		const int rate = (int)aSamplerate;
+		mConfigured = true;
+		mSamplerate = aSamplerate;
+		mChannels = aChannels;
+		mMinPeriod = minPeriodOf(rate);
+		mMaxPeriod = maxPeriodOf(rate);
+		mRequired = 2 * mMaxPeriod;
+		mSkip = rate > 4000 ? rate / 4000 : 1;
+		mInCapacity = mRequired + BLOCK;
+		return true;
+	}
+
+	void TimeStretch::clearState()
+	{
+		mNIn = 0;
+		mNOut = 0;
+		mPad = 0;
+		mPrevPeriod = 0;
+		mPrevMin = 0;
+		mErr = 0;
+		mPassFrames = 0;
+		mPassOffset = 0;
+	}
+
+	void TimeStretch::reset()
+	{
+		clearState();
+	}
+
+	double TimeStretch::clampSpeed(double aSpeed) const
+	{
+		// A speed that is not one plays at speed 1. Beyond these limits a
+		// step can no longer give or take enough frames, and the error
+		// carried from step to step would grow without end.
+		if (!(aSpeed > 0) || !(aSpeed < 1e300))
+			return 1;
+		const double most = mConfigured ? (double)mMinPeriod : 1.0;
+		if (aSpeed > most)
+			return most;
+		if (aSpeed < 1 / most)
+			return 1 / most;
+		return aSpeed;
+	}
+
+	double TimeStretch::heldOutputFrames(double aSpeed) const
+	{
+		if (!mConfigured)
+			return (double)mPassFrames;
+		const double v = clampSpeed(aSpeed);
+		const double plain = fabs(v - 1) < 1e-5 ? 1 : v;
+		return imax(0, mNIn - mPad) / plain + mNOut;
+	}
+
+	unsigned int TimeStretch::read(float *aDst, unsigned int aFrames,
+		unsigned int aStride, double aSpeed, ReadFunction aRead,
+		void *aUserData)
+	{
+		if (aDst == 0 || aFrames == 0)
+			return 0;
+		mSourceShort = false;
+		if (mRead == 0)
+		{
+			// Never allocated: the source as it is.
+			if (aRead == 0)
+				return 0;
+			unsigned int channels = 0;
+			float rate = 0;
+			return umin(aRead(aUserData, aDst, aFrames, aStride, &channels, &rate), aFrames);
+		}
+
+		unsigned int done = 0;
+		unsigned int written = 0;
+		while (done < aFrames)
+		{
+			if (mConfigured)
+			{
+				if (mNOut == 0)
+				{
+					const int r = produce(clampSpeed(aSpeed), aRead, aUserData);
+					if (r == EMPTY)
+						break;
+					if (r == UNSUPPORTED)
+						continue;
+				}
+				const unsigned int k = umin(aFrames - done, (unsigned int)mNOut);
+				addChannels(aDst, aStride, done, written, mChannels);
+				unsigned int c;
+				for (c = 0; c < mChannels; c++)
+				{
+					float *o = out(c);
+					memcpy(aDst + (size_t)c * aStride + done, o, sizeof(float) * k);
+					memmove(o, o + k, sizeof(float) * (mNOut - k));
+				}
+				mNOut -= (int)k;
+				done += k;
+				continue;
+			}
+
+			// Without a format: what is left of the last read, then the
+			// source as it is until a format that fits comes.
+			if (mPassFrames == 0)
+			{
+				// The source has nothing more in this read: the format it
+				// gave last stays.
+				if (mSourceShort)
+					break;
+				unsigned int channels = 0;
+				float rate = 0;
+				const unsigned int got = readSource(aRead, aUserData, BLOCK, &channels, &rate);
+				if (configure(rate, channels))
+				{
+					append(got);
+					if (got < BLOCK)
+					{
+						if (mNIn == 0)
+							break;
+						if (fabs(clampSpeed(aSpeed) - 1) >= 1e-5)
+							pad();
+					}
+					continue;
+				}
+				mPassFrames = got;
+				mPassOffset = 0;
+				mPassChannels = umin(channels, MAX_CHANNELS);
+				if (got == 0)
+					break;
+			}
+			const unsigned int k = umin(aFrames - done, mPassFrames);
+			addChannels(aDst, aStride, done, written, mPassChannels);
+			unsigned int c;
+			for (c = 0; c < mPassChannels; c++)
+				memcpy(aDst + (size_t)c * aStride + done, readBuffer(c) + mPassOffset, sizeof(float) * k);
+			mPassOffset += k;
+			mPassFrames -= k;
+			done += k;
+		}
+		// A format that came with no frames adds its channels too.
+		addChannels(aDst, aStride, done, written, mConfigured ? mChannels : mPassChannels);
+		return done;
+	}
+
+	unsigned int TimeStretch::readSource(ReadFunction aRead, void *aUserData,
+		unsigned int aFrames, unsigned int *aChannels, float *aSamplerate)
+	{
+		// After a short read the source has nothing more for now: it is not
+		// asked again in the same read(), as the mixer does not ask a source
+		// twice in a block.
+		if (aRead == 0 || mSourceShort)
+		{
+			mSourceShort = true;
+			return 0;
+		}
+		const unsigned int got = umin(aRead(aUserData, mRead, aFrames, BLOCK, aChannels, aSamplerate), aFrames);
+		if (got < aFrames)
+			mSourceShort = true;
+		return got;
+	}
+
+	// Moves forward by one read or one step.
+	int TimeStretch::produce(double aSpeed, ReadFunction aRead, void *aUserData)
+	{
+		for (;;)
+		{
+			const bool plain = fabs(aSpeed - 1) < 1e-5;
+			if (plain && mNIn > 0)
+			{
+				// What is held comes out as it is.
+				const int n = imin(imax(0, mNIn - mPad), BLOCK);
+				mPad = imax(0, imin(mPad, mNIn - n));
+				if (n > 0)
+				{
+					copy(0, n);
+					consume(n);
+					return PRODUCED;
+				}
+				mNIn = mPad = 0;
+				mErr = 0;
+				continue;
+			}
+			if (!plain && mNIn >= mRequired)
+			{
+				step(aSpeed);
+				if (mPad > 0 && mNIn <= mPad)
+				{
+					// Only silence is left: cut the end.
+					const int over = roundWithin(mErr + (mPad - mNIn) / aSpeed, 0, mNOut);
+					mNOut -= over;
+					mNIn = mPad = mPrevPeriod = 0;
+					mErr = 0;
+				}
+				if (mNOut > 0)
+					return PRODUCED;
+				continue;
+			}
+			if (mPad > 0)
+			{
+				pad();
+				continue;
+			}
+			unsigned int channels = mChannels;
+			float rate = mSamplerate;
+			const unsigned int got = readSource(aRead, aUserData, BLOCK, &channels, &rate);
+			if (channels != mChannels || rate != mSamplerate)
+			{
+				// The source has changed format: what the stretch holds is
+				// of the old one.
+				if (!configure(rate, channels))
+				{
+					mPassFrames = got;
+					mPassOffset = 0;
+					mPassChannels = umin(channels, MAX_CHANNELS);
+					return UNSUPPORTED;
+				}
+			}
+			append(got);
+			if (got < BLOCK)
+			{
+				if (mNIn == 0)
+					return EMPTY;
+				if (!plain)
+					pad();
+			}
+		}
+	}
+
+	void TimeStretch::append(unsigned int aFrames)
+	{
+		unsigned int c;
+		for (c = 0; c < mChannels; c++)
+			memcpy(in(c) + mNIn, readBuffer(c), sizeof(float) * aFrames);
+		mix(mNIn, (int)aFrames);
+		mNIn += (int)aFrames;
+	}
+
+	// Silence after the last frames, so that they can be used.
+	void TimeStretch::pad()
+	{
+		const int n = mInCapacity - mNIn;
+		unsigned int c;
+		for (c = 0; c <= mChannels; c++)
+			memset(in(c) + mNIn, 0, sizeof(float) * n);
+		mNIn += n;
+		mPad += n;
+	}
+
+	// The channels weighted 1, 1/2, 1/4...: two in opposite phase do not
+	// cancel out.
+	void TimeStretch::mix(int aFrom, int aFrames)
+	{
+		float *m = in(mChannels) + aFrom;
+		float w = 1;
+		memset(m, 0, sizeof(float) * aFrames);
+		unsigned int c;
+		for (c = 0; c < mChannels; c++, w *= 0.5f)
+		{
+			const float *s = in(c) + aFrom;
+			int i;
+			for (i = 0; i < aFrames; i++)
+				m[i] += s[i] * w;
+		}
+	}
+
+	void TimeStretch::consume(int aFrames)
+	{
+		unsigned int c;
+		for (c = 0; c <= mChannels; c++)
+			memmove(in(c), in(c) + aFrames, sizeof(float) * (mNIn - aFrames));
+		mNIn -= aFrames;
+	}
+
+	void TimeStretch::copy(int aFrom, int aFrames)
+	{
+		unsigned int c;
+		for (c = 0; c < mChannels; c++)
+			memcpy(out(c) + mNOut, in(c) + aFrom, sizeof(float) * aFrames);
+		mNOut += aFrames;
+	}
+
+	// A linear crossfade from the frames at aDown to the ones at aUp.
+	void TimeStretch::overlap(int aFrames, int aDown, int aUp)
+	{
+		const float inv = 1.f / aFrames;
+		unsigned int c;
+		for (c = 0; c < mChannels; c++)
+		{
+			const float *d = in(c) + aDown;
+			const float *u = in(c) + aUp;
+			float *o = out(c) + mNOut;
+			int t;
+			for (t = 0; t < aFrames; t++)
+				o[t] = d[t] + (u[t] - d[t]) * (t * inv);
+		}
+		mNOut += aFrames;
+	}
+
+	int TimeStretch::period()
+	{
+		const float *s = in(mChannels);
+		float mn, mx;
+		int p;
+		if (mSkip == 1)
+		{
+			p = search(s, mMinPeriod, mMaxPeriod, mn, mx);
+		}
+		else
+		{
+			// At about 4 kHz, then around the result at the full rate.
+			const int frames = mRequired / mSkip;
+			int i;
+			for (i = 0; i < frames; i++)
+			{
+				float v = 0;
+				int j;
+				for (j = 0; j < mSkip; j++)
+					v += s[i * mSkip + j];
+				mDown[i] = v;
+			}
+			p = search(mDown, imax(1, mMinPeriod / mSkip), mMaxPeriod / mSkip, mn, mx) * mSkip;
+			p = search(s, imax(mMinPeriod, p - 4 * mSkip), imin(mMaxPeriod, p + 4 * mSkip), mn, mx);
+		}
+		// The previous period is used again when the new one is a poor
+		// match: it does not stand out (the worst is within 3 times the
+		// best), and it is over 1.5 times worse than the previous one was.
+		int r = p;
+		if (mn > 0 && mPrevPeriod != 0 && !(mx > mn * 3) && !(mn * 2 <= mPrevMin * 3))
+			r = mPrevPeriod;
+		mPrevMin = mn;
+		mPrevPeriod = p;
+		return imax(mMinPeriod, imin(r, mMaxPeriod));
+	}
+
+	void TimeStretch::step(double aSpeed)
+	{
+		const double v = aSpeed;
+		if ((v > 1 && v < 2 && mErr < 0) || (v < 1 && v > 0.5 && mErr > 0))
+		{
+			// Frames copied as they are bring the error back.
+			const int most = imin(mNIn, BLOCK);
+			const double want = -mErr * v / (v - 1);
+			const int n = !(want > 0) ? 1 : want >= most ? most : (int)want + 1;
+			copy(0, n);
+			consume(n);
+			mErr += n - n / v;
+			return;
+		}
+		const int p = period();
+		int n = p;
+		if (v > 1)
+		{
+			// One period dropped, faded into the next one.
+			if (v >= 2)
+				n = roundWithin((p - mErr * v) / (v - 1), 1, p);
+			overlap(n, 0, p);
+			consume(p + n);
+			mErr += n - (p + n) / v;
+		}
+		else
+		{
+			// One period repeated, faded into the frames after it.
+			if (v <= 0.5)
+				n = roundWithin((p + mErr) * v / (1 - v), 1, p);
+			copy(0, p);
+			overlap(n, p, 0);
+			consume(n);
+			mErr += (p + n) - n / v;
+		}
+	}
+
+	unsigned int TimeStretch::snapshotFloats() const
+	{
+		if (!mConfigured)
+			return mPassFrames * mPassChannels;
+		return (unsigned int)(mNIn + mNOut) * mChannels;
+	}
+
+	unsigned int TimeStretch::snapshotCapacity() const
+	{
+		// Between two reads the output holds at most what one step or one
+		// copy gives.
+		if (!mConfigured)
+			return (unsigned int)BLOCK * mPassChannels;
+		return (unsigned int)(mInCapacity + imax(BLOCK, mRequired)) * mChannels;
+	}
+
+	void TimeStretch::fill(TimeStretchSnapshot *aState) const
+	{
+		aState->mComplete = true;
+		aState->mConfigured = mConfigured;
+		aState->mSamplerate = mSamplerate;
+		aState->mChannels = mChannels;
+		aState->mNIn = mNIn;
+		aState->mNOut = mNOut;
+		aState->mPad = mPad;
+		aState->mPrevPeriod = mPrevPeriod;
+		aState->mPrevMin = mPrevMin;
+		aState->mErr = mErr;
+		aState->mPassFrames = mPassFrames;
+		aState->mPassChannels = mPassChannels;
+		float *d = aState->mData;
+		unsigned int c;
+		if (mConfigured)
+		{
+			for (c = 0; c < mChannels; c++, d += mNIn)
+				copyFloats(d, in(c), (unsigned int)mNIn);
+			for (c = 0; c < mChannels; c++, d += mNOut)
+				copyFloats(d, out(c), (unsigned int)mNOut);
+		}
+		else
+		{
+			for (c = 0; c < mPassChannels; c++, d += mPassFrames)
+				copyFloats(d, readBuffer(c) + mPassOffset, mPassFrames);
+		}
+	}
+
+	TimeStretchSnapshot *TimeStretch::captureState() const
+	{
+		TimeStretchSnapshot *s = new (std::nothrow) TimeStretchSnapshot;
+		if (s == 0)
+			return 0;
+		unsigned int capacity = snapshotCapacity();
+		if (capacity < snapshotFloats())
+			capacity = snapshotFloats();
+		if (capacity > 0)
+		{
+			s->mData = new (std::nothrow) float[capacity];
+			if (s->mData == 0)
+			{
+				delete s;
+				return 0;
+			}
+		}
+		s->mCapacity = capacity;
+		fill(s);
+		return s;
+	}
+
+	bool TimeStretch::captureStateInto(FilterStateSnapshot *aState) const
+	{
+		if (aState == 0 || aState->mKind != &gSnapshotKind)
+			return false;
+		TimeStretchSnapshot *s = static_cast<TimeStretchSnapshot *>(aState);
+		if (s->mCapacity < snapshotFloats())
+			return false;
+		fill(s);
+		return true;
+	}
+
+	bool TimeStretch::restoreState(const TimeStretchSnapshot *aState)
+	{
+		if (aState == 0 || mIn == 0)
+		{
+			reset();
+			return false;
+		}
+		const float *d = aState->mData;
+		unsigned int c;
+		if (!aState->mConfigured)
+		{
+			if (aState->mPassFrames > BLOCK || aState->mPassChannels > MAX_CHANNELS ||
+				(size_t)aState->mPassFrames * aState->mPassChannels > aState->mCapacity)
+			{
+				reset();
+				return false;
+			}
+			configure(0, 0);
+			for (c = 0; c < aState->mPassChannels; c++, d += aState->mPassFrames)
+				copyFloats(readBuffer(c), d, aState->mPassFrames);
+			mPassFrames = aState->mPassFrames;
+			mPassOffset = 0;
+			mPassChannels = aState->mPassChannels;
+			return true;
+		}
+		if (!configure(aState->mSamplerate, aState->mChannels) ||
+			aState->mNIn < 0 || aState->mNIn > mInCapacity ||
+			aState->mNOut < 0 || aState->mNOut > (int)mOutStride ||
+			aState->mPad < 0 || aState->mPad > mInCapacity ||
+			(size_t)(aState->mNIn + aState->mNOut) * mChannels > aState->mCapacity)
+		{
+			reset();
+			return false;
+		}
+		mNIn = aState->mNIn;
+		mNOut = aState->mNOut;
+		mPad = aState->mPad;
+		mPrevPeriod = aState->mPrevPeriod;
+		mPrevMin = aState->mPrevMin;
+		mErr = aState->mErr == aState->mErr ? aState->mErr : 0;
+		for (c = 0; c < mChannels; c++, d += mNIn)
+			copyFloats(in(c), d, (unsigned int)mNIn);
+		for (c = 0; c < mChannels; c++, d += mNOut)
+			copyFloats(out(c), d, (unsigned int)mNOut);
+		// The mix of the channels is made again: the same sums in the same
+		// order give the same samples.
+		mix(0, mNIn);
+		return true;
+	}
+}

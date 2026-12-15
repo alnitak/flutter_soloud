@@ -1,0 +1,43 @@
+#!/bin/bash
+# Build and run the tests for the time stretch behind the pitch-preserving
+# speed change (test/common/time_stretch_test.cpp,
+# src/soloud/src/core/soloud_timestretch.cpp, derived from Sonic): duration
+# and pitch from 0.05x to 20x at 8-192 kHz with 1-8 channels, speed 1 as it
+# is, speed changes and the switch without steps, NaN and infinities, the
+# speed limits, format changes of the source, reset, snapshots, no allocation
+# after init().
+#
+# Device: none. Assets: none.
+#
+#   ./test/common/time_stretch_test.sh [--asan] [case]
+#
+# --asan builds with AddressSanitizer and UndefinedBehaviorSanitizer. A case
+# name (formats, same, length, pitch, channels, changes, bad, format, reset,
+# snapshot, alloc) runs only that case. Works on macOS and Linux.
+
+set -e
+
+REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$REPO_ROOT"
+
+SANITIZER=()
+OUT="${TMPDIR:-/tmp}/time_stretch_test"
+if [ "${1:-}" == "--asan" ]; then
+    SANITIZER=(-fsanitize=address,undefined -fno-omit-frame-pointer -g -O1)
+    OUT="${OUT}_asan"
+    shift
+fi
+
+EXTRA_LIBS=()
+if [ "$(uname)" != "Darwin" ]; then
+    EXTRA_LIBS=(-lm)
+fi
+
+c++ -std=c++17 -O2 -w "${SANITIZER[@]}" \
+    -I src/soloud/include \
+    -o "$OUT" \
+    test/common/time_stretch_test.cpp \
+    src/soloud/src/core/soloud_timestretch.cpp \
+    "${EXTRA_LIBS[@]}"
+
+"$OUT" "$@"

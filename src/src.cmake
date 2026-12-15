@@ -48,6 +48,7 @@ set (TARGET_HEADERS
 	${HEADER_PATH}/soloud_speech.h
 	${HEADER_PATH}/soloud_tedsid.h
 	${HEADER_PATH}/soloud_thread.h
+	${HEADER_PATH}/soloud_timestretch.h
 	${HEADER_PATH}/soloud_vic.h
 	${HEADER_PATH}/soloud_vizsn.h
 	${HEADER_PATH}/soloud_wav.h
@@ -80,6 +81,7 @@ set (CORE_SOURCES
 	${CORE_PATH}/soloud_misc.cpp
 	${CORE_PATH}/soloud_queue.cpp
 	${CORE_PATH}/soloud_thread.cpp
+	${CORE_PATH}/soloud_timestretch.cpp
 )
 
 
