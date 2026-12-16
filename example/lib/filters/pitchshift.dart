@@ -73,6 +73,9 @@ class _PitchShiftState extends State<PitchShift> {
   final timeStretching = ValueNotifier<double>(1);
   final playSpeed = ValueNotifier<double>(1);
   final preservePitch = ValueNotifier<bool>(false);
+  final preservePitchMode = ValueNotifier<PreservePitchMode>(
+    PreservePitchMode.speech,
+  );
   final wet = ValueNotifier<double>(1);
   final shift = ValueNotifier<double>(1);
   final semitones = ValueNotifier<int>(0);
@@ -222,21 +225,24 @@ class _PitchShiftState extends State<PitchShift> {
                     },
                   ),
 
-                  /// The speed keeps the pitch: made for speech, with no
-                  /// filter.
+                  /// The speed keeps the pitch, with no filter: the speech
+                  /// mode is made for speech, the music mode for music.
                   ValueListenableBuilder<bool>(
                     valueListenable: preservePitch,
                     builder: (_, preserve, __) {
                       return Row(
                         children: [
-                          const Text('speed keeps the pitch (for speech)'),
+                          const Text('speed keeps the pitch'),
                           Switch.adaptive(
                             value: preserve,
                             onChanged: (value) {
                               if (soundHandle == null) return;
                               preservePitch.value = value;
-                              SoLoud.instance
-                                  .setPreservePitch(soundHandle!, value);
+                              SoLoud.instance.setPreservePitch(
+                                soundHandle!,
+                                value,
+                                mode: preservePitchMode.value,
+                              );
 
                               /// The speed now keeps the pitch by itself:
                               /// undo the 1 / speed shift of the time
@@ -248,6 +254,35 @@ class _PitchShiftState extends State<PitchShift> {
                             },
                           ),
                         ],
+                      );
+                    },
+                  ),
+                  ValueListenableBuilder<PreservePitchMode>(
+                    valueListenable: preservePitchMode,
+                    builder: (_, mode, __) {
+                      return SegmentedButton<PreservePitchMode>(
+                        segments: const [
+                          ButtonSegment(
+                            value: PreservePitchMode.speech,
+                            label: Text('speech'),
+                          ),
+                          ButtonSegment(
+                            value: PreservePitchMode.music,
+                            label: Text('music'),
+                          ),
+                        ],
+                        selected: {mode},
+                        onSelectionChanged: (selected) {
+                          preservePitchMode.value = selected.first;
+                          if (soundHandle == null || !preservePitch.value) {
+                            return;
+                          }
+                          SoLoud.instance.setPreservePitch(
+                            soundHandle!,
+                            true,
+                            mode: selected.first,
+                          );
+                        },
                       );
                     },
                   ),
@@ -474,6 +509,7 @@ class _PitchShiftState extends State<PitchShift> {
                             SoLoud.instance.setPreservePitch(
                               soundHandle!,
                               preservePitch.value,
+                              mode: preservePitchMode.value,
                             );
                           }
                         },
