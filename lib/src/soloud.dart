@@ -3786,7 +3786,8 @@ interface class SoLoud {
   /// [oscillateRelativePlaySpeed] and the `scale` of [play] change how long
   /// the sound lasts and not its pitch: at 2 it plays twice as fast, at the
   /// same pitch. The speed still means seconds of the sound for every second
-  /// heard, so [getPosition], scheduled stops and loops work as without it.
+  /// heard, so [getPosition], scheduled stops and loops work as without it,
+  /// within the precision below.
   /// The Doppler effect of 3D sounds still changes the pitch. At speed 1 the
   /// sound plays as it is.
   ///
@@ -3820,7 +3821,10 @@ interface class SoLoud {
   ///   192 kHz.
   /// - **Precision**: the end of the sound can come up to 15 ms early or
   ///   late, and a repeating [play] can start up to 15 ms off, without
-  ///   adding up: leave it off for a metronome.
+  ///   adding up: leave it off for a metronome. After a loop restarts, and
+  ///   in a buffer stream that keeps its data (`BufferingType.preserved`)
+  ///   or repeats, [getPosition] can be up to about 40 ms of the sound
+  ///   ahead of what is heard.
   /// - **Render-ahead ring** (`renderAheadFrames` of [init]): the switch
   ///   takes effect after the audio that is already mixed.
   ///
