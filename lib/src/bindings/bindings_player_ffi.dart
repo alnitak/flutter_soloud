@@ -1661,9 +1661,13 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
   }
 
   @override
-  PlayerErrors setPreservePitch(SoundHandle handle, bool preserve) {
+  PlayerErrors setPreservePitch(
+    SoundHandle handle,
+    bool preserve,
+    PreservePitchMode mode,
+  ) {
     return PlayerErrors.values[native
-        .setPreservePitch(handle.id, preserve)
+        .setPreservePitch(handle.id, preserve, mode.value)
         .value];
   }
 

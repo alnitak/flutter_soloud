@@ -89,11 +89,11 @@ class PitchShiftSingle extends _PitchShiftInternal {
   /// pitch: it sets the speed with [SoLoud.setRelativePlaySpeed] and the
   /// [shift] to `1 / value`, which undoes the change of pitch.
   ///
-  /// Made for music, where it keeps chords and drums cleaner than
-  /// [SoLoud.setPreservePitch]. It costs more CPU, and the sound is heard
-  /// late: 120 ms at speed 1, 240 ms at 0.5, 60 ms at 2.
-  /// For speech (podcasts, audiobooks, voice messages) use
-  /// [SoLoud.setPreservePitch] instead.
+  /// [SoLoud.setPreservePitch] does this without a filter and without a
+  /// delay: for speech (podcasts, audiobooks, voice messages) by default, and
+  /// for music with `mode: PreservePitchMode.music`, which keeps chords and
+  /// high notes cleaner than this filter. The filter costs more CPU, and the
+  /// sound is heard late: 120 ms at speed 1, 240 ms at 0.5, 60 ms at 2.
   ///
   /// The pitch is kept only while `1 / value` fits the [shift] range, that is
   /// for a [value] from 1/3 to 10. Do not use it on a sound that has

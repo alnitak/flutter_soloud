@@ -554,15 +554,18 @@ public:
   float getRelativePlaySpeed(unsigned int handle);
 
   /// @brief Makes the relative play speed of a sound change only its
-  /// duration, and keep its pitch (a time stretch made for speech), or, with
-  /// [preserve] false, change both again. Not retroactive.
+  /// duration, and keep its pitch, or, with [preserve] false, change both
+  /// again. Not retroactive.
   /// @param handle the sound handle; a voice group applies it to each sound.
   /// @param preserve whether the speed keeps the pitch.
-  /// @return noError; soundHandleNotFound for an invalid handle;
-  /// notImplemented, leaving the sound as it is, for a sound it has no effect
-  /// on (a bus, a realtime stream, a custom audio source, a format under
-  /// 8 kHz or over 192 kHz); outOfMemory.
-  PlayerErrors setPreservePitch(unsigned int handle, bool preserve);
+  /// @param mode the algorithm, from the PreservePitchMode enum: made for
+  /// speech or for music.
+  /// @return noError; invalidParameter for a mode not in the enum;
+  /// soundHandleNotFound for an invalid handle; notImplemented, leaving the
+  /// sound as it is, for a sound it has no effect on (a bus, a realtime
+  /// stream, a custom audio source, a format under 8 kHz or over 192 kHz);
+  /// outOfMemory.
+  PlayerErrors setPreservePitch(unsigned int handle, bool preserve, int mode);
 
   /// @brief Whether the relative play speed of a sound keeps its pitch.
   /// False for an invalid handle, and for a sound the switch has no effect

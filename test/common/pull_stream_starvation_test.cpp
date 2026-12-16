@@ -231,7 +231,7 @@ struct Stream {
                    voice != 0,
                "play");
         if (gPreserve) {
-            EXPECT(setPreservePitch(voice, true) == PlayerErrors::noError,
+            EXPECT(setPreservePitch(voice, true, PRESERVE_PITCH_SPEECH) == PlayerErrors::noError,
                    "setPreservePitch");
             if (gSpeed != 1) setRelativePlaySpeed(voice, gSpeed);
         }

@@ -285,7 +285,7 @@ struct Soak
             if (h && on('v'))
             {
                 // Now and then the speed starts or stops keeping the pitch.
-                if (pick(4) == 0) setPreservePitch(h, pick(2) == 0);
+                if (pick(4) == 0) setPreservePitch(h, pick(2) == 0, pick(2) == 0 ? PRESERVE_PITCH_SPEECH : PRESERVE_PITCH_MUSIC);
                 setRelativePlaySpeed(h, uni(0.25f, 3.0f));
             }
             break;

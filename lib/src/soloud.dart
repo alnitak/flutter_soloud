@@ -3781,15 +3781,33 @@ interface class SoLoud {
   /// Makes the speed of the sound with [handle] keep its pitch, or change it
   /// again as it does by default.
   ///
-  /// Made for speech: podcasts, audiobooks, lessons, voice messages. With
-  /// [preserve] on, [setRelativePlaySpeed], [fadeRelativePlaySpeed],
+  /// With [preserve] on, [setRelativePlaySpeed], [fadeRelativePlaySpeed],
   /// [oscillateRelativePlaySpeed] and the `scale` of [play] change how long
   /// the sound lasts and not its pitch: at 2 it plays twice as fast, at the
   /// same pitch. The speed still means seconds of the sound for every second
   /// heard, so [getPosition], scheduled stops and loops work as without it,
   /// within the precision below.
   /// The Doppler effect of 3D sounds still changes the pitch. At speed 1 the
-  /// sound plays as it is.
+  /// sound plays as it is (with the music mode within rounding, and its end
+  /// fades out over 5 ms).
+  ///
+  /// [mode] chooses how:
+  /// - [PreservePitchMode.speech], the default, is made for speech:
+  ///   podcasts, audiobooks, lessons, voice messages. It costs little CPU.
+  ///   With music, above about 2x short sounds such as clicks and drum hits
+  ///   can be skipped, and chords are less clean.
+  /// - [PreservePitchMode.music] is made for music: chords, instruments and
+  ///   high notes stay clean. It costs more CPU and memory (see below).
+  ///   Each time it starts (when the sound starts, after a seek, when it is
+  ///   turned on or comes from the speech mode, after a stream has run out
+  ///   of data) the next 60 ms of the sound play at speed 1. From the first
+  ///   start what is heard is 60 ms × (1 − speed) of the sound ahead of
+  ///   [getPosition] (behind it above speed 1: 30 ms at 1.5x), and each later
+  ///   start without a seek adds as much. A sound ends
+  ///   60 ms × (1 − 1 / speed) later (30 ms later at 2x, 60 ms earlier at
+  ///   0.5x). Below 0.5x tones blur a little, as in a chorus, and above 4x
+  ///   short sounds such as drum hits can be lost. Above 64x it plays at
+  ///   64x, while [getPosition] goes on at the speed set.
   ///
   /// Turn it on while the sound is paused, before it is heard:
   ///
@@ -3800,48 +3818,72 @@ interface class SoLoud {
   /// SoLoud.instance.setPause(handle, false);
   /// ```
   ///
-  /// It can also be turned on and off while the sound plays, without a gap.
+  /// For a song, the same with
+  /// `setPreservePitch(handle, true, mode: PreservePitchMode.music)`.
+  ///
+  /// It can also be turned on and off while the sound plays, without a gap,
+  /// and [mode] can change: from speech to music without a gap, from music to
+  /// speech with a dip of about 10 ms, once what the music mode holds has
+  /// been heard.
   ///
   /// Limits:
-  /// - **Music**: above about 2x short sounds such as clicks and drum hits
-  ///   can be skipped, and chords are less clean. For music use the pitch
-  ///   shift filter with `timeStretch`
-  ///   (`sound.filters.pitchShiftFilter.timeStretch(handle, speed)`), which
-  ///   costs more CPU and is heard late: 120 ms at speed 1, 240 ms at 0.5x,
-  ///   60 ms at 2x. Do not use both on the same sound: with [preserve] on,
-  ///   `timeStretch` moves the pitch, an octave down at 2x.
   /// - **No effect** on the handle of a [Bus], on the sources that write to
   ///   the mix directly ([setRealtimeStream], [createCustomAudioSource]), and
   ///   on a sound below 8 kHz or above 192 kHz: there the speed changes the
   ///   pitch as before, a warning goes to the log and [getPreservePitch]
   ///   returns false.
-  /// - **Streams** need about 31 ms more data ahead. With
-  ///   `BufferType.auto` the switch takes effect once the format of the
-  ///   data is known, and has no effect if it is below 8 kHz or above
-  ///   192 kHz.
-  /// - **Precision**: the end of the sound can come up to 15 ms early or
-  ///   late, and a repeating [play] can start up to 15 ms off, without
-  ///   adding up: leave it off for a metronome. After a loop restarts, and
-  ///   in a buffer stream that keeps its data (`BufferingType.preserved`)
-  ///   or repeats, [getPosition] can be up to about 31 ms of the sound
-  ///   further ahead of what is heard than without it.
-  /// - **Render-ahead ring** (`renderAheadFrames` of [init]): the switch
-  ///   takes effect after the audio that is already mixed.
+  /// - **Streams** need about 31 ms more data ahead; with the music mode
+  ///   about 140 ms, 170 ms at 4x and above (at 44.1 or 48 kHz; more at
+  ///   lower rates, up to 380 ms at 8 kHz). With `BufferType.auto` the
+  ///   switch takes effect once the format of the data is known, and has no
+  ///   effect if it is below 8 kHz or above 192 kHz. The music mode needs
+  ///   that format when it is turned on: turned on before the stream has
+  ///   decoded its first data, it stretches with the speech mode until it is
+  ///   turned on again.
+  /// - **Precision**: with the speech mode the end of the sound can come up
+  ///   to 15 ms early or late, and a repeating [play] can start up to 15 ms
+  ///   off, without adding up: leave it off for a metronome. After a loop
+  ///   restarts, and in a buffer stream that keeps its data
+  ///   (`BufferingType.preserved`) or repeats, [getPosition] can be up to
+  ///   about 31 ms of the sound further ahead of what is heard than without
+  ///   it; with the music mode up to about 180 ms up to 2x, 220 ms at 4x and
+  ///   0.3 s at 8x (at 44.1 or 48 kHz).
+  /// - **Pitch shift filter**: do not use its `timeStretch` on the same
+  ///   sound (`sound.filters.pitchShiftFilter.timeStretch(handle, speed)`):
+  ///   with [preserve] on, it moves the pitch, an octave down at 2x.
+  /// - **Render-ahead ring** (`renderAheadFrames` of [init]): the switch and
+  ///   a change of [mode] take effect after the audio that is already mixed.
   ///
   /// The sound gets its own buffers: about 60 KB for a stereo sound at
-  /// 48 kHz, 450 KB for a stream with `BufferType.auto`. They are freed when
-  /// the sound ends. Does nothing if [handle] is not valid, as
-  /// [setRelativePlaySpeed].
+  /// 48 kHz, 450 KB for a stream with `BufferType.auto`, and 1.2 MB more
+  /// with the music mode (1.5 MB with the render-ahead ring). They are freed
+  /// when the sound ends. With the render-ahead ring the music mode also
+  /// needs copies of its state for the points the ring can go back to:
+  /// `renderAheadFrames / bufferSize` (rounded up) + 6 of them for each sound
+  /// that has it, at least 10, of about 520 KB each for a stereo sound at
+  /// 48 kHz. They are made when it is turned on, and kept after the sound
+  /// ends for the next sounds of the same format. A later call with
+  /// [preserve] on frees those no sound needs any more, and [deinit] frees
+  /// them all. There is room for 1024 of them, all sounds together.
+  /// Does nothing if [handle] is not valid, as [setRelativePlaySpeed].
   ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
   ///
   /// Throws [SoLoudOutOfMemoryException] if the buffers could not be
-  /// allocated.
-  void setPreservePitch(SoundHandle handle, bool preserve) {
+  /// allocated, or the copies of the music mode would not fit in their room.
+  void setPreservePitch(
+    SoundHandle handle,
+    bool preserve, {
+    PreservePitchMode mode = PreservePitchMode.speech,
+  }) {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
     }
-    final error = _controller.soLoudFFI.setPreservePitch(handle, preserve);
+    final error = _controller.soLoudFFI.setPreservePitch(
+      handle,
+      preserve,
+      mode,
+    );
     switch (error) {
       case PlayerErrors.noError:
       case PlayerErrors.soundHandleNotFound:

@@ -181,7 +181,7 @@ const char *named(const char *name) {
 
 void keepThePitch(unsigned int voice) {
     if (!gPreserve) return;
-    EXPECT(setPreservePitch(voice, true) == PlayerErrors::noError,
+    EXPECT(setPreservePitch(voice, true, PRESERVE_PITCH_SPEECH) == PlayerErrors::noError,
            "setPreservePitch");
 }
 

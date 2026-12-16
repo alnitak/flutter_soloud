@@ -159,6 +159,12 @@ void main() {
       }
     });
 
+    test('PreservePitchMode: PRESERVE_PITCH_X -> x, same values', () {
+      _expectInSync('PreservePitchMode', _cEnum('PreservePitchMode'), [
+        for (final e in PreservePitchMode.values) (e.name, e.value),
+      ], rename: (n) => _camel(n.replaceFirst('PRESERVE_PITCH_', '')));
+    });
+
     test('PlayerStateNotification is indexed by PlayerStateEvents ordinal', () {
       // bindings_player_ffi.dart does `PlayerStateNotification.values[state]`.
       _expectInSync('PlayerStateNotification', _cEnum('PlayerStateEvents'), [

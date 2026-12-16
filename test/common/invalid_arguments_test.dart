@@ -119,21 +119,26 @@ void main() {
       await expectSaneOutput();
     });
 
-    test('setRelativePlaySpeed with setPreservePitch', () async {
-      soloud.setPreservePitch(handle, true);
-      for (final v in [..._badDoubles, 0.0, 1e-30]) {
-        await _rejectOrAccept(
-          'setRelativePlaySpeed($v)',
-          () => soloud.setRelativePlaySpeed(handle, v),
-        );
-        final speed = soloud.getRelativePlaySpeed(handle);
-        expectFinite(speed, 'getRelativePlaySpeed after $v');
-        expect(speed, greaterThan(0));
-        await expectSaneOutput();
-      }
-      soloud.setPreservePitch(handle, false);
-      await expectSaneOutput();
-    });
+    for (final mode in PreservePitchMode.values) {
+      test(
+        'setRelativePlaySpeed with setPreservePitch, ${mode.name} mode',
+        () async {
+          soloud.setPreservePitch(handle, true, mode: mode);
+          for (final v in [..._badDoubles, 0.0, 1e-30, 1e30]) {
+            await _rejectOrAccept(
+              'setRelativePlaySpeed($v)',
+              () => soloud.setRelativePlaySpeed(handle, v),
+            );
+            final speed = soloud.getRelativePlaySpeed(handle);
+            expectFinite(speed, 'getRelativePlaySpeed after $v');
+            expect(speed, greaterThan(0));
+            await expectSaneOutput();
+          }
+          soloud.setPreservePitch(handle, false);
+          await expectSaneOutput();
+        },
+      );
+    }
 
     test('seek to negative and past-the-end times', () async {
       final sound = await loadTestSound(duration: const Duration(seconds: 2));

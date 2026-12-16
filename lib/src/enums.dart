@@ -728,3 +728,23 @@ enum LinuxAudioBackend {
     _ => auto,
   };
 }
+
+/// The algorithm that keeps the pitch of a sound whose speed changes, for
+/// `SoLoud.setPreservePitch`.
+///
+/// WARNING: Keep these in sync with `src/enums.h`.
+enum PreservePitchMode {
+  /// Made for speech: podcasts, audiobooks, lessons, voice messages. It
+  /// follows the pitch of the voice, costs little CPU and starts at once.
+  speech(0),
+
+  /// Made for music: chords, instruments, high notes. It costs more CPU and
+  /// memory, and needs about 140 ms of the sound ahead to start (up to
+  /// 170 ms at 4x and above, more for sounds below 44.1 kHz).
+  music(1);
+
+  const PreservePitchMode(this.value);
+
+  /// The integer value representing the enum in native code.
+  final int value;
+}

@@ -633,7 +633,7 @@ external int wasmGetVoiceCount();
 external int wasmGetProtectVoice(int handle);
 
 @JS('Module_soloud._setPreservePitch')
-external int wasmSetPreservePitch(int handle, int preserve);
+external int wasmSetPreservePitch(int handle, int preserve, int mode);
 
 @JS('Module_soloud._getPreservePitch')
 external int wasmGetPreservePitch(int handle);

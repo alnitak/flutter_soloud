@@ -7,6 +7,7 @@
 #include "filters/filters.h"
 #include "soloud.h"
 #include "soloud/include/soloud.h"
+#include "soloud_timestretch.h"
 #include "soloud_wav.h"
 // #include "soloud_thread.h"
 #include "soloud_file.h"
@@ -2757,11 +2758,18 @@ float Player::getRelativePlaySpeed(unsigned int handle)
     return soloud.getRelativePlaySpeed(handle);
 }
 
-PlayerErrors Player::setPreservePitch(unsigned int handle, bool preserve)
+// The modes pass to the engine as they are.
+static_assert((int)PRESERVE_PITCH_SPEECH == (int)SoLoud::TimeStretch::SPEECH &&
+                  (int)PRESERVE_PITCH_MUSIC == (int)SoLoud::TimeStretch::MUSIC,
+              "PreservePitchMode and SoLoud::TimeStretch::Mode differ");
+
+PlayerErrors Player::setPreservePitch(unsigned int handle, bool preserve, int mode)
 {
     if (!isValidHandle(handle))
         return soundHandleNotFound;
-    const SoLoud::result result = soloud.setPreservePitch(handle, preserve);
+    if (mode != PRESERVE_PITCH_SPEECH && mode != PRESERVE_PITCH_MUSIC)
+        return invalidParameter;
+    const SoLoud::result result = soloud.setPreservePitch(handle, preserve, (unsigned int)mode);
     // The handle has become invalid meanwhile: the sound has ended.
     if (result == SoLoud::INVALID_PARAMETER)
         return soundHandleNotFound;

@@ -82,43 +82,76 @@ void main() {
   });
 
   group('setPreservePitch', () {
-    test('turns on and off, and getPreservePitch tells', () {
-      expect(SoLoud.instance.getPreservePitch(handle), isFalse);
-      SoLoud.instance.setPreservePitch(handle, true);
-      expect(SoLoud.instance.getPreservePitch(handle), isTrue);
-      SoLoud.instance.setRelativePlaySpeed(handle, 2);
-      expect(SoLoud.instance.getRelativePlaySpeed(handle), closeTo(2, 1e-2));
-      expect(SoLoud.instance.getPreservePitch(handle), isTrue);
-      SoLoud.instance.setPreservePitch(handle, false);
-      expect(SoLoud.instance.getPreservePitch(handle), isFalse);
-    });
+    for (final mode in PreservePitchMode.values) {
+      test('turns on and off with the ${mode.name} mode, and '
+          'getPreservePitch tells', () {
+        expect(SoLoud.instance.getPreservePitch(handle), isFalse);
+        SoLoud.instance.setPreservePitch(handle, true, mode: mode);
+        expect(SoLoud.instance.getPreservePitch(handle), isTrue);
+        SoLoud.instance.setRelativePlaySpeed(handle, 2);
+        expect(SoLoud.instance.getRelativePlaySpeed(handle), closeTo(2, 1e-2));
+        expect(SoLoud.instance.getPreservePitch(handle), isTrue);
+        SoLoud.instance.setPreservePitch(handle, false, mode: mode);
+        expect(SoLoud.instance.getPreservePitch(handle), isFalse);
+      });
 
-    test('a voice that keeps its pitch advances as fast', () async {
-      final sound = await loadSine(duration: const Duration(seconds: 5));
-      final normal = SoLoud.instance.play(sound, paused: true);
-      final fast = SoLoud.instance.play(sound, paused: true);
-      SoLoud.instance.setPreservePitch(fast, true);
-      SoLoud.instance.setRelativePlaySpeed(fast, 2);
-      SoLoud.instance.setPause(normal, false);
-      SoLoud.instance.setPause(fast, false);
-      await Future<void>.delayed(const Duration(milliseconds: 500));
-      final n = SoLoud.instance.getPosition(normal).inMilliseconds;
-      final f = SoLoud.instance.getPosition(fast).inMilliseconds;
-      expect(n, greaterThan(0));
-      expect(f / n, closeTo(2, 0.3), reason: 'positions: normal $n, fast $f');
-      expect(SoLoud.instance.getPreservePitch(fast), isTrue);
-    });
+      test('a voice that keeps its pitch with the ${mode.name} mode '
+          'advances as fast', () async {
+        final sound = await loadSine(duration: const Duration(seconds: 5));
+        final normal = SoLoud.instance.play(sound, paused: true);
+        final fast = SoLoud.instance.play(sound, paused: true);
+        SoLoud.instance.setPreservePitch(fast, true, mode: mode);
+        SoLoud.instance.setRelativePlaySpeed(fast, 2);
+        SoLoud.instance.setPause(normal, false);
+        SoLoud.instance.setPause(fast, false);
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        final n = SoLoud.instance.getPosition(normal).inMilliseconds;
+        final f = SoLoud.instance.getPosition(fast).inMilliseconds;
+        expect(n, greaterThan(0));
+        expect(f / n, closeTo(2, 0.3), reason: 'positions: normal $n, fast $f');
+        expect(SoLoud.instance.getPreservePitch(fast), isTrue);
+      });
 
-    test('no effect on a bus, nor on an invalid handle', () {
-      final bus = SoLoud.instance.createMixingBus(name: 'preserve pitch');
-      addTearDown(bus.dispose);
-      final busHandle = bus.playOnEngine();
-      SoLoud.instance.setPreservePitch(busHandle, true);
-      expect(SoLoud.instance.getPreservePitch(busHandle), isFalse);
+      test('the ${mode.name} mode has no effect on a bus, nor on an '
+          'invalid handle', () {
+        final bus = SoLoud.instance.createMixingBus(name: 'preserve pitch');
+        addTearDown(bus.dispose);
+        final busHandle = bus.playOnEngine();
+        SoLoud.instance.setPreservePitch(busHandle, true, mode: mode);
+        expect(SoLoud.instance.getPreservePitch(busHandle), isFalse);
 
-      const bogus = SoundHandle(0x0BAD0BAD);
-      SoLoud.instance.setPreservePitch(bogus, true);
-      expect(SoLoud.instance.getPreservePitch(bogus), isFalse);
-    });
+        const bogus = SoundHandle(0x0BAD0BAD);
+        SoLoud.instance.setPreservePitch(bogus, true, mode: mode);
+        expect(SoLoud.instance.getPreservePitch(bogus), isFalse);
+      });
+    }
+
+    test(
+      'the mode changes while the switch is on, the voice playing',
+      () async {
+        final sound = await loadSine(duration: const Duration(seconds: 5));
+        final h = SoLoud.instance.play(sound, paused: true);
+        SoLoud.instance.setPreservePitch(h, true);
+        SoLoud.instance.setRelativePlaySpeed(h, 1.5);
+        SoLoud.instance.setPause(h, false);
+        for (final mode in [
+          PreservePitchMode.music,
+          PreservePitchMode.speech,
+          PreservePitchMode.music,
+        ]) {
+          await Future<void>.delayed(const Duration(milliseconds: 150));
+          SoLoud.instance.setPreservePitch(h, true, mode: mode);
+          expect(
+            SoLoud.instance.getPreservePitch(h),
+            isTrue,
+            reason: mode.name,
+          );
+          expect(SoLoud.instance.getIsValidVoiceHandle(h), isTrue);
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+        expect(SoLoud.instance.getPosition(h).inMilliseconds, greaterThan(500));
+        await SoLoud.instance.stop(h);
+      },
+    );
   });
 }

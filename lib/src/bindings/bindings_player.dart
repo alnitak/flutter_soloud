@@ -1159,15 +1159,19 @@ abstract class FlutterSoLoud {
   @mustBeOverridden
   bool getProtectVoice(SoundHandle handle);
 
-  /// Makes the speed of the voice keep its pitch ([preserve] true), or
-  /// change it as by default.
+  /// Makes the speed of the voice keep its pitch ([preserve] true), with
+  /// the algorithm of [mode], or change it as by default.
   ///
   /// Returns [PlayerErrors.noError], [PlayerErrors.backendNotInited],
   /// [PlayerErrors.soundHandleNotFound], [PlayerErrors.notImplemented] for a
   /// voice it has no effect on (a bus, a realtime stream, a sample rate
   /// below 8 kHz or above 192 kHz) or [PlayerErrors.outOfMemory].
   @mustBeOverridden
-  PlayerErrors setPreservePitch(SoundHandle handle, bool preserve);
+  PlayerErrors setPreservePitch(
+    SoundHandle handle,
+    bool preserve,
+    PreservePitchMode mode,
+  );
 
   /// Whether the speed of the voice keeps its pitch. False for a handle that
   /// is not valid.

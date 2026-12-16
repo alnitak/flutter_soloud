@@ -220,7 +220,7 @@ const char *pitchKept() { return gPreserve ? " (keeping the pitch)" : ""; }
 
 void keepThePitch(Stream &stream) {
     if (!gPreserve) return;
-    EXPECT(setPreservePitch(stream.voice, true) == PlayerErrors::noError,
+    EXPECT(setPreservePitch(stream.voice, true, PRESERVE_PITCH_SPEECH) == PlayerErrors::noError,
            "setPreservePitch");
 }
 
@@ -263,7 +263,7 @@ void speedHolds() {
                                "233, 1x about 116)", pitchKept(), after);
     if (!gPreserve) return;
     EXPECT(getPreservePitch(stream.voice), "getPreservePitch");
-    EXPECT(setPreservePitch(stream.voice, false) == PlayerErrors::noError,
+    EXPECT(setPreservePitch(stream.voice, false, PRESERVE_PITCH_SPEECH) == PlayerErrors::noError,
            "setPreservePitch(false)");
     EXPECT(!getPreservePitch(stream.voice), "getPreservePitch after false");
     mixBlocks(stream, 8);

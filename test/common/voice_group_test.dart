@@ -155,18 +155,23 @@ void main() {
       }
     });
 
-    test('setPreservePitch reaches every member', () {
-      final outsider = soloud.play(tone, paused: true);
-      soloud.setPreservePitch(vg, true);
-      for (final v in voices) {
-        expect(soloud.getPreservePitch(v), isTrue);
-      }
-      expect(soloud.getPreservePitch(outsider), isFalse);
-      soloud.setPreservePitch(vg, false);
-      for (final v in voices) {
-        expect(soloud.getPreservePitch(v), isFalse);
-      }
-    });
+    for (final mode in PreservePitchMode.values) {
+      test(
+        'setPreservePitch with the ${mode.name} mode reaches every member',
+        () {
+          final outsider = soloud.play(tone, paused: true);
+          soloud.setPreservePitch(vg, true, mode: mode);
+          for (final v in voices) {
+            expect(soloud.getPreservePitch(v), isTrue);
+          }
+          expect(soloud.getPreservePitch(outsider), isFalse);
+          soloud.setPreservePitch(vg, false);
+          for (final v in voices) {
+            expect(soloud.getPreservePitch(v), isFalse);
+          }
+        },
+      );
+    }
 
     test('members outside the group are untouched', () {
       final outsider = soloud.play(tone, paused: true, volume: 0.7);

@@ -3681,22 +3681,26 @@ PlayerErrors setPauseWithFade(int handle, int pause, double fadeTime) {
 }
 
 /// Makes the relative play speed of a sound change only its duration, and
-/// keep its pitch: a time stretch made for speech. With [preserve] false
-/// the speed changes both again. Not retroactive.
+/// keep its pitch. With [preserve] false the speed changes both again. Not
+/// retroactive.
 ///
 /// [handle] the sound handle; a voice group applies it to each sound.
 /// [preserve] whether the speed keeps the pitch.
-/// Returns noError; soundHandleNotFound for an invalid handle;
-/// notImplemented, and leaves the sound as it is, for a sound it has no
-/// effect on (a bus, a realtime stream, a custom audio source, a format
-/// under 8 kHz or over 192 kHz); outOfMemory.
-@ffi.Native<ffi.UnsignedInt Function(ffi.UnsignedInt, ffi.Bool)>(
+/// [mode] the algorithm, from the PreservePitchMode enum: a time stretch
+/// made for speech, or one made for music. A new mode on a sound that
+/// keeps its pitch takes over while it plays.
+/// Returns noError; invalidParameter for a mode not in the enum;
+/// soundHandleNotFound for an invalid handle; notImplemented, and leaves
+/// the sound as it is, for a sound it has no effect on (a bus, a realtime
+/// stream, a custom audio source, a format under 8 kHz or over 192 kHz);
+/// outOfMemory.
+@ffi.Native<ffi.UnsignedInt Function(ffi.UnsignedInt, ffi.Bool, ffi.Int)>(
   symbol: 'setPreservePitch',
 )
-external int _setPreservePitch(int handle, bool preserve);
+external int _setPreservePitch(int handle, bool preserve, int mode);
 
-PlayerErrors setPreservePitch(int handle, bool preserve) {
-  return PlayerErrors.fromValue(_setPreservePitch(handle, preserve));
+PlayerErrors setPreservePitch(int handle, bool preserve, int mode) {
+  return PlayerErrors.fromValue(_setPreservePitch(handle, preserve, mode));
 }
 
 /// Set a sound's protection state.
