@@ -304,8 +304,14 @@ namespace SoLoud
 		if (!mConfigured)
 			return (double)mPassFrames;
 		const double v = clampSpeed(aSpeed);
-		const double plain = fabs(v - 1) < 1e-5 ? 1 : v;
-		return imax(0, mNIn - mPad) / plain + mNOut;
+		if (fabs(v - 1) < 1e-5)
+			return imax(0, mNIn - mPad) + mNOut;
+		// The steps still to come give the frames due for what is left of
+		// the source, less the frames given beyond what was due so far
+		// (mErr, below 0 when fewer were given): at the end of the source
+		// the output is cut where it lasts the source divided by the speed.
+		const double due = (mNIn - mPad) / v - mErr;
+		return (due > 0 ? due : 0) + mNOut;
 	}
 
 	unsigned int TimeStretch::read(float *aDst, unsigned int aFrames,

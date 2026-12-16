@@ -35,6 +35,12 @@
 //   reset     reset(), and a restore refused, drop what the stretch holds;
 //   given     when it reads the source, givenInRead() is what read() has
 //             written so far, and 0 once read() has returned;
+//   held      a source that runs out of data right after a whole read of
+//             the stretch, so that it still holds a block, asks what the
+//             stretch still gives, as the engine does to time the fade of a
+//             stream that runs out (pauseStarvedVoice_internal): the stretch
+//             then gives at most 1 ms more, also at speeds just above 1 with
+//             a low voice, where it carries the largest error;
 //   snapshot  restored from a snapshot, a stretch gives the same output as
 //             the original from there on; captureStateInto() refills a
 //             snapshot in place and refuses one of another type or too small;
@@ -997,6 +1003,64 @@ void caseGiven() {
     }
 }
 
+// A source that, the first time it has no frames, asks the stretch what it
+// still gives: givenInRead() plus heldOutputFrames(), as the engine asks when
+// a stream runs out of data.
+struct Starving {
+    Source src;
+    TimeStretch *ts = nullptr;
+    double speed = 1;
+    double said = -1;
+
+    static unsigned int read(void *u, float *buf, unsigned frames, unsigned stride,
+                             unsigned *channels, float *rate) {
+        Starving *s = static_cast<Starving *>(u);
+        const unsigned got = Source::read(&s->src, buf, frames, stride, channels, rate);
+        if (got == 0 && s->said < 0)
+            s->said = (double)s->ts->givenInRead() + s->ts->heldOutputFrames(s->speed);
+        return got;
+    }
+};
+
+void caseHeld() {
+    double worst = 0;
+    std::vector<float> buf((size_t)kBlock * kMax);
+    for (int rate : {16000, 44100, 48000})
+        for (double freq : {70.0, 110.0, 180.0})
+            for (double v : {0.6, 0.8, 1.1, 1.25, 1.5, 2.5})
+                for (unsigned blocks = 30; blocks < 38; blocks++) {
+                    // The data ends with a whole read of the stretch.
+                    Starving s;
+                    s.src.segs.push_back(
+                        tone((float)rate, 1, (blocks * kBlock + 100.0) / rate, freq, false, true));
+                    auto ts = stretchFor((float)rate, 1);
+                    s.ts = ts.get();
+                    s.speed = v;
+                    long after = -1;  // given from the read() that found no frames
+                    for (int k = 0; k < 100000; k++) {
+                        const unsigned got =
+                            ts->read(buf.data(), kBlock, kBlock, v, Starving::read, &s);
+                        if (after < 0 && s.said >= 0) after = 0;
+                        if (after >= 0) after += got;
+                        if (after >= 0 && got == 0 && ts->isEmpty()) break;
+                    }
+                    if (after < 0) {
+                        CHECK(false, "%d Hz, %.0f Hz tone at %.2fx: the source never ran out", rate,
+                              freq, v);
+                        continue;
+                    }
+                    const double more = (double)after - s.said;
+                    const double limit = std::max(1.0, std::round(rate * 0.001)) + 1;
+                    worst = std::max(worst, more / limit);
+                    CHECK(more <= limit,
+                          "%d Hz, %.0f Hz tone, %u blocks at %.2fx: %ld frames given after the "
+                          "source ran out, heldOutputFrames() said %.1f",
+                          rate, freq, blocks, v, after, s.said);
+                }
+    std::printf("    most frames given beyond what heldOutputFrames() said: %.2f of 1 ms + 1\n",
+                worst);
+}
+
 void caseSnapshot() {
     long compared = 0, differ = 0;
     for (int r = 0; r < 200; r++) {
@@ -1214,7 +1278,7 @@ int main(int argc, char **argv) {
         {"formats", caseFormats}, {"same", caseSame},         {"length", caseLength},
         {"pitch", casePitch},     {"channels", caseChannels}, {"changes", caseChanges},
         {"bad", caseBad},         {"format", caseFormat},     {"reset", caseReset},
-        {"end", caseEnd},         {"given", caseGiven},
+        {"end", caseEnd},         {"given", caseGiven},       {"held", caseHeld},
         {"snapshot", caseSnapshot}, {"alloc", caseAlloc},
     };
     const char *only = argc > 1 ? argv[1] : nullptr;

@@ -123,7 +123,9 @@ namespace SoLoud
 		// Whether the stretch holds no audio to give.
 		bool isEmpty() const { return mNOut == 0 && mNIn <= mPad && mPassFrames == 0; }
 		// The output frames that what the stretch holds still gives at this
-		// speed.
+		// speed, with the error it carries. Once the source has ended, the
+		// stretch gives at most mFadeMinFrames more (see cut()), and fewer
+		// when what is left of the source runs out first.
 		double heldOutputFrames(double aSpeed) const;
 		// While read() runs, as from its ReadFunction: the frames it has
 		// already written to aDst. The source is read in the middle of a

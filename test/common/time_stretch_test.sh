@@ -5,7 +5,8 @@
 # and pitch from 0.05x to 20x at 8-192 kHz with 1-8 channels, speed 1 as it
 # is, speed changes and the switch without steps, the end of the source
 # without a step, NaN and infinities, the speed limits, format changes of the
-# source, reset, snapshots, no allocation after init().
+# source, reset, what the stretch still gives when its source runs out,
+# snapshots, no allocation after init().
 #
 # Device: none. Assets: none.
 #
@@ -13,7 +14,8 @@
 #
 # --asan builds with AddressSanitizer and UndefinedBehaviorSanitizer. A case
 # name (formats, same, length, pitch, channels, changes, end, bad, format,
-# reset, given, snapshot, alloc) runs only that case. Works on macOS and Linux.
+# reset, given, held, snapshot, alloc) runs only that case. Works on macOS and
+# Linux.
 
 set -e
 
