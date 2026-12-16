@@ -30,8 +30,7 @@ import 'package:material_ui/material_ui.dart';
 
 // ```
 
-/// Use the filter globally or attached to the sound. Filters for single sounds
-/// are not supported in the Web platform.
+/// Use the filter globally or attached to the sound.
 const bool useGlobalFilter = true;
 
 void main() async {
