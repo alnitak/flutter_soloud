@@ -282,8 +282,8 @@ void main() {
           sound = await loadTestSound(duration: const Duration(seconds: 4)),
     );
 
-    SoundHandle playKeeping(double speed) {
-      final h = soloud.play(sound, paused: true);
+    SoundHandle playKeeping(double speed, {bool looping = false}) {
+      final h = soloud.play(sound, paused: true, looping: looping);
       soloud
         ..setPreservePitch(h, true)
         ..setRelativePlaySpeed(h, speed)
@@ -346,7 +346,8 @@ void main() {
     });
 
     test('scheduleStop stops the voice later', () async {
-      final h = playKeeping(2);
+      // Looping: at 2x the sound would end by itself in 2 s, within the wait.
+      final h = playKeeping(2, looping: true);
       soloud.scheduleStop(h, const Duration(milliseconds: 100));
       expect(soloud.getIsValidVoiceHandle(h), isTrue);
       expect(await waitUntil(() => !soloud.getIsValidVoiceHandle(h)), isTrue);
@@ -354,17 +355,25 @@ void main() {
 
     test('a voice that ends plays to its end and goes', () async {
       final short = await loadTestSound(
-        duration: const Duration(milliseconds: 200),
+        duration: const Duration(milliseconds: 500),
       );
       final h = soloud.play(short, paused: true);
       soloud
         ..setPreservePitch(h, true)
-        ..setRelativePlaySpeed(h, 0.5)
-        ..setPause(h, false);
+        ..setRelativePlaySpeed(h, 0.5);
+      final heard = Stopwatch()..start();
+      soloud.setPause(h, false);
       expect(
         await waitUntil(() => !soloud.getIsValidVoiceHandle(h)),
         isTrue,
-        reason: 'a 200 ms sound at 0.5x lasts 400 ms',
+        reason: 'a 500 ms sound at 0.5x lasts 1 s',
+      );
+      // The device mixes some ahead of what is heard, never 300 ms; ending
+      // at the length of the sound (500 ms) would be the speed lost.
+      expect(
+        heard.elapsedMilliseconds,
+        greaterThanOrEqualTo(700),
+        reason: 'a 500 ms sound at 0.5x lasts 1 s',
       );
     });
   });

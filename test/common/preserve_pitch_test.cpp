@@ -766,9 +766,11 @@ void testLoop()
         e.s.setRelativePlaySpeed(h, speed);
         e.s.setPause(h, false);
         // The position against the time heard times the speed, wrapped into
-        // the loop region: after a wrap it can be the point the stretch reads
-        // at, up to 31 ms of the source ahead, plus a block and a period
-        // (Limiti noti). It must not drift further with every wrap.
+        // the loop region. A wrap seeks the source, which sets the position to
+        // the point the stretch reads at: up to 31 ms of the source ahead of
+        // what is heard (it reads twice the longest period ahead), plus a
+        // block and a period, as the setPreservePitch dartdoc says. It must
+        // not drift further with every wrap.
         const double length = sound.mFrames / 44100.0;
         const double region = length - loopPoint;
         double worst = 0;
@@ -786,6 +788,9 @@ void testLoop()
         EXPECT(gaps == 0, "speed %.1f: %d silent frames in a loop", speed, gaps);
         EXPECT(e.s.isValidVoiceHandle(h), "speed %.1f: the loop plays on", speed);
         const double limit = 0.031 + (kBlock + kLongestPeriod) / kRate * speed;
+        std::printf("  speed %.1f: the position is up to %.1f ms of the sound from the time "
+                    "heard times the speed\n",
+                    speed, worst * 1000);
         EXPECT(worst <= limit,
                "speed %.1f: the position is up to %.1f ms from the time heard times the speed, "
                "more than %.1f ms",

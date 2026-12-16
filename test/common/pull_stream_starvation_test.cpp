@@ -352,9 +352,10 @@ void starve() {
 void shortStarve() {
     std::printf("short-starve: the data stops for a little longer than "
                 "the buffer lasts\n");
-    // The buffer holds 0.37-0.46 s when the feed stops: 0.6 s of blocks run
-    // it dry for 0.15-0.25 s.
-    starveFor(static_cast<int>(0.6 / kBlockTime));
+    // The buffer holds 0.37-0.46 s when the feed stops, which lasts that
+    // divided by the speed: 0.6 s of blocks, divided by the speed below 1,
+    // run it dry for 0.15-0.25 s at speed 1.
+    starveFor(static_cast<int>(0.6 / std::min(1.0f, gSpeed) / kBlockTime));
 }
 
 void starveAtTheEnd() {
@@ -869,8 +870,8 @@ int main(int argc, char **argv) {
         gPreserve = pass > 0;
         gSpeed = speeds[pass];
         const std::string prefix = prefixes[pass];
-        // The passes at another speed run the scenarios whose checks do not
-        // depend on the speed.
+        // The passes at another speed run the scenarios whose waits hold at
+        // any speed (short-starve waits longer below speed 1).
         const bool all = pass < 2;
         const auto want = [&](const char *name) {
             return only.empty() || only == prefix + name;
