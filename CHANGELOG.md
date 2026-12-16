@@ -1,15 +1,11 @@
-## 5.7.0 (unreleased)
+## 5.6.1 (unreleased)
 
 ### Added
 - **Speed without a change of pitch, for speech**: after `setPreservePitch(handle, true)`, `setRelativePlaySpeed`, `fadeRelativePlaySpeed` and `oscillateRelativePlaySpeed` change how fast a sound plays but not its pitch, like `playbackRate` with `preservesPitch` in a browser. Made for podcasts, audiobooks and voice messages: clearer than the pitch shift filter's `timeStretch`, with much less CPU and no delay. For music the filter is still better #649
 - **License page**: the licenses of the libraries inside the plugin (SoLoud, Signalsmith, pffft, Ogg, Vorbis, Opus, FLAC, Sonic) now appear on your app's license page, next to the plugin's own.
 
-### Behaviour changes
-- **Web**: `SoLoudFilterForSingleSoundOnWebDartException` is deprecated and no longer thrown, because filters on a single sound now work on the web. Code that caught it to fall back to a global or bus filter no longer reaches the fallback.
-- **Pitch shift filter on a single sound at a speed other than 1** (as with `timeStretch`): how late the sound is heard now follows the speed, 240 ms at 0.5x and 60 ms at 2x instead of always 120 ms, and the sound ends that much after its length.
-
 ### Fixes
-- **Web**: filters on a single sound (`sound.filters`) now work, as on the other platforms. Before, every call threw `SoLoudFilterForSingleSoundOnWebDartException`.
+- **Web**: `SoLoudFilterForSingleSoundOnWebDartException` is deprecated and no longer thrown, because filters on a single sound now work on the web. Code that caught it to fall back to a global or bus filter no longer reaches the fallback.
 - **Pitch shift filter on a single sound**: changing the speed no longer silences the sound for about 110 ms, and a speed fade or a moving 3D sound (Doppler effect) no longer silences it for as long as the speed changes. Fast speech with `timeStretch` is clearer; chords at 1.5x and above are slightly less clean.
 - **Streams with `BufferType.auto`**: a stream that turns out to have more channels than it was set up with (a mono stream that receives stereo data) no longer plays a short burst of another sound in its new channels, when it plays at a speed other than 1 or at a sample rate other than the engine's.
 
