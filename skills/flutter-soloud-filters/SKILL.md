@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-filters
-version: 13
+version: 14
 description: Teaches correct use of flutter_soloud's 14 DSP filters (echo, freeverb, biquad low/high/band-pass, bassboost, flanger, waveShaper, lofi, robotize, pitchShift, limiter, compressor, parametricEq, amplitudeModulator, multi-instance customFilter) at global, per-sound and per-bus scope (activation, the order of the chain with activate(index:) and moveTo, FilterParam value/fade/oscillate, exceptions and per-platform limits). Use when the user asks for audio effects, reverb or echo for caves and halls, a muffled/underwater/pause-menu/behind-a-wall sound, an equalizer, pitch shifting or time stretching, compression, radio/robot/lo-fi voices, ring modulation, or when many simultaneous sounds distort or clip (limiter), when a filter must go before or after another (an equalizer in front of a limiter), and when code steps a filter value from a Timer or uses per-sound filters on web.
 ---
 
@@ -93,11 +93,12 @@ lowPass.frequency.fadeFilterParameter(
   time: const Duration(milliseconds: 300),
 );
 
-// Time stretch without pitch change, for music (per-sound scope only):
+// Time stretch without pitch change, with the filter (per-sound scope only):
 sound.filters.pitchShiftFilter.timeStretch(handle, 1.25); // 25% faster, same pitch
 // Global scope: do it manually — setRelativePlaySpeed(handle, speed) then
 // pitchShiftFilter.shift.value = 1 / speed.
-// For speech no filter is needed: SoLoud.instance.setPreservePitch(handle, true)
+// Usually no filter is needed: SoLoud.instance.setPreservePitch(handle, true)
+// (speech) or setPreservePitch(handle, true, mode: PreservePitchMode.music)
 // then setRelativePlaySpeed (see flutter-soloud-playback).
 
 // Parametric EQ (smooth bell curves, default 30 Hz .. 12 kHz):
@@ -125,7 +126,7 @@ rewrite working code, and do not propose it when the simpler call is enough.
 | A click or pop when a filter is switched on or off, or a hand-made cure for it (`wet` faded to 0, a `Timer` or `Future.delayed`, then `deactivate()`) | `filter.activate(fade: const Duration(milliseconds: 20))` and `await filter.deactivate(fade: const Duration(milliseconds: 20))`; longer times (0.5 to 2 s) for a transition | The engine crossfades between the unfiltered and the filtered sound sample by sample, and removes the filter when the fade has ended. `wet` keeps its value, and nothing is left to restore. A `wet` fade moves once per audio buffer (about 46 ms by default), so a short one is a step. |
 | A `Timer.periodic`, `AnimationController` or game-loop tick that writes `param.value` step by step (cutoff sweeps, wet fades, wobbles) | `param.fadeFilterParameter(to:, time:)` for a ramp, `param.oscillateFilterParameter(from:, to:, time:)` for a continuous sweep | The engine moves the value on the audio thread: no stepping that follows the UI frame rate, no jank when the UI isolate is busy, and one call instead of many. |
 | Caves, halls, tunnels, a big room, a "distant" announcer | `echoFilter` (`delay`, `decay`) or `freeverbFilter` (`roomSize`, `damp`) on the SFX or voice bus, fading `wet` when the player enters and leaves (**flutter-soloud-mixing-bus**) | The space is applied to a whole category at once and can be turned up and down at runtime; no pre-baked reverb in the assets. freeverb needs stereo (engine with 2 channels, stereo sound). |
-| `setRelativePlaySpeed` used to change only the pitch (voice variations, transposing music) or only the speed (podcast at 1.5x, slow motion that must not drop in pitch) | Speed at the same pitch for speech: `SoLoud.instance.setPreservePitch(handle, true)` before `setRelativePlaySpeed`, no filter. For music, and for pitch at the same duration: `pitchShiftFilter`, with `semitones`/`shift`, or `sound.filters.pitchShiftFilter.timeStretch(handle, speed)` | `setRelativePlaySpeed` alone changes both. `setPreservePitch` costs little CPU and starts from the first sample, but above ~2x it skips short hits in music. The filter is FFT-based: more CPU than the other filters (on Android consider `init(lowLatency: false)`), late (120 ms at speed 1, 240 ms at 0.5x, 60 ms at 2x), and keeps chords and drums cleaner. |
+| `setRelativePlaySpeed` used to change only the pitch (voice variations, transposing music) or only the speed (podcast at 1.5x, slow motion that must not drop in pitch) | Speed at the same pitch: `SoLoud.instance.setPreservePitch(handle, true)` before `setRelativePlaySpeed` for speech, with `mode: PreservePitchMode.music` for music, no filter. For pitch at the same duration: `pitchShiftFilter`, with `semitones`/`shift` | `setRelativePlaySpeed` alone changes both. The speech mode costs little CPU, but above ~2x it skips short hits in music; the music mode keeps chords and drums clean, costs more CPU and plays its first 60 ms at speed 1. The filter's `timeStretch(handle, speed)` does the same per sound, FFT-based: more CPU than the other filters (on Android consider `init(lowLatency: false)`), and late (120 ms at speed 1, 240 ms at 0.5x, 60 ms at 2x). |
 | Radio, walkie-talkie, robot, alien or retro-console voices recorded as separate assets, or asked for as an effect | `lofiFilter` (`samplerate`, `bitdepth`), `robotizeFilter`, `amplitudeModulatorFilter` (ring modulation), `waveShaperFilter` (distortion) on that sound or on a voice bus | One clean recording serves every variant and the effect can be switched or faded at runtime; less asset size. |
 | Dialogue drowned by effects, or very uneven loudness between assets, fixed by re-exporting files or by per-sound volume tables | `compressorFilter` on that bus or globally (`threshold`, `ratio`, `makeupGain`), activated before the limiter | Evens out the levels at runtime with one filter. It reduces dynamics on purpose: keep the ratio moderate for music. |
 | The same filter activated on many `AudioSource`s of one category | A mixing bus with `bus.filters` (**flutter-soloud-mixing-bus**), or the global filter | One filter instance for the category costs less CPU than one per voice, and switches the whole category at once. |
