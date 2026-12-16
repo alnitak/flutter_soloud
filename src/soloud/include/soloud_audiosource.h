@@ -38,6 +38,7 @@ namespace SoLoud
 	class AudioSourceInstance3dData;
 	// ###### flutter_soloud local patch (time stretch) ######
 	class TimeStretch;
+	class MusicStretch;
 
 	class AudioCollider
 	{
@@ -440,6 +441,16 @@ namespace SoLoud
 		// change it while it plays. A time stretch for it is made large
 		// enough for any supported format.
 		virtual bool takesFormatFromData() { return false; }
+		// For such a source, the format its data has, which the voice takes
+		// with its next read: the voice may not have read since the data came
+		// (paused, or waiting for more data). False while no data has given
+		// it. Called under the audio mutex.
+		virtual bool dataFormat(float &aSamplerate, unsigned int &aChannels)
+		{
+			(void)aSamplerate;
+			(void)aChannels;
+			return false;
+		}
 		// ###### flutter_soloud local patch (mix checkpoints) ######
 		// Returns a heap snapshot of the subclass-specific source-consumption
 		// state (everything getAudio() mutates beyond the POD base-class

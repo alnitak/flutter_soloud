@@ -457,6 +457,18 @@ bool BufferStreamInstance::takesFormatFromData() {
   return mParent != nullptr && mParent->mPCMformat.dataType == BufferType::AUTO;
 }
 
+bool BufferStreamInstance::dataFormat(float &aSamplerate,
+                                      unsigned int &aChannels) {
+  // Published under the audio mutex by the first decode (addData()), and
+  // cleared by a reset: then the next data gives it again.
+  if (mParent == nullptr || mParent->autoTypeSamplerate == 0.f ||
+      mParent->autoTypeChannels == 0)
+    return false;
+  aSamplerate = mParent->autoTypeSamplerate;
+  aChannels = mParent->autoTypeChannels;
+  return true;
+}
+
 bool BufferStreamInstance::hasEnded() {
   // Check parent validity before accessing
   if (mParent == nullptr || !mParent->isValid()) {

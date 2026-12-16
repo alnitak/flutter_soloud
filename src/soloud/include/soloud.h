@@ -692,20 +692,27 @@ namespace SoLoud
 		result setRelativePlaySpeed(handle aVoiceHandle, float aSpeed);
 		// ###### flutter_soloud local patch (time stretch) ######
 		// Makes the relative play speed of the voice change its duration
-		// only, and keep its pitch (a time stretch made for speech), or, with
-		// false, change both again. The Doppler effect still changes the
-		// pitch. Not retroactive. Allocates outside the audio mutex, so
-		// never from the audio thread. Returns NOT_IMPLEMENTED, and leaves
-		// the voice as it is, for a voice it has no effect on: a bus, a
-		// source that writes into the mix directly (REALTIME_DIRECT), or a
-		// format under 8 kHz or over 192 kHz; INVALID_PARAMETER for an
-		// invalid handle; OUT_OF_MEMORY. A source that takes its format from
+		// only, and keep its pitch, or, with false, change both again. aMode
+		// is the algorithm (TimeStretch::Mode): 0, a time stretch made for
+		// speech; 1, one made for music (MusicStretch), for the format the
+		// voice has when it is set; another format the source takes later
+		// keeps the speech algorithm. A new mode on a voice that keeps its
+		// pitch takes over without a gap from speech to music, and from
+		// music to speech after 5 ms faded out and 5 ms faded in. The
+		// Doppler effect still changes the pitch. Not retroactive. Allocates
+		// outside the audio mutex, so never from the audio thread: with the
+		// render-ahead ring, also the snapshots the checkpoints take of a
+		// MusicStretch. Returns NOT_IMPLEMENTED, and leaves the voice as it
+		// is, for a voice it has no effect on: a bus, a source that writes
+		// into the mix directly (REALTIME_DIRECT), or a format under 8 kHz or
+		// over 192 kHz; INVALID_PARAMETER for an invalid handle or an aMode
+		// that is neither; OUT_OF_MEMORY. A source that takes its format from
 		// its data may turn out to be unsupported later, or already be: the
 		// call returns SO_NO_ERROR, the switch has no effect from the first
 		// read of the voice, and getPreservePitch() returns false from then
 		// on. setSamplerate() on a voice whose stretch is in use drops what
-		// the stretch holds, about 30 ms of the source.
-		result setPreservePitch(handle aVoiceHandle, bool aPreserve);
+		// the stretch holds, about 30 ms of the source (125 ms with music).
+		result setPreservePitch(handle aVoiceHandle, bool aPreserve, unsigned int aMode = 0);
 		// Set the voice protection state
 		void setProtectVoice(handle aVoiceHandle, bool aProtect);
 		// Set the sample rate
@@ -1171,10 +1178,42 @@ namespace SoLoud
 		// ended, it loops, or its time stretch still holds audio.
 		bool voiceHasSamples_internal(unsigned int aVoice) const;
 		// setPreservePitch() for one voice (not a group).
-		result setVoicePreservePitch_internal(handle aVoiceHandle, bool aPreserve);
+		result setVoicePreservePitch_internal(handle aVoiceHandle, bool aPreserve, unsigned int aMode);
 		// Turns on the time stretch the voice in slot aVoice already has.
 		// Does not allocate.
 		result enableTimeStretch_internal(unsigned int aVoice);
+		// Sets the algorithm of the time stretch the voice in slot aVoice
+		// already has, and turns it on. Does not allocate. aMusicChanged:
+		// the stretch has just taken another MusicStretch, which changes
+		// what the voice plays as another mode does.
+		result setTimeStretchMode_internal(unsigned int aVoice, unsigned int aMode, bool aMusicChanged);
+		// With the render-ahead ring each checkpoint keeps a snapshot of a
+		// MusicStretch in use, which the audio thread takes from the spares
+		// (mFilterSnapshotSpares) and refills in place: the snapshots of
+		// aMusic's format (aSamplerate, aChannels) the spares lack for
+		// every voice whose stretch has a MusicStretch of that format, and
+		// aMore voices more. Each needs one for each checkpoint, and two
+		// more for the times one changes hands. Those that voices which have
+		// ended still hold are not counted: they come back to the spares too
+		// late for the first captures of a new voice. 0 without the ring.
+		unsigned int missingMusicSnapshots_internal(const MusicStretch &aMusic, float aSamplerate,
+			unsigned int aChannels, unsigned int aMore) const;
+		// How many more snapshots of MusicStretches, of any format, the
+		// spares can keep once every one there is has come back to them
+		// (MUSIC_SNAPSHOT_ROOM in all).
+		unsigned int musicSnapshotRoom_internal() const;
+		// Takes out of the spares, into aOut, up to aMax snapshots of
+		// MusicStretches no voice needs, all of one format: the first of the
+		// spares that has more than one for each checkpoint and two more for
+		// each voice whose stretch has a MusicStretch of it (aMore voices
+		// more for aSamplerate, aChannels), counted as
+		// missingMusicSnapshots_internal() does. Returns how many: 0 when no
+		// format has more.
+		unsigned int takeUnneededMusicSnapshots_internal(float aSamplerate, unsigned int aChannels,
+			unsigned int aMore, FilterStateSnapshot **aOut, unsigned int aMax);
+		// The same, until none is left, and deletes them with the audio mutex
+		// released. Takes the mutex itself.
+		void freeUnneededMusicSnapshots_internal(float aSamplerate, unsigned int aChannels, unsigned int aMore);
 		// Find a free voice, stopping the oldest if no free voice is found.
 		int findFreeVoice_internal();
 		// Converts handle to voice, if the handle is valid. Returns -1 if not.

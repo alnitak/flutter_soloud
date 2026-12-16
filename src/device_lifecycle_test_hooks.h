@@ -164,6 +164,12 @@ namespace soloud_test
     /// thread as the mutex is released, and that removeHandle() takes the
     /// voice out of the sound's list.
     bufferingPauseTaken,
+    /// In Soloud::setVoicePreservePitch_internal(), with the audio mutex
+    /// released: the snapshots of MusicStretches the spares lack have been
+    /// counted, and made, and the call is about to count them again and give
+    /// the voice its MusicStretch. A call for another voice of the format
+    /// made meanwhile changes what they lack.
+    musicSparesMade,
     barrierCount
   };
 

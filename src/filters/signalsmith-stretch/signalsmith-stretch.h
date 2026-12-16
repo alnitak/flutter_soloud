@@ -21,6 +21,26 @@
 // When updating this library, re-apply this fix or check if upstream has
 // resolved issue #6.
 // =============================================================================
+//
+// =============================================================================
+// LOCAL MODIFICATION for flutter_soloud (state save/restore)
+// -----------------------------------------------------------------------------
+// The time stretch of the music mode of setPreservePitch saves its state in
+// the mix checkpoints, and processes the end of what it holds with silence as
+// the input. At the end of the class, marked
+// `###### flutter_soloud local patch (state save/restore) ######`:
+//   1. `State`, `saveState()` and `loadState()`: the state that changes while
+//      processing, copied without allocating once the `State` has been sized.
+//   2. `keepProcessingSilence()`: after two blocks of silent input, process()
+//      gives the input as it is, which would cut off what the stretch still
+//      holds.
+//   3. `resetAll()`: `reset()` keeps the energy of the last block and the
+//      state of the random phases; after `resetAll()` the output depends
+//      only on the input that follows.
+//
+// When updating this library, re-apply this change, and check that `State`
+// still holds every member that changes while processing.
+// =============================================================================
 
 #include "../signalsmith-linear/stft.h" // https://github.com/Signalsmith-Audio/linear
 
@@ -1152,6 +1172,98 @@ private:
     };
     Channel operator[](int c) { return {io, c, offset}; }
   };
+
+  // ###### flutter_soloud local patch (state save/restore) ######
+public:
+  // The state that changes while processing, for an instance without split
+  // computation, transposition, a frequency map or formants (as
+  // presetDefault() sets it up). The configuration (the sizes, the windows,
+  // the FFT) is not part of it, and the scratch buffers are filled again
+  // before they are read.
+  struct State {
+    int channels = 0, bands = 0, blockSamples = 0, intervalSamples = 0;
+    BlockProcess blockProcess;
+    size_t silenceCounter = 0;
+    bool silenceFirst = true;
+    typename STFT::Input input;
+    typename STFT::Output output;
+    int prevInputOffset = -1;
+    bool didSeek = false;
+    Sample seekTimeFactor = 1;
+    std::vector<Band> channelBands;
+    std::vector<Prediction> channelPredictions;
+    RandomEngineImpl randomEngine;
+    Sample freqEstimateWeighted = 0, freqEstimateWeight = 0;
+  };
+
+  // Copies the state into aState. Allocates only while aState is smaller
+  // than this configuration needs: the first time, or after a configure()
+  // with larger sizes.
+  void saveState(State &aState) const {
+    aState.channels = channels;
+    aState.bands = bands;
+    aState.blockSamples = blockSamples();
+    aState.intervalSamples = intervalSamples();
+    aState.blockProcess = blockProcess;
+    aState.silenceCounter = silenceCounter;
+    aState.silenceFirst = silenceFirst;
+    aState.input = stft.input;
+    aState.output = stft.output;
+    aState.prevInputOffset = prevInputOffset;
+    aState.didSeek = didSeek;
+    aState.seekTimeFactor = seekTimeFactor;
+    aState.channelBands.assign(channelBands.begin(), channelBands.end());
+    aState.channelPredictions.assign(channelPredictions.begin(),
+                                     channelPredictions.end());
+    aState.randomEngine = randomEngine;
+    aState.freqEstimateWeighted = freqEstimateWeighted;
+    aState.freqEstimateWeight = freqEstimateWeight;
+  }
+
+  // Restores a state saved from an instance configured the same way, without
+  // allocating. Returns false, and changes nothing, for another
+  // configuration.
+  bool loadState(const State &aState) {
+    if (aState.channels != channels || aState.bands != bands ||
+        aState.blockSamples != blockSamples() ||
+        aState.intervalSamples != intervalSamples() ||
+        aState.channelBands.size() != channelBands.size() ||
+        aState.channelPredictions.size() != channelPredictions.size())
+      return false;
+    blockProcess = aState.blockProcess;
+    silenceCounter = aState.silenceCounter;
+    silenceFirst = aState.silenceFirst;
+    stft.input = aState.input;
+    stft.output = aState.output;
+    prevInputOffset = aState.prevInputOffset;
+    didSeek = aState.didSeek;
+    seekTimeFactor = aState.seekTimeFactor;
+    channelBands.assign(aState.channelBands.begin(),
+                        aState.channelBands.end());
+    channelPredictions.assign(aState.channelPredictions.begin(),
+                              aState.channelPredictions.end());
+    randomEngine = aState.randomEngine;
+    freqEstimateWeighted = aState.freqEstimateWeighted;
+    freqEstimateWeight = aState.freqEstimateWeight;
+    return true;
+  }
+
+  // The next process() works on silent input as on any other: after two
+  // blocks of silence it would give its input as it is instead, and cut off
+  // what it still holds.
+  void keepProcessingSilence() { silenceCounter = 0; }
+
+  // As reset(), and what reset() keeps too (the energy of the last block,
+  // the random phases): what comes next depends only on the input from here
+  // on.
+  void resetAll(long seed) {
+    reset();
+    for (auto &p : channelPredictions)
+      p = Prediction();
+    silenceFirst = true;
+    randomEngine.seed(seed);
+  }
+  // ###### end of flutter_soloud local patch ######
 };
 
 } // namespace stretch

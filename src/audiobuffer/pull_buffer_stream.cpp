@@ -573,6 +573,18 @@ bool PullBufferStreamInstance::takesFormatFromData() {
   return mParent != nullptr && mParent->mPCMformat.dataType == BufferType::AUTO;
 }
 
+bool PullBufferStreamInstance::dataFormat(float &aSamplerate,
+                                          unsigned int &aChannels) {
+  // The first decode sets it under the audio mutex
+  // (decodePendingDataLocked()); before that mPCMformat is the declared one.
+  if (mParent == nullptr || !mParent->mMetadataReceived.load() ||
+      mParent->mPCMformat.sampleRate == 0 || mParent->mPCMformat.channels == 0)
+    return false;
+  aSamplerate = static_cast<float>(mParent->mPCMformat.sampleRate);
+  aChannels = mParent->mPCMformat.channels;
+  return true;
+}
+
 bool PullBufferStreamInstance::hasEnded() {
   if (mParent == nullptr || !mParent->isValid()) {
     return true;

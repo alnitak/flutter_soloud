@@ -21,7 +21,8 @@ Changed by flutter_soloud: float and planar samples instead of 16-bit
 interleaved ones, buffers allocated once, the source read on demand, the
 rounding error of each step carried and corrected instead of dropped, the
 channels weighted differently in the pitch analysis, the state saved and
-restored, the format changed without allocating.
+restored, the format changed without allocating, the music mode (Signalsmith
+Stretch, see soloud_musicstretch.h) run in place of the speech algorithm.
 */
 
 #ifndef SOLOUD_TIMESTRETCH_H
@@ -32,6 +33,8 @@ restored, the format changed without allocating.
 
 namespace SoLoud
 {
+	class MusicStretch;
+
 	// The state of a TimeStretch, for the mix checkpoints. It derives from
 	// FilterStateSnapshot so that the checkpoints keep spare ones together
 	// with the filters' snapshots and refill them in place (see
@@ -60,11 +63,18 @@ namespace SoLoud
 		double mErr;
 		unsigned int mPassFrames;
 		unsigned int mPassChannels;
+		unsigned int mMode;
+		unsigned int mPendingMode;
+		unsigned int mFadeInLeft;
+		bool mFadeInWanted;
 	};
 
 	// Changes the duration of audio and keeps its pitch: pitch-synchronous
 	// overlap-add, the algorithm of Sonic. Made for speech: it looks for one
 	// period that repeats, which a voice has and a chord usually has not.
+	// In MUSIC mode a MusicStretch, given with setMusic(), takes its place
+	// for the format it was made for: other formats keep the speech
+	// algorithm.
 	//
 	// The stretch pulls its source: read() asks it for frames only when it
 	// needs them, at most BLOCK at a time, so the buffers stay small at any
@@ -94,6 +104,8 @@ namespace SoLoud
 		// The rates the stretch works at, both included. Under the lowest
 		// the period is a few samples and the duration no longer comes out.
 		enum { MIN_SAMPLERATE = 8000, MAX_SAMPLERATE = 192000 };
+		// The algorithms (setMode()).
+		enum Mode { SPEECH = 0, MUSIC = 1 };
 
 		TimeStretch();
 		~TimeStretch();
@@ -120,8 +132,31 @@ namespace SoLoud
 		// Drops what the stretch holds. The format stays.
 		void reset();
 
+		// The algorithm. From the speech algorithm to the MusicStretch, the
+		// change comes once the output the speech algorithm made has been
+		// given: the frames of the source it holds start the piece of the
+		// MusicStretch, whose first output frame is the first of them, and
+		// the sound goes on without a break (its output always ends where the
+		// input it holds goes on). From the MusicStretch to the speech
+		// algorithm, what the MusicStretch holds plays to its end, which fades
+		// out over 5 ms, and the speech algorithm fades in from the next
+		// frame of the source. An empty stretch changes at once. getMode()
+		// gives the last one set.
+		void setMode(unsigned int aMode);
+		unsigned int getMode() const { return mPendingMode; }
+		// Takes aMusic, made by its init(), as the algorithm of the MUSIC
+		// mode, and returns the one it had, for the caller to delete. Refuses
+		// it, and returns aMusic, while the one it has holds audio.
+		MusicStretch *setMusic(MusicStretch *aMusic);
+		// Whether it has a MusicStretch for this format.
+		bool hasMusicFor(float aSamplerate, unsigned int aChannels) const;
+		// Its MusicStretch, or NULL.
+		const MusicStretch *getMusic() const { return mMusic; }
+		// Whether its MusicStretch stretches the source now.
+		bool usesMusic() const { return mMusicActive; }
+
 		// Whether the stretch holds no audio to give.
-		bool isEmpty() const { return mNOut == 0 && mNIn <= mPad && mPassFrames == 0; }
+		bool isEmpty() const;
 		// The output frames that what the stretch holds still gives at this
 		// speed, with the error it carries. Once the source has ended, the
 		// stretch gives at most mFadeMinFrames more (see cut()), and fewer
@@ -150,25 +185,26 @@ namespace SoLoud
 		// Writes what the stretch holds, as it is, without reading the
 		// source. Returns fewer than aFrames frames once it is empty.
 		unsigned int drain(float *aDst, unsigned int aFrames,
-			unsigned int aStride)
-		{
-			return read(aDst, aFrames, aStride, 1.0, 0, 0);
-		}
+			unsigned int aStride);
 
-		// A new snapshot of the state, or NULL when the allocation fails.
-		TimeStretchSnapshot *captureState() const;
+		// A new snapshot of the state, or NULL when the allocation fails: a
+		// TimeStretchSnapshot, or a MusicStretchSnapshot while the
+		// MusicStretch stretches.
+		FilterStateSnapshot *captureState() const;
 		// Refills aState, a snapshot that is no longer needed, without
 		// allocating. Returns false, and leaves aState as it was, when it is
-		// not a TimeStretchSnapshot or it is too small.
+		// not of the kind captureState() would make or it is too small.
 		bool captureStateInto(FilterStateSnapshot *aState) const;
-		// Whether aState is a TimeStretchSnapshot with room for all this
-		// stretch can hold with its format: refilling it then cannot fail
-		// until the format changes. captureStateInto() takes a smaller one
-		// as long as the stretch holds less.
+		// Whether aState is of the kind captureState() would make, with room
+		// for all this stretch can hold with its format: refilling it then
+		// cannot fail until the format or the algorithm changes.
+		// captureStateInto() takes a smaller one as long as the stretch holds
+		// less.
 		bool fitsSnapshot(const FilterStateSnapshot *aState) const;
-		// Restores a snapshot of a stretch with buffers as large. Returns
-		// false, and resets the stretch, when the snapshot does not fit.
-		bool restoreState(const TimeStretchSnapshot *aState);
+		// Restores a snapshot of a stretch with buffers as large, and the
+		// same MusicStretch format for a MusicStretchSnapshot. Returns false,
+		// and resets the stretch, when the snapshot does not fit.
+		bool restoreState(const FilterStateSnapshot *aState);
 
 	private:
 		TimeStretch(const TimeStretch &);
@@ -179,7 +215,8 @@ namespace SoLoud
 		{
 			PRODUCED,     // frames are in the output
 			EMPTY,        // nothing more for now
-			UNSUPPORTED   // the format changed and does not fit
+			UNSUPPORTED,  // the format changed and does not fit
+			CHANGED       // the format changed: the other algorithm goes on
 		};
 
 		float *in(unsigned int aChannel) const { return mIn + (size_t)aChannel * mInStride; }
@@ -194,6 +231,35 @@ namespace SoLoud
 		void fill(TimeStretchSnapshot *aState) const;
 
 		void clearState();
+		// Sets the format, with the MusicStretch if aMusic and it fits, and
+		// empties the stretch.
+		bool setFormat(float aSamplerate, unsigned int aChannels, bool aMusic);
+		// Whether the MusicStretch is to stretch: the mode set last is MUSIC
+		// and it fits the format.
+		bool musicWanted() const;
+		// Whether read() is to change mode: the mode has changed, or a
+		// MusicStretch fits the format the speech algorithm stretches.
+		bool switchWanted() const;
+		// Whether the algorithm that stretches holds nothing.
+		bool activeEmpty() const;
+		// Ends the piece of the MusicStretch for a change of mode: the source
+		// goes on, but its last frames fade out (MusicStretch::end()).
+		void endMusic();
+		// Changes algorithm (setFormat()) while the output goes on: a fade-in
+		// under way goes on, and after the faded end of the MusicStretch
+		// (mFadeInWanted) the next frames fade in.
+		void switchAlgorithm(bool aMusic);
+		// Gives the source frames the speech algorithm holds to the
+		// MusicStretch, which takes over: the speech algorithm's output has
+		// all been given, and no silence follows its input.
+		void handOver();
+		int produceMusic(double aSpeed, ReadFunction aRead, void *aUserData);
+		// Fades in frames aFrom to aTo of aDst while mFadeInLeft says so.
+		void fadeIn(float *aDst, unsigned int aStride, unsigned int aFrom,
+			unsigned int aTo, unsigned int aChannels);
+		// The frames of mRead just read, in a new format that fits: to the
+		// algorithm that takes the format.
+		int takeFrames(unsigned int aFrames, double aSpeed);
 		int produce(double aSpeed, ReadFunction aRead, void *aUserData);
 		unsigned int readSource(ReadFunction aRead, void *aUserData,
 			unsigned int aFrames, unsigned int *aChannels, float *aSamplerate);
@@ -246,6 +312,20 @@ namespace SoLoud
 		bool mSourceShort;
 		// See givenInRead().
 		unsigned int mGiven;
+
+		// The algorithm: the one in use, and the one set last.
+		unsigned int mMode;
+		unsigned int mPendingMode;
+		MusicStretch *mMusic;
+		// mMusic stretches the source: the mode is MUSIC and it fits the
+		// format.
+		bool mMusicActive;
+		// After the MusicStretch has faded out for a change of mode
+		// (mFadeInWanted), the frames still to fade in: the next algorithm,
+		// or the MusicStretch again when the change was taken back, starts
+		// with the next frame of the source.
+		unsigned int mFadeInLeft;
+		bool mFadeInWanted;
 	};
 }
 

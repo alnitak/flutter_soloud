@@ -1,23 +1,32 @@
 #!/bin/bash
 # Build and run the tests for the speed change that keeps the pitch
-# (Soloud::setPreservePitch(), test/common/preserve_pitch_test.cpp): the
-# switch on every kind of voice and on a group, speed 1 as it is, duration,
+# (Soloud::setPreservePitch(), test/common/preserve_pitch_test.cpp), with the
+# speech algorithm and then the music one: the switch on every kind of voice
+# and on a group, the change of algorithm, speed 1 as it is, duration,
 # pitch, Doppler, position, seek, loops (their position and loop fade), the
 # end of a voice, a source without data and the fade after what the stretch
 # holds, a scheduled stop, the switch while the voice plays, a source that
 # takes its format from its data, from its first frame, no allocation while
 # mixing, rollbacks of the render-ahead ring, changes placed at its playhead,
-# the size of the snapshots the checkpoints give.
+# the size of the snapshots the checkpoints give, the snapshots of the
+# MusicStretches made before the mix needs them, also by two calls at the same
+# time, and freed once no voice needs them, a MusicStretch given while the
+# voice plays.
 #
 # Device: none (SoLoud's null driver). Assets: none.
 #
-#   ./test/common/preserve_pitch_test.sh [--asan] [--strict] [case]
+#   ./test/common/preserve_pitch_test.sh [--asan] [--strict] [--speech|--music] [case]
 #
 # --asan builds with AddressSanitizer and UndefinedBehaviorSanitizer.
-# --strict (passed to the test) makes checks marked KNOWN BUG fail the run. A
+# --strict (passed to the test) makes checks marked KNOWN BUG fail the run.
+# --speech or --music (passed to the test) runs one algorithm only. A
 # case name (api, group, same, duration, pitch, doppler, position, seek, loop,
 # end, starved, starved-tail, stop, switch, format, onset, alloc, ring,
-# retro, spares) runs only that case.
+# retro, spares, spares-many, install, spares-race, spares-free) runs only
+# that case.
+#
+# Built with SOLOUD_LIFECYCLE_TEST_HOOKS, for the test barriers
+# (src/device_lifecycle_test_hooks.h), which no shipping build defines.
 
 set -e
 
@@ -39,9 +48,12 @@ fi
 
 c++ -std=c++17 -O2 -w -pthread "${SANITIZER[@]}" \
     -DWITH_NULL \
+    -DSOLOUD_LIFECYCLE_TEST_HOOKS \
+    -I src \
     -I src/soloud/include \
     -o "$OUT" \
     test/common/preserve_pitch_test.cpp \
+    src/device_lifecycle_test_hooks.cpp \
     src/soloud/src/core/*.cpp \
     src/soloud/src/filter/soloud_echofilter.cpp \
     src/soloud/src/backend/null/soloud_null.cpp \

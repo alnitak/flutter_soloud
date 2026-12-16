@@ -93,6 +93,76 @@ namespace SoLoud
 			return 0;
 		}
 
+		// As take(), for a kind whose spares differ in size (a MusicStretch
+		// makes them as large as its format needs): the spares aFits(spare)
+		// rejects, without copying anything, are not counted as tries, so a
+		// spare that fits is found however many others lie above it.
+		template <class M, class F>
+		T *take(M aFits, F aRefill)
+		{
+			unsigned int i;
+			for (i = 0; i < GROUPS; i++)
+			{
+				std::vector<T *> &items = mItems[i];
+				size_t tries = 0;
+				size_t j = items.size();
+				while (j > 0 && tries < MAX_TRIES)
+				{
+					j--;
+					T *s = items[j];
+					if (!aFits(s))
+						continue;
+					tries++;
+					if (aRefill(s))
+					{
+						items[j] = items.back();
+						items.pop_back();
+						return s;
+					}
+				}
+			}
+			return 0;
+		}
+
+		// How many spares a group keeps: give() deletes what a full one is
+		// given.
+		unsigned int room() const { return mPerGroup; }
+
+		// The first spare aFound(spare) accepts, in their order, or NULL.
+		template <class F>
+		T *find(F aFound) const
+		{
+			unsigned int i;
+			size_t j;
+			for (i = 0; i < GROUPS; i++)
+			{
+				for (j = 0; j < mItems[i].size(); j++)
+				{
+					if (aFound(mItems[i][j]))
+						return mItems[i][j];
+				}
+			}
+			return 0;
+		}
+
+		// How many spares aMatch(spare) accepts.
+		template <class F>
+		unsigned int count(F aMatch) const
+		{
+			unsigned int n = 0;
+			unsigned int i;
+			size_t j;
+			for (i = 0; i < GROUPS; i++)
+			{
+				for (j = 0; j < mItems[i].size(); j++)
+				{
+					if (aMatch(mItems[i][j]))
+						n++;
+				}
+			}
+			return n;
+		}
+
 		void give(T *aSnapshot)
 		{
 			if (aSnapshot == 0)
@@ -327,6 +397,11 @@ namespace SoLoud
 	// entry is dropped and the next rollback that needed it degrades to
 	// legacy behavior.
 	#define RETRO_JOURNAL_CAPACITY 128
+
+	// ###### flutter_soloud local patch (time stretch) ######
+	// How many snapshots of MusicStretches, of all formats, the spares can
+	// keep (see Soloud::musicSnapshotRoom_internal()).
+	#define MUSIC_SNAPSHOT_ROOM 1024
 
 	// ###### flutter_soloud local patch (retroactive re-mix) ######
 	// A rewrite of the ring that starts inside a mix quantum crossfades from

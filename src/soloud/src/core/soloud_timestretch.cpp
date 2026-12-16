@@ -21,7 +21,8 @@ Changed by flutter_soloud: float and planar samples instead of 16-bit
 interleaved ones, buffers allocated once, the source read on demand, the
 rounding error of each step carried and corrected instead of dropped, the
 channels weighted differently in the pitch analysis, the state saved and
-restored, the format changed without allocating.
+restored, the format changed without allocating, the music mode (Signalsmith
+Stretch, see soloud_musicstretch.h) run in place of the speech algorithm.
 */
 
 #include <math.h>
@@ -29,6 +30,7 @@ restored, the format changed without allocating.
 #include <new>
 
 #include "soloud_timestretch.h"
+#include "soloud_musicstretch.h"
 
 namespace SoLoud
 {
@@ -146,6 +148,10 @@ namespace SoLoud
 		mErr = 0;
 		mPassFrames = 0;
 		mPassChannels = 0;
+		mMode = TimeStretch::SPEECH;
+		mPendingMode = TimeStretch::SPEECH;
+		mFadeInLeft = 0;
+		mFadeInWanted = false;
 	}
 
 	TimeStretchSnapshot::~TimeStretchSnapshot()
@@ -176,6 +182,12 @@ namespace SoLoud
 		mPassChannels = 0;
 		mSourceShort = false;
 		mGiven = 0;
+		mMode = SPEECH;
+		mPendingMode = SPEECH;
+		mMusic = 0;
+		mMusicActive = false;
+		mFadeInLeft = 0;
+		mFadeInWanted = false;
 		clearState();
 	}
 
@@ -185,6 +197,7 @@ namespace SoLoud
 		delete[] mOut;
 		delete[] mDown;
 		delete[] mRead;
+		delete mMusic;
 	}
 
 	bool TimeStretch::supports(float aSamplerate, unsigned int aChannels)
@@ -206,6 +219,9 @@ namespace SoLoud
 		mSamplerate = 0;
 		mChannels = 0;
 		mPassChannels = 0;
+		mMusicActive = false;
+		if (mMusic != 0)
+			mMusic->reset();
 		clearState();
 		if (!supports(aMaxSamplerate, aMaxChannels))
 			return INVALID_PARAMETER;
@@ -244,15 +260,28 @@ namespace SoLoud
 
 	bool TimeStretch::configure(float aSamplerate, unsigned int aChannels)
 	{
+		// Empty, the stretch takes the algorithm set last.
+		mMode = mPendingMode;
+		return setFormat(aSamplerate, aChannels, mMode == MUSIC);
+	}
+
+	bool TimeStretch::setFormat(float aSamplerate, unsigned int aChannels, bool aMusic)
+	{
 		clearState();
 		mPassChannels = 0;
-		if (!fits(aSamplerate, aChannels))
+		if (mMusic != 0)
+			mMusic->reset();
+		// The MusicStretch reads the source through mRead too.
+		mMusicActive = aMusic && mRead != 0 && mMusic != 0 && mMusic->fits(aSamplerate, aChannels);
+		if (!mMusicActive && !fits(aSamplerate, aChannels))
 		{
 			mConfigured = false;
 			mSamplerate = 0;
 			mChannels = 0;
 			return false;
 		}
+		// Without the MusicStretch the speech algorithm runs, and fits. With
+		// it, the values of the speech algorithm stay unused.
 		const int rate = (int)aSamplerate;
 		mConfigured = true;
 		mSamplerate = aSamplerate;
@@ -277,11 +306,130 @@ namespace SoLoud
 		mErr = 0;
 		mPassFrames = 0;
 		mPassOffset = 0;
+		mFadeInLeft = 0;
+		mFadeInWanted = false;
 	}
 
 	void TimeStretch::reset()
 	{
 		clearState();
+		if (mMusic != 0)
+			mMusic->reset();
+		// Empty, the stretch takes the algorithm set last.
+		if (mPendingMode != mMode)
+		{
+			mMode = mPendingMode;
+			if (mConfigured)
+				setFormat(mSamplerate, mChannels, mMode == MUSIC);
+		}
+	}
+
+	void TimeStretch::setMode(unsigned int aMode)
+	{
+		mPendingMode = aMode == MUSIC ? MUSIC : SPEECH;
+		if (mPendingMode == mMode)
+			return;
+		if (!mConfigured)
+			mMode = mPendingMode;
+		else if (isEmpty())
+		{
+			mMode = mPendingMode;
+			switchAlgorithm(mMode == MUSIC);
+		}
+	}
+
+	MusicStretch *TimeStretch::setMusic(MusicStretch *aMusic)
+	{
+		if (mMusicActive && !mMusic->isEmpty())
+			return aMusic;
+		MusicStretch *old = mMusic;
+		mMusic = aMusic;
+		if (mMusic != 0)
+			mMusic->reset();
+		// The old one stretched, and held nothing: the new one takes its
+		// place if it fits. Otherwise the speech algorithm may hold audio,
+		// and read() changes algorithm once it has been heard.
+		if (mMusicActive)
+			switchAlgorithm(mMode == MUSIC);
+		return old;
+	}
+
+	bool TimeStretch::hasMusicFor(float aSamplerate, unsigned int aChannels) const
+	{
+		return mMusic != 0 && mMusic->fits(aSamplerate, aChannels);
+	}
+
+	bool TimeStretch::isEmpty() const
+	{
+		return mNOut == 0 && mNIn <= mPad && mPassFrames == 0 &&
+			(mMusic == 0 || mMusic->isEmpty());
+	}
+
+	bool TimeStretch::musicWanted() const
+	{
+		return mPendingMode == MUSIC && mRead != 0 && mMusic != 0 && mMusic->fits(mSamplerate, mChannels);
+	}
+
+	bool TimeStretch::switchWanted() const
+	{
+		// A new mode, or a MusicStretch given for the format while the
+		// speech algorithm stretches it.
+		return mConfigured && (mPendingMode != mMode || musicWanted() != mMusicActive);
+	}
+
+	bool TimeStretch::activeEmpty() const
+	{
+		if (mMusicActive)
+			return mMusic->isEmpty();
+		return mNOut == 0 && mNIn <= mPad;
+	}
+
+	void TimeStretch::endMusic()
+	{
+		// What the MusicStretch holds plays to its end, which fades out: the
+		// speech algorithm then fades in.
+		if (!mMusic->isIdle())
+			mFadeInWanted = true;
+		mMusic->end();
+	}
+
+	void TimeStretch::switchAlgorithm(bool aMusic)
+	{
+		const bool faded = mFadeInWanted;
+		const unsigned int fadeLeft = mFadeInLeft;
+		setFormat(mSamplerate, mChannels, aMusic);
+		mFadeInLeft = faded ? (unsigned int)(mFadeFrames > 0 ? mFadeFrames : 1) : fadeLeft;
+	}
+
+	void TimeStretch::handOver()
+	{
+		// setFormat() empties the speech algorithm, but leaves its frames
+		// in mIn.
+		const unsigned int frames = mNIn > 0 ? (unsigned int)mNIn : 0;
+		mMode = mPendingMode;
+		switchAlgorithm(true);
+		if (frames > 0)
+			mMusic->append(mIn, mInStride, frames);
+	}
+
+	void TimeStretch::fadeIn(float *aDst, unsigned int aStride, unsigned int aFrom,
+		unsigned int aTo, unsigned int aChannels)
+	{
+		if (mFadeInLeft == 0 || aTo <= aFrom)
+			return;
+		const unsigned int n = umin(aTo - aFrom, mFadeInLeft);
+		const int total = mFadeFrames > 0 ? mFadeFrames : 1;
+		const float inv = 1.f / (float)(total + 1);
+		const unsigned int done = (unsigned int)total - umin((unsigned int)total, mFadeInLeft);
+		unsigned int c;
+		for (c = 0; c < aChannels && c < MAX_CHANNELS; c++)
+		{
+			float *d = aDst + (size_t)c * aStride + aFrom;
+			unsigned int t;
+			for (t = 0; t < n; t++)
+				d[t] *= (float)(done + t + 1) * inv;
+		}
+		mFadeInLeft -= n;
 	}
 
 	double TimeStretch::clampSpeed(double aSpeed) const
@@ -301,6 +449,8 @@ namespace SoLoud
 
 	double TimeStretch::heldOutputFrames(double aSpeed) const
 	{
+		if (mMusicActive)
+			return mMusic->heldOutputFrames(aSpeed);
 		if (!mConfigured)
 			return (double)mPassFrames;
 		const double v = clampSpeed(aSpeed);
@@ -332,10 +482,77 @@ namespace SoLoud
 			return umin(aRead(aUserData, aDst, aFrames, aStride, &channels, &rate), aFrames);
 		}
 
+		// Switched on again while the MusicStretch drains: what it holds
+		// plays stretched again.
+		if (mMusicActive && aRead != 0)
+			mMusic->resume();
+
 		unsigned int done = 0;
 		unsigned int written = 0;
+		unsigned int fadeFrom = 0;
 		while (done < aFrames)
 		{
+			// While it drains (no source) the algorithm stays: what the
+			// speech algorithm holds comes out as it is, and the change comes
+			// with the next read of the source.
+			const bool wanted = switchWanted();
+			if (wanted && aRead != 0)
+			{
+				if (musicWanted() == mMusicActive)
+				{
+					// The same algorithm goes on.
+					mMode = mPendingMode;
+					continue;
+				}
+				if (!mMusicActive && mPad == 0)
+				{
+					// To the MusicStretch while the source goes on: the
+					// output the speech algorithm made goes first (below),
+					// then what it holds goes to the MusicStretch.
+					if (mNOut == 0)
+					{
+						handOver();
+						continue;
+					}
+				}
+				else if (activeEmpty())
+				{
+					// To the speech algorithm, once what the MusicStretch
+					// held has been heard; or after the end of the source.
+					if (mFadeInWanted)
+						fadeFrom = done;
+					mMode = mPendingMode;
+					switchAlgorithm(musicWanted());
+					continue;
+				}
+				else if (mMusicActive)
+				{
+					endMusic();
+				}
+			}
+			else if (!wanted && mFadeInWanted && activeEmpty())
+			{
+				// The change was taken back after the MusicStretch had
+				// faded out: it starts again with the next frames, faded in.
+				mFadeInWanted = false;
+				mFadeInLeft = (unsigned int)(mFadeFrames > 0 ? mFadeFrames : 1);
+				fadeFrom = done;
+			}
+			if (mMusicActive)
+			{
+				addChannels(aDst, aStride, done, written, mChannels);
+				const unsigned int k = mMusic->give(aDst, aStride, done, aFrames - done);
+				if (k > 0)
+				{
+					done += k;
+					continue;
+				}
+				mGiven = done;
+				if (produceMusic(aSpeed, aRead, aUserData) == EMPTY &&
+					!(switchWanted() && activeEmpty()))
+					break;
+				continue;
+			}
 			if (mConfigured)
 			{
 				// While the end of the source goes through, the last frames
@@ -379,6 +596,11 @@ namespace SoLoud
 				const unsigned int got = readSource(aRead, aUserData, BLOCK, &channels, &rate);
 				if (configure(rate, channels))
 				{
+					if (mMusicActive)
+					{
+						mMusic->append(mRead, BLOCK, got);
+						continue;
+					}
 					append(got);
 					if (got < BLOCK)
 					{
@@ -406,6 +628,7 @@ namespace SoLoud
 		}
 		// A format that came with no frames adds its channels too.
 		addChannels(aDst, aStride, done, written, mConfigured ? mChannels : mPassChannels);
+		fadeIn(aDst, aStride, fadeFrom, done, mConfigured ? mChannels : mPassChannels);
 		mGiven = 0;
 		return done;
 	}
@@ -479,6 +702,11 @@ namespace SoLoud
 					mPassChannels = umin(channels, MAX_CHANNELS);
 					return UNSUPPORTED;
 				}
+				if (mMusicActive)
+				{
+					mMusic->append(mRead, BLOCK, got);
+					return CHANGED;
+				}
 			}
 			append(got);
 			if (got < BLOCK)
@@ -489,6 +717,80 @@ namespace SoLoud
 					pad();
 			}
 		}
+	}
+
+	// Moves the MusicStretch forward by one piece of output.
+	int TimeStretch::produceMusic(double aSpeed, ReadFunction aRead, void *aUserData)
+	{
+		for (;;)
+		{
+			if (!mMusic->needsInput(aSpeed))
+			{
+				if (mMusic->produce(aSpeed))
+					return PRODUCED;
+				// A piece that has just started may need more of the source
+				// for its first output.
+				if (mMusic->isIdle() || !mMusic->needsInput(aSpeed))
+					return EMPTY;
+				continue;
+			}
+			if (mSourceShort || aRead == 0)
+			{
+				// The source has no more for now: what the stretch holds
+				// plays to its end.
+				if (mMusic->isIdle())
+					return EMPTY;
+				mMusic->end();
+				continue;
+			}
+			unsigned int channels = mChannels;
+			float rate = mSamplerate;
+			const unsigned int got = readSource(aRead, aUserData, BLOCK, &channels, &rate);
+			if (channels != mChannels || rate != mSamplerate)
+			{
+				// The source has changed format: what the stretch holds is
+				// of the old one.
+				if (!configure(rate, channels))
+				{
+					mPassFrames = got;
+					mPassOffset = 0;
+					mPassChannels = umin(channels, MAX_CHANNELS);
+					return UNSUPPORTED;
+				}
+				return takeFrames(got, aSpeed);
+			}
+			mMusic->append(mRead, BLOCK, got);
+		}
+	}
+
+	int TimeStretch::takeFrames(unsigned int aFrames, double aSpeed)
+	{
+		if (mMusicActive)
+		{
+			mMusic->append(mRead, BLOCK, aFrames);
+			return CHANGED;
+		}
+		append(aFrames);
+		if (aFrames < BLOCK)
+		{
+			if (mNIn == 0)
+				return EMPTY;
+			if (fabs(clampSpeed(aSpeed) - 1) >= 1e-5)
+				pad();
+		}
+		return CHANGED;
+	}
+
+	unsigned int TimeStretch::drain(float *aDst, unsigned int aFrames, unsigned int aStride)
+	{
+		if (!mMusicActive)
+			return read(aDst, aFrames, aStride, 1.0, 0, 0);
+		if (aDst == 0 || aFrames == 0)
+			return 0;
+		mGiven = 0;
+		const unsigned int done = mMusic->drain(aDst, aStride, 0, aFrames);
+		fadeIn(aDst, aStride, 0, done, mChannels);
+		return done;
 	}
 
 	void TimeStretch::append(unsigned int aFrames)
@@ -695,6 +997,10 @@ namespace SoLoud
 		aState->mErr = mErr;
 		aState->mPassFrames = mPassFrames;
 		aState->mPassChannels = mPassChannels;
+		aState->mMode = mMode;
+		aState->mPendingMode = mPendingMode;
+		aState->mFadeInLeft = mFadeInLeft;
+		aState->mFadeInWanted = mFadeInWanted;
 		float *d = aState->mData;
 		unsigned int c;
 		if (mConfigured)
@@ -711,8 +1017,20 @@ namespace SoLoud
 		}
 	}
 
-	TimeStretchSnapshot *TimeStretch::captureState() const
+	FilterStateSnapshot *TimeStretch::captureState() const
 	{
+		if (mMusicActive)
+		{
+			MusicStretchSnapshot *m = mMusic->captureState();
+			if (m != 0)
+			{
+				m->mMode = mMode;
+				m->mPendingMode = mPendingMode;
+				m->mFadeInLeft = mFadeInLeft;
+				m->mFadeInWanted = mFadeInWanted;
+			}
+			return m;
+		}
 		TimeStretchSnapshot *s = new (std::nothrow) TimeStretchSnapshot;
 		if (s == 0)
 			return 0;
@@ -735,6 +1053,17 @@ namespace SoLoud
 
 	bool TimeStretch::captureStateInto(FilterStateSnapshot *aState) const
 	{
+		if (mMusicActive)
+		{
+			if (!mMusic->captureStateInto(aState))
+				return false;
+			MusicStretchSnapshot *m = static_cast<MusicStretchSnapshot *>(aState);
+			m->mMode = mMode;
+			m->mPendingMode = mPendingMode;
+			m->mFadeInLeft = mFadeInLeft;
+			m->mFadeInWanted = mFadeInWanted;
+			return true;
+		}
 		if (aState == 0 || aState->mKind != &gSnapshotKind)
 			return false;
 		TimeStretchSnapshot *s = static_cast<TimeStretchSnapshot *>(aState);
@@ -746,17 +1075,42 @@ namespace SoLoud
 
 	bool TimeStretch::fitsSnapshot(const FilterStateSnapshot *aState) const
 	{
+		if (mMusicActive)
+			return mMusic->fitsSnapshot(aState);
 		return aState != 0 && aState->mKind == &gSnapshotKind &&
 			static_cast<const TimeStretchSnapshot *>(aState)->mCapacity >= snapshotCapacity();
 	}
 
-	bool TimeStretch::restoreState(const TimeStretchSnapshot *aState)
+	bool TimeStretch::restoreState(const FilterStateSnapshot *aSnapshot)
 	{
-		if (aState == 0 || mIn == 0)
+		if (MusicStretch::isSnapshot(aSnapshot))
+		{
+			const MusicStretchSnapshot *m = static_cast<const MusicStretchSnapshot *>(aSnapshot);
+			if (mRead == 0 || mMusic == 0 || !mMusic->fits(m->mSamplerate, m->mChannels))
+			{
+				reset();
+				return false;
+			}
+			mMode = MUSIC;
+			mPendingMode = m->mPendingMode == MUSIC ? MUSIC : SPEECH;
+			setFormat(m->mSamplerate, m->mChannels, true);
+			if (!mMusic->restoreState(m))
+			{
+				reset();
+				return false;
+			}
+			mFadeInLeft = umin(m->mFadeInLeft, (unsigned int)BLOCK);
+			mFadeInWanted = m->mFadeInWanted;
+			return true;
+		}
+		if (aSnapshot == 0 || aSnapshot->mKind != &gSnapshotKind || mIn == 0)
 		{
 			reset();
 			return false;
 		}
+		const TimeStretchSnapshot *aState = static_cast<const TimeStretchSnapshot *>(aSnapshot);
+		mMode = aState->mMode == MUSIC ? MUSIC : SPEECH;
+		mPendingMode = aState->mPendingMode == MUSIC ? MUSIC : SPEECH;
 		const float *d = aState->mData;
 		unsigned int c;
 		if (!aState->mConfigured)
@@ -767,15 +1121,17 @@ namespace SoLoud
 				reset();
 				return false;
 			}
-			configure(0, 0);
+			setFormat(0, 0, false);
 			for (c = 0; c < aState->mPassChannels; c++, d += aState->mPassFrames)
 				copyFloats(readBuffer(c), d, aState->mPassFrames);
 			mPassFrames = aState->mPassFrames;
 			mPassOffset = 0;
 			mPassChannels = aState->mPassChannels;
+			mFadeInLeft = umin(aState->mFadeInLeft, (unsigned int)BLOCK);
+			mFadeInWanted = aState->mFadeInWanted;
 			return true;
 		}
-		if (!configure(aState->mSamplerate, aState->mChannels) ||
+		if (!setFormat(aState->mSamplerate, aState->mChannels, false) ||
 			aState->mNIn < 0 || aState->mNIn > mInCapacity ||
 			aState->mNOut < 0 || aState->mNOut > (int)mOutStride ||
 			aState->mPad < 0 || aState->mPad > mInCapacity ||
@@ -790,6 +1146,8 @@ namespace SoLoud
 		mPrevPeriod = aState->mPrevPeriod;
 		mPrevMin = aState->mPrevMin;
 		mErr = aState->mErr == aState->mErr ? aState->mErr : 0;
+		mFadeInLeft = umin(aState->mFadeInLeft, (unsigned int)BLOCK);
+		mFadeInWanted = aState->mFadeInWanted;
 		for (c = 0; c < mChannels; c++, d += mNIn)
 			copyFloats(in(c), d, (unsigned int)mNIn);
 		for (c = 0; c < mChannels; c++, d += mNOut)

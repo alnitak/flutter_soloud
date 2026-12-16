@@ -33,6 +33,7 @@
 #include "soloud_checkpoint.h"
 // ###### flutter_soloud local patch (time stretch) ######
 #include "soloud_timestretch.h"
+#include "soloud_musicstretch.h"
 
 namespace SoLoud
 {
@@ -250,7 +251,13 @@ namespace SoLoud
 		// twice over, per snapshot type.
 		const unsigned int spares = 2 * (mMaxActiveVoices > 128 ? mMaxActiveVoices : 128);
 		mSourceSnapshotSpares.reserve(spares);
-		mFilterSnapshotSpares.reserve(spares);
+		// ###### flutter_soloud local patch (time stretch) ######
+		// The snapshots of MusicStretches, of every format, share a group,
+		// and a voice keeps one for each checkpoint and two more: room for
+		// MUSIC_SNAPSHOT_ROOM of them (about 500 MB in stereo at 48 kHz).
+		// setVoicePreservePitch_internal() makes no more than that, so that
+		// what comes back to the spares is kept, not deleted.
+		mFilterSnapshotSpares.reserve(spares > MUSIC_SNAPSHOT_ROOM ? spares : MUSIC_SNAPSHOT_ROOM);
 		for (i = 0; i < aPoolSize; i++)
 		{
 			MixCheckpoint &cp = mCheckpointPool[i];
@@ -718,9 +725,12 @@ namespace SoLoud
 			}
 			else
 			{
+				// Those of MusicStretches of other formats do not fit, and
+				// may lie above (setVoicePreservePitch_internal() counts
+				// all those that fit).
 				cv.mStretchState = aSoloud.mFilterSnapshotSpares.take(
-					[stretch](FilterStateSnapshot *s)
-					{ return stretch->fitsSnapshot(s) && stretch->captureStateInto(s); });
+					[stretch](FilterStateSnapshot *s) { return stretch->fitsSnapshot(s); },
+					[stretch](FilterStateSnapshot *s) { return stretch->captureStateInto(s); });
 			}
 			if (cv.mStretchState == NULL)
 				cv.mStretchState = stretch->captureState();
@@ -803,7 +813,7 @@ namespace SoLoud
 		if (stretch == NULL)
 			return;
 		if (aVoiceState.mStretchState != NULL)
-			stretch->restoreState(static_cast<const TimeStretchSnapshot *>(aVoiceState.mStretchState));
+			stretch->restoreState(aVoiceState.mStretchState);
 		else if (!aVoiceState.mStretchLive)
 			stretch->reset();
 	}
@@ -1496,6 +1506,183 @@ namespace SoLoud
 		// ###### flutter_soloud local patch (time stretch) ######
 		e.mBirth.mStretchState = NULL;
 		insertJournalEntry(*this, e);
+	}
+
+	// ###### flutter_soloud local patch (time stretch) ######
+	// Whether aState is a snapshot of a MusicStretch of this format.
+	static bool isMusicSnapshotOf(const FilterStateSnapshot *aState, float aSamplerate, unsigned int aChannels)
+	{
+		if (!MusicStretch::isSnapshot(aState))
+			return false;
+		const MusicStretchSnapshot *m = static_cast<const MusicStretchSnapshot *>(aState);
+		return m->mSamplerate == aSamplerate && m->mChannels == aChannels;
+	}
+
+	// Whether aVoice (NULL: one that has ended) has a MusicStretch of this
+	// format, in use or not: it may stretch with it at any time, without an
+	// allocation.
+	static bool hasMusicOf(const AudioSourceInstance *aVoice, float aSamplerate, unsigned int aChannels)
+	{
+		return aVoice != NULL && aVoice->mTimeStretch != NULL &&
+			aVoice->mTimeStretch->hasMusicFor(aSamplerate, aChannels);
+	}
+
+	// The voices that have a MusicStretch of this format.
+	static unsigned int musicVoices(const Soloud &aSoloud, float aSamplerate, unsigned int aChannels)
+	{
+		unsigned int n = 0;
+		unsigned int i;
+		for (i = 0; i < aSoloud.mHighestVoice; i++)
+		{
+			if (hasMusicOf(aSoloud.mVoice[i], aSamplerate, aChannels))
+				n++;
+		}
+		return n;
+	}
+
+	// The voice in slot aSlot if it is the one of play aPlayIndex, or NULL:
+	// that one has ended.
+	static const AudioSourceInstance *liveVoice(const Soloud &aSoloud, unsigned int aSlot, unsigned int aPlayIndex)
+	{
+		if (aSlot >= aSoloud.mHighestVoice)
+			return NULL;
+		const AudioSourceInstance *v = aSoloud.mVoice[aSlot];
+		return v != NULL && v->mPlayIndex == aPlayIndex ? v : NULL;
+	}
+
+	// The stretch snapshots aMatch accepts: the spares, and those the
+	// checkpoints and the journal hold for a voice aHolder accepts (given
+	// the voice, NULL when it has ended).
+	template <class M, class H>
+	static unsigned int countStretchSnapshots(const Soloud &aSoloud, M aMatch, H aHolder)
+	{
+		unsigned int n = aSoloud.mFilterSnapshotSpares.count(aMatch);
+		size_t i, v;
+		for (i = 0; i < aSoloud.mCheckpointPool.size(); i++)
+		{
+			const MixCheckpoint &cp = aSoloud.mCheckpointPool[i];
+			for (v = 0; v < cp.mVoices.size(); v++)
+			{
+				const CheckpointVoice &cv = cp.mVoices[v];
+				if (aMatch(cv.mStretchState) && aHolder(liveVoice(aSoloud, cv.mSlot, cv.mPlayIndex)))
+					n++;
+			}
+		}
+		for (v = 0; v < aSoloud.mRetroJournal.size(); v++)
+		{
+			const RetroJournalEntry &e = aSoloud.mRetroJournal[v];
+			if (e.mType == RetroJournalEntry::BIRTH && aMatch(e.mBirth.mStretchState) &&
+				aHolder(liveVoice(aSoloud, e.mSlot, e.mPlayIndex)))
+				n++;
+		}
+		return n;
+	}
+
+	// The snapshots of this format aMatch accepts that its voices can count
+	// on: the spares, and those the checkpoints and the journal hold for a
+	// voice that has a MusicStretch of the format, which it refills in
+	// place. Those of a voice that has ended, or has a MusicStretch of
+	// another format now, come back to the spares only as the checkpoints
+	// that hold them are written again, the oldest first, or as the journal
+	// drops its entries: not in time for the first captures of a voice that
+	// starts now.
+	template <class M>
+	static unsigned int usableMusicSnapshots(const Soloud &aSoloud, float aSamplerate, unsigned int aChannels, M aMatch)
+	{
+		return countStretchSnapshots(aSoloud, aMatch,
+			[aSamplerate, aChannels](const AudioSourceInstance *v) { return hasMusicOf(v, aSamplerate, aChannels); });
+	}
+
+	unsigned int Soloud::missingMusicSnapshots_internal(const MusicStretch &aMusic, float aSamplerate,
+		unsigned int aChannels, unsigned int aMore) const
+	{
+		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+		const unsigned int checkpoints = (unsigned int)mCheckpointPool.size();
+		if (checkpoints == 0)
+			return 0;
+		const unsigned int voices = musicVoices(*this, aSamplerate, aChannels) + aMore;
+		const unsigned int have = usableMusicSnapshots(*this, aSamplerate, aChannels,
+			[&aMusic](const FilterStateSnapshot *s) { return aMusic.fitsSnapshot(s); });
+		const unsigned int want = voices * (checkpoints + 2);
+		return want > have ? want - have : 0;
+	}
+
+	unsigned int Soloud::musicSnapshotRoom_internal() const
+	{
+		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+		// Those of every format share a group of the spares, and all of them
+		// come back to it, as their voices end: those of the voices that
+		// have ended too.
+		const unsigned int all = countStretchSnapshots(*this,
+			[](const FilterStateSnapshot *s) { return MusicStretch::isSnapshot(s); },
+			[](const AudioSourceInstance *) { return true; });
+		const unsigned int room = mFilterSnapshotSpares.room();
+		return room > all ? room - all : 0;
+	}
+
+	unsigned int Soloud::takeUnneededMusicSnapshots_internal(float aSamplerate, unsigned int aChannels,
+		unsigned int aMore, FilterStateSnapshot **aOut, unsigned int aMax)
+	{
+		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+		const unsigned int checkpoints = (unsigned int)mCheckpointPool.size();
+		if (checkpoints == 0 || aMax == 0)
+			return 0;
+		// The first format of the spares, in their order, with more snapshots
+		// than its voices need: one for each checkpoint and two more for each
+		// of them. Each format is counted at its first spare. Those its
+		// voices cannot count on yet come back later, and go with a later
+		// call.
+		float rate = 0;
+		unsigned int channels = 0;
+		unsigned int surplus = 0;
+		const FilterStateSnapshot *previous = NULL;
+		mFilterSnapshotSpares.find([&](const FilterStateSnapshot *s)
+		{
+			if (!MusicStretch::isSnapshot(s))
+				return false;
+			const MusicStretchSnapshot *m = static_cast<const MusicStretchSnapshot *>(s);
+			const float r = m->mSamplerate;
+			const unsigned int ch = m->mChannels;
+			// The spares of a format mostly lie together: one of the format
+			// of the spare before is not the first.
+			const bool again = previous != NULL && isMusicSnapshotOf(previous, r, ch);
+			previous = s;
+			if (again)
+				return false;
+			bool before = false;
+			mFilterSnapshotSpares.find([&](const FilterStateSnapshot *x)
+			{
+				if (x == s)
+					return true;
+				before = isMusicSnapshotOf(x, r, ch);
+				return before;
+			});
+			if (before)
+				return false;
+			unsigned int voices = musicVoices(*this, r, ch);
+			if (r == aSamplerate && ch == aChannels)
+				voices += aMore;
+			const unsigned int have = usableMusicSnapshots(*this, r, ch,
+				[r, ch](const FilterStateSnapshot *x) { return isMusicSnapshotOf(x, r, ch); });
+			const unsigned int want = voices * (checkpoints + 2);
+			if (have <= want)
+				return false;
+			rate = r;
+			channels = ch;
+			surplus = have - want;
+			return true;
+		});
+		unsigned int n = 0;
+		while (n < surplus && n < aMax)
+		{
+			FilterStateSnapshot *s = mFilterSnapshotSpares.take(
+				[rate, channels](FilterStateSnapshot *x) { return isMusicSnapshotOf(x, rate, channels); },
+				[](FilterStateSnapshot *) { return true; });
+			if (s == NULL)
+				break;
+			aOut[n++] = s;
+		}
+		return n;
 	}
 
 	// ###### flutter_soloud local patch (retroactive re-mix) ######

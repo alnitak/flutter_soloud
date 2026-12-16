@@ -2,9 +2,12 @@
 // (Soloud::setPreservePitch(), flutter_soloud local patch "time stretch"):
 // the relative play speed of a voice goes through its time stretch
 // (src/soloud/src/core/soloud_timestretch.cpp) instead of the resampler.
+// Each case runs with the speech algorithm, then with the music one
+// (soloud_musicstretch.cpp), where it checks what that one promises.
 //
 // Cases:
-//   api       what the switch does on every kind of voice, and its result
+//   api       what the switch does on every kind of voice, its result, and
+//             the change of algorithm while it is on
 //   group     every voice of a group gets it, also when the group changes
 //             during the call
 //   same      at speed 1 the voice gives the same samples as without it
@@ -23,44 +26,74 @@
 //   starved-tail  and it fades after the end of what the stretch gives, also
 //             at a low rate and when switched off just before
 //   stop      a scheduled stop at the same sample as without the switch
-//   switch    turned on and off while it plays, without clicks
-//   format    a source that takes its format from its data, which changes
+//   switch    turned on and off while it plays, without clicks, and from
+//             one algorithm to the other
+//   format    a source that takes its format from its data, which changes;
+//             the music mode makes its MusicStretch once the format is
+//             known, and stretches the other formats with the speech
+//             algorithm
 //   onset     such a source keeps its pitch from the first frame it gives,
-//             in the middle of a block of the mixer
+//             in the middle of a block of the mixer; with data decoded
+//             before the voice reads it, the music mode has a MusicStretch
+//             for its format
 //   alloc     the mixer does not allocate for the stretch
 //   ring      with the render-ahead ring, a rollback puts every stretch back
 //             as it was: the window mixed again is the same, sample for
 //             sample, also across births, speed changes, pauses and a stop
 //             placed at the playhead; the checkpoints do not allocate once
 //             they have their snapshots
-//   retro     a speed change, fade or oscillation, a pause and a stop
-//             placed at the playhead while the ring holds frames after it:
-//             the same samples as when made with nothing ahead
+//   retro     speed changes, a speed fade, a pause and a stop placed at
+//             the playhead while the ring holds frames after it: the same
+//             samples as when made with nothing ahead
 //   spares    the checkpoints do not give a stretch a spare snapshot too
 //             small for it, which a speed change would make them replace
+//   spares-many  (music only) the checkpoints do not allocate snapshots of
+//             MusicStretches: voices switched on in the same window, alone
+//             or as a group, of two formats, or back to the music algorithm
+//   install   (music only) a MusicStretch given to a voice that stretched
+//             with the speech algorithm in the music mode: no checkpoint
+//             that holds the voice as it was can be restored
+//   spares-race  (music only) two voices of a format switched on at the same
+//             time, from two threads: the spares get the snapshots of both
+//   spares-free  (music only) the spares no voice needs are freed by the next
+//             call: of a format no voice has any more, also past 16 formats,
+//             and beyond what the voices of a format need, which keep those
+//             they have; a voice that starts while voices of its format that
+//             have ended still hold their snapshots gets its own; a voice
+//             whose snapshots would not fit in the spares, all formats
+//             together, gets no MusicStretch
 //
 // The first output frame of a voice is always silent: the resampler starts
 // from the block before the first one, which is empty.
 //
 // Device: none (SoLoud's null driver, mixed by hand). Assets: none.
 //
-//   ./test/common/preserve_pitch_test.sh [--asan] [--strict] [case]
+//   ./test/common/preserve_pitch_test.sh [--asan] [--strict] [--speech|--music] [case]
 //
-// --strict makes the checks marked KNOWN BUG fail the run.
+// --strict makes the checks marked KNOWN BUG fail the run. --speech or
+// --music runs the cases with that algorithm only.
 
+#include "device_lifecycle_test_hooks.h"
 #include "soloud.h"
 #include "soloud_audiosource.h"
 #include "soloud_bus.h"
 #include "soloud_echofilter.h"
+#include "soloud_musicstretch.h"
+#include "soloud_timestretch.h"
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
+#include <mutex>
 #include <new>
 #include <string>
+#include <thread>
 #include <vector>
 
 // ---- Allocation counter ----------------------------------------------------
@@ -139,6 +172,45 @@ bool gStrict = false;
 constexpr unsigned int kRate = 48000;   // mixing rate
 constexpr unsigned int kBlock = 512;    // frames per mix() call
 const double kPi = 3.14159265358979323846;
+
+// The algorithm the cases turn on: main() runs each case with both.
+unsigned int gMode = SoLoud::TimeStretch::SPEECH;
+bool music() { return gMode == SoLoud::TimeStretch::MUSIC; }
+
+// The output latency of the music algorithm at aRate, in source frames: a
+// piece plays that many first frames at speed 1 (see MusicStretch).
+double musicLatency(float aRate)
+{
+    SoLoud::MusicStretch m;
+    return m.init(aRate, 1, false) == SoLoud::SO_NO_ERROR ? m.getOutputLatency() : 0;
+}
+
+// The most the music algorithm reads of its source ahead of what is heard,
+// in seconds of the source at aRate: its two latencies (the first output
+// latency of a piece plays at speed 1, which makes up for the second), the
+// 5 ms it keeps back to fade an end, the rest of a read of the source, and
+// at the speed the output it holds and what the mixer holds of it.
+double musicLead(float aRate, double aSpeed)
+{
+    SoLoud::MusicStretch m;
+    if (m.init(aRate, 1, false) != SoLoud::SO_NO_ERROR)
+        return 0;
+    const double fade = std::min(std::max(std::lround(aRate * 0.005), 1L), (long)SoLoud::MusicStretch::BLOCK);
+    return (m.getInputLatency() + m.getOutputLatency() + fade + SoLoud::MusicStretch::BLOCK - 1 +
+            aSpeed * (SoLoud::MusicStretch::CHUNK_FRAMES + SAMPLE_GRANULARITY)) /
+        aRate;
+}
+
+// The frames a piece of aFrames source frames lasts at aSpeed: its length
+// divided by the speed, and with the music algorithm its first output
+// latency at speed 1.
+double pieceFrames(double aFrames, double aSpeed, float aRate)
+{
+    if (!music())
+        return aFrames / aSpeed;
+    const double l = musicLatency(aRate);
+    return aFrames <= l ? aFrames : l + (aFrames - l) / aSpeed;
+}
 
 // ---- Test sounds ------------------------------------------------------------
 
@@ -349,7 +421,20 @@ bool StreamInstance::hasEnded()
 
 // A source that takes its format from its data, as a stream of
 // BufferType::AUTO: it learns it in a read, and a script changes it later.
+// The data of a step comes with the read it starts at; with mPublished, the
+// data of the first step has come before (the stream has decoded it), and
+// the voice has not read it yet: dataFormat() gives its format.
 struct Auto;
+
+// What a checkpoint saves of it: where it reads, and its reads, which give
+// its format.
+const char kAutoSnapshotKind = 0;
+struct AutoSnapshot : SoLoud::SourceStateSnapshot
+{
+    AutoSnapshot() { mKind = &kAutoSnapshotKind; }
+    unsigned int mOffset = 0;
+    unsigned int mReads = 0;
+};
 
 struct AutoInstance : SoLoud::AudioSourceInstance
 {
@@ -357,6 +442,15 @@ struct AutoInstance : SoLoud::AudioSourceInstance
     unsigned int getAudio(float *aBuffer, unsigned int aSamples, unsigned int aStride) override;
     bool hasEnded() override { return false; }
     bool takesFormatFromData() override { return true; }
+    bool dataFormat(float &aRate, unsigned int &aChannels) override;
+    // Restorable when the source says so (mRestorable).
+    SoLoud::SourceStateSnapshot *captureSourceState() override;
+    bool captureSourceStateInto(SoLoud::SourceStateSnapshot *aState) override;
+    void restoreSourceState(SoLoud::SourceStateSnapshot *aState) override
+    {
+        mOffset = static_cast<AutoSnapshot *>(aState)->mOffset;
+        mReads = static_cast<AutoSnapshot *>(aState)->mReads;
+    }
     Auto &mAuto;
     unsigned int mOffset = 0;
     unsigned int mReads = 0;
@@ -373,16 +467,55 @@ struct Auto : SoLoud::AudioSource
     }
     ~Auto() override { stop(); }
     SoLoud::AudioSourceInstance *createInstance() override { return new AutoInstance(*this); }
+    // The step of read aRead, or nullptr before the first.
+    const Step *stepFor(unsigned int aRead) const
+    {
+        const Step *step = nullptr;
+        for (const Step &s : mSteps)
+            if (aRead >= s.mFromRead)
+                step = &s;
+        return step;
+    }
     std::vector<Step> mSteps;
+    bool mPublished = false;
+    bool mRestorable = false;
 };
+
+bool AutoInstance::dataFormat(float &aRate, unsigned int &aChannels)
+{
+    const Auto::Step *step = mAuto.stepFor(mReads);
+    if (step == nullptr && mAuto.mPublished && !mAuto.mSteps.empty())
+        step = &mAuto.mSteps.front();
+    if (step == nullptr || step->mChannels == 0)
+        return false;
+    aRate = step->mRate;
+    aChannels = step->mChannels;
+    return true;
+}
+
+SoLoud::SourceStateSnapshot *AutoInstance::captureSourceState()
+{
+    if (!mAuto.mRestorable)
+        return nullptr;
+    AutoSnapshot *s = new AutoSnapshot;
+    s->mOffset = mOffset;
+    s->mReads = mReads;
+    return s;
+}
+
+bool AutoInstance::captureSourceStateInto(SoLoud::SourceStateSnapshot *aState)
+{
+    if (!mAuto.mRestorable || aState == nullptr || aState->mKind != &kAutoSnapshotKind)
+        return false;
+    static_cast<AutoSnapshot *>(aState)->mOffset = mOffset;
+    static_cast<AutoSnapshot *>(aState)->mReads = mReads;
+    return true;
+}
 
 unsigned int AutoInstance::getAudio(float *aBuffer, unsigned int aSamples, unsigned int aStride)
 {
     const unsigned int read = mReads++;
-    const Auto::Step *step = nullptr;
-    for (const Auto::Step &s : mAuto.mSteps)
-        if (read >= s.mFromRead)
-            step = &s;
+    const Auto::Step *step = mAuto.stepFor(read);
     if (step == nullptr)
         return 0;  // no data yet
     if (step->mRate != mBaseSamplerate || step->mChannels != mChannels)
@@ -448,21 +581,36 @@ SoLoud::handle start(SoLoud::Soloud &s, SoLoud::AudioSource &aSound, bool aPrese
 {
     const SoLoud::handle h = s.play(aSound, 1, 0, true);
     if (aPreserve)
-        s.setPreservePitch(h, true);
+        s.setPreservePitch(h, true, gMode);
     s.setRelativePlaySpeed(h, aSpeed);
     s.setPause(h, false);
     return h;
 }
 
+// Whether the stretch of the voice stretches with its MusicStretch now.
+bool usesMusic(SoLoud::Soloud &s, SoLoud::handle h)
+{
+    s.lockAudioMutex_internal();
+    const int slot = s.getVoiceFromHandle_internal(h);
+    const bool uses = slot >= 0 && s.mVoice[slot]->mTimeStretch != nullptr &&
+        s.mVoice[slot]->mTimeStretch->usesMusic();
+    s.unlockAudioMutex_internal();
+    return uses;
+}
+
 // The longest period the stretch looks for, at 65 Hz, in output frames.
 const double kLongestPeriod = kRate / 65.0;
 
-// Silent frames in [1, aTo]: frame 0 always is (see the top).
+// Silent frames in [1, aTo]: frame 0 always is (see the top). The noise of
+// the tests lies in 0.2-0.5, so a sample near 0 is a gap. The music
+// algorithm does not keep that offset at low speeds and its output crosses
+// 0 (at 0.05x, 6 samples in 145000 come within 1e-5 of it): there a gap is
+// a frame at exactly 0, what the engine plays when the stretch gives none.
 int silentFrames(const std::vector<float> &aOut, int aTo)
 {
     int n = 0;
     for (int i = 1; i <= aTo && i < (int)aOut.size(); i++)
-        if (std::fabs(aOut[(size_t)i]) < 1e-6f)
+        if (music() ? aOut[(size_t)i] == 0.f : std::fabs(aOut[(size_t)i]) < 1e-6f)
             n++;
     return n;
 }
@@ -525,39 +673,47 @@ void testApi()
     Sound sound(TONE, 44100, 2, 2.0);
     const SoLoud::handle h = s.play(sound, 1, 0, true);
     EXPECT(!s.getPreservePitch(h), "off by default");
-    EXPECT(s.setPreservePitch(h, true) == SoLoud::SO_NO_ERROR, "turned on");
+    EXPECT(s.setPreservePitch(h, true, gMode) == SoLoud::SO_NO_ERROR, "turned on");
     EXPECT(s.getPreservePitch(h), "on");
-    EXPECT(s.setPreservePitch(h, true) == SoLoud::SO_NO_ERROR, "turned on twice");
+    EXPECT(s.setPreservePitch(h, true, gMode) == SoLoud::SO_NO_ERROR, "turned on twice");
     EXPECT(s.setPreservePitch(h, false) == SoLoud::SO_NO_ERROR, "turned off");
     EXPECT(!s.getPreservePitch(h), "off");
     EXPECT(s.setPreservePitch(h, false) == SoLoud::SO_NO_ERROR, "turned off twice");
-    EXPECT(s.setPreservePitch(h, true) == SoLoud::SO_NO_ERROR && s.getPreservePitch(h),
+    EXPECT(s.setPreservePitch(h, true, gMode) == SoLoud::SO_NO_ERROR && s.getPreservePitch(h),
            "on again with the stretch it has");
     EXPECT(s.getRelativePlaySpeed(h) == 1.0f, "the speed is left alone");
+    // The other algorithm while on, and back; a mode that is neither.
+    const unsigned int other = music() ? SoLoud::TimeStretch::SPEECH : SoLoud::TimeStretch::MUSIC;
+    EXPECT(s.setPreservePitch(h, true, other) == SoLoud::SO_NO_ERROR && s.getPreservePitch(h),
+           "the other mode while on");
+    EXPECT(s.setPreservePitch(h, true, gMode) == SoLoud::SO_NO_ERROR && s.getPreservePitch(h),
+           "back to its mode");
+    EXPECT(s.setPreservePitch(h, true, 2) == SoLoud::INVALID_PARAMETER && s.getPreservePitch(h),
+           "a mode that is neither");
 
-    EXPECT(s.setPreservePitch(0xfffffff, true) == SoLoud::INVALID_PARAMETER, "invalid handle");
+    EXPECT(s.setPreservePitch(0xfffffff, true, gMode) == SoLoud::INVALID_PARAMETER, "invalid handle");
     EXPECT(!s.getPreservePitch(0xfffffff), "invalid handle reads false");
 
     // Excluded voices: no effect, and the switch reads false.
     SoLoud::Bus bus;
     const SoLoud::handle hb = s.play(bus);
-    EXPECT(s.setPreservePitch(hb, true) == SoLoud::NOT_IMPLEMENTED, "a bus");
+    EXPECT(s.setPreservePitch(hb, true, gMode) == SoLoud::NOT_IMPLEMENTED, "a bus");
     EXPECT(!s.getPreservePitch(hb), "a bus reads false");
     EXPECT(s.setPreservePitch(hb, false) == SoLoud::SO_NO_ERROR, "off on a bus");
     Direct direct;
     const SoLoud::handle hd = s.play(direct, 1, 0, true);
-    EXPECT(s.setPreservePitch(hd, true) == SoLoud::NOT_IMPLEMENTED, "a realtime source");
+    EXPECT(s.setPreservePitch(hd, true, gMode) == SoLoud::NOT_IMPLEMENTED, "a realtime source");
     EXPECT(!s.getPreservePitch(hd), "a realtime source reads false");
     Sound low(TONE, 7999, 1, 0.5);
     const SoLoud::handle hl = s.play(low, 1, 0, true);
-    EXPECT(s.setPreservePitch(hl, true) == SoLoud::NOT_IMPLEMENTED, "under 8 kHz");
+    EXPECT(s.setPreservePitch(hl, true, gMode) == SoLoud::NOT_IMPLEMENTED, "under 8 kHz");
     EXPECT(!s.getPreservePitch(hl), "under 8 kHz reads false");
     Sound high(TONE, 192001, 1, 0.1);
     const SoLoud::handle hh = s.play(high, 1, 0, true);
-    EXPECT(s.setPreservePitch(hh, true) == SoLoud::NOT_IMPLEMENTED, "over 192 kHz");
+    EXPECT(s.setPreservePitch(hh, true, gMode) == SoLoud::NOT_IMPLEMENTED, "over 192 kHz");
     Sound edge(TONE, 8000, 8, 0.1);
     const SoLoud::handle he = s.play(edge, 1, 0, true);
-    EXPECT(s.setPreservePitch(he, true) == SoLoud::SO_NO_ERROR && s.getPreservePitch(he),
+    EXPECT(s.setPreservePitch(he, true, gMode) == SoLoud::SO_NO_ERROR && s.getPreservePitch(he),
            "8 kHz with 8 channels");
 
     // A group: every voice of it.
@@ -566,10 +722,10 @@ void testApi()
     const SoLoud::handle h2 = s.play(sound, 1, 0, true);
     s.addVoiceToGroup(g, h1);
     s.addVoiceToGroup(g, h2);
-    EXPECT(s.setPreservePitch(g, true) == SoLoud::SO_NO_ERROR, "a group");
+    EXPECT(s.setPreservePitch(g, true, gMode) == SoLoud::SO_NO_ERROR, "a group");
     EXPECT(s.getPreservePitch(h1) && s.getPreservePitch(h2), "each voice of the group");
     s.addVoiceToGroup(g, hb);
-    EXPECT(s.setPreservePitch(g, true) == SoLoud::NOT_IMPLEMENTED, "a group with a bus in it");
+    EXPECT(s.setPreservePitch(g, true, gMode) == SoLoud::NOT_IMPLEMENTED, "a group with a bus in it");
     EXPECT(s.setPreservePitch(g, false) == SoLoud::SO_NO_ERROR, "a group off");
     EXPECT(!s.getPreservePitch(h1) && !s.getPreservePitch(h2), "each voice of the group off");
     s.destroyVoiceGroup(g);
@@ -578,11 +734,11 @@ void testApi()
     // (no channels): the switch waits for it.
     Auto unknown(44100, 0, {{2, 22050, 1}});
     const SoLoud::handle ha = s.play(unknown, 1, 0, true);
-    EXPECT(s.setPreservePitch(ha, true) == SoLoud::SO_NO_ERROR, "format still unknown");
+    EXPECT(s.setPreservePitch(ha, true, gMode) == SoLoud::SO_NO_ERROR, "format still unknown");
     EXPECT(s.getPreservePitch(ha), "reads true while the format is unknown");
     Auto tooHigh(44100, 0, {{1, 250000, 1}});
     const SoLoud::handle hx = s.play(tooHigh, 1, 0, true);
-    EXPECT(s.setPreservePitch(hx, true) == SoLoud::SO_NO_ERROR, "format not known yet");
+    EXPECT(s.setPreservePitch(hx, true, gMode) == SoLoud::SO_NO_ERROR, "format not known yet");
     s.setPause(ha, false);
     s.setPause(hx, false);
     s.setRelativePlaySpeed(hx, 1.5f);
@@ -599,22 +755,43 @@ void testSame()
             {
                 // Both channels: a stereo source sends its second one to the
                 // right.
-                unsigned long long hash[2][2] = {{0, 0}, {0, 0}};
+                std::vector<float> out[2][2];
+                unsigned int frames = 0;
                 for (int on = 0; on < 2; on++)
                 {
                     Engine e;
-                    std::vector<float> right;
-                    e.mRight = &right;
+                    e.mRight = &out[on][1];
                     Sound sound(kind, rate, channels, 1.5);
+                    frames = sound.mFrames;
                     start(e.s, sound, on != 0, 1.0f);
-                    hash[on][0] = hashOf(e.render(kRate * 2));
-                    hash[on][1] = hashOf(right);
+                    out[on][0] = e.render(kRate * 2);
                 }
-                EXPECT(hash[0][0] == hash[1][0], "speed 1 is the same at %.0f Hz, %u channels, kind %d",
-                       rate, channels, (int)kind);
-                EXPECT(hash[0][1] == hash[1][1],
-                       "speed 1 is the same on the right at %.0f Hz, %u channels, kind %d",
-                       rate, channels, (int)kind);
+                for (int side = 0; side < 2; side++)
+                {
+                    const char *where = side ? " on the right" : "";
+                    if (!music())
+                    {
+                        EXPECT(hashOf(out[0][side]) == hashOf(out[1][side]),
+                               "speed 1 is the same%s at %.0f Hz, %u channels, kind %d", where, rate,
+                               channels, (int)kind);
+                        continue;
+                    }
+                    // The music algorithm: the same but for rounding, and for
+                    // its last 5 ms, which fade out.
+                    const size_t end = (size_t)(frames * (double)kRate / rate);
+                    const size_t faded = end - (size_t)(0.005 * kRate) - 8;
+                    double apart = 0, after = 0;
+                    for (size_t i = 0; i < out[0][side].size() && i < out[1][side].size(); i++)
+                    {
+                        if (i < faded)
+                            apart = std::max(apart, (double)std::fabs(out[0][side][i] - out[1][side][i]));
+                        else if (i > end + 8)
+                            after = std::max(after, (double)std::fabs(out[1][side][i]));
+                    }
+                    EXPECT(apart <= 1e-5 && after == 0,
+                           "speed 1%s at %.0f Hz, %u channels, kind %d: %.3g apart, %.3g after the end",
+                           where, rate, channels, (int)kind, apart, after);
+                }
             }
 }
 
@@ -631,7 +808,7 @@ void testDuration()
         Engine e;
         Sound sound(NOISE, kRate, 1, seconds);
         const SoLoud::handle h = start(e.s, sound, true, speed);
-        const double expected = sound.mFrames / (double)speed;
+        const double expected = pieceFrames(sound.mFrames, speed, kRate);
         unsigned int endedAt = 0;
         const std::vector<float> out = e.render((unsigned int)(expected + kRate), [&](unsigned int frame) {
             if (endedAt == 0 && !e.s.isValidVoiceHandle(h))
@@ -640,8 +817,11 @@ void testDuration()
         // Frame 0 is silent: the sound ends one frame late.
         const int last = lastNonSilent(out);
         const double error = (last - expected) / kRate;
-        EXPECT(error <= 1.0 / kRate && -error <= kLongestPeriod / kRate,
-               "speed %.2f: the audio ends %.1f ms off", speed, error * 1000);
+        // The music algorithm cuts its output where it is due, within two
+        // source frames, and fades it out to there.
+        const bool within = music() ? std::fabs(last - expected) <= 2 + 2 / speed
+                                    : error <= 1.0 / kRate && -error <= kLongestPeriod / kRate;
+        EXPECT(within, "speed %.2f: the audio ends %.1f ms off", speed, error * 1000);
         EXPECT(endedAt > 0 && endedAt <= (unsigned int)expected + 3 * kBlock,
                "speed %.2f: the voice ends at %u, the sound at %.0f", speed, endedAt, expected);
         const int tail = (int)((2 * kLongestPeriod + kBlock) / speed) + (int)kBlock;
@@ -666,7 +846,7 @@ void testPitch()
                 const double want = on ? f : f * speed;
                 // The period is a whole number of source frames.
                 const double period = std::floor(rate / f);
-                const double tolerance = on
+                const double tolerance = on && !music()
                     ? std::fabs(speed - 1) / (2 * period) + std::pow(2.0, 1 / 1200.0) - 1
                     : 0.001;
                 EXPECT(std::fabs(measured / want - 1) <= tolerance,
@@ -691,7 +871,7 @@ void testDoppler()
         e.s.set3dSourceDopplerFactor(h, 1.0f);
         e.s.set3dSourceMinMaxDistance(h, 1, 1000);
         if (on)
-            e.s.setPreservePitch(h, true);
+            e.s.setPreservePitch(h, true, gMode);
         e.s.setRelativePlaySpeed(h, 2.0f);
         e.s.setPause(h, false);
         e.s.update3dAudio();
@@ -757,20 +937,23 @@ void testLoop()
     for (float speed : {0.7f, 1.7f})
     {
         Engine e;
-        Sound sound(NOISE, 44100, 1, 0.3);
+        // The loop region is longer than twice the music algorithm's lead
+        // (musicLead()), which keeps the wrap of the error apart from it.
+        Sound sound(NOISE, 44100, 1, music() ? 0.6 : 0.3);
         const SoLoud::handle h = e.s.play(sound, 1, 0, true);
         const double loopPoint = 0.05;
         e.s.setLooping(h, true);
         e.s.setLoopPoint(h, loopPoint);
-        e.s.setPreservePitch(h, true);
+        e.s.setPreservePitch(h, true, gMode);
         e.s.setRelativePlaySpeed(h, speed);
         e.s.setPause(h, false);
         // The position against the time heard times the speed, wrapped into
         // the loop region. A wrap seeks the source, which sets the position to
         // the point the stretch reads at: up to 31 ms of the source ahead of
         // what is heard (it reads twice the longest period ahead), plus a
-        // block and a period, as the setPreservePitch dartdoc says. It must
-        // not drift further with every wrap.
+        // block and a period, as the setPreservePitch dartdoc says; with the
+        // music algorithm up to musicLead(). It must not drift further with
+        // every wrap.
         const double length = sound.mFrames / 44100.0;
         const double region = length - loopPoint;
         double worst = 0;
@@ -787,7 +970,8 @@ void testLoop()
         const int gaps = silentFrames(out, (int)out.size() - 1);
         EXPECT(gaps == 0, "speed %.1f: %d silent frames in a loop", speed, gaps);
         EXPECT(e.s.isValidVoiceHandle(h), "speed %.1f: the loop plays on", speed);
-        const double limit = 0.031 + (kBlock + kLongestPeriod) / kRate * speed;
+        const double limit =
+            music() ? musicLead(44100, speed) : 0.031 + (kBlock + kLongestPeriod) / kRate * speed;
         std::printf("  speed %.1f: the position is up to %.1f ms of the sound from the time "
                     "heard times the speed\n",
                     speed, worst * 1000);
@@ -812,7 +996,7 @@ void testLoop()
             e.s.setLoopEndPoint(h, 0.24633);
             if (fade)
                 e.s.setLoopFadeTime(h, 0.005);
-            e.s.setPreservePitch(h, true);
+            e.s.setPreservePitch(h, true, gMode);
             e.s.setRelativePlaySpeed(h, speed);
             e.s.setPause(h, false);
             const std::vector<float> out = e.render(2 * kRate);
@@ -827,10 +1011,13 @@ void testLoop()
                "speed %.1f: a step of %.3f at a faded wrap, the tone steps %.3f (%.3f without "
                "the fade)",
                speed, steps[1], tone, steps[0]);
-        EXPECT(steps[0] > 1.5 * tone,
-               "speed %.1f: without the fade no wrap jumps (step %.3f, the tone %.3f): the case "
-               "shows nothing",
-               speed, steps[0], tone);
+        // The music algorithm spreads a jump of its source over its window:
+        // there a wrap without the fade need not step.
+        if (!music())
+            EXPECT(steps[0] > 1.5 * tone,
+                   "speed %.1f: without the fade no wrap jumps (step %.3f, the tone %.3f): the case "
+                   "shows nothing",
+                   speed, steps[0], tone);
     }
 }
 
@@ -847,7 +1034,7 @@ void testEnd()
             ? e.s.play3d(sound, 0, 0, 0, 0, 0, 0, 0.0005f, true)
             : e.s.play(sound, 1.0f, 0, true);
         e.s.setInaudibleBehavior(h, true, false);
-        e.s.setPreservePitch(h, true);
+        e.s.setPreservePitch(h, true, gMode);
         e.s.setRelativePlaySpeed(h, 0.5f);
         e.s.setPause(h, false);
         if (inaudible)
@@ -857,7 +1044,7 @@ void testEnd()
             if (endedAt == 0 && !e.s.isValidVoiceHandle(h))
                 endedAt = frame;
         });
-        const double expected = sound.mFrames / 0.5;
+        const double expected = pieceFrames(sound.mFrames, 0.5, kRate);
         EXPECT(endedAt >= expected - kLongestPeriod && endedAt <= expected + 3 * kBlock,
                "%s: the voice ends at %u, expected about %.0f",
                inaudible ? "inaudible" : "audible", endedAt, expected);
@@ -879,10 +1066,11 @@ void testEnd()
         const int last = lastNonSilent(out);
         EXPECT(silentFrames(out, last) == 0, "turned off: %d silent frames", silentFrames(out, last));
         // Every frame of the source is played at 0.5x, so the sound lasts
-        // twice its length; but the frames the stretch had already made
-        // longer come out first, and the resampler makes them longer again:
-        // up to its output buffer (a block and two periods) more.
-        const double expected = sound.mFrames / 0.5;
+        // twice its length (the music algorithm played its first frames at
+        // speed 1); but the frames the stretch had already made longer come
+        // out first, and the resampler makes them longer again: up to its
+        // output buffer (a block and two periods) more.
+        const double expected = pieceFrames(sound.mFrames, 0.5, kRate);
         EXPECT(last >= expected - kLongestPeriod && last <= expected + 3 * kLongestPeriod + kBlock,
                "turned off: lasts %d frames, expected %.0f and up to a block more", last, expected);
         EXPECT(!e.s.isValidVoiceHandle(h), "turned off: the voice ended");
@@ -894,7 +1082,8 @@ void testStarved()
     // A stream that runs out of data within a read of the mixer: the gap
     // fade fades the end of its data, the stretch plays what it holds, and
     // the voice pauses without a click. Ending exactly at the end of a read,
-    // the data has no fade: bug P18, with or without the switch.
+    // the data has no fade: bug P18, with or without the switch (the music
+    // algorithm fades the end of what it gets itself).
     for (int aligned = 0; aligned < 2; aligned++)
         for (int on = 0; on < 2; on++)
             for (float speed : {0.5f, 1.0f, 1.5f})
@@ -903,7 +1092,11 @@ void testStarved()
                 const unsigned int data = 20 * kBlock + (aligned ? 0 : 300);
                 Stream stream(e.s, data);
                 const SoLoud::handle h = start(e.s, stream, on != 0, speed);
-                const unsigned int runsOut = (unsigned int)(data / speed);
+                const unsigned int runsOut =
+                    (unsigned int)(on ? pieceFrames(data, speed, kRate) : data / speed);
+                // The music algorithm cuts its output where it is due, within
+                // two source frames.
+                const int late = on && music() ? 2 + (int)(2 / speed) : 1;
                 const std::vector<float> out = e.render(runsOut + 20 * kBlock);
                 const char *what = on ? "on" : "off";
                 EXPECT(stream.mStarvations > 0, "%s, speed %.1f: the stream ran out", what, speed);
@@ -911,26 +1104,29 @@ void testStarved()
                 // It played what the stretch held: audio up to about where
                 // the data ran out, and no gap before.
                 const int last = lastNonSilent(out);
-                EXPECT(last >= (int)runsOut - (int)kLongestPeriod - (int)kBlock && last <= (int)runsOut + 1,
+                EXPECT(last >= (int)runsOut - (int)kLongestPeriod - (int)kBlock && last <= (int)runsOut + late,
                        "%s, speed %.1f: plays up to %d, the data lasts to %u", what, speed, last, runsOut);
                 const int gaps = silentFrames(out, last - (int)(0.02 * kRate));
                 EXPECT(gaps == 0, "%s, speed %.1f: %d silent frames before the data ran out", what, speed, gaps);
                 // Without a click: the noise moves by at most 0.3 a frame,
                 // scaled by the pan; and its last frames fade to silence,
                 // where a cut jumps from at least 0.13 (0.2 panned and
-                // scaled) to 0.
+                // scaled) to 0. The music algorithm makes new noise, whose
+                // steps are larger (0.30 seen): with it only the fade counts.
                 const double step = maxStep(out, (size_t)std::max(1, last - (int)kRate / 10), out.size());
+                const bool smooth = (on && music()) || step < 0.3 * 0.71;
                 double tail = 0;
                 for (int i = std::max(0, last - 4); i <= last; i++)
                     tail = std::max(tail, (double)std::fabs(out[(size_t)i]));
-                if (aligned)
-                    KNOWN_BUG("P18", step < 0.3 * 0.71 && tail < 0.02,
+                // The music algorithm fades the end of what it gets itself.
+                if (aligned && !(on && music()))
+                    KNOWN_BUG("P18", smooth && tail < 0.02,
                               "%s, speed %.1f: a step of %.3f, last frames up to %.3f where the data "
                               "ends with a read", what, speed, step, tail);
                 else
-                    EXPECT(step < 0.3 * 0.71 && tail < 0.02,
-                           "%s, speed %.1f: a step of %.3f, last frames up to %.3f where it stops",
-                           what, speed, step, tail);
+                    EXPECT(smooth && tail < 0.02,
+                           "%s, speed %.1f: a step of %.3f, last frames up to %.3f where it stops%s",
+                           what, speed, step, tail, aligned ? " (the data ends with a read)" : "");
 
                 // More data: it plays again.
                 stream.mAvailable += 20 * kBlock;
@@ -1020,7 +1216,7 @@ void testSwitch()
         const std::vector<float> out = e.render(4 * kRate, [&](unsigned int frame) {
             const unsigned int b = frame / kBlock;
             if (b % 37 == 10)
-                e.s.setPreservePitch(h, true);
+                e.s.setPreservePitch(h, true, gMode);
             if (b % 37 == 29)
                 e.s.setPreservePitch(h, false);
         });
@@ -1030,6 +1226,28 @@ void testSwitch()
         const double step = maxStep(out, kBlock, out.size());
         EXPECT(step <= 1.5 * tone, "speed %.1f: a step of %.4f, the tone's is %.4f", speed, step, tone);
     }
+    // The algorithm changed while it plays: from speech to music without a
+    // gap, from music to speech faded out and in, without a step either.
+    if (music())
+        for (float speed : {0.6f, 1.5f})
+        {
+            Engine e(SoLoud::Soloud::RESAMPLER_CATMULLROM);
+            const double f = 150;
+            Sound sound(TONE, 44100, 1, 6.0, f);
+            const SoLoud::handle h = start(e.s, sound, true, speed);
+            const std::vector<float> out = e.render(4 * kRate, [&](unsigned int frame) {
+                const unsigned int b = frame / kBlock;
+                if (b % 29 == 7)
+                    e.s.setPreservePitch(h, true, SoLoud::TimeStretch::SPEECH);
+                if (b % 29 == 21)
+                    e.s.setPreservePitch(h, true, SoLoud::TimeStretch::MUSIC);
+            });
+            const double tone = 0.5 * 0.7072 * 2 * kPi * f / kRate;
+            const double step = maxStep(out, kBlock, out.size());
+            EXPECT(step <= 1.5 * tone, "speed %.1f, changing mode: a step of %.4f, the tone's is %.4f",
+                   speed, step, tone);
+            EXPECT(e.s.getPreservePitch(h), "speed %.1f, changing mode: off", speed);
+        }
 }
 
 void testFormat()
@@ -1037,19 +1255,32 @@ void testFormat()
     // Unknown format (no channels), then 22050 Hz mono, then 96 kHz with 8
     // channels, then 300 kHz (unsupported: the resampler applies the speed
     // again), then 16 kHz stereo. The steps count the reads of the source.
+    // The music mode has no MusicStretch while the format is unknown: it is
+    // turned on again once the voice has 22050 Hz mono, and the speech
+    // algorithm stretches the formats after it, which that MusicStretch does
+    // not fit.
     Engine e;
     Auto source(44100, 0, {{2, 22050, 1}, {40, 96000, 8}, {120, 300000, 2}, {300, 16000, 2}});
     const SoLoud::handle h = e.s.play(source, 1, 0, true);
-    EXPECT(e.s.setPreservePitch(h, true) == SoLoud::SO_NO_ERROR, "turned on");
+    EXPECT(e.s.setPreservePitch(h, true, gMode) == SoLoud::SO_NO_ERROR, "turned on");
     EXPECT(e.s.getPreservePitch(h), "on while the format is unknown");
     e.s.setRelativePlaySpeed(h, 1.5f);
     e.s.setPause(h, false);
-    // Each format as the voice had it after a block, and the switch.
-    struct Seen { unsigned int mFrame; float mRate; bool mOn; };
+    // Each format as the voice had it after a block, the switch, and the
+    // algorithm.
+    struct Seen { unsigned int mFrame; float mRate; bool mOn; bool mMusic; };
     std::vector<Seen> seen;
+    bool again = false;
     const std::vector<float> out = e.render(6 * kRate, [&](unsigned int frame) {
-        if (frame > 0)
-            seen.push_back({frame, e.s.getSamplerate(h), e.s.getPreservePitch(h)});
+        if (frame == 0)
+            return;
+        const float rate = e.s.getSamplerate(h);
+        if (music() && !again && std::fabs(rate - 22050) < 1)
+        {
+            again = true;
+            EXPECT(e.s.setPreservePitch(h, true, gMode) == SoLoud::SO_NO_ERROR, "turned on again");
+        }
+        seen.push_back({frame, rate, e.s.getPreservePitch(h), usesMusic(e.s, h)});
     });
     auto saw = [&](float aRate, bool aOn) {
         for (const Seen &x : seen)
@@ -1057,10 +1288,20 @@ void testFormat()
                 return true;
         return false;
     };
+    auto sawMusic = [&](float aRate) {
+        for (const Seen &x : seen)
+            if (std::fabs(x.mRate - aRate) < 1 && x.mMusic)
+                return true;
+        return false;
+    };
     EXPECT(saw(22050, true), "22050 Hz mono: on");
     EXPECT(saw(96000, true), "96 kHz, 8 channels: on");
     EXPECT(saw(300000, false) && !saw(300000, true), "300 kHz: no effect");
     EXPECT(saw(16000, true), "16 kHz stereo: on again");
+    EXPECT(sawMusic(22050) == music(), "22050 Hz mono: the music algorithm %s",
+           music() ? "never" : "in the speech mode");
+    EXPECT(!sawMusic(96000) && !sawMusic(16000), "the music algorithm in a format its MusicStretch "
+           "does not fit");
     // The tone of 300 Hz keeps its pitch where the stretch plays it, and the
     // resampler raises it by the speed at 300 kHz. Measured in the blocks the
     // voice had the format before and after, past the first two.
@@ -1114,13 +1355,19 @@ void testOnset()
 {
     // The format comes in the third read, in the middle of a block of the
     // mixer: the stretch takes the speed over from the resampler there, and
-    // the rest of the block is resampled at the new rate.
+    // the rest of the block is resampled at the new rate. The stream has
+    // decoded its first data before the voice reads it (mPublished): the
+    // music mode makes its MusicStretch for that format, which the voice
+    // does not have yet.
     for (float speed : {0.7f, 1.5f, 2.5f})
     {
         Engine e;
         Auto source(44100, 0, {{2, 22050, 1}});
-        start(e.s, source, true, speed);
+        source.mPublished = true;
+        const SoLoud::handle h = start(e.s, source, true, speed);
         const std::vector<float> out = e.render(8 * kBlock);
+        EXPECT(usesMusic(e.s, h) == music(), "speed %.1f: the music algorithm %s", speed,
+               music() ? "not used" : "in the speech mode");
         size_t first = 0;
         while (first < out.size() && std::fabs(out[first]) < 1e-6f)
             first++;
@@ -1149,7 +1396,7 @@ void testAlloc()
             // voice has is used again.
             e.s.setRelativePlaySpeed(h, 0.4f);
             e.s.setPreservePitch(h, false);
-            e.s.setPreservePitch(h, true);
+            e.s.setPreservePitch(h, true, gMode);
             e.s.seek(h, 1.0);
         }
     });
@@ -1168,9 +1415,9 @@ constexpr size_t kCrossfade = 32;
 struct Ring
 {
     SoLoud::Soloud s;
-    Ring()
+    explicit Ring(unsigned int aAheadFrames = 4096)
     {
-        s.setRenderAheadConfig(512, 4096);
+        s.setRenderAheadConfig(512, aAheadFrames);
         s.init(0, SoLoud::Soloud::NULLDRIVER, kRate, 1024, 2);
     }
     ~Ring() { s.deinit(); }
@@ -1231,7 +1478,7 @@ void testRing()
             case 14: s.setPause(hc[r], false); break;
             case 17: s.stop(hb[r]); break;
             case 20: s.setPreservePitch(ha[r], false); break;
-            case 24: s.setPreservePitch(ha[r], true); break;
+            case 24: s.setPreservePitch(ha[r], true, gMode); break;
             case 27: s.oscillateRelativePlaySpeed(hl[r], 0.5f, 2.5f, 0.3); break;
             case 31: s.setRelativePlaySpeed(hc[r], 0.45f); break;
             default: break;
@@ -1300,12 +1547,15 @@ void testRing()
 // put back as it was at the playhead, and the speed reaches it, not the
 // resampler. Both rings mix and play the same; before each change, `retro`
 // mixes ahead, and `now` does not. A resume is placed at the write head
-// (Soloud::setPause()): both make it with nothing ahead.
+// (Soloud::setPause()): both make it with nothing ahead, and so are the
+// oscillations, which the engine does not replay. The tone of `c` has no
+// whole period in frames (228.6), so a speed change shows in what the speech
+// algorithm makes of it too.
 void testRetro()
 {
     Ring now, retro;
     Ring *rings[2] = {&now, &retro};
-    Sound a(NOISE, 44100, 2, 20.0), b(TONE, 22050, 1, 20.0, 300), c(TONE, 48000, 1, 20.0, 200);
+    Sound a(NOISE, 44100, 2, 20.0), b(TONE, 22050, 1, 20.0, 300), c(TONE, 48000, 1, 20.0, 210);
     for (Sound *x : {&a, &b, &c})
         x->mRestorable = true;
     SoLoud::handle ha[2], hb[2], hc[2];
@@ -1317,7 +1567,7 @@ void testRetro()
         hc[r] = start(s, c, true, 2.2f);
     }
     const char *names[] = {"", "", "a speed change", "", "a speed fade", "", "a pause", "",
-                           "", "", "a stop", "", "a speed oscillation", ""};
+                           "", "", "a stop", "", "a speed change after a resume", ""};
     int changes = 0, differ = 0;
     for (int round = 0; round < 14; round++)
     {
@@ -1342,7 +1592,7 @@ void testRetro()
             case 4: s.fadeRelativePlaySpeed(ha[r], 0.7f, 0.05); break;
             case 6: s.setPause(hc[r], true); break;
             case 10: s.stop(hb[r]); break;
-            case 12: s.oscillateRelativePlaySpeed(hc[r], 0.5f, 2.0f, 0.04); break;
+            case 12: s.setRelativePlaySpeed(hc[r], 0.8f); break;
             default: break;
             }
         }
@@ -1399,6 +1649,576 @@ void testSpares()
     EXPECT(s.getPreservePitch(h), "the switch is off");
 }
 
+// With the render-ahead ring each checkpoint keeps a snapshot of the
+// MusicStretch of a voice (about 500 KB in stereo at 48 kHz), which the
+// audio thread takes from the spares: setPreservePitch() makes them before,
+// for all the voices of a format together. The mix allocates nothing when
+// voices get the switch in the same window, one by one or as a group, when
+// they have two formats (the spares of one lie above those of the other),
+// and when a voice goes back to the music algorithm after another voice has
+// taken the snapshots it gave back meanwhile, or after they were lost.
+// The speech mode has no
+// MusicStretch: the case runs with the music mode only.
+void testSparesMany()
+{
+    if (!music())
+        return;
+    const unsigned int kMusic = SoLoud::TimeStretch::MUSIC, kSpeech = SoLoud::TimeStretch::SPEECH;
+    // The sounds of a block come after its ring, which they must not
+    // outlive (their destructor stops their voices in it).
+    struct Sounds
+    {
+        Sound a{TONE, 48000, 2, 30.0, 220}, b{TONE, 44100, 2, 30.0, 330};
+        Sounds()
+        {
+            a.mRestorable = true;
+            b.mRestorable = true;
+        }
+    };
+    // Mixes and reads aRounds quanta, and gives the allocations of the mix.
+    auto mix = [](Ring &aRing, int aRounds) {
+        gAllocations.store(0);
+        for (int i = 0; i < aRounds; i++)
+        {
+            gCountAllocations.store(true);
+            aRing.topUp();
+            gCountAllocations.store(false);
+            aRing.read(1024);
+        }
+        return gAllocations.load();
+    };
+    // The voices play for a while first, with the switch off: the
+    // checkpoints have the snapshots of their sources.
+    auto play = [&](Ring &aRing, Sound &aSound) {
+        const SoLoud::handle h = aRing.s.play(aSound);
+        aRing.s.setRelativePlaySpeed(h, 1.5f);
+        return h;
+    };
+    {
+        Ring ring;
+        Sounds sounds;
+        Sound &a = sounds.a;
+        const SoLoud::handle h1 = play(ring, a), h2 = play(ring, a);
+        mix(ring, 20);
+        ring.s.setPreservePitch(h1, true, kMusic);
+        ring.s.setPreservePitch(h2, true, kMusic);
+        const long n = mix(ring, 30);
+        EXPECT(n == 0, "two voices of a format, one after the other: %ld allocations", n);
+        EXPECT(usesMusic(ring.s, h1) && usesMusic(ring.s, h2), "two voices of a format: not the music algorithm");
+    }
+    {
+        Ring ring;
+        Sounds sounds;
+        Sound &a = sounds.a;
+        const SoLoud::handle g = ring.s.createVoiceGroup();
+        SoLoud::handle h[3];
+        for (SoLoud::handle &x : h)
+        {
+            x = play(ring, a);
+            ring.s.addVoiceToGroup(g, x);
+        }
+        mix(ring, 20);
+        ring.s.setPreservePitch(g, true, kMusic);
+        const long n = mix(ring, 30);
+        EXPECT(n == 0, "a group of three voices: %ld allocations", n);
+        EXPECT(usesMusic(ring.s, h[0]) && usesMusic(ring.s, h[1]) && usesMusic(ring.s, h[2]),
+               "a group of three voices: not the music algorithm");
+        ring.s.destroyVoiceGroup(g);
+    }
+    {
+        Ring ring;
+        Sounds sounds;
+        Sound &a = sounds.a, &b = sounds.b;
+        const SoLoud::handle hb = play(ring, b), h1 = play(ring, a), h2 = play(ring, a);
+        mix(ring, 20);
+        for (SoLoud::handle x : {hb, h1, h2})
+            ring.s.setPreservePitch(x, true, kMusic);
+        const long n = mix(ring, 30);
+        EXPECT(n == 0, "voices of two formats: %ld allocations", n);
+        EXPECT(usesMusic(ring.s, hb) && usesMusic(ring.s, h1) && usesMusic(ring.s, h2),
+               "voices of two formats: not the music algorithm");
+    }
+    {
+        Ring ring;
+        Sounds sounds;
+        Sound &a = sounds.a;
+        const SoLoud::handle h1 = play(ring, a), h2 = play(ring, a);
+        mix(ring, 20);
+        ring.s.setPreservePitch(h1, true, kMusic);
+        mix(ring, 20);
+        // Its snapshots go back to the spares as those of its speech
+        // algorithm come (made by the mix, as small as a filter's), and the
+        // other voice gets the switch.
+        ring.s.setPreservePitch(h1, true, kSpeech);
+        mix(ring, 20);
+        ring.s.setPreservePitch(h2, true, kMusic);
+        mix(ring, 20);
+        ring.s.setPreservePitch(h1, true, kMusic);
+        const long n = mix(ring, 30);
+        EXPECT(n == 0, "back to the music algorithm: %ld allocations", n);
+        EXPECT(usesMusic(ring.s, h1) && usesMusic(ring.s, h2), "back to the music algorithm: not used");
+    }
+    {
+        // The spares lost meanwhile (a group of them that is full deletes
+        // what it is given): back to the music algorithm, the voice makes
+        // them again.
+        Ring ring;
+        Sounds sounds;
+        const SoLoud::handle h1 = play(ring, sounds.a);
+        mix(ring, 20);
+        ring.s.setPreservePitch(h1, true, kMusic);
+        mix(ring, 20);
+        ring.s.setPreservePitch(h1, true, kSpeech);
+        mix(ring, 20);
+        ring.s.lockAudioMutex_internal();
+        ring.s.mFilterSnapshotSpares.clear();
+        ring.s.unlockAudioMutex_internal();
+        ring.s.setPreservePitch(h1, true, kMusic);
+        const long n = mix(ring, 30);
+        EXPECT(n == 0, "back to the music algorithm, the spares lost: %ld allocations", n);
+        EXPECT(usesMusic(ring.s, h1), "back to the music algorithm, the spares lost: not used");
+    }
+}
+
+// A voice that has the switch in the music mode with no MusicStretch (the
+// format of its data was not known then) stretches with the speech
+// algorithm. Turned on again once the format is known, it gets its
+// MusicStretch: what it plays changes as with a new mode, and no checkpoint
+// that holds the voice as it was can be restored (a rollback to one would
+// put the speech algorithm back, and change algorithm there, earlier than it
+// was heard).
+void testInstall()
+{
+    if (!music())
+        return;
+    Ring ring;
+    SoLoud::Soloud &s = ring.s;
+    Auto source(44100, 0, {{2, 48000, 2}});
+    source.mRestorable = true;
+    const SoLoud::handle h = s.play(source, 1, 0, true);
+    s.setRelativePlaySpeed(h, 1.5f);
+    EXPECT(s.setPreservePitch(h, true, SoLoud::TimeStretch::MUSIC) == SoLoud::SO_NO_ERROR, "turned on");
+    s.setPause(h, false);
+    for (int i = 0; i < 20; i++)
+    {
+        ring.topUp();
+        ring.read(1024);
+    }
+    // The checkpoints that hold the voice and can be restored.
+    auto restorable = [&]() {
+        s.lockAudioMutex_internal();
+        const int slot = s.getVoiceFromHandle_internal(h);
+        int n = 0;
+        for (const SoLoud::MixCheckpoint &cp : s.mCheckpointPool)
+        {
+            if (cp.mSerial == 0 || !cp.mRestorable || slot < 0)
+                continue;
+            for (const SoLoud::CheckpointVoice &v : cp.mVoices)
+                if (v.mSlot == (unsigned int)slot && v.mPlayIndex == s.mVoice[slot]->mPlayIndex)
+                {
+                    n++;
+                    break;
+                }
+        }
+        s.unlockAudioMutex_internal();
+        return n;
+    };
+    EXPECT(!usesMusic(s, h), "the music algorithm with no MusicStretch");
+    EXPECT(restorable() > 0, "no checkpoint holds the voice before it gets its MusicStretch");
+    EXPECT(s.setPreservePitch(h, true, SoLoud::TimeStretch::MUSIC) == SoLoud::SO_NO_ERROR, "turned on again");
+    const int left = restorable();
+    EXPECT(left == 0, "%d checkpoints that hold the voice as it was can be restored", left);
+    for (int i = 0; i < 4; i++)
+    {
+        ring.topUp();
+        ring.read(1024);
+    }
+    EXPECT(usesMusic(s, h), "the MusicStretch not used");
+}
+
+// Mixes and reads aRounds quanta of the ring, and gives the allocations of
+// the mix.
+long mixCounted(Ring &aRing, int aRounds)
+{
+    gAllocations.store(0);
+    for (int i = 0; i < aRounds; i++)
+    {
+        gCountAllocations.store(true);
+        aRing.topUp();
+        gCountAllocations.store(false);
+        aRing.read(1024);
+    }
+    return gAllocations.load();
+}
+
+// The snapshots of MusicStretches of a format: in the spares, those the
+// checkpoints and the journal hold for voices that play, and for voices that
+// have ended.
+struct MusicSnapshots
+{
+    unsigned int mSpares;
+    unsigned int mHeld;
+    unsigned int mEnded;
+};
+
+// Marks the spares that are snapshots of MusicStretches of a format with
+// aMark, in a field a new one has as IDLE and a capture overwrites, and
+// gives how many have aMark now: those of them still there, however the
+// allocator reuses the memory of those deleted. aMark 0 counts without
+// marking.
+unsigned int markMusicSpares(SoLoud::Soloud &s, float aRate, unsigned int aChannels, int aMark, bool aSet)
+{
+    unsigned int n = 0;
+    s.lockAudioMutex_internal();
+    s.mFilterSnapshotSpares.find([&](SoLoud::FilterStateSnapshot *x) {
+        if (!SoLoud::MusicStretch::isSnapshot(x))
+            return false;
+        SoLoud::MusicStretchSnapshot *m = static_cast<SoLoud::MusicStretchSnapshot *>(x);
+        if (m->mSamplerate != aRate || m->mChannels != aChannels)
+            return false;
+        if (aSet)
+            m->mState = aMark;
+        n += m->mState == aMark ? 1 : 0;
+        return false;
+    });
+    s.unlockAudioMutex_internal();
+    return n;
+}
+
+// soloud_test::waitBarrierReached() with a bound, which it does not have: a
+// helper thread waits for the barrier and reports back. On a timeout the run
+// ends here, as the helper stays blocked.
+void waitBarrierReachedOrEnd(soloud_test::DeviceBarrier aBarrier, const char *aWhy)
+{
+    struct State
+    {
+        std::mutex mutex;
+        std::condition_variable cv;
+        bool reached = false;
+    };
+    auto state = std::make_shared<State>();
+    std::thread([aBarrier, state] {
+        soloud_test::waitBarrierReached(aBarrier);
+        {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            state->reached = true;
+        }
+        state->cv.notify_all();
+    }).detach();
+    std::unique_lock<std::mutex> lock(state->mutex);
+    if (!state->cv.wait_for(lock, std::chrono::seconds(30), [&] { return state->reached; }))
+    {
+        std::fprintf(stderr, "  FAIL: %s\n  Ending the run here.\n", aWhy);
+        std::fflush(stdout);
+        std::fflush(stderr);
+        std::_Exit(1);
+    }
+}
+
+MusicSnapshots musicSnapshots(SoLoud::Soloud &s, float aRate, unsigned int aChannels)
+{
+    auto of = [&](const SoLoud::FilterStateSnapshot *x) {
+        if (!SoLoud::MusicStretch::isSnapshot(x))
+            return false;
+        const SoLoud::MusicStretchSnapshot *m = static_cast<const SoLoud::MusicStretchSnapshot *>(x);
+        return m->mSamplerate == aRate && m->mChannels == aChannels;
+    };
+    MusicSnapshots n = {0, 0, 0};
+    auto add = [&](unsigned int aSlot, unsigned int aPlayIndex) {
+        const bool live = aSlot < s.mHighestVoice && s.mVoice[aSlot] != nullptr &&
+                          s.mVoice[aSlot]->mPlayIndex == aPlayIndex;
+        (live ? n.mHeld : n.mEnded)++;
+    };
+    s.lockAudioMutex_internal();
+    n.mSpares = s.mFilterSnapshotSpares.count(of);
+    for (const SoLoud::MixCheckpoint &cp : s.mCheckpointPool)
+        for (const SoLoud::CheckpointVoice &v : cp.mVoices)
+            if (of(v.mStretchState))
+                add(v.mSlot, v.mPlayIndex);
+    for (const SoLoud::RetroJournalEntry &e : s.mRetroJournal)
+        if (e.mType == SoLoud::RetroJournalEntry::BIRTH && of(e.mBirth.mStretchState))
+            add(e.mSlot, e.mPlayIndex);
+    s.unlockAudioMutex_internal();
+    return n;
+}
+
+// Each call counts the snapshots the spares lack for the voices of the
+// format, makes them with the audio mutex released, and counts again as it
+// gives the voice its MusicStretch: a call for another voice made meanwhile
+// changes what they lack. Here the spares have a few snapshots, fewer than a
+// voice needs. The first call makes the rest for its voice, and waits (test
+// barrier musicSparesMade) while the second call gives its voice a
+// MusicStretch, and the spares the snapshots it lacks; those the first call
+// counted for itself among them. The first call must then make more. The mix
+// allocates nothing.
+void testSparesRace()
+{
+    if (!music())
+        return;
+    const unsigned int kMusic = SoLoud::TimeStretch::MUSIC;
+    Ring ring;
+    Sound a(TONE, 48000, 2, 30.0, 220);
+    a.mRestorable = true;
+    SoLoud::Soloud &s = ring.s;
+    const unsigned int perVoice = (unsigned int)s.mCheckpointPool.size() + 2;
+    const SoLoud::handle h1 = s.play(a), h2 = s.play(a);
+    s.setRelativePlaySpeed(h1, 1.5f);
+    s.setRelativePlaySpeed(h2, 1.5f);
+    mixCounted(ring, 20);
+    {
+        SoLoud::MusicStretch maker;
+        maker.init(48000, 2, true);
+        s.lockAudioMutex_internal();
+        s.mFilterSnapshotSpares.clear();
+        for (int i = 0; i < 3; i++)
+            s.mFilterSnapshotSpares.give(maker.newSnapshot());
+        s.unlockAudioMutex_internal();
+    }
+    using soloud_test::DeviceBarrier;
+    soloud_test::armBarrier(DeviceBarrier::musicSparesMade);
+    SoLoud::result r1 = SoLoud::UNKNOWN_ERROR;
+    std::thread first([&] { r1 = s.setPreservePitch(h1, true, kMusic); });
+    waitBarrierReachedOrEnd(DeviceBarrier::musicSparesMade, "the first call never made snapshots for its voice");
+    const SoLoud::result r2 = s.setPreservePitch(h2, true, kMusic);
+    soloud_test::releaseBarrier(DeviceBarrier::musicSparesMade);
+    first.join();
+    EXPECT(r1 == SoLoud::SO_NO_ERROR && r2 == SoLoud::SO_NO_ERROR, "results %d and %d", (int)r1, (int)r2);
+    const MusicSnapshots n = musicSnapshots(s, 48000, 2);
+    EXPECT(n.mSpares + n.mHeld + n.mEnded == 2 * perVoice, "%u snapshots for two voices, %u wanted",
+           n.mSpares + n.mHeld + n.mEnded, 2 * perVoice);
+    const long allocations = mixCounted(ring, 30);
+    EXPECT(allocations == 0, "%ld allocations", allocations);
+    EXPECT(usesMusic(s, h1) && usesMusic(s, h2), "not the music algorithm");
+}
+
+// The snapshots of the MusicStretches of the voices that have ended come
+// back to the spares, for the next voices of their format. The next call to
+// setPreservePitch() frees those no voice needs: all of a format no voice
+// has any more, however many formats the spares hold, and of a format, those
+// beyond one for each checkpoint and two more for each of its voices, which
+// keep the ones they have. Those that voices which have ended still hold come
+// back only as the checkpoints are written again, the oldest first: a voice
+// that starts meanwhile gets its own. The spares have room for
+// MUSIC_SNAPSHOT_ROOM of them, all formats together, those the checkpoints
+// hold included: a voice that would need more gets no MusicStretch
+// (OUT_OF_MEMORY), rather than have the audio thread allocate them.
+void testSparesFree()
+{
+    if (!music())
+        return;
+    const unsigned int kMusic = SoLoud::TimeStretch::MUSIC;
+    // A voice of aSound with the music algorithm at speed 1.5, from the
+    // write head of the ring (turned on while paused: the switch takes
+    // effect after the audio already mixed, a resume at the write head).
+    auto start = [&](Ring &aRing, Sound &aSound) {
+        const SoLoud::handle h = aRing.s.play(aSound, 1, 0, true);
+        aRing.s.setRelativePlaySpeed(h, 1.5f);
+        EXPECT(aRing.s.setPreservePitch(h, true, kMusic) == SoLoud::SO_NO_ERROR, "turned on");
+        aRing.s.setPause(h, false);
+        return h;
+    };
+    // Sounds of 0.05 s, until they have ended and their snapshots are back
+    // in the spares.
+    auto playShort = [&](Ring &aRing, Sound &aSound, int aCount) {
+        const unsigned int before = aRing.s.getActiveVoiceCount();
+        for (int i = 0; i < aCount; i++)
+            start(aRing, aSound);
+        mixCounted(aRing, 60);
+        EXPECT(aRing.s.getActiveVoiceCount() == before, "the short sounds have not ended");
+    };
+    {
+        // A format no voice has any more: the voice of another format,
+        // turned on again, frees them. The journal keeps the snapshots of
+        // the births of the voices that have ended until it drops the
+        // entries, at its next change once they are out of the window: a
+        // later call frees those too.
+        Ring ring;
+        Sound shortA(TONE, 48000, 2, 0.05, 220), b(TONE, 44100, 2, 30.0, 330);
+        shortA.mRestorable = true;
+        b.mRestorable = true;
+        SoLoud::Soloud &s = ring.s;
+        const unsigned int perVoice = (unsigned int)s.mCheckpointPool.size() + 2;
+        mixCounted(ring, 4);
+        const SoLoud::handle hb = start(ring, b);
+        playShort(ring, shortA, 3);
+        const MusicSnapshots before = musicSnapshots(s, 48000, 2);
+        EXPECT(before.mSpares + before.mEnded == 3 * perVoice && before.mHeld == 0 && before.mEnded <= 3,
+               "the voices that ended left %u spares, and %u held, %u for voices that play, %u wanted",
+               before.mSpares, before.mEnded, before.mHeld, 3 * perVoice);
+        EXPECT(s.setPreservePitch(hb, true, kMusic) == SoLoud::SO_NO_ERROR, "turned on again");
+        const MusicSnapshots after = musicSnapshots(s, 48000, 2);
+        EXPECT(after.mSpares + after.mHeld == 0 && after.mEnded == before.mEnded,
+               "%u spares and %u held of a format no voice has, %u for the births", after.mSpares, after.mHeld,
+               after.mEnded);
+        const MusicSnapshots kept = musicSnapshots(s, 44100, 2);
+        EXPECT(kept.mSpares + kept.mHeld == perVoice, "the voice of the other format has %u snapshots, %u wanted",
+               kept.mSpares + kept.mHeld, perVoice);
+        // A change the journal records drops the entries of the births.
+        s.setRelativePlaySpeed(hb, 1.4f);
+        EXPECT(s.setPreservePitch(hb, true, kMusic) == SoLoud::SO_NO_ERROR, "turned on again");
+        const MusicSnapshots dropped = musicSnapshots(s, 48000, 2);
+        EXPECT(dropped.mSpares + dropped.mHeld + dropped.mEnded == 0,
+               "after the journal dropped the births: %u spares, %u held", dropped.mSpares,
+               dropped.mHeld + dropped.mEnded);
+        const long allocations = mixCounted(ring, 30);
+        EXPECT(allocations == 0, "a format no voice has: %ld allocations", allocations);
+        EXPECT(usesMusic(s, hb), "a format no voice has: not the music algorithm");
+    }
+    {
+        // More than the voices of the format need: a new voice of it keeps
+        // its share of those there are, and none is made.
+        Ring ring;
+        Sound shortA(TONE, 48000, 2, 0.05, 220), a(TONE, 48000, 2, 30.0, 330), b(TONE, 44100, 2, 30.0, 250);
+        shortA.mRestorable = true;
+        a.mRestorable = true;
+        b.mRestorable = true;
+        SoLoud::Soloud &s = ring.s;
+        const unsigned int perVoice = (unsigned int)s.mCheckpointPool.size() + 2;
+        const SoLoud::handle h = s.play(a);
+        s.setRelativePlaySpeed(h, 1.5f);
+        mixCounted(ring, 4);
+        const SoLoud::handle hb = start(ring, b);
+        playShort(ring, shortA, 3);
+        const int kMark = 0x5a17ed;
+        const unsigned int spares = markMusicSpares(s, 48000, 2, kMark, true);
+        EXPECT(spares > perVoice, "the voices that ended left %u spares", spares);
+        EXPECT(s.setPreservePitch(h, true, kMusic) == SoLoud::SO_NO_ERROR, "turned on");
+        const unsigned int kept = markMusicSpares(s, 48000, 2, kMark, false);
+        const MusicSnapshots after = musicSnapshots(s, 48000, 2);
+        EXPECT(after.mSpares + after.mHeld == perVoice && kept == after.mSpares,
+               "a voice of the format has %u snapshots, %u wanted, %u of them made again",
+               after.mSpares + after.mHeld, perVoice, after.mSpares - kept);
+        markMusicSpares(s, 48000, 2, 0, true);
+        const MusicSnapshots other = musicSnapshots(s, 44100, 2);
+        EXPECT(other.mSpares + other.mHeld == perVoice, "the voice of the other format has %u snapshots, %u wanted",
+               other.mSpares + other.mHeld, perVoice);
+        const long allocations = mixCounted(ring, 30);
+        EXPECT(allocations == 0, "beyond the need: %ld allocations", allocations);
+        EXPECT(usesMusic(s, h) && usesMusic(s, hb), "beyond the need: not the music algorithm");
+    }
+    {
+        // Voices that have ended hold snapshots in the newest checkpoints:
+        // they come back to the spares as those are written again, after
+        // the oldest. Another call frees the spares meanwhile, as no voice
+        // of the format has a MusicStretch. A voice of the format that gets
+        // one then gets snapshots of its own: the mix allocates none.
+        Ring ring;
+        Sound shortA(TONE, 48000, 2, 0.05, 220), a(TONE, 48000, 2, 30.0, 330), b(TONE, 44100, 2, 30.0, 250);
+        shortA.mRestorable = true;
+        a.mRestorable = true;
+        b.mRestorable = true;
+        SoLoud::Soloud &s = ring.s;
+        const unsigned int checkpoints = (unsigned int)s.mCheckpointPool.size();
+        const unsigned int perVoice = checkpoints + 2;
+        const SoLoud::handle h = s.play(a);
+        s.setRelativePlaySpeed(h, 1.5f);
+        mixCounted(ring, 4);
+        const SoLoud::handle hb = start(ring, b);
+        mixCounted(ring, 20);
+        SoLoud::handle x[4];
+        for (SoLoud::handle &v : x)
+            v = start(ring, shortA);
+        unsigned int captures = 0;
+        auto anyPlays = [&]() {
+            for (SoLoud::handle v : x)
+                if (s.isValidVoiceHandle(v))
+                    return true;
+            return false;
+        };
+        while (anyPlays() && captures < 4 * checkpoints)
+        {
+            ring.topUp();
+            ring.read(1024);
+            captures++;
+        }
+        const MusicSnapshots held = musicSnapshots(s, 48000, 2);
+        EXPECT(captures < checkpoints - 1 && held.mEnded >= perVoice,
+               "the voices ended after %u captures (%u checkpoints), holding %u snapshots", captures, checkpoints,
+               held.mEnded);
+        EXPECT(s.setPreservePitch(hb, true, kMusic) == SoLoud::SO_NO_ERROR, "turned on again");
+        EXPECT(musicSnapshots(s, 48000, 2).mSpares == 0, "spares of a format no voice has are left");
+        EXPECT(s.setPreservePitch(h, true, kMusic) == SoLoud::SO_NO_ERROR, "turned on");
+        const long allocations = mixCounted(ring, 30);
+        EXPECT(allocations == 0, "a voice turned on while ended voices hold snapshots: %ld allocations",
+               allocations);
+        EXPECT(usesMusic(s, h), "a voice turned on while ended voices hold snapshots: not the music algorithm");
+    }
+    {
+        // Spares of more formats than a table of 16: those of a format
+        // whose voice has ended lie after those of 16 formats that play.
+        Ring ring;
+        SoLoud::Soloud &s = ring.s;
+        s.setMaxActiveVoiceCount(32);
+        const unsigned int perVoice = (unsigned int)s.mCheckpointPool.size() + 2;
+        std::vector<std::unique_ptr<Sound>> sounds;
+        SoLoud::handle playing[16];
+        for (int i = 0; i < 16; i++)
+        {
+            sounds.emplace_back(new Sound(TONE, 8000 + 1000 * i, 1, 30.0, 200));
+            sounds.back()->mRestorable = true;
+        }
+        Sound shortC(TONE, 96000, 2, 0.05, 300);
+        shortC.mRestorable = true;
+        mixCounted(ring, 4);
+        for (int i = 0; i < 16; i++)
+            playing[i] = start(ring, *sounds[i]);
+        mixCounted(ring, 20);
+        playShort(ring, shortC, 1);
+        const MusicSnapshots before = musicSnapshots(s, 96000, 2);
+        EXPECT(before.mSpares + before.mEnded == perVoice && before.mSpares + 1 >= perVoice,
+               "the voice that ended left %u spares and %u held, %u wanted", before.mSpares,
+               before.mHeld + before.mEnded, perVoice);
+        EXPECT(s.setPreservePitch(playing[0], true, kMusic) == SoLoud::SO_NO_ERROR, "turned on again");
+        const MusicSnapshots after = musicSnapshots(s, 96000, 2);
+        EXPECT(after.mSpares + after.mHeld == 0, "past 16 formats: %u spares and %u held of a format no voice has",
+               after.mSpares, after.mHeld);
+        unsigned int short16 = 0;
+        for (int i = 0; i < 16; i++)
+        {
+            const MusicSnapshots n = musicSnapshots(s, (float)(8000 + 1000 * i), 1);
+            short16 += n.mSpares + n.mHeld == perVoice ? 0 : 1;
+        }
+        EXPECT(short16 == 0, "past 16 formats: %u of the formats that play lost snapshots", short16);
+        const long allocations = mixCounted(ring, 30);
+        EXPECT(allocations == 0, "past 16 formats: %ld allocations", allocations);
+        // The sounds go before the ring (their destructor stops their
+        // voices in it).
+        sounds.clear();
+    }
+    {
+        // No room for the snapshots of a second voice of a format, with the
+        // room made smaller here (two voices and a half), a voice of another
+        // format taking a share of it, and the snapshots of both voices in
+        // the checkpoints.
+        Ring ring;
+        Sound a(TONE, 48000, 2, 30.0, 220), b(TONE, 44100, 2, 30.0, 250);
+        a.mRestorable = true;
+        b.mRestorable = true;
+        SoLoud::Soloud &s = ring.s;
+        const unsigned int perVoice = (unsigned int)s.mCheckpointPool.size() + 2;
+        s.lockAudioMutex_internal();
+        s.mFilterSnapshotSpares.reserve(2 * perVoice + perVoice / 2);
+        s.unlockAudioMutex_internal();
+        const SoLoud::handle h2 = s.play(a);
+        s.setRelativePlaySpeed(h2, 1.5f);
+        mixCounted(ring, 4);
+        const SoLoud::handle hb = start(ring, b);
+        const SoLoud::handle h1 = start(ring, a);
+        mixCounted(ring, 20);
+        const MusicSnapshots spread = musicSnapshots(s, 48000, 2);
+        EXPECT(spread.mHeld > spread.mSpares, "no room: the checkpoints hold %u snapshots, the spares %u",
+               spread.mHeld, spread.mSpares);
+        const SoLoud::result r = s.setPreservePitch(h2, true, kMusic);
+        EXPECT(r == SoLoud::OUT_OF_MEMORY, "no room: result %d", (int)r);
+        EXPECT(!s.getPreservePitch(h2), "no room: the switch is on");
+        const MusicSnapshots n = musicSnapshots(s, 48000, 2);
+        EXPECT(n.mSpares + n.mHeld == perVoice, "no room: %u snapshots, %u wanted", n.mSpares + n.mHeld, perVoice);
+        const long allocations = mixCounted(ring, 30);
+        EXPECT(allocations == 0, "no room: %ld allocations", allocations);
+        EXPECT(usesMusic(s, h1) && usesMusic(s, hb), "no room: the voices do not use the music algorithm");
+    }
+}
+
 // The voices of a group get the switch one at a time, as each allocates its
 // stretch with the audio mutex released, and the group may change meanwhile.
 // A voice that ends during its allocation leaves the group: the voices after
@@ -1431,7 +2251,7 @@ void testGroup()
     GroupRace race = {&e.s, v[0], g};
     gOnLargeAllocationArg = &race;
     gOnLargeAllocation = endVoiceAndTrimGroup;
-    const SoLoud::result r = e.s.setPreservePitch(g, true);
+    const SoLoud::result r = e.s.setPreservePitch(g, true, gMode);
     const bool hooked = gOnLargeAllocation == nullptr;
     gOnLargeAllocation = nullptr;
     EXPECT(hooked && !e.s.isValidVoiceHandle(v[0]), "the first voice did not end meanwhile");
@@ -1439,7 +2259,7 @@ void testGroup()
     EXPECT(e.s.getPreservePitch(v[1]) && e.s.getPreservePitch(v[2]),
            "a voice after the one that ended did not get the switch: %d %d",
            (int)e.s.getPreservePitch(v[1]), (int)e.s.getPreservePitch(v[2]));
-    EXPECT(e.s.setPreservePitch(0, true) == SoLoud::INVALID_PARAMETER, "handle 0 accepted");
+    EXPECT(e.s.setPreservePitch(0, true, gMode) == SoLoud::INVALID_PARAMETER, "handle 0 accepted");
     e.s.destroyVoiceGroup(g);
 }
 
@@ -1452,6 +2272,8 @@ const Case kCases[] = {
     {"stop", testStop}, {"switch", testSwitch},
     {"format", testFormat}, {"onset", testOnset}, {"alloc", testAlloc},
     {"ring", testRing}, {"retro", testRetro}, {"spares", testSpares},
+    {"spares-many", testSparesMany}, {"install", testInstall},
+    {"spares-race", testSparesRace}, {"spares-free", testSparesFree},
 };
 
 }  // namespace
@@ -1459,22 +2281,38 @@ const Case kCases[] = {
 int main(int argc, char **argv)
 {
     const char *only = nullptr;
+    bool speech = true, musicToo = true;
     for (int i = 1; i < argc; i++)
     {
         if (std::strcmp(argv[i], "--strict") == 0)
             gStrict = true;
+        else if (std::strcmp(argv[i], "--speech") == 0)
+            musicToo = false;
+        else if (std::strcmp(argv[i], "--music") == 0)
+            speech = false;
         else
             only = argv[i];
     }
-    bool ran = false;
-    for (const Case &c : kCases)
+    if (!speech && !musicToo)
     {
-        if (only != nullptr && std::strcmp(only, c.mName) != 0)
+        std::fprintf(stderr, "--speech and --music: give one of them, or neither for both\n");
+        return 2;
+    }
+    bool ran = false;
+    for (unsigned int mode : {(unsigned int)SoLoud::TimeStretch::SPEECH, (unsigned int)SoLoud::TimeStretch::MUSIC})
+    {
+        if (mode == SoLoud::TimeStretch::SPEECH ? !speech : !musicToo)
             continue;
-        ran = true;
-        std::printf("%s\n", c.mName);
-        std::fflush(stdout);
-        c.mRun();
+        gMode = mode;
+        for (const Case &c : kCases)
+        {
+            if (only != nullptr && std::strcmp(only, c.mName) != 0)
+                continue;
+            ran = true;
+            std::printf("%s%s\n", c.mName, music() ? " (music)" : "");
+            std::fflush(stdout);
+            c.mRun();
+        }
     }
     if (!ran)
     {
