@@ -2,7 +2,7 @@
 
 ### Added
 - **Speed without a change of pitch, for speech**: after `setPreservePitch(handle, true)`, `setRelativePlaySpeed`, `fadeRelativePlaySpeed` and `oscillateRelativePlaySpeed` change how fast a sound plays but not its pitch, like `playbackRate` with `preservesPitch` in a browser. Made for podcasts, audiobooks and voice messages: clearer than the pitch shift filter's `timeStretch`, with much less CPU and no delay. For music the filter is still better #649
-- **License page**: the licenses of the libraries inside the plugin (SoLoud, Signalsmith, pffft, Ogg, Vorbis, Opus, FLAC, Sonic) now appear on your app's license page, next to the plugin's own.
+- **License page**: the licenses of the libraries inside the plugin (SoLoud, miniaudio, dr_libs, Signalsmith, pffft, Ogg, Vorbis, Opus, FLAC, Sonic, and the VST3 SDK when enabled) now appear on your app's license page, next to the plugin's own.
 
 ### Fixes
 - **Web**: `SoLoudFilterForSingleSoundOnWebDartException` is deprecated and no longer thrown, because filters on a single sound now work on the web. Code that caught it to fall back to a global or bus filter no longer reaches the fallback.
