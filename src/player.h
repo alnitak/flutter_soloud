@@ -553,6 +553,23 @@ public:
   /// @return the current play speed.
   float getRelativePlaySpeed(unsigned int handle);
 
+  /// @brief Makes the relative play speed of a sound change only its
+  /// duration, and keep its pitch (a time stretch made for speech), or, with
+  /// [preserve] false, change both again. Not retroactive.
+  /// @param handle the sound handle; a voice group applies it to each sound.
+  /// @param preserve whether the speed keeps the pitch.
+  /// @return noError; soundHandleNotFound for an invalid handle;
+  /// notImplemented, leaving the sound as it is, for a sound it has no effect
+  /// on (a bus, a realtime stream, a custom audio source, a format under
+  /// 8 kHz or over 192 kHz); outOfMemory.
+  PlayerErrors setPreservePitch(unsigned int handle, bool preserve);
+
+  /// @brief Whether the relative play speed of a sound keeps its pitch.
+  /// False for an invalid handle, and for a sound the switch has no effect
+  /// on.
+  /// @param handle the sound handle.
+  bool getPreservePitch(unsigned int handle);
+
   /// @brief Gets the approximate volume for output per output channel (i.e, per speaker).
   /// It is the peak of the latest window analyzed by the engine output's
   /// visualization, so it needs visualization enabled.

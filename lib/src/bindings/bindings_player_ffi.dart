@@ -1661,6 +1661,18 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
   }
 
   @override
+  PlayerErrors setPreservePitch(SoundHandle handle, bool preserve) {
+    return PlayerErrors.values[native
+        .setPreservePitch(handle.id, preserve)
+        .value];
+  }
+
+  @override
+  bool getPreservePitch(SoundHandle handle) {
+    return native.getPreservePitch(handle.id);
+  }
+
+  @override
   void setProtectVoice(SoundHandle handle, bool protect) {
     return native.setProtectVoice(handle.id, protect);
   }

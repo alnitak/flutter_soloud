@@ -632,6 +632,12 @@ external int wasmGetVoiceCount();
 @JS('Module_soloud._getProtectVoice')
 external int wasmGetProtectVoice(int handle);
 
+@JS('Module_soloud._setPreservePitch')
+external int wasmSetPreservePitch(int handle, int preserve);
+
+@JS('Module_soloud._getPreservePitch')
+external int wasmGetPreservePitch(int handle);
+
 @JS('Module_soloud._setInaudibleBehavior')
 // ignore: avoid_positional_boolean_parameters
 external void wasmSetInaudibleBehavior(int handle, bool mustTick, bool kill);

@@ -1888,6 +1888,19 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
   }
 
   @override
+  PlayerErrors setPreservePitch(SoundHandle handle, bool preserve) {
+    return PlayerErrors.values[wasmSetPreservePitch(
+      handle.id,
+      preserve ? 1 : 0,
+    )];
+  }
+
+  @override
+  bool getPreservePitch(SoundHandle handle) {
+    return wasmGetPreservePitch(handle.id) == 1;
+  }
+
+  @override
   void setProtectVoice(SoundHandle handle, bool protect) {
     return wasmSetProtectVoice(handle.id, protect ? 1 : 0);
   }

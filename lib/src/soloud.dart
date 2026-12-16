@@ -3778,6 +3778,97 @@ interface class SoLoud {
     return _controller.soLoudFFI.getRelativePlaySpeed(handle);
   }
 
+  /// Makes the speed of the sound with [handle] keep its pitch, or change it
+  /// again as it does by default.
+  ///
+  /// Made for speech: podcasts, audiobooks, lessons, voice messages. With
+  /// [preserve] on, [setRelativePlaySpeed], [fadeRelativePlaySpeed],
+  /// [oscillateRelativePlaySpeed] and the `scale` of [play] change how long
+  /// the sound lasts and not its pitch: at 2 it plays twice as fast, at the
+  /// same pitch. The speed still means seconds of the sound for every second
+  /// heard, so [getPosition], scheduled stops and loops work as without it.
+  /// The Doppler effect of 3D sounds still changes the pitch. At speed 1 the
+  /// sound plays as it is.
+  ///
+  /// Turn it on while the sound is paused, before it is heard:
+  ///
+  /// ```dart
+  /// final handle = SoLoud.instance.play(podcast, paused: true);
+  /// SoLoud.instance.setPreservePitch(handle, true);
+  /// SoLoud.instance.setRelativePlaySpeed(handle, 1.5);
+  /// SoLoud.instance.setPause(handle, false);
+  /// ```
+  ///
+  /// It can also be turned on and off while the sound plays, without a gap.
+  ///
+  /// Limits:
+  /// - **Music**: above about 2x short sounds such as clicks and drum hits
+  ///   can be skipped, and chords are less clean. For music use the pitch
+  ///   shift filter with `timeStretch`
+  ///   (`sound.filters.pitchShiftFilter.timeStretch(handle, speed)`), which
+  ///   costs more CPU and is heard about 120 ms late.
+  /// - **No effect** on the handle of a [Bus], on the sources that write to
+  ///   the mix directly ([setRealtimeStream], [createCustomAudioSource]), and
+  ///   on a sound below 8 kHz or above 192 kHz: there the speed changes the
+  ///   pitch as before, a warning goes to the log and [getPreservePitch]
+  ///   returns false.
+  /// - **Streams** need about 31 ms more data ahead. With
+  ///   `BufferType.auto` the switch takes effect once the format of the
+  ///   data is known, and has no effect if it is below 8 kHz or above
+  ///   192 kHz.
+  /// - **Precision**: the end of the sound can come up to 15 ms early or
+  ///   late, and a repeating [play] can start up to 15 ms off, without
+  ///   adding up: leave it off for a metronome.
+  /// - **Render-ahead ring** (`renderAheadFrames` of [init]): the switch
+  ///   takes effect after the audio that is already mixed.
+  ///
+  /// The sound gets its own buffers: about 60 KB for a stereo sound at
+  /// 48 kHz, 450 KB for a stream with `BufferType.auto`. They are freed when
+  /// the sound ends. Does nothing if [handle] is not valid, as
+  /// [setRelativePlaySpeed].
+  ///
+  /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
+  ///
+  /// Throws [SoLoudOutOfMemoryException] if the buffers could not be
+  /// allocated.
+  void setPreservePitch(SoundHandle handle, bool preserve) {
+    if (!isInitialized) {
+      throw const SoLoudNotInitializedException();
+    }
+    final error = _controller.soLoudFFI.setPreservePitch(handle, preserve);
+    switch (error) {
+      case PlayerErrors.noError:
+      case PlayerErrors.soundHandleNotFound:
+        return;
+      case PlayerErrors.notImplemented:
+        _log.warning(
+          'setPreservePitch(): no effect on this sound (a bus, a realtime '
+          'stream, a custom audio source, or a sample rate below 8 kHz or '
+          'above 192 kHz): its speed changes its pitch',
+        );
+        return;
+      // ignore: no_default_cases
+      default:
+        _logPlayerError(error, from: 'setPreservePitch()');
+        throw SoLoudCppException.fromPlayerError(error);
+    }
+  }
+
+  /// Whether the speed of the sound with [handle] keeps its pitch (see
+  /// [setPreservePitch]).
+  ///
+  /// False where [setPreservePitch] has no effect, and for a handle that is
+  /// not valid. A stream with `BufferType.auto` that does not know the
+  /// format of its data yet returns true.
+  ///
+  /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
+  bool getPreservePitch(SoundHandle handle) {
+    if (!isInitialized) {
+      throw const SoLoudNotInitializedException();
+    }
+    return _controller.soLoudFFI.getPreservePitch(handle);
+  }
+
   /// Gets the approximate volume for output per output
   /// channel (i.e, per speaker).
   ///

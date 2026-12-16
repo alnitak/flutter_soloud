@@ -18,6 +18,12 @@
 //                     rates. A reset clears the detected format the mixer
 //                     reads: under ThreadSanitizer nothing may race, and the
 //                     voice must end on the last source's rate.
+//   preserve-reset, preserve-play-before-data, preserve-speed-seek,
+//   preserve-reset-mixing
+//                     The same with the voice keeping its pitch
+//                     (setPreservePitch): 2x sounds as 1x. preserve-reset
+//                     ends on an 8-channel 48 kHz source, which the time
+//                     stretch takes up without allocating.
 //
 // Each scenario starts its own engine and mixes it by hand, with the device
 // stopped and render-ahead off, so the test is the only mixer. The pitch is
@@ -70,21 +76,26 @@ void onFileLoaded(enum PlayerErrors *e, char *n, unsigned int *h,
 }
 void onStateChanged(enum PlayerStateEvents *s) { std::free(s); }
 
-/// A mono 32-bit float WAV file holding [frames] frames of a 1 kHz tone.
-std::vector<unsigned char> toneWav(unsigned int rate, unsigned int frames) {
-    std::vector<unsigned char> data(44 + frames * 4);
+/// A 32-bit float WAV file holding [frames] frames of a 1 kHz tone, the
+/// same in each of its [channels].
+std::vector<unsigned char> toneWav(unsigned int rate, unsigned int frames,
+                                   unsigned int channels = 1) {
+    const unsigned int frameBytes = 4 * channels;
+    std::vector<unsigned char> data(44 + frames * frameBytes);
     auto put = [&](size_t offset, unsigned int value, int count) {
         for (int i = 0; i < count; ++i) data[offset + i] = (value >> (8 * i)) & 255;
     };
     std::memcpy(data.data(), "RIFF", 4); put(4, data.size() - 8, 4);
     std::memcpy(data.data() + 8, "WAVEfmt ", 8); put(16, 16, 4);
-    put(20, 3, 2); put(22, 1, 2); put(24, rate, 4); put(28, rate * 4, 4);
-    put(32, 4, 2); put(34, 32, 2);
-    std::memcpy(data.data() + 36, "data", 4); put(40, frames * 4, 4);
+    put(20, 3, 2); put(22, channels, 2); put(24, rate, 4);
+    put(28, rate * frameBytes, 4);
+    put(32, frameBytes, 2); put(34, 32, 2);
+    std::memcpy(data.data() + 36, "data", 4); put(40, frames * frameBytes, 4);
     for (unsigned int i = 0; i < frames; ++i) {
         const float sample =
             0.25f * std::sin(2.0 * 3.141592653589793 * 1000.0 * i / rate);
-        std::memcpy(data.data() + 44 + i * 4, &sample, 4);
+        for (unsigned int c = 0; c < channels; ++c)
+            std::memcpy(data.data() + 44 + i * frameBytes + 4 * c, &sample, 4);
     }
     return data;
 }
@@ -152,6 +163,28 @@ int crossings() {
 bool normalSpeed(int count) { return count >= 112 && count <= 120; }
 bool doubleSpeed(int count) { return count >= 224 && count <= 240; }
 
+// Whether the scenario runs with the voice keeping its pitch.
+bool gPreserve = false;
+
+/// The crossings of 2x: those of 1x when the voice keeps its pitch.
+bool twiceAsFast(int count) {
+    return gPreserve ? normalSpeed(count) : doubleSpeed(count);
+}
+
+const char *pitchKept() { return gPreserve ? " (keeping the pitch)" : ""; }
+
+const char *named(const char *name) {
+    static std::string full;
+    full = gPreserve ? std::string("preserve-") + name : std::string(name);
+    return full.c_str();
+}
+
+void keepThePitch(unsigned int voice) {
+    if (!gPreserve) return;
+    EXPECT(setPreservePitch(voice, true) == PlayerErrors::noError,
+           "setPreservePitch");
+}
+
 /// Starts an engine the test mixes by hand, runs [scenario], disposes it.
 template <typename Scenario> void withEngine(Scenario scenario) {
     prepareEngineInit(gEngineId++);
@@ -196,10 +229,12 @@ void deliver(unsigned int hash, const std::vector<unsigned char> &data,
 }
 
 void resetKeepsUpWithTheSource() {
-    std::printf("reset: a voice adopts a new source's rate after a reset\n");
+    std::printf("%s: a voice adopts a new source's rate after a reset%s\n",
+                named("reset"), pitchKept());
     const unsigned int hash = autoStream();
     deliver(hash, twoSeconds(44100), "first source delivery");
     const unsigned int voice = playVoice(hash);
+    keepThePitch(voice);
     mixBlocks(24);
     EXPECT(voiceBaseRate(voice) == 44100, "initial voice rate: %.0f",
            voiceBaseRate(voice));
@@ -225,49 +260,74 @@ void resetKeepsUpWithTheSource() {
     EXPECT(voiceBaseRate(voice) == 44100,
            "the second replacement's rate, got %.0f", voiceBaseRate(voice));
     const int fast = crossings();
-    EXPECT(doubleSpeed(fast),
-           "the reset should keep the 2x speed: %d crossings (2x is about "
-           "233)", fast);
+    EXPECT(twiceAsFast(fast),
+           "the reset should keep the 2x speed%s: %d crossings (2x is about "
+           "233, 1x about 116)", pitchKept(), fast);
+
+    // A source with more channels than any before, at a rate the voice has
+    // not played yet.
+    EXPECT(resetBufferStream(hash) == PlayerErrors::noError,
+           "reset before 8 channels");
+    // Half a second: the stream holds 1 MB.
+    deliver(hash, toneWav(48000, 24000, 8), "8 channels at 48 kHz");
+    mixBlocks(4);
+    EXPECT(voiceBaseRate(voice) == 48000, "the 8-channel source's rate, got "
+                                          "%.0f", voiceBaseRate(voice));
+    const int eight = crossings();
+    EXPECT(twiceAsFast(eight),
+           "8 channels at 2x%s: %d crossings (2x is about 233, 1x about 116)",
+           pitchKept(), eight);
+    EXPECT(getPreservePitch(voice) == gPreserve, "getPreservePitch at the "
+                                                 "end");
     stop(voice);
     disposeSound(hash);
 }
 
 void speedSetBeforeTheFirstChunk() {
-    std::printf("play-before-data: 2x set before the first chunk\n");
+    std::printf("%s: 2x set before the first chunk%s\n",
+                named("play-before-data"), pitchKept());
     const unsigned int hash = autoStream();
     const unsigned int voice = playVoice(hash);
+    keepThePitch(voice);
     setRelativePlaySpeed(voice, 2.0f);
     deliver(hash, twoSeconds(44100), "delivery");
     const int count = crossings();
-    EXPECT(doubleSpeed(count),
+    EXPECT(twiceAsFast(count),
            "2x set before the first chunk should survive the format's "
-           "adoption: %d crossings (2x is about 233, 1x about 116)", count);
+           "adoption%s: %d crossings (2x is about 233, 1x about 116)",
+           pitchKept(), count);
     stop(voice);
     disposeSound(hash);
 }
 
 void speedKeptAcrossASeek() {
-    std::printf("speed-seek: 2x kept across a seek to the start\n");
+    std::printf("%s: 2x kept across a seek to the start%s\n",
+                named("speed-seek"), pitchKept());
     const unsigned int hash = autoStream();
     deliver(hash, twoSeconds(44100), "delivery");
     const unsigned int voice = playVoice(hash);
+    keepThePitch(voice);
     setRelativePlaySpeed(voice, 2.0f);
     const int before = crossings();
-    EXPECT(doubleSpeed(before), "2x after play: %d crossings", before);
+    EXPECT(twiceAsFast(before), "2x after play%s: %d crossings", pitchKept(),
+           before);
     EXPECT(seek(voice, 0.0f) == PlayerErrors::noError, "seek to the start");
     const int after = crossings();
-    EXPECT(doubleSpeed(after), "2x after the seek: %d crossings", after);
+    EXPECT(twiceAsFast(after), "2x after the seek%s: %d crossings",
+           pitchKept(), after);
     stop(voice);
     disposeSound(hash);
 }
 
 void resetWhileAnotherThreadMixes() {
-    std::printf("reset-mixing: resets while another thread mixes the voice\n");
+    std::printf("%s: resets while another thread mixes the voice%s\n",
+                named("reset-mixing"), pitchKept());
     const std::vector<unsigned char> fast = twoSeconds(44100);
     const std::vector<unsigned char> slow = twoSeconds(22050);
     const unsigned int hash = autoStream();
     deliver(hash, fast, "first source delivery");
     const unsigned int voice = playVoice(hash);
+    keepThePitch(voice);
     keepTheDeviceStopped();
 
     // 2048 frames a block: the voice's data is read in four parts, so a
@@ -319,6 +379,13 @@ int main(int argc, char **argv) {
     if (want("play-before-data")) withEngine(speedSetBeforeTheFirstChunk);
     if (want("speed-seek")) withEngine(speedKeptAcrossASeek);
     if (want("reset-mixing")) withEngine(resetWhileAnotherThreadMixes);
+    gPreserve = true;
+    if (want("preserve-reset")) withEngine(resetKeepsUpWithTheSource);
+    if (want("preserve-play-before-data"))
+        withEngine(speedSetBeforeTheFirstChunk);
+    if (want("preserve-speed-seek")) withEngine(speedKeptAcrossASeek);
+    if (want("preserve-reset-mixing"))
+        withEngine(resetWhileAnotherThreadMixes);
 
     std::printf("\n%d assertions, %d failures\n", gAssertions, gFailures);
     return gFailures ? 1 : 0;

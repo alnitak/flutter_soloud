@@ -2757,6 +2757,22 @@ float Player::getRelativePlaySpeed(unsigned int handle)
     return soloud.getRelativePlaySpeed(handle);
 }
 
+PlayerErrors Player::setPreservePitch(unsigned int handle, bool preserve)
+{
+    if (!isValidHandle(handle))
+        return soundHandleNotFound;
+    const SoLoud::result result = soloud.setPreservePitch(handle, preserve);
+    // The handle has become invalid meanwhile: the sound has ended.
+    if (result == SoLoud::INVALID_PARAMETER)
+        return soundHandleNotFound;
+    return fromSoLoudError(result);
+}
+
+bool Player::getPreservePitch(unsigned int handle)
+{
+    return soloud.getPreservePitch(handle);
+}
+
 float Player::getApproximateVolume(unsigned int channel)
 {
     // SoLoud's own visualization, which this used to read, is never enabled:

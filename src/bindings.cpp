@@ -3500,6 +3500,42 @@ extern "C"
     return pin.get()->getRelativePlaySpeed(handle);
   }
 
+  /// Makes the relative play speed of a sound change only its duration, and
+  /// keep its pitch: a time stretch made for speech. With [preserve] false
+  /// the speed changes both again. Not retroactive.
+  ///
+  /// [handle] the sound handle; a voice group applies it to each sound.
+  /// [preserve] whether the speed keeps the pitch.
+  /// Returns noError; soundHandleNotFound for an invalid handle;
+  /// notImplemented, and leaves the sound as it is, for a sound it has no
+  /// effect on (a bus, a realtime stream, a custom audio source, a format
+  /// under 8 kHz or over 192 kHz); outOfMemory.
+  FFI_PLUGIN_EXPORT enum PlayerErrors setPreservePitch(unsigned int handle,
+                                                       bool preserve)
+  {
+    const PlayerPin pin(PlayerPinKind::operation);
+    if (pin.get() == nullptr || !pin.get()->isInited())
+      return backendNotInited;
+    if (!pin.get()->isValidHandle(handle))
+      return soundHandleNotFound;
+    return noThrow([&]
+                   { return pin.get()->setPreservePitch(handle, preserve); });
+  }
+
+  /// Whether the relative play speed of a sound keeps its pitch: see
+  /// setPreservePitch. False for an invalid handle, and for a sound the
+  /// switch has no effect on.
+  ///
+  /// [handle] the sound handle.
+  FFI_PLUGIN_EXPORT bool getPreservePitch(unsigned int handle)
+  {
+    const PlayerPin pin(PlayerPinKind::operation);
+    if (pin.get() == nullptr || !pin.get()->isInited() ||
+        !pin.get()->isValidHandle(handle))
+      return false;
+    return pin.get()->getPreservePitch(handle);
+  }
+
   /// Gets the approximate volume for output per output channel (i.e, per speaker).
   ///
   /// [channel] the channel.

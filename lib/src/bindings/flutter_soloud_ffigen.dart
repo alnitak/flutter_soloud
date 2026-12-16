@@ -1045,6 +1045,14 @@ external double getPlayheadTime();
 @ffi.Native<ffi.Double Function(ffi.UnsignedInt)>()
 external double getPosition(int handle);
 
+/// Whether the relative play speed of a sound keeps its pitch: see
+/// setPreservePitch. False for an invalid handle, and for a sound the
+/// switch has no effect on.
+///
+/// [handle] the sound handle.
+@ffi.Native<ffi.Bool Function(ffi.UnsignedInt)>()
+external bool getPreservePitch(int handle);
+
 /// Get a sound's protection state.
 @ffi.Native<ffi.Bool Function(ffi.UnsignedInt)>()
 external bool getProtectVoice(int handle);
@@ -3670,6 +3678,25 @@ external int _setPauseWithFade(int handle, int pause, double fadeTime);
 
 PlayerErrors setPauseWithFade(int handle, int pause, double fadeTime) {
   return PlayerErrors.fromValue(_setPauseWithFade(handle, pause, fadeTime));
+}
+
+/// Makes the relative play speed of a sound change only its duration, and
+/// keep its pitch: a time stretch made for speech. With [preserve] false
+/// the speed changes both again. Not retroactive.
+///
+/// [handle] the sound handle; a voice group applies it to each sound.
+/// [preserve] whether the speed keeps the pitch.
+/// Returns noError; soundHandleNotFound for an invalid handle;
+/// notImplemented, and leaves the sound as it is, for a sound it has no
+/// effect on (a bus, a realtime stream, a custom audio source, a format
+/// under 8 kHz or over 192 kHz); outOfMemory.
+@ffi.Native<ffi.UnsignedInt Function(ffi.UnsignedInt, ffi.Bool)>(
+  symbol: 'setPreservePitch',
+)
+external int _setPreservePitch(int handle, bool preserve);
+
+PlayerErrors setPreservePitch(int handle, bool preserve) {
+  return PlayerErrors.fromValue(_setPreservePitch(handle, preserve));
 }
 
 /// Set a sound's protection state.

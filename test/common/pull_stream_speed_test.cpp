@@ -12,6 +12,11 @@
 //                      which discards the buffer and asks for the data again.
 //   speed-rate         A 22.05 kHz source at 2x: the voice takes the
 //                      source's rate and keeps the speed on top of it.
+//   preserve, preserve-before-data, preserve-seek, preserve-rate
+//                      The same with the voice keeping its pitch
+//                      (setPreservePitch): 2x sounds as 1x, and the position
+//                      still moves at 2x. Turned off again, 2x changes the
+//                      pitch again.
 //
 // Each scenario starts its own engine and mixes it by hand, with the device
 // stopped and render-ahead off, so the test is the only mixer. The data is a
@@ -203,6 +208,22 @@ int crossings(Stream &stream) {
 bool normalSpeed(int count) { return count >= 112 && count <= 120; }
 bool doubleSpeed(int count) { return count >= 224 && count <= 240; }
 
+// Whether the scenario runs with the voice keeping its pitch.
+bool gPreserve = false;
+
+/// The crossings of 2x: those of 1x when the voice keeps its pitch.
+bool twiceAsFast(int count) {
+    return gPreserve ? normalSpeed(count) : doubleSpeed(count);
+}
+
+const char *pitchKept() { return gPreserve ? " (keeping the pitch)" : ""; }
+
+void keepThePitch(Stream &stream) {
+    if (!gPreserve) return;
+    EXPECT(setPreservePitch(stream.voice, true) == PlayerErrors::noError,
+           "setPreservePitch");
+}
+
 /// Starts an engine the test mixes by hand, runs [scenario], disposes it.
 template <typename Scenario> void withEngine(Scenario scenario) {
     prepareEngineInit(gEngineId++);
@@ -220,62 +241,93 @@ template <typename Scenario> void withEngine(Scenario scenario) {
 }
 
 void speedHolds() {
-    std::printf("speed: 2x set on a playing voice\n");
+    std::printf("%s: 2x set on a playing voice%s\n",
+                gPreserve ? "preserve" : "speed", pitchKept());
     Stream stream(44100);
     stream.play();
+    keepThePitch(stream);
     mixBlocks(stream, 8);
     const int before = crossings(stream);
     EXPECT(normalSpeed(before), "1x before the change: %d crossings (1x is "
                                 "about 116)", before);
     setRelativePlaySpeed(stream.voice, 2.0f);
+    const double from = getPosition(stream.voice);
     // Long enough for the voice to read its format again many times.
     mixBlocks(stream, 20);
+    const double moved = getPosition(stream.voice) - from;
+    EXPECT(std::fabs(moved - 2 * 20 * 512 / 44100.0) < 0.005,
+           "the position should move at 2x: %.4f s in 20 blocks, not %.4f",
+           moved, 2 * 20 * 512 / 44100.0);
     const int after = crossings(stream);
-    EXPECT(doubleSpeed(after), "2x should hold: %d crossings (2x is about "
-                               "233, 1x about 116)", after);
+    EXPECT(twiceAsFast(after), "2x should hold%s: %d crossings (2x is about "
+                               "233, 1x about 116)", pitchKept(), after);
+    if (!gPreserve) return;
+    EXPECT(getPreservePitch(stream.voice), "getPreservePitch");
+    EXPECT(setPreservePitch(stream.voice, false) == PlayerErrors::noError,
+           "setPreservePitch(false)");
+    EXPECT(!getPreservePitch(stream.voice), "getPreservePitch after false");
+    mixBlocks(stream, 8);
+    const int off = crossings(stream);
+    EXPECT(doubleSpeed(off), "turned off, 2x should change the pitch again: "
+                             "%d crossings (2x is about 233)", off);
 }
 
 void speedSetBeforeTheData() {
-    std::printf("speed-before-data: 2x set before the first chunk\n");
+    std::printf("%s: 2x set before the first chunk%s\n",
+                gPreserve ? "preserve-before-data" : "speed-before-data",
+                pitchKept());
     Stream stream(44100);
     stream.play();
+    keepThePitch(stream);
+    // The stream does not know its format yet: the switch waits for it.
+    EXPECT(getPreservePitch(stream.voice) == gPreserve,
+           "getPreservePitch before the data");
     setRelativePlaySpeed(stream.voice, 2.0f);
     mixBlocks(stream, 8);
     const int count = crossings(stream);
-    EXPECT(doubleSpeed(count),
+    EXPECT(twiceAsFast(count),
            "2x set before the first chunk should survive the format's "
-           "adoption: %d crossings (2x is about 233, 1x about 116)", count);
+           "adoption%s: %d crossings (2x is about 233, 1x about 116)",
+           pitchKept(), count);
+    EXPECT(getPreservePitch(stream.voice) == gPreserve,
+           "getPreservePitch after the data");
 }
 
 void speedKeptAcrossSeeks() {
-    std::printf("speed-seek: 2x kept across seeks\n");
+    std::printf("%s: 2x kept across seeks%s\n",
+                gPreserve ? "preserve-seek" : "speed-seek", pitchKept());
     Stream stream(44100);
     stream.play();
+    keepThePitch(stream);
     setRelativePlaySpeed(stream.voice, 2.0f);
     mixBlocks(stream, 30);
     EXPECT(seek(stream.voice, 0.2f) == PlayerErrors::noError,
            "seek inside the buffer");
     mixBlocks(stream, 2);
     const int inBuffer = crossings(stream);
-    EXPECT(doubleSpeed(inBuffer), "2x after a seek inside the buffer: %d "
-                                  "crossings", inBuffer);
+    EXPECT(twiceAsFast(inBuffer), "2x after a seek inside the buffer%s: %d "
+                                  "crossings", pitchKept(), inBuffer);
     EXPECT(seek(stream.voice, 0.0f) == PlayerErrors::noError, "rewind");
     mixBlocks(stream, 8);
     const int rewound = crossings(stream);
-    EXPECT(doubleSpeed(rewound), "2x after a rewind: %d crossings", rewound);
+    EXPECT(twiceAsFast(rewound), "2x after a rewind%s: %d crossings",
+           pitchKept(), rewound);
 }
 
 void speedOnTheSourceRate() {
-    std::printf("speed-rate: 2x on a 22.05 kHz source\n");
+    std::printf("%s: 2x on a 22.05 kHz source%s\n",
+                gPreserve ? "preserve-rate" : "speed-rate", pitchKept());
     Stream stream(22050);
     stream.play();
+    keepThePitch(stream);
     setRelativePlaySpeed(stream.voice, 2.0f);
     mixBlocks(stream, 20);
     EXPECT(stream.baseRate() == 22050, "the voice should take the source's "
                                        "rate, has %.0f", stream.baseRate());
     const int count = crossings(stream);
-    EXPECT(doubleSpeed(count), "2x on the source's rate: %d crossings (2x is "
-                               "about 233, 1x about 116)", count);
+    EXPECT(twiceAsFast(count), "2x on the source's rate%s: %d crossings (2x "
+                               "is about 233, 1x about 116)", pitchKept(),
+           count);
 }
 } // namespace
 
@@ -288,6 +340,11 @@ int main(int argc, char **argv) {
     if (want("speed-before-data")) withEngine(speedSetBeforeTheData);
     if (want("speed-seek")) withEngine(speedKeptAcrossSeeks);
     if (want("speed-rate")) withEngine(speedOnTheSourceRate);
+    gPreserve = true;
+    if (want("preserve")) withEngine(speedHolds);
+    if (want("preserve-before-data")) withEngine(speedSetBeforeTheData);
+    if (want("preserve-seek")) withEngine(speedKeptAcrossSeeks);
+    if (want("preserve-rate")) withEngine(speedOnTheSourceRate);
 
     std::printf("\n%d assertions, %d failures\n", gAssertions, gFailures);
     return gFailures ? 1 : 0;

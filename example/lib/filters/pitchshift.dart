@@ -73,6 +73,7 @@ class PitchShift extends StatefulWidget {
 class _PitchShiftState extends State<PitchShift> {
   final timeStretching = ValueNotifier<double>(1);
   final playSpeed = ValueNotifier<double>(1);
+  final preservePitch = ValueNotifier<bool>(false);
   final wet = ValueNotifier<double>(1);
   final shift = ValueNotifier<double>(1);
   final semitones = ValueNotifier<int>(0);
@@ -199,6 +200,28 @@ class _PitchShiftState extends State<PitchShift> {
                                     .setRelativePlaySpeed(soundHandle!, value);
                               },
                             ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+
+                  /// The speed keeps the pitch: made for speech, with no
+                  /// filter.
+                  ValueListenableBuilder<bool>(
+                    valueListenable: preservePitch,
+                    builder: (_, preserve, __) {
+                      return Row(
+                        children: [
+                          const Text('speed keeps the pitch (for speech)'),
+                          Switch.adaptive(
+                            value: preserve,
+                            onChanged: (value) {
+                              if (soundHandle == null) return;
+                              preservePitch.value = value;
+                              SoLoud.instance
+                                  .setPreservePitch(soundHandle!, value);
+                            },
                           ),
                         ],
                       );
@@ -461,6 +484,10 @@ class _PitchShiftState extends State<PitchShift> {
                             soundHandle = SoLoud.instance.play(
                               sound!,
                               looping: true,
+                            );
+                            SoLoud.instance.setPreservePitch(
+                              soundHandle!,
+                              preservePitch.value,
                             );
                           }
                         },

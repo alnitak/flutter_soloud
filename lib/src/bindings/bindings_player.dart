@@ -1159,6 +1159,21 @@ abstract class FlutterSoLoud {
   @mustBeOverridden
   bool getProtectVoice(SoundHandle handle);
 
+  /// Makes the speed of the voice keep its pitch ([preserve] true), or
+  /// change it as by default.
+  ///
+  /// Returns [PlayerErrors.noError], [PlayerErrors.backendNotInited],
+  /// [PlayerErrors.soundHandleNotFound], [PlayerErrors.notImplemented] for a
+  /// voice it has no effect on (a bus, a realtime stream, a sample rate
+  /// below 8 kHz or above 192 kHz) or [PlayerErrors.outOfMemory].
+  @mustBeOverridden
+  PlayerErrors setPreservePitch(SoundHandle handle, bool preserve);
+
+  /// Whether the speed of the voice keeps its pitch. False for a handle that
+  /// is not valid.
+  @mustBeOverridden
+  bool getPreservePitch(SoundHandle handle);
+
   /// Set the inaudible behavior of a live sound. By default,
   /// if a sound is inaudible, it's paused, and will resume when it
   /// becomes audible again. With this function you can tell SoLoud
