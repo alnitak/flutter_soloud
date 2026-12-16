@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-realtime-dsp
-version: 8
+version: 9
 description: Teaches flutter_soloud's real-time audio mixer injection, synchronous custom DSP callbacks, and desktop VST3 plugin hosting - setRealtimeStream (lock-free ring buffer with retroactive mixer injection, pushFloat32, pushInt16, pushClockedFloat32, pushScheduledFloat32, startFloat32Feeder, RealtimeStreamFeeder, RealtimeNativeBuffer), createCustomAudioSource (zero-latency C/Wasm/JS audio generator), customFilter(id) (up to 8 custom DSP filter slots per scope, each with a wet parameter and up to 15 modulatable user parameters), and Vst3Host / Vst3EffectPlugin / Vst3InstrumentPlugin (desktop .vst3 effect and synth hosting with native editor windows). Use when the user asks to feed low-latency live PCM into the mixer, build a custom synthesizer, piano/MIDI instrument, drum machine or emulator audio output, play voice-chat frames, write custom audio DSP effects or generators, host native C++/Rust/FAUST/Cmajor/VST3 plugins, or generate audio in a background Dart Isolate.
 ---
 
@@ -194,7 +194,7 @@ On **macOS**, **Windows**, and **Linux**, `flutter_soloud` can host 64-bit nativ
 
 ### Enabling VST3 in `pubspec.yaml` & macOS Entitlements
 
-VST3 support is **opt-in** (`enable_vst3: false` by default so the package remains 100% MIT/Zlib unless opted in). Enable it in the app's `pubspec.yaml`:
+VST3 support is **opt-in** (`enable_vst3: false` by default, so no Steinberg code is linked unless opted in). Enable it in the app's `pubspec.yaml`:
 
 ```yaml
 hooks:
