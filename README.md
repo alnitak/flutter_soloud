@@ -62,7 +62,7 @@ hooks:
       enable_vst3: true # Default is false
 ```
 
-**Licensing Note**: By default (`enable_vst3: false`), `flutter_soloud` is 100% **MIT / Zlib** licensed and does not download or link any Steinberg code. When `enable_vst3: true` is set, the build hook links the prebuilt **Steinberg VST3 Hosting SDK**, which is dual-licensed by Steinberg under the **Steinberg VST3 License** (proprietary) or **GPLv3**. Ensure your application complies with Steinberg's VST3 licensing terms when distributing builds with `enable_vst3: true`. For more information about VST® 3 licensing: https://steinbergmedia.github.io/vst3_dev_portal/pages/VST+3+Licensing/Index.html
+**Licensing Note**: By default (`enable_vst3: false`), `flutter_soloud` contains only code under permissive licenses (**MIT, zlib, BSD and Apache 2.0**, listed in the `NOTICES` file that Flutter shows on your app's license page) and does not download or link any Steinberg code. The Apache 2.0 part (the time stretch of `setPreservePitch`) cannot go into an app distributed under GPL 2.0 only. When `enable_vst3: true` is set, the build hook links the prebuilt **Steinberg VST3 Hosting SDK**, which is dual-licensed by Steinberg under the **Steinberg VST3 License** (proprietary) or **GPLv3**. Ensure your application complies with Steinberg's VST3 licensing terms when distributing builds with `enable_vst3: true`. For more information about VST® 3 licensing: https://steinbergmedia.github.io/vst3_dev_portal/pages/VST+3+Licensing/Index.html
 
 **Linux GUI Note**: The standard VST3 windowing backend on Linux uses **X11**. When hosting VST3 plugins with a graphical user interface (GUI) on Linux, the Flutter app must be launched with the `GDK_BACKEND=x11` environment variable (e.g. `GDK_BACKEND=x11 flutter run -d linux`), otherwise the Flutter engine defaults to Wayland (if available) and the native VST3 plugin GUI will not be displayed.
 
@@ -135,4 +135,4 @@ A showcase of apps and games built with this plugin:
 
 ## License
 
-The Dart plugin is covered by the MIT license. For information about the underlying SoLoud engine license, see the [documentation](https://docs.page/alnitak/flutter_soloud_docs/get_started/license).
+The Dart plugin is covered by the MIT license. The licenses of the libraries it contains are in the `NOTICES` file. For information about the underlying SoLoud engine license, see the [documentation](https://docs.page/alnitak/flutter_soloud_docs/get_started/license).
