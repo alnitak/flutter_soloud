@@ -85,10 +85,20 @@ class PitchShiftSingle extends _PitchShiftInternal {
     PitchShiftEnum.semitones.max,
   );
 
-  /// Adjust the play speed of a sound without changing the pitch of the audio.
+  /// Changes the play speed of the sound with [soundHandle] and keeps its
+  /// pitch: it sets the speed with [SoLoud.setRelativePlaySpeed] and the
+  /// [shift] to `1 / value`, which undoes the change of pitch.
   ///
-  /// This is done by counteracting the change in pitch caused by changing the
-  /// speed using the [shift] parameter.
+  /// Made for music, where it keeps chords and drums cleaner than
+  /// [SoLoud.setPreservePitch]. It costs more CPU, and the sound is heard
+  /// late: 120 ms at speed 1, 240 ms at 0.5, 60 ms at 2.
+  /// For speech (podcasts, audiobooks, voice messages) use
+  /// [SoLoud.setPreservePitch] instead.
+  ///
+  /// The pitch is kept only while `1 / value` fits the [shift] range, that is
+  /// for a [value] from 1/3 to 10. Do not use it on a sound that has
+  /// [SoLoud.setPreservePitch] on: there the speed already keeps the pitch,
+  /// and the `1 / value` shift moves it, an octave down at 2.
   void timeStretch(SoundHandle soundHandle, double value) {
     // Adjust the play speed
     SoLoud.instance.setRelativePlaySpeed(soundHandle!, value);

@@ -3806,7 +3806,9 @@ interface class SoLoud {
   ///   can be skipped, and chords are less clean. For music use the pitch
   ///   shift filter with `timeStretch`
   ///   (`sound.filters.pitchShiftFilter.timeStretch(handle, speed)`), which
-  ///   costs more CPU and is heard about 120 ms late.
+  ///   costs more CPU and is heard late: 120 ms at speed 1, 240 ms at 0.5x,
+  ///   60 ms at 2x. Do not use both on the same sound: with [preserve] on,
+  ///   `timeStretch` moves the pitch, an octave down at 2x.
   /// - **No effect** on the handle of a [Bus], on the sources that write to
   ///   the mix directly ([setRealtimeStream], [createCustomAudioSource]), and
   ///   on a sound below 8 kHz or above 192 kHz: there the speed changes the

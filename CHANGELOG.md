@@ -6,6 +6,7 @@
 
 ### Behaviour changes
 - **Web**: `SoLoudFilterForSingleSoundOnWebDartException` is deprecated and no longer thrown, because filters on a single sound now work on the web. Code that caught it to fall back to a global or bus filter no longer reaches the fallback.
+- **Pitch shift filter on a single sound at a speed other than 1** (as with `timeStretch`): how late the sound is heard now follows the speed, 240 ms at 0.5x and 60 ms at 2x instead of always 120 ms, and the sound ends that much after its length.
 
 ### Fixes
 - **Web**: filters on a single sound (`sound.filters`) now work, as on the other platforms. Before, every call threw `SoLoudFilterForSingleSoundOnWebDartException`.
