@@ -111,6 +111,45 @@ class _PitchShiftState extends State<PitchShift> {
     super.dispose();
   }
 
+  /// Changes the speed and sets the shift to 1 / speed, which keeps the
+  /// pitch.
+  void timeStretch(double value) {
+    if (soundHandle == null) return;
+    timeStretching.value = value;
+    playSpeed.value = value;
+    if (useGlobalFilter) {
+      /// Using the filter for global, its possible to set manually the
+      /// relative play speed and then set the shift relatively to the speed.
+      /// The relation between speed and shift is shift = 1 / speed.
+      /// But this implies that the shift is applied to all the sounds
+      /// playing.
+      SoLoud.instance.setRelativePlaySpeed(soundHandle!, value);
+      setShift(1 / value);
+    } else {
+      /// Using the filter for a single sound, its possible to use the
+      /// provided `timeStretch` method.
+      sound!.filters.pitchShiftFilter.timeStretch(soundHandle!, value);
+    }
+  }
+
+  /// Sets the shift of the filter, and the shift and semitones sliders.
+  void setShift(double value) {
+    shift.value = value;
+    final double semis;
+    if (useGlobalFilter) {
+      SoLoud.instance.filters.pitchShiftFilter.shift.value = value;
+      semis = SoLoud.instance.filters.pitchShiftFilter.semitones.value;
+    } else {
+      final ps = sound!.filters.pitchShiftFilter;
+      ps.shift(soundHandle: soundHandle).value = value;
+      semis = ps.semitones(soundHandle: soundHandle).value;
+    }
+
+    /// Changing the shift value also changes the semitones.
+    final range = SoLoud.instance.filters.pitchShiftFilter.querySemitones;
+    semitones.value = semis.toInt().clamp(range.min.toInt(), range.max.toInt());
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -128,10 +167,14 @@ class _PitchShiftState extends State<PitchShift> {
                   ),
                   const SizedBox(height: 32),
 
-                  /// Play Speed without changing the pitch.
-                  ValueListenableBuilder<double>(
-                    valueListenable: timeStretching,
-                    builder: (_, ts, __) {
+                  /// Play Speed without changing the pitch, with the filter.
+                  /// Off while the speed keeps the pitch by itself (the
+                  /// switch below): the 1 / speed shift would then move it.
+                  ListenableBuilder(
+                    listenable:
+                        Listenable.merge([timeStretching, preservePitch]),
+                    builder: (_, __) {
+                      final ts = timeStretching.value;
                       return Row(
                         children: [
                           Text('time stretching: ${ts.toStringAsFixed(2)}'),
@@ -140,39 +183,8 @@ class _PitchShiftState extends State<PitchShift> {
                               min: 0.35,
                               max: 5,
                               value: ts,
-                              onChanged: (value) {
-                                if (soundHandle == null) return;
-                                timeStretching.value = value;
-                                playSpeed.value = value;
-                                if (useGlobalFilter) {
-                                  /// Using the filter for global, its possible
-                                  /// to set manually the relative play speed
-                                  /// and then set the shift relatively to
-                                  /// the speed. The relation between speed and
-                                  /// shift is shift = 1 / speed.
-                                  /// But this implies that the shift is
-                                  /// applied to all the sounds playing.
-
-                                  // Adjust the play speed
-                                  SoLoud.instance.setRelativePlaySpeed(
-                                    soundHandle!,
-                                    value,
-                                  );
-
-                                  // Adjust the pitchShift relatively to the
-                                  // speed. The relation between speed and shift
-                                  // is shift = 1 / speed.
-                                  shift.value = 1 / value;
-                                  SoLoud.instance.filters.pitchShiftFilter.shift
-                                      .value = shift.value;
-                                } else {
-                                  /// Using the filter for a single sound, its
-                                  /// possible to use the provided `timeStretch`
-                                  /// method.
-                                  sound!.filters.pitchShiftFilter
-                                      .timeStretch(soundHandle!, value);
-                                }
-                              },
+                              onChanged:
+                                  preservePitch.value ? null : timeStretch,
                             ),
                           ),
                         ],
@@ -220,6 +232,14 @@ class _PitchShiftState extends State<PitchShift> {
                               preservePitch.value = value;
                               SoLoud.instance
                                   .setPreservePitch(soundHandle!, value);
+
+                              /// The speed now keeps the pitch by itself:
+                              /// undo the 1 / speed shift of the time
+                              /// stretching slider.
+                              if (value && timeStretching.value != 1) {
+                                timeStretching.value = 1;
+                                setShift(1);
+                              }
                             },
                           ),
                         ],
@@ -277,45 +297,7 @@ class _PitchShiftState extends State<PitchShift> {
                                 if (soundHandle == null || sound == null) {
                                   return;
                                 }
-                                shift.value = value;
-                                if (useGlobalFilter) {
-                                  SoLoud.instance.filters.pitchShiftFilter.shift
-                                      .value = value;
-                                } else {
-                                  sound!.filters.pitchShiftFilter
-                                      .shift(soundHandle: soundHandle)
-                                      .value = value;
-                                }
-
-                                /// Changing the shift value also changes the
-                                /// semitones. Update the semitones slider.
-                                if (useGlobalFilter) {
-                                  semitones.value = SoLoud.instance.filters
-                                      .pitchShiftFilter.semitones.value
-                                      .toInt()
-                                      .clamp(
-                                        SoLoud.instance.filters.pitchShiftFilter
-                                            .querySemitones.min
-                                            .toInt(),
-                                        SoLoud.instance.filters.pitchShiftFilter
-                                            .querySemitones.max
-                                            .toInt(),
-                                      );
-                                } else {
-                                  semitones.value = sound!
-                                      .filters.pitchShiftFilter
-                                      .semitones(soundHandle: soundHandle)
-                                      .value
-                                      .toInt()
-                                      .clamp(
-                                        SoLoud.instance.filters.pitchShiftFilter
-                                            .querySemitones.min
-                                            .toInt(),
-                                        SoLoud.instance.filters.pitchShiftFilter
-                                            .querySemitones.max
-                                            .toInt(),
-                                      );
-                                }
+                                setShift(value);
                               },
                             ),
                           ),
