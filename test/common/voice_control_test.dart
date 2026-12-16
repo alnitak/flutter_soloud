@@ -1,6 +1,7 @@
 // Per-voice controls with the real engine: volume, pan, relative speed,
-// pause, stop, faders, oscillators, scheduled pause/stop, and what happens
-// with handles that are invalid or whose sound has already ended.
+// pause, stop, faders, oscillators, scheduled pause/stop, the same controls
+// on a voice whose speed keeps its pitch, and what happens with handles that
+// are invalid or whose sound has already ended.
 @Tags(['device'])
 library;
 
@@ -268,6 +269,103 @@ void main() {
       expect(soloud.getVoiceCount(), 0);
       expect(soloud.isValidAudioSource(tone), isTrue);
       expect(soloud.getIsValidVoiceHandle(soloud.play(tone)), isTrue);
+    });
+  });
+
+  // The same controls on a voice whose speed keeps its pitch
+  // (setPreservePitch): the speed goes through a time stretch that holds some
+  // audio, which the controls must not show.
+  group('a voice that keeps its pitch', () {
+    late AudioSource sound;
+    setUp(
+      () async =>
+          sound = await loadTestSound(duration: const Duration(seconds: 4)),
+    );
+
+    SoundHandle playKeeping(double speed) {
+      final h = soloud.play(sound, paused: true);
+      soloud
+        ..setPreservePitch(h, true)
+        ..setRelativePlaySpeed(h, speed)
+        ..setPause(h, false);
+      expect(soloud.getPreservePitch(h), isTrue);
+      return h;
+    }
+
+    test('a paused voice keeps its position', () async {
+      final h = playKeeping(1.5);
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      soloud.setPause(h, true);
+      final at = soloud.getPosition(h);
+      expect(at, greaterThan(Duration.zero));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(soloud.getPosition(h), at);
+      soloud.setPause(h, false);
+      expect(
+        await waitUntil(() => soloud.getPosition(h) > at),
+        isTrue,
+        reason: 'the voice goes on after the pause',
+      );
+    });
+
+    test('seek moves the voice', () async {
+      final h = playKeeping(0.7);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await soloud.seek(h, const Duration(seconds: 2));
+      final at = soloud.getPosition(h);
+      expect(
+        at.inMilliseconds,
+        inInclusiveRange(2000, 2100),
+        reason: 'position after the seek: $at',
+      );
+      expect(soloud.getPreservePitch(h), isTrue);
+    });
+
+    test('fadeRelativePlaySpeed reaches the target', () async {
+      final h = playKeeping(1);
+      soloud.fadeRelativePlaySpeed(h, 2, const Duration(milliseconds: 100));
+      expect(
+        await waitUntil(
+          () => (soloud.getRelativePlaySpeed(h) - 2).abs() < 1e-3,
+        ),
+        isTrue,
+      );
+      expect(soloud.getPreservePitch(h), isTrue);
+    });
+
+    test('stop() ends the voice and emits handleIsNoMoreValid', () async {
+      final h = playKeeping(0.5);
+      final event = sound.soundEvents.firstWhere(
+        (e) => e.event == SoundEventType.handleIsNoMoreValid,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await soloud.stop(h);
+      expect(soloud.getIsValidVoiceHandle(h), isFalse);
+      final e = await event.timeout(const Duration(seconds: 2));
+      expect(e.handle, h);
+    });
+
+    test('scheduleStop stops the voice later', () async {
+      final h = playKeeping(2);
+      soloud.scheduleStop(h, const Duration(milliseconds: 100));
+      expect(soloud.getIsValidVoiceHandle(h), isTrue);
+      expect(await waitUntil(() => !soloud.getIsValidVoiceHandle(h)), isTrue);
+    });
+
+    test('a voice that ends plays to its end and goes', () async {
+      final short = await loadTestSound(
+        duration: const Duration(milliseconds: 200),
+      );
+      final h = soloud.play(short, paused: true);
+      soloud
+        ..setPreservePitch(h, true)
+        ..setRelativePlaySpeed(h, 0.5)
+        ..setPause(h, false);
+      expect(
+        await waitUntil(() => !soloud.getIsValidVoiceHandle(h)),
+        isTrue,
+        reason: 'a 200 ms sound at 0.5x lasts 400 ms',
+      );
     });
   });
 

@@ -2,12 +2,12 @@
 # Build and run the tests for the speed change that keeps the pitch
 # (Soloud::setPreservePitch(), test/common/preserve_pitch_test.cpp): the
 # switch on every kind of voice and on a group, speed 1 as it is, duration,
-# pitch, Doppler, position, seek, loops, the end of a voice, a source without
-# data and the fade after what the stretch holds, a scheduled stop, the switch
-# while the voice plays, a source that takes its format from its data, from
-# its first frame, no allocation while mixing, rollbacks of the render-ahead
-# ring, changes placed at its playhead, the size of the snapshots the
-# checkpoints give.
+# pitch, Doppler, position, seek, loops (their position and loop fade), the
+# end of a voice, a source without data and the fade after what the stretch
+# holds, a scheduled stop, the switch while the voice plays, a source that
+# takes its format from its data, from its first frame, no allocation while
+# mixing, rollbacks of the render-ahead ring, changes placed at its playhead,
+# the size of the snapshots the checkpoints give.
 #
 # Device: none (SoLoud's null driver). Assets: none.
 #

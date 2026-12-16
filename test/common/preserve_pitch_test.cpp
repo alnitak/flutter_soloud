@@ -13,7 +13,9 @@
 //   doppler   the Doppler effect still changes the pitch
 //   position  the position advances as without the switch
 //   seek      no audio from before a seek after it
-//   loop      a loop without gaps
+//   loop      a loop without gaps, whose position does not drift from the
+//             time heard times the speed with the wraps; a loop fade still
+//             takes the click out of the wraps
 //   end       the voice gives all the stretch holds, then ends, also while
 //             inaudible
 //   starved   a source without data plays what the stretch holds, then
@@ -757,15 +759,73 @@ void testLoop()
         Engine e;
         Sound sound(NOISE, 44100, 1, 0.3);
         const SoLoud::handle h = e.s.play(sound, 1, 0, true);
+        const double loopPoint = 0.05;
         e.s.setLooping(h, true);
-        e.s.setLoopPoint(h, 0.05);
+        e.s.setLoopPoint(h, loopPoint);
         e.s.setPreservePitch(h, true);
         e.s.setRelativePlaySpeed(h, speed);
         e.s.setPause(h, false);
-        const std::vector<float> out = e.render(3 * kRate);
+        // The position against the time heard times the speed, wrapped into
+        // the loop region: after a wrap it can be the point the stretch reads
+        // at, up to 31 ms of the source ahead, plus a block and a period
+        // (Limiti noti). It must not drift further with every wrap.
+        const double length = sound.mFrames / 44100.0;
+        const double region = length - loopPoint;
+        double worst = 0;
+        const std::vector<float> out = e.render(3 * kRate, [&](unsigned int frame) {
+            const double t = frame / (double)kRate * speed;
+            const double want = t < length ? t : loopPoint + std::fmod(t - length, region);
+            double err = e.s.getStreamPosition(h) - want;
+            if (err > region / 2)
+                err -= region;
+            if (err < -region / 2)
+                err += region;
+            worst = std::max(worst, std::fabs(err));
+        });
         const int gaps = silentFrames(out, (int)out.size() - 1);
         EXPECT(gaps == 0, "speed %.1f: %d silent frames in a loop", speed, gaps);
         EXPECT(e.s.isValidVoiceHandle(h), "speed %.1f: the loop plays on", speed);
+        const double limit = 0.031 + (kBlock + kLongestPeriod) / kRate * speed;
+        EXPECT(worst <= limit,
+               "speed %.1f: the position is up to %.1f ms from the time heard times the speed, "
+               "more than %.1f ms",
+               speed, worst * 1000, limit * 1000);
+    }
+    // A loop region whose ends are far apart in the cycle of a tone, with a
+    // loop fade: the stretch gets the faded source, so the wraps do not click
+    // with the switch on either. Without the fade each wrap jumps.
+    for (float speed : {0.7f, 1.7f})
+    {
+        double steps[2] = {0, 0}, tone = 0;
+        for (int fade = 0; fade < 2; fade++)
+        {
+            Engine e(SoLoud::Soloud::RESAMPLER_CATMULLROM);
+            Sound sound(TONE, 44100, 1, 0.3, 300);
+            const SoLoud::handle h = e.s.play(sound, 1, 0, true);
+            e.s.setLooping(h, true);
+            e.s.setLoopPoint(h, 0.0513);
+            e.s.setLoopEndPoint(h, 0.24633);
+            if (fade)
+                e.s.setLoopFadeTime(h, 0.005);
+            e.s.setPreservePitch(h, true);
+            e.s.setRelativePlaySpeed(h, speed);
+            e.s.setPause(h, false);
+            const std::vector<float> out = e.render(2 * kRate);
+            // The tone's own step, before the first wrap.
+            const unsigned int firstWrap = (unsigned int)(0.2 / speed * kRate);
+            for (unsigned int i = kBlock + 1; i < firstWrap; i++)
+                tone = std::max(tone, (double)std::fabs(out[i] - out[i - 1]));
+            for (unsigned int i = kBlock + 1; i < out.size(); i++)
+                steps[fade] = std::max(steps[fade], (double)std::fabs(out[i] - out[i - 1]));
+        }
+        EXPECT(steps[1] <= 1.5 * tone,
+               "speed %.1f: a step of %.3f at a faded wrap, the tone steps %.3f (%.3f without "
+               "the fade)",
+               speed, steps[1], tone, steps[0]);
+        EXPECT(steps[0] > 1.5 * tone,
+               "speed %.1f: without the fade no wrap jumps (step %.3f, the tone %.3f): the case "
+               "shows nothing",
+               speed, steps[0], tone);
     }
 }
 
