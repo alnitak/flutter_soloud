@@ -21,6 +21,8 @@
 //   changes   the speed changed on every read, and the stretch drained and
 //             passed by while the source plays, leave no step larger than the
 //             tone has, and no frame of the source is lost or left inside;
+//   end       a source that fades out over its last 5 ms: the output fades
+//             out too, with no step larger than the tone has;
 //   bad       NaN and infinities in the input: the output keeps its length
 //             and is finite again once they have passed; a speed that is not
 //             one plays at speed 1; speeds beyond the shortest period play at
@@ -560,6 +562,37 @@ void caseChanges() {
     CHECK(drainedWrong == 0, "switching: %ld drains gave other than heldOutputFrames(1)",
           drainedWrong);
     std::printf("    largest step switching off and on: %.2f of a 350 Hz tone's\n", worstRatio);
+}
+
+void caseEnd() {
+    // A source whose last 5 ms fade out, as the data of a stream does where
+    // it ends: the output fades out too, with no step larger than the tone
+    // has, wherever the end falls in a period, and then silence. The cut at
+    // the end takes back output frames beyond the length of the source, and
+    // fades the ones before it, which come from inside the last period.
+    double worstRatio = 0;
+    for (int r = 0; r < 600; r++) {
+        const int rate = kRates[gRng() % 8];
+        const double v = logUniform(0.3, 5);
+        const double f = uniform(80, 350);
+        Source src;
+        Segment s = tone((float)rate, 1, uniform(0.1, 0.4), f);
+        const unsigned fade = std::min(s.frames, (unsigned)std::lround(rate * 0.005));
+        for (unsigned i = 0; i < fade; i++)
+            s.x[s.frames - 1 - i] *= (float)(i + 1) / (float)(fade + 1);
+        src.segs.push_back(s);
+        auto ts = stretchFor((float)rate, 1);
+        Output o = playAt(*ts, src, v);
+        std::vector<float> x = o.ch[0];
+        x.push_back(0);  // the silence after the end
+        const double toneStep = 2 * 0.5 * std::sin(kPi * 350 / rate);
+        const double step = largestStep(x, 1, x.size());
+        worstRatio = std::max(worstRatio, step / toneStep);
+        CHECK(step <= stepLimit(rate),
+              "%d Hz, tone %.0f Hz, %.3fx, %u frames: step %.4f, a 350 Hz tone has %.4f", rate, f, v,
+              s.frames, step, toneStep);
+    }
+    std::printf("    largest step up to the end: %.2f of a 350 Hz tone's\n", worstRatio);
 }
 
 void caseBad() {
@@ -1111,7 +1144,7 @@ int main(int argc, char **argv) {
         {"formats", caseFormats}, {"same", caseSame},         {"length", caseLength},
         {"pitch", casePitch},     {"channels", caseChannels}, {"changes", caseChanges},
         {"bad", caseBad},         {"format", caseFormat},     {"reset", caseReset},
-        {"snapshot", caseSnapshot}, {"alloc", caseAlloc},
+        {"end", caseEnd},         {"snapshot", caseSnapshot}, {"alloc", caseAlloc},
     };
     const char *only = argc > 1 ? argv[1] : nullptr;
     int ran = 0;

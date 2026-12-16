@@ -3,17 +3,17 @@
 # speed change (test/common/time_stretch_test.cpp,
 # src/soloud/src/core/soloud_timestretch.cpp, derived from Sonic): duration
 # and pitch from 0.05x to 20x at 8-192 kHz with 1-8 channels, speed 1 as it
-# is, speed changes and the switch without steps, NaN and infinities, the
-# speed limits, format changes of the source, reset, snapshots, no allocation
-# after init().
+# is, speed changes and the switch without steps, the end of the source
+# without a step, NaN and infinities, the speed limits, format changes of the
+# source, reset, snapshots, no allocation after init().
 #
 # Device: none. Assets: none.
 #
 #   ./test/common/time_stretch_test.sh [--asan] [case]
 #
 # --asan builds with AddressSanitizer and UndefinedBehaviorSanitizer. A case
-# name (formats, same, length, pitch, channels, changes, bad, format, reset,
-# snapshot, alloc) runs only that case. Works on macOS and Linux.
+# name (formats, same, length, pitch, channels, changes, end, bad, format,
+# reset, snapshot, alloc) runs only that case. Works on macOS and Linux.
 
 set -e
 

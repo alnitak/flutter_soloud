@@ -56,6 +56,13 @@ namespace SoLoud
 		// a pitch from 400 Hz down to 65 Hz.
 		int minPeriodOf(int aRate) { return imax(2, aRate / 400); }
 		int maxPeriodOf(int aRate) { return imax(minPeriodOf(aRate) + 1, aRate / 65); }
+		// The frames before the cut at the end fade out over 5 ms, as the end
+		// of the data of a stream does (AudioSourceInstance::GAP_FADE_TIME),
+		// and over no more than a block, which the output has room for
+		// besides a step.
+		int fadeFramesOf(int aRate) { return imax(1, imin(TimeStretch::BLOCK, (int)lround(aRate * 0.005))); }
+		// The fewest frames a cut leaves, when the output has them: 1 ms.
+		int fadeMinFramesOf(int aRate) { return imax(1, (int)lround(aRate * 0.001)); }
 
 		// Sum of the differences between a period and the next one.
 		float amdf(const float *aS, int aP)
@@ -164,6 +171,8 @@ namespace SoLoud
 		mRequired = 0;
 		mSkip = 1;
 		mInCapacity = 0;
+		mFadeFrames = 0;
+		mFadeMinFrames = 0;
 		mPassChannels = 0;
 		mSourceShort = false;
 		clearState();
@@ -252,6 +261,8 @@ namespace SoLoud
 		mRequired = 2 * mMaxPeriod;
 		mSkip = rate > 4000 ? rate / 4000 : 1;
 		mInCapacity = mRequired + BLOCK;
+		mFadeFrames = fadeFramesOf(rate);
+		mFadeMinFrames = fadeMinFramesOf(rate);
 		return true;
 	}
 
@@ -319,15 +330,19 @@ namespace SoLoud
 		{
 			if (mConfigured)
 			{
-				if (mNOut == 0)
+				// While the end of the source goes through, the last frames
+				// of the output wait: the cut at the end can still take them
+				// back, and fade them out. At speed 1 there is no cut.
+				const double v = clampSpeed(aSpeed);
+				const int hold = mPad > 0 && fabs(v - 1) >= 1e-5 ? mFadeFrames : 0;
+				if (mNOut <= hold)
 				{
-					const int r = produce(clampSpeed(aSpeed), aRead, aUserData);
-					if (r == EMPTY)
+					// Nothing more from the source: what is left goes out.
+					if (produce(v, aRead, aUserData) == EMPTY && mNOut == 0)
 						break;
-					if (r == UNSUPPORTED)
-						continue;
+					continue;
 				}
-				const unsigned int k = umin(aFrames - done, (unsigned int)mNOut);
+				const unsigned int k = umin(aFrames - done, (unsigned int)(mNOut - hold));
 				addChannels(aDst, aStride, done, written, mChannels);
 				unsigned int c;
 				for (c = 0; c < mChannels; c++)
@@ -425,14 +440,11 @@ namespace SoLoud
 			if (!plain && mNIn >= mRequired)
 			{
 				step(aSpeed);
-				if (mPad > 0 && mNIn <= mPad)
-				{
-					// Only silence is left: cut the end.
-					const int over = roundWithin(mErr + (mPad - mNIn) / aSpeed, 0, mNOut);
-					mNOut -= over;
-					mNIn = mPad = mPrevPeriod = 0;
-					mErr = 0;
-				}
+				// The output frames beyond the length of the source divided
+				// by the speed.
+				const double over = mErr + (mPad - mNIn) / aSpeed;
+				if (mPad > 0 && (mNIn <= mPad || over >= 0))
+					cut(over);
 				if (mNOut > 0)
 					return PRODUCED;
 				continue;
@@ -475,6 +487,37 @@ namespace SoLoud
 			memcpy(in(c) + mNIn, readBuffer(c), sizeof(float) * aFrames);
 		mix(mNIn, (int)aFrames);
 		mNIn += (int)aFrames;
+	}
+
+	// The end, once only silence is left after the source, or the output
+	// already lasts as long as the source divided by the speed: what is left
+	// of the source has gone into the periods given. The frames beyond that
+	// length go, at most the ones the output holds and leaving it
+	// mFadeMinFrames, and the last ones fade to silence: they come from
+	// inside the last period, not from the end of the source, which may have
+	// faded out already. The output keeps mFadeFrames while the end goes
+	// through (read()), and the cut comes in the step that reaches that
+	// length: the frames to fade are still there, unless the end comes in
+	// the first steps after the source has ended.
+	void TimeStretch::cut(double aOver)
+	{
+		const int over = roundWithin(aOver, 0, mNOut - imin(mNOut, mFadeMinFrames));
+		mNOut -= over;
+		const int n = imin(mFadeFrames, mNOut);
+		if (n > 0)
+		{
+			const float inv = 1.f / (n + 1);
+			unsigned int c;
+			for (c = 0; c < mChannels; c++)
+			{
+				float *o = out(c) + (mNOut - n);
+				int t;
+				for (t = 0; t < n; t++)
+					o[t] *= (n - t) * inv;
+			}
+		}
+		mNIn = mPad = mPrevPeriod = 0;
+		mErr = 0;
 	}
 
 	// Silence after the last frames, so that they can be used.
@@ -621,10 +664,10 @@ namespace SoLoud
 	unsigned int TimeStretch::snapshotCapacity() const
 	{
 		// Between two reads the output holds at most what one step or one
-		// copy gives.
+		// copy gives, and the frames kept while the end goes through.
 		if (!mConfigured)
 			return (unsigned int)BLOCK * mPassChannels;
-		return (unsigned int)(mInCapacity + imax(BLOCK, mRequired)) * mChannels;
+		return (unsigned int)(mInCapacity + imax(BLOCK, mRequired) + mFadeFrames) * mChannels;
 	}
 
 	void TimeStretch::fill(TimeStretchSnapshot *aState) const

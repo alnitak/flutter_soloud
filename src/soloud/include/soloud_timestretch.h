@@ -70,6 +70,11 @@ namespace SoLoud
 	// needs them, at most BLOCK at a time, so the buffers stay small at any
 	// speed. Only init() and captureState() allocate.
 	//
+	// When the source has no more frames, the stretch puts silence after its
+	// last ones to use them, cuts its output at the length of the source
+	// divided by the speed, and fades the frames before the cut out over
+	// 5 ms, as the end of the data of a stream fades.
+	//
 	// Without a format (see configure()) the stretch passes its source on as
 	// it is, and takes the first format that fits from what it reads.
 	class TimeStretch
@@ -183,6 +188,7 @@ namespace SoLoud
 			unsigned int aFrames, unsigned int *aChannels, float *aSamplerate);
 		void append(unsigned int aFrames);
 		void pad();
+		void cut(double aOver);
 		void mix(int aFrom, int aFrames);
 		void consume(int aFrames);
 		void copy(int aFrom, int aFrames);
@@ -211,6 +217,8 @@ namespace SoLoud
 		int mRequired;    // the input frames a step needs
 		int mSkip;        // one frame of the mix at about 4 kHz is mSkip
 		int mInCapacity;  // the input frames held at most
+		int mFadeFrames;     // the frames before the cut at the end that fade out
+		int mFadeMinFrames;  // the fewest frames that cut leaves
 
 		// The state.
 		int mNIn;
