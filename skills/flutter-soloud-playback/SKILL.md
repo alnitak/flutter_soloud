@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-playback
-version: 15
+version: 16
 description: Teaches everyday playback control in the flutter_soloud package — play()/playSource, pause/stop/seek, looping regions, play speed, per-play pitch/volume variation, voice limit and protection, and voice groups. Use when the user asks to play a sound or sound effect, play the same sound many times (gunshots, footsteps, hits, UI clicks), loop music or an engine hum, pause/resume/stop playback or build a pause menu, seek or show position, loop a region of a track, change playback speed, or manage concurrent voices with flutter_soloud. For repeated sounds on a regular cadence, the lowest latency on a tap, or sample-accurate timing (playClocked, playScheduled), see flutter-soloud-scheduling.
 ---
 
@@ -197,7 +197,7 @@ SoLoud.instance.setPause(h, false);
 final on = SoLoud.instance.getPreservePitch(h);
 ```
 
-- Works with `setRelativePlaySpeed`, `fadeRelativePlaySpeed`, `oscillateRelativePlaySpeed` and `scale`; `getPosition`, loops and scheduled stops stay as without it, except that after a loop restarts, and in a buffer stream that keeps its data or repeats, `getPosition` can be up to ~40 ms of the sound ahead of what is heard. The 3D Doppler effect still changes the pitch. Speed 1 plays the sound as it is. Can be switched on and off while playing.
+- Works with `setRelativePlaySpeed`, `fadeRelativePlaySpeed`, `oscillateRelativePlaySpeed` and `scale`; `getPosition`, loops and scheduled stops stay as without it, except that after a loop restarts, and in a buffer stream that keeps its data or repeats, `getPosition` can be up to ~31 ms of the sound further ahead of what is heard than without it. The 3D Doppler effect still changes the pitch. Speed 1 plays the sound as it is. Can be switched on and off while playing.
 - No effect (warning in the log, `getPreservePitch` false) on a `Bus` handle, `setRealtimeStream`, `createCustomAudioSource`, and sounds below 8 kHz or above 192 kHz. A `BufferType.auto` stream applies it once its format is known.
 - For music it skips short hits above ~2x: use the pitch shift filter's `timeStretch` there instead (see the flutter-soloud-filters skill).
 - Allocates per voice (~60 KB stereo 48 kHz, ~450 KB for a `BufferType.auto` stream), freed when the voice ends. With `renderAheadFrames` it applies after the audio already mixed.
