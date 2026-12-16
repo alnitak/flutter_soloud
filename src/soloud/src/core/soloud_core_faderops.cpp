@@ -23,6 +23,8 @@ freely, subject to the following restrictions:
 */
 
 #include "soloud_internal.h"
+// ###### flutter_soloud local patch (time stretch) ######
+#include "soloud_timestretch.h"
 
 // Core operations related to faders (not including filters)
 
@@ -539,7 +541,28 @@ namespace SoLoud
 		aVoice->mPauseScheduler.mActive = 0;
 
 		time held = 0;
-		const bool filtered = aVoice->hasFilters(held);
+		bool filtered = aVoice->hasFilters(held);
+		// ###### flutter_soloud local patch (time stretch) ######
+		// The time stretch, before the filters, still gives what it holds,
+		// in frames of the voice's rate as the filters' are. It reads the
+		// source in the middle of a block, after the frames it has given to
+		// the block from what it held, and so does the mixer after the
+		// frames the stretch gave once switched off: those play after the
+		// start of the block as well.
+		TimeStretch *stretch = aVoice->mTimeStretch;
+		if (stretch != NULL)
+		{
+			time ahead = aVoice->mPreservePitch ? (time)stretch->givenInRead()
+				: (time)aVoice->mStretchDrained;
+			if (!stretch->isEmpty())
+				ahead += (time)stretch->heldOutputFrames(
+					aVoice->mPreservePitch ? aVoice->mSetRelativePlaySpeed : 1.0);
+			if (ahead > 0)
+			{
+				held += ahead;
+				filtered = true;
+			}
+		}
 		unsigned int slot = 0;
 		while (slot < mHighestVoice && mVoice[slot] != aVoice)
 			slot++;

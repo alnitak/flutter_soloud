@@ -507,7 +507,7 @@ if(SOLOUD_XIPH_FOUND)
   target_include_directories(soloud_shared_objs_06 PRIVATE ${XIPH_INCLUDE_DIR} ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src ${REPO_ROOT}/src/pffft ${REPO_ROOT}/src ${REPO_ROOT}/src/native_decoder)
 endif()
 
-# 23 sources, 8 tests
+# 23 sources, 9 tests
 add_library(soloud_shared_objs_07 OBJECT
   ${REPO_ROOT}/src/soloud/src/core/soloud.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_audiosource.cpp
@@ -536,13 +536,20 @@ add_library(soloud_shared_objs_07 OBJECT
 target_compile_definitions(soloud_shared_objs_07 PRIVATE WITH_NULL)
 target_include_directories(soloud_shared_objs_07 PRIVATE ${REPO_ROOT}/src/soloud/include)
 
-# 1 source, 3 tests
+# 1 source, 2 tests
 add_library(soloud_shared_objs_08 OBJECT
+  ${REPO_ROOT}/src/soloud/src/filter/soloud_echofilter.cpp
+)
+target_compile_definitions(soloud_shared_objs_08 PRIVATE WITH_NULL)
+target_include_directories(soloud_shared_objs_08 PRIVATE ${REPO_ROOT}/src/soloud/include)
+
+# 1 source, 3 tests
+add_library(soloud_shared_objs_09 OBJECT
   ${REPO_ROOT}/src/pffft/pffft.c
 )
 
 # 38 sources, 2 tests
-add_library(soloud_shared_objs_09 OBJECT
+add_library(soloud_shared_objs_10 OBJECT
   ${REPO_ROOT}/src/soloud/src/core/soloud.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_audiosource.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_bus.cpp
@@ -582,11 +589,11 @@ add_library(soloud_shared_objs_09 OBJECT
   ${REPO_ROOT}/src/native_stream/m4a_gapless.cpp
   ${SOLOUD_OS_DECODER_SOURCE}
 )
-target_compile_definitions(soloud_shared_objs_09 PRIVATE NO_XIPH_LIBS WITH_NULL)
-target_include_directories(soloud_shared_objs_09 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/native_decoder ${REPO_ROOT}/src/audiobuffer ${REPO_ROOT}/src/soloud/include)
+target_compile_definitions(soloud_shared_objs_10 PRIVATE NO_XIPH_LIBS WITH_NULL)
+target_include_directories(soloud_shared_objs_10 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/native_decoder ${REPO_ROOT}/src/audiobuffer ${REPO_ROOT}/src/soloud/include)
 
 # 106 sources, 2 tests
-add_library(soloud_shared_objs_10 OBJECT
+add_library(soloud_shared_objs_11 OBJECT
   ${REPO_ROOT}/src/soloud_common.cpp
   ${REPO_ROOT}/src/device_lifecycle_test_hooks.cpp
   ${REPO_ROOT}/src/bindings.cpp
@@ -694,132 +701,49 @@ add_library(soloud_shared_objs_10 OBJECT
   ${REPO_ROOT}/src/native_stream/m4a_gapless.cpp
   ${SOLOUD_OS_DECODER_SOURCE}
 )
-target_compile_definitions(soloud_shared_objs_10 PRIVATE MA_ENABLE_NULL MA_ENABLE_ONLY_SPECIFIC_BACKENDS NO_XIPH_LIBS SOLOUD_LIFECYCLE_TEST_HOOKS WITH_MINIAUDIO WITH_NULL)
-target_include_directories(soloud_shared_objs_10 PRIVATE ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src ${REPO_ROOT}/src/pffft ${REPO_ROOT}/src ${REPO_ROOT}/src/native_decoder)
+target_compile_definitions(soloud_shared_objs_11 PRIVATE MA_ENABLE_NULL MA_ENABLE_ONLY_SPECIFIC_BACKENDS NO_XIPH_LIBS SOLOUD_LIFECYCLE_TEST_HOOKS WITH_MINIAUDIO WITH_NULL)
+target_include_directories(soloud_shared_objs_11 PRIVATE ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src ${REPO_ROOT}/src/pffft ${REPO_ROOT}/src ${REPO_ROOT}/src/native_decoder)
 
 # 1 source, 5 tests
-add_library(soloud_shared_objs_11 OBJECT
-  ${REPO_ROOT}/src/filters/compressor.cpp
-)
-target_compile_definitions(soloud_shared_objs_11 PRIVATE WITH_NULL)
-target_include_directories(soloud_shared_objs_11 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include)
-
-# 1 source, 4 tests
 add_library(soloud_shared_objs_12 OBJECT
-  ${REPO_ROOT}/src/synth/custom_source.cpp
+  ${REPO_ROOT}/src/filters/compressor.cpp
 )
 target_compile_definitions(soloud_shared_objs_12 PRIVATE WITH_NULL)
 target_include_directories(soloud_shared_objs_12 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include)
 
-# 4 sources, 4 tests
+# 1 source, 4 tests
 add_library(soloud_shared_objs_13 OBJECT
-  ${REPO_ROOT}/src/filters/amplitude_modulator_filter.cpp
-  ${REPO_ROOT}/src/filters/custom_filter.cpp
-  ${REPO_ROOT}/src/filters/filters.cpp
-  ${REPO_ROOT}/src/filters/limiter.cpp
+  ${REPO_ROOT}/src/synth/custom_source.cpp
 )
 target_compile_definitions(soloud_shared_objs_13 PRIVATE WITH_NULL)
 target_include_directories(soloud_shared_objs_13 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include)
 
-# 1 source, 5 tests
+# 4 sources, 4 tests
 add_library(soloud_shared_objs_14 OBJECT
-  ${REPO_ROOT}/src/filters/parametric_eq_filter.cpp
+  ${REPO_ROOT}/src/filters/amplitude_modulator_filter.cpp
+  ${REPO_ROOT}/src/filters/custom_filter.cpp
+  ${REPO_ROOT}/src/filters/filters.cpp
+  ${REPO_ROOT}/src/filters/limiter.cpp
 )
 target_compile_definitions(soloud_shared_objs_14 PRIVATE WITH_NULL)
 target_include_directories(soloud_shared_objs_14 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include)
 
 # 1 source, 5 tests
 add_library(soloud_shared_objs_15 OBJECT
-  ${REPO_ROOT}/src/filters/pitch_shift_filter.cpp
+  ${REPO_ROOT}/src/filters/parametric_eq_filter.cpp
 )
 target_compile_definitions(soloud_shared_objs_15 PRIVATE WITH_NULL)
 target_include_directories(soloud_shared_objs_15 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include)
 
-# 12 sources, 6 tests
+# 1 source, 5 tests
 add_library(soloud_shared_objs_16 OBJECT
-  ${REPO_ROOT}/src/soloud/src/filter/soloud_bassboostfilter.cpp
-  ${REPO_ROOT}/src/soloud/src/filter/soloud_biquadresonantfilter.cpp
-  ${REPO_ROOT}/src/soloud/src/filter/soloud_dcremovalfilter.cpp
-  ${REPO_ROOT}/src/soloud/src/filter/soloud_duckfilter.cpp
-  ${REPO_ROOT}/src/soloud/src/filter/soloud_echofilter.cpp
-  ${REPO_ROOT}/src/soloud/src/filter/soloud_eqfilter.cpp
-  ${REPO_ROOT}/src/soloud/src/filter/soloud_fftfilter.cpp
-  ${REPO_ROOT}/src/soloud/src/filter/soloud_flangerfilter.cpp
-  ${REPO_ROOT}/src/soloud/src/filter/soloud_freeverbfilter.cpp
-  ${REPO_ROOT}/src/soloud/src/filter/soloud_lofifilter.cpp
-  ${REPO_ROOT}/src/soloud/src/filter/soloud_robotizefilter.cpp
-  ${REPO_ROOT}/src/soloud/src/filter/soloud_waveshaperfilter.cpp
+  ${REPO_ROOT}/src/filters/pitch_shift_filter.cpp
 )
 target_compile_definitions(soloud_shared_objs_16 PRIVATE WITH_NULL)
 target_include_directories(soloud_shared_objs_16 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include)
 
-# 105 sources, 2 tests
+# 12 sources, 6 tests
 add_library(soloud_shared_objs_17 OBJECT
-  ${REPO_ROOT}/src/soloud_common.cpp
-  ${REPO_ROOT}/src/device_lifecycle_test_hooks.cpp
-  ${REPO_ROOT}/src/bindings.cpp
-  ${REPO_ROOT}/src/player.cpp
-  ${REPO_ROOT}/src/analyzer.cpp
-  ${REPO_ROOT}/src/synth/basic_wave.cpp
-  ${REPO_ROOT}/src/synth/custom_source.cpp
-  ${REPO_ROOT}/src/waveform/waveform.cpp
-  ${REPO_ROOT}/src/waveform/miniaudio_libvorbis.cpp
-  ${REPO_ROOT}/src/audiobuffer/aac_stream_decoder.cpp
-  ${REPO_ROOT}/src/audiobuffer/aac_stream_decoder_android.cpp
-  ${REPO_ROOT}/src/audiobuffer/aac_stream_decoder_web.cpp
-  ${REPO_ROOT}/src/audiobuffer/audiobuffer.cpp
-  ${REPO_ROOT}/src/audiobuffer/circular_float_buffer.cpp
-  ${REPO_ROOT}/src/audiobuffer/flac_stream_decoder.cpp
-  ${REPO_ROOT}/src/audiobuffer/m4a_metadata.cpp
-  ${REPO_ROOT}/src/audiobuffer/mp3_stream_decoder.cpp
-  ${REPO_ROOT}/src/audiobuffer/ogg_flac_stream_decoder.cpp
-  ${REPO_ROOT}/src/audiobuffer/opus_stream_decoder.cpp
-  ${REPO_ROOT}/src/audiobuffer/pull_buffer_stream.cpp
-  ${REPO_ROOT}/src/audiobuffer/realtime_stream.cpp
-  ${REPO_ROOT}/src/audiobuffer/stream_decoder.cpp
-  ${REPO_ROOT}/src/audiobuffer/vorbis_stream_decoder.cpp
-  ${REPO_ROOT}/src/audiobuffer/wav_stream_decoder.cpp
-  ${REPO_ROOT}/src/native_stream/native_stream_decoder_android.cpp
-  ${REPO_ROOT}/src/native_stream/native_stream_decoder_apple.cpp
-  ${REPO_ROOT}/src/native_stream/native_stream_source.cpp
-  ${REPO_ROOT}/src/native_decoder/native_audio_decoder.cpp
-  ${REPO_ROOT}/src/filters/amplitude_modulator_filter.cpp
-  ${REPO_ROOT}/src/filters/compressor.cpp
-  ${REPO_ROOT}/src/filters/custom_filter.cpp
-  ${REPO_ROOT}/src/filters/filters.cpp
-  ${REPO_ROOT}/src/filters/limiter.cpp
-  ${REPO_ROOT}/src/filters/parametric_eq_filter.cpp
-  ${REPO_ROOT}/src/filters/pitch_shift_filter.cpp
-  ${REPO_ROOT}/src/mixeroutput/flac_output_encoder.cpp
-  ${REPO_ROOT}/src/mixeroutput/mixer_output.cpp
-  ${REPO_ROOT}/src/mixeroutput/mixer_output_encoder.cpp
-  ${REPO_ROOT}/src/mixeroutput/opus_output_encoder.cpp
-  ${REPO_ROOT}/src/mixeroutput/pcm_converter.cpp
-  ${REPO_ROOT}/src/mixeroutput/pcm_queue.cpp
-  ${REPO_ROOT}/src/mixeroutput/vorbis_output_encoder.cpp
-  ${REPO_ROOT}/src/mixeroutput/wav_output_encoder.cpp
-  ${REPO_ROOT}/src/soloud/src/core/soloud.cpp
-  ${REPO_ROOT}/src/soloud/src/core/soloud_audiosource.cpp
-  ${REPO_ROOT}/src/soloud/src/core/soloud_bus.cpp
-  ${REPO_ROOT}/src/soloud/src/core/soloud_checkpoint.cpp
-  ${REPO_ROOT}/src/soloud/src/core/soloud_core_3d.cpp
-  ${REPO_ROOT}/src/soloud/src/core/soloud_core_basicops.cpp
-  ${REPO_ROOT}/src/soloud/src/core/soloud_core_faderops.cpp
-  ${REPO_ROOT}/src/soloud/src/core/soloud_core_filterops.cpp
-  ${REPO_ROOT}/src/soloud/src/core/soloud_core_getters.cpp
-  ${REPO_ROOT}/src/soloud/src/core/soloud_core_looping.cpp
-  ${REPO_ROOT}/src/soloud/src/core/soloud_core_setters.cpp
-  ${REPO_ROOT}/src/soloud/src/core/soloud_core_voicegroup.cpp
-  ${REPO_ROOT}/src/soloud/src/core/soloud_core_voiceops.cpp
-  ${REPO_ROOT}/src/soloud/src/core/soloud_fader.cpp
-  ${REPO_ROOT}/src/soloud/src/core/soloud_fft.cpp
-  ${REPO_ROOT}/src/soloud/src/core/soloud_fft_lut.cpp
-  ${REPO_ROOT}/src/soloud/src/core/soloud_file.cpp
-  ${REPO_ROOT}/src/soloud/src/core/soloud_filter.cpp
-  ${REPO_ROOT}/src/soloud/src/core/soloud_misc.cpp
-  ${REPO_ROOT}/src/soloud/src/core/soloud_queue.cpp
-  ${REPO_ROOT}/src/soloud/src/core/soloud_thread.cpp
-  ${REPO_ROOT}/src/soloud/src/core/soloud_timestretch.cpp
   ${REPO_ROOT}/src/soloud/src/filter/soloud_bassboostfilter.cpp
   ${REPO_ROOT}/src/soloud/src/filter/soloud_biquadresonantfilter.cpp
   ${REPO_ROOT}/src/soloud/src/filter/soloud_dcremovalfilter.cpp
@@ -832,39 +756,11 @@ add_library(soloud_shared_objs_17 OBJECT
   ${REPO_ROOT}/src/soloud/src/filter/soloud_lofifilter.cpp
   ${REPO_ROOT}/src/soloud/src/filter/soloud_robotizefilter.cpp
   ${REPO_ROOT}/src/soloud/src/filter/soloud_waveshaperfilter.cpp
-  ${REPO_ROOT}/src/soloud/src/audiosource/ay/chipplayer.cpp
-  ${REPO_ROOT}/src/soloud/src/audiosource/ay/sndbuffer.cpp
-  ${REPO_ROOT}/src/soloud/src/audiosource/ay/sndchip.cpp
-  ${REPO_ROOT}/src/soloud/src/audiosource/ay/sndrender.cpp
-  ${REPO_ROOT}/src/soloud/src/audiosource/ay/soloud_ay.cpp
-  ${REPO_ROOT}/src/soloud/src/audiosource/monotone/soloud_monotone.cpp
-  ${REPO_ROOT}/src/soloud/src/audiosource/noise/soloud_noise.cpp
-  ${REPO_ROOT}/src/soloud/src/audiosource/sfxr/soloud_sfxr.cpp
-  ${REPO_ROOT}/src/soloud/src/audiosource/speech/darray.cpp
-  ${REPO_ROOT}/src/soloud/src/audiosource/speech/klatt.cpp
-  ${REPO_ROOT}/src/soloud/src/audiosource/speech/resonator.cpp
-  ${REPO_ROOT}/src/soloud/src/audiosource/speech/soloud_speech.cpp
-  ${REPO_ROOT}/src/soloud/src/audiosource/speech/tts.cpp
-  ${REPO_ROOT}/src/soloud/src/audiosource/tedsid/sid.cpp
-  ${REPO_ROOT}/src/soloud/src/audiosource/tedsid/soloud_tedsid.cpp
-  ${REPO_ROOT}/src/soloud/src/audiosource/tedsid/ted.cpp
-  ${REPO_ROOT}/src/soloud/src/audiosource/vic/soloud_vic.cpp
-  ${REPO_ROOT}/src/soloud/src/audiosource/vizsn/soloud_vizsn.cpp
-  ${REPO_ROOT}/src/soloud/src/audiosource/wav/dr_impl.cpp
-  ${REPO_ROOT}/src/soloud/src/audiosource/wav/mb_ogg.cpp
-  ${REPO_ROOT}/src/soloud/src/audiosource/wav/soloud_wav.cpp
-  ${REPO_ROOT}/src/soloud/src/audiosource/wav/soloud_wavstream.cpp
-  ${REPO_ROOT}/src/soloud/src/backend/miniaudio/soloud_miniaudio.cpp
-  ${REPO_ROOT}/src/audiobuffer/aac_stream_decoder_linux.cpp
-  ${REPO_ROOT}/src/audiobuffer/aac_stream_decoder_windows.cpp
-  ${SOLOUD_AAC_DECODER_SOURCE}
-  ${REPO_ROOT}/src/native_stream/m4a_gapless.cpp
-  ${SOLOUD_OS_DECODER_SOURCE}
 )
-target_compile_definitions(soloud_shared_objs_17 PRIVATE NO_XIPH_LIBS SOLOUD_LIFECYCLE_TEST_HOOKS WITH_MINIAUDIO)
-target_include_directories(soloud_shared_objs_17 PRIVATE ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src ${REPO_ROOT}/src/pffft ${REPO_ROOT}/src ${REPO_ROOT}/src/native_decoder)
+target_compile_definitions(soloud_shared_objs_17 PRIVATE WITH_NULL)
+target_include_directories(soloud_shared_objs_17 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include)
 
-# 105 sources, 8 tests
+# 105 sources, 2 tests
 add_library(soloud_shared_objs_18 OBJECT
   ${REPO_ROOT}/src/soloud_common.cpp
   ${REPO_ROOT}/src/device_lifecycle_test_hooks.cpp
@@ -972,20 +868,131 @@ add_library(soloud_shared_objs_18 OBJECT
   ${REPO_ROOT}/src/native_stream/m4a_gapless.cpp
   ${SOLOUD_OS_DECODER_SOURCE}
 )
-target_compile_definitions(soloud_shared_objs_18 PRIVATE MA_ENABLE_NULL MA_ENABLE_ONLY_SPECIFIC_BACKENDS NO_XIPH_LIBS SOLOUD_LIFECYCLE_TEST_HOOKS WITH_MINIAUDIO)
+target_compile_definitions(soloud_shared_objs_18 PRIVATE NO_XIPH_LIBS SOLOUD_LIFECYCLE_TEST_HOOKS WITH_MINIAUDIO)
 target_include_directories(soloud_shared_objs_18 PRIVATE ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src ${REPO_ROOT}/src/pffft ${REPO_ROOT}/src ${REPO_ROOT}/src/native_decoder)
+
+# 105 sources, 8 tests
+add_library(soloud_shared_objs_19 OBJECT
+  ${REPO_ROOT}/src/soloud_common.cpp
+  ${REPO_ROOT}/src/device_lifecycle_test_hooks.cpp
+  ${REPO_ROOT}/src/bindings.cpp
+  ${REPO_ROOT}/src/player.cpp
+  ${REPO_ROOT}/src/analyzer.cpp
+  ${REPO_ROOT}/src/synth/basic_wave.cpp
+  ${REPO_ROOT}/src/synth/custom_source.cpp
+  ${REPO_ROOT}/src/waveform/waveform.cpp
+  ${REPO_ROOT}/src/waveform/miniaudio_libvorbis.cpp
+  ${REPO_ROOT}/src/audiobuffer/aac_stream_decoder.cpp
+  ${REPO_ROOT}/src/audiobuffer/aac_stream_decoder_android.cpp
+  ${REPO_ROOT}/src/audiobuffer/aac_stream_decoder_web.cpp
+  ${REPO_ROOT}/src/audiobuffer/audiobuffer.cpp
+  ${REPO_ROOT}/src/audiobuffer/circular_float_buffer.cpp
+  ${REPO_ROOT}/src/audiobuffer/flac_stream_decoder.cpp
+  ${REPO_ROOT}/src/audiobuffer/m4a_metadata.cpp
+  ${REPO_ROOT}/src/audiobuffer/mp3_stream_decoder.cpp
+  ${REPO_ROOT}/src/audiobuffer/ogg_flac_stream_decoder.cpp
+  ${REPO_ROOT}/src/audiobuffer/opus_stream_decoder.cpp
+  ${REPO_ROOT}/src/audiobuffer/pull_buffer_stream.cpp
+  ${REPO_ROOT}/src/audiobuffer/realtime_stream.cpp
+  ${REPO_ROOT}/src/audiobuffer/stream_decoder.cpp
+  ${REPO_ROOT}/src/audiobuffer/vorbis_stream_decoder.cpp
+  ${REPO_ROOT}/src/audiobuffer/wav_stream_decoder.cpp
+  ${REPO_ROOT}/src/native_stream/native_stream_decoder_android.cpp
+  ${REPO_ROOT}/src/native_stream/native_stream_decoder_apple.cpp
+  ${REPO_ROOT}/src/native_stream/native_stream_source.cpp
+  ${REPO_ROOT}/src/native_decoder/native_audio_decoder.cpp
+  ${REPO_ROOT}/src/filters/amplitude_modulator_filter.cpp
+  ${REPO_ROOT}/src/filters/compressor.cpp
+  ${REPO_ROOT}/src/filters/custom_filter.cpp
+  ${REPO_ROOT}/src/filters/filters.cpp
+  ${REPO_ROOT}/src/filters/limiter.cpp
+  ${REPO_ROOT}/src/filters/parametric_eq_filter.cpp
+  ${REPO_ROOT}/src/filters/pitch_shift_filter.cpp
+  ${REPO_ROOT}/src/mixeroutput/flac_output_encoder.cpp
+  ${REPO_ROOT}/src/mixeroutput/mixer_output.cpp
+  ${REPO_ROOT}/src/mixeroutput/mixer_output_encoder.cpp
+  ${REPO_ROOT}/src/mixeroutput/opus_output_encoder.cpp
+  ${REPO_ROOT}/src/mixeroutput/pcm_converter.cpp
+  ${REPO_ROOT}/src/mixeroutput/pcm_queue.cpp
+  ${REPO_ROOT}/src/mixeroutput/vorbis_output_encoder.cpp
+  ${REPO_ROOT}/src/mixeroutput/wav_output_encoder.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_audiosource.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_bus.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_checkpoint.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_3d.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_basicops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_faderops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_filterops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_getters.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_looping.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_setters.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_voicegroup.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_voiceops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_fader.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_fft.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_fft_lut.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_file.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_filter.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_misc.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_queue.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_thread.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_timestretch.cpp
+  ${REPO_ROOT}/src/soloud/src/filter/soloud_bassboostfilter.cpp
+  ${REPO_ROOT}/src/soloud/src/filter/soloud_biquadresonantfilter.cpp
+  ${REPO_ROOT}/src/soloud/src/filter/soloud_dcremovalfilter.cpp
+  ${REPO_ROOT}/src/soloud/src/filter/soloud_duckfilter.cpp
+  ${REPO_ROOT}/src/soloud/src/filter/soloud_echofilter.cpp
+  ${REPO_ROOT}/src/soloud/src/filter/soloud_eqfilter.cpp
+  ${REPO_ROOT}/src/soloud/src/filter/soloud_fftfilter.cpp
+  ${REPO_ROOT}/src/soloud/src/filter/soloud_flangerfilter.cpp
+  ${REPO_ROOT}/src/soloud/src/filter/soloud_freeverbfilter.cpp
+  ${REPO_ROOT}/src/soloud/src/filter/soloud_lofifilter.cpp
+  ${REPO_ROOT}/src/soloud/src/filter/soloud_robotizefilter.cpp
+  ${REPO_ROOT}/src/soloud/src/filter/soloud_waveshaperfilter.cpp
+  ${REPO_ROOT}/src/soloud/src/audiosource/ay/chipplayer.cpp
+  ${REPO_ROOT}/src/soloud/src/audiosource/ay/sndbuffer.cpp
+  ${REPO_ROOT}/src/soloud/src/audiosource/ay/sndchip.cpp
+  ${REPO_ROOT}/src/soloud/src/audiosource/ay/sndrender.cpp
+  ${REPO_ROOT}/src/soloud/src/audiosource/ay/soloud_ay.cpp
+  ${REPO_ROOT}/src/soloud/src/audiosource/monotone/soloud_monotone.cpp
+  ${REPO_ROOT}/src/soloud/src/audiosource/noise/soloud_noise.cpp
+  ${REPO_ROOT}/src/soloud/src/audiosource/sfxr/soloud_sfxr.cpp
+  ${REPO_ROOT}/src/soloud/src/audiosource/speech/darray.cpp
+  ${REPO_ROOT}/src/soloud/src/audiosource/speech/klatt.cpp
+  ${REPO_ROOT}/src/soloud/src/audiosource/speech/resonator.cpp
+  ${REPO_ROOT}/src/soloud/src/audiosource/speech/soloud_speech.cpp
+  ${REPO_ROOT}/src/soloud/src/audiosource/speech/tts.cpp
+  ${REPO_ROOT}/src/soloud/src/audiosource/tedsid/sid.cpp
+  ${REPO_ROOT}/src/soloud/src/audiosource/tedsid/soloud_tedsid.cpp
+  ${REPO_ROOT}/src/soloud/src/audiosource/tedsid/ted.cpp
+  ${REPO_ROOT}/src/soloud/src/audiosource/vic/soloud_vic.cpp
+  ${REPO_ROOT}/src/soloud/src/audiosource/vizsn/soloud_vizsn.cpp
+  ${REPO_ROOT}/src/soloud/src/audiosource/wav/dr_impl.cpp
+  ${REPO_ROOT}/src/soloud/src/audiosource/wav/mb_ogg.cpp
+  ${REPO_ROOT}/src/soloud/src/audiosource/wav/soloud_wav.cpp
+  ${REPO_ROOT}/src/soloud/src/audiosource/wav/soloud_wavstream.cpp
+  ${REPO_ROOT}/src/soloud/src/backend/miniaudio/soloud_miniaudio.cpp
+  ${REPO_ROOT}/src/audiobuffer/aac_stream_decoder_linux.cpp
+  ${REPO_ROOT}/src/audiobuffer/aac_stream_decoder_windows.cpp
+  ${SOLOUD_AAC_DECODER_SOURCE}
+  ${REPO_ROOT}/src/native_stream/m4a_gapless.cpp
+  ${SOLOUD_OS_DECODER_SOURCE}
+)
+target_compile_definitions(soloud_shared_objs_19 PRIVATE MA_ENABLE_NULL MA_ENABLE_ONLY_SPECIFIC_BACKENDS NO_XIPH_LIBS SOLOUD_LIFECYCLE_TEST_HOOKS WITH_MINIAUDIO)
+target_include_directories(soloud_shared_objs_19 PRIVATE ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src ${REPO_ROOT}/src/pffft ${REPO_ROOT}/src ${REPO_ROOT}/src/native_decoder)
 
 # 1 source, 3 tests
 if(SOLOUD_XIPH_FOUND)
-  add_library(soloud_shared_objs_19 OBJECT
+  add_library(soloud_shared_objs_20 OBJECT
     ${REPO_ROOT}/src/mixeroutput/flac_output_encoder.cpp
   )
-  target_include_directories(soloud_shared_objs_19 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include ${XIPH_INCLUDE_DIR})
+  target_include_directories(soloud_shared_objs_20 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include ${XIPH_INCLUDE_DIR})
 endif()
 
 # 11 sources, 10 tests
 if(SOLOUD_XIPH_FOUND)
-  add_library(soloud_shared_objs_20 OBJECT
+  add_library(soloud_shared_objs_21 OBJECT
     ${REPO_ROOT}/src/audiobuffer/stream_decoder.cpp
     ${REPO_ROOT}/src/audiobuffer/m4a_metadata.cpp
     ${REPO_ROOT}/src/audiobuffer/mp3_stream_decoder.cpp
@@ -998,47 +1005,47 @@ if(SOLOUD_XIPH_FOUND)
     ${REPO_ROOT}/src/soloud/src/audiosource/wav/dr_impl.cpp
     ${SOLOUD_AAC_DECODER_SOURCE}
   )
-  target_include_directories(soloud_shared_objs_20 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src ${REPO_ROOT}/src/native_decoder ${XIPH_INCLUDE_DIR})
+  target_include_directories(soloud_shared_objs_21 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src ${REPO_ROOT}/src/native_decoder ${XIPH_INCLUDE_DIR})
 endif()
 
 # 1 source, 2 tests
 if(SOLOUD_XIPH_FOUND)
-  add_library(soloud_shared_objs_21 OBJECT
+  add_library(soloud_shared_objs_22 OBJECT
     ${REPO_ROOT}/src/native_stream/m4a_gapless.cpp
   )
-  target_include_directories(soloud_shared_objs_21 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src ${REPO_ROOT}/src/native_decoder ${XIPH_INCLUDE_DIR})
+  target_include_directories(soloud_shared_objs_22 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src ${REPO_ROOT}/src/native_decoder ${XIPH_INCLUDE_DIR})
 endif()
 
 # 5 sources, 3 tests
-add_library(soloud_shared_objs_22 OBJECT
+add_library(soloud_shared_objs_23 OBJECT
   ${REPO_ROOT}/src/mixeroutput/mixer_output_encoder.cpp
   ${REPO_ROOT}/src/mixeroutput/wav_output_encoder.cpp
   ${REPO_ROOT}/src/mixeroutput/flac_output_encoder.cpp
   ${REPO_ROOT}/src/mixeroutput/opus_output_encoder.cpp
   ${REPO_ROOT}/src/mixeroutput/vorbis_output_encoder.cpp
 )
-target_compile_definitions(soloud_shared_objs_22 PRIVATE NO_XIPH_LIBS)
-target_include_directories(soloud_shared_objs_22 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include)
+target_compile_definitions(soloud_shared_objs_23 PRIVATE NO_XIPH_LIBS)
+target_include_directories(soloud_shared_objs_23 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include)
 
 # 2 sources, 2 tests
 if(SOLOUD_XIPH_FOUND)
-  add_library(soloud_shared_objs_23 OBJECT
+  add_library(soloud_shared_objs_24 OBJECT
     ${REPO_ROOT}/src/mixeroutput/wav_output_encoder.cpp
     ${REPO_ROOT}/src/mixeroutput/opus_output_encoder.cpp
-  )
-  target_include_directories(soloud_shared_objs_23 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include ${XIPH_INCLUDE_DIR})
-endif()
-
-# 1 source, 3 tests
-if(SOLOUD_XIPH_FOUND)
-  add_library(soloud_shared_objs_24 OBJECT
-    ${REPO_ROOT}/src/mixeroutput/vorbis_output_encoder.cpp
   )
   target_include_directories(soloud_shared_objs_24 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include ${XIPH_INCLUDE_DIR})
 endif()
 
+# 1 source, 3 tests
+if(SOLOUD_XIPH_FOUND)
+  add_library(soloud_shared_objs_25 OBJECT
+    ${REPO_ROOT}/src/mixeroutput/vorbis_output_encoder.cpp
+  )
+  target_include_directories(soloud_shared_objs_25 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include ${XIPH_INCLUDE_DIR})
+endif()
+
 # 38 sources, 2 tests
-add_library(soloud_shared_objs_25 OBJECT
+add_library(soloud_shared_objs_26 OBJECT
   ${REPO_ROOT}/src/soloud/src/core/soloud.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_audiosource.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_bus.cpp
@@ -1078,11 +1085,11 @@ add_library(soloud_shared_objs_25 OBJECT
   ${REPO_ROOT}/src/native_stream/m4a_gapless.cpp
   ${SOLOUD_OS_DECODER_SOURCE}
 )
-target_compile_definitions(soloud_shared_objs_25 PRIVATE NO_XIPH_LIBS SOLOUD_RETRO_TEST_HOOKS WITH_NULL)
-target_include_directories(soloud_shared_objs_25 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/native_decoder ${REPO_ROOT}/src/audiobuffer ${REPO_ROOT}/src/soloud/include)
+target_compile_definitions(soloud_shared_objs_26 PRIVATE NO_XIPH_LIBS SOLOUD_RETRO_TEST_HOOKS WITH_NULL)
+target_include_directories(soloud_shared_objs_26 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/native_decoder ${REPO_ROOT}/src/audiobuffer ${REPO_ROOT}/src/soloud/include)
 
 # 26 sources, 2 tests
-add_library(soloud_shared_objs_26 OBJECT
+add_library(soloud_shared_objs_27 OBJECT
   ${REPO_ROOT}/src/soloud/src/core/soloud.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_audiosource.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_bus.cpp
@@ -1110,8 +1117,8 @@ add_library(soloud_shared_objs_26 OBJECT
   ${REPO_ROOT}/src/audiobuffer/mp3_stream_decoder.cpp
   ${REPO_ROOT}/src/soloud/src/backend/null/soloud_null.cpp
 )
-target_compile_definitions(soloud_shared_objs_26 PRIVATE NO_XIPH_LIBS WITH_NULL)
-target_include_directories(soloud_shared_objs_26 PRIVATE ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src/audiosource/wav)
+target_compile_definitions(soloud_shared_objs_27 PRIVATE NO_XIPH_LIBS WITH_NULL)
+target_include_directories(soloud_shared_objs_27 PRIVATE ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src/audiosource/wav)
 
 # ---- test/common/aaudio_timestamp_latency_test.sh
 add_executable(aaudio_timestamp_latency_test
@@ -1226,7 +1233,6 @@ add_executable(bus_destroy_filter_test
   ${REPO_ROOT}/src/soloud/src/filter/soloud_biquadresonantfilter.cpp
   ${REPO_ROOT}/src/soloud/src/filter/soloud_dcremovalfilter.cpp
   ${REPO_ROOT}/src/soloud/src/filter/soloud_duckfilter.cpp
-  ${REPO_ROOT}/src/soloud/src/filter/soloud_echofilter.cpp
   ${REPO_ROOT}/src/soloud/src/filter/soloud_eqfilter.cpp
   ${REPO_ROOT}/src/soloud/src/filter/soloud_fftfilter.cpp
   ${REPO_ROOT}/src/soloud/src/filter/soloud_flangerfilter.cpp
@@ -1236,6 +1242,7 @@ add_executable(bus_destroy_filter_test
   ${REPO_ROOT}/src/soloud/src/filter/soloud_waveshaperfilter.cpp
   $<TARGET_OBJECTS:soloud_shared_objs_07>
   $<TARGET_OBJECTS:soloud_shared_objs_08>
+  $<TARGET_OBJECTS:soloud_shared_objs_09>
 )
 target_compile_definitions(bus_destroy_filter_test PRIVATE WITH_NULL)
 target_include_directories(bus_destroy_filter_test PRIVATE ${REPO_ROOT}/src/soloud/include)
@@ -1246,7 +1253,7 @@ set_tests_properties(bus_destroy_filter_test PROPERTIES LABELS "common" SKIP_REG
 # ---- test/common/bus_pause_position_test.sh
 add_executable(bus_pause_position_test
   ${REPO_ROOT}/test/common/bus_pause_position_test.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_09>
+  $<TARGET_OBJECTS:soloud_shared_objs_10>
 )
 target_compile_definitions(bus_pause_position_test PRIVATE NO_XIPH_LIBS WITH_NULL)
 target_include_directories(bus_pause_position_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/native_decoder ${REPO_ROOT}/src/audiobuffer ${REPO_ROOT}/src/soloud/include)
@@ -1257,7 +1264,7 @@ set_tests_properties(bus_pause_position_test PROPERTIES LABELS "common" SKIP_REG
 # ---- test/common/bus_samplerate_test.sh
 add_executable(bus_samplerate_test
   ${REPO_ROOT}/test/common/bus_samplerate_test.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_10>
+  $<TARGET_OBJECTS:soloud_shared_objs_11>
   $<TARGET_OBJECTS:soloud_shared_objs_03>
 )
 target_compile_definitions(bus_samplerate_test PRIVATE MA_ENABLE_NULL MA_ENABLE_ONLY_SPECIFIC_BACKENDS NO_XIPH_LIBS SOLOUD_LIFECYCLE_TEST_HOOKS WITH_MINIAUDIO WITH_NULL)
@@ -1312,7 +1319,7 @@ add_executable(bus_visualization_test
   ${REPO_ROOT}/src/soloud/src/filter/soloud_robotizefilter.cpp
   ${REPO_ROOT}/src/soloud/src/filter/soloud_waveshaperfilter.cpp
   ${REPO_ROOT}/src/soloud/src/backend/null/soloud_null.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_08>
+  $<TARGET_OBJECTS:soloud_shared_objs_09>
 )
 target_compile_definitions(bus_visualization_test PRIVATE SOLOUD_ANALYZER_TEST_HOOKS WITH_NULL)
 target_include_directories(bus_visualization_test PRIVATE ${REPO_ROOT}/src/soloud/include)
@@ -1344,7 +1351,7 @@ set_tests_properties(circular_float_buffer_test PROPERTIES LABELS "common" SKIP_
 # ---- test/common/compressor_test.sh
 add_executable(compressor_test
   ${REPO_ROOT}/test/common/compressor_test.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_11>
+  $<TARGET_OBJECTS:soloud_shared_objs_12>
   $<TARGET_OBJECTS:soloud_shared_objs_01>
 )
 target_compile_definitions(compressor_test PRIVATE WITH_NULL)
@@ -1356,14 +1363,14 @@ set_tests_properties(compressor_test PROPERTIES LABELS "common" SKIP_REGULAR_EXP
 # ---- test/common/custom_filter_test.sh
 add_executable(custom_filter_test
   ${REPO_ROOT}/test/common/custom_filter_test.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_12>
-  $<TARGET_OBJECTS:soloud_shared_objs_02>
   $<TARGET_OBJECTS:soloud_shared_objs_13>
-  $<TARGET_OBJECTS:soloud_shared_objs_11>
+  $<TARGET_OBJECTS:soloud_shared_objs_02>
   $<TARGET_OBJECTS:soloud_shared_objs_14>
+  $<TARGET_OBJECTS:soloud_shared_objs_12>
   $<TARGET_OBJECTS:soloud_shared_objs_15>
-  $<TARGET_OBJECTS:soloud_shared_objs_01>
   $<TARGET_OBJECTS:soloud_shared_objs_16>
+  $<TARGET_OBJECTS:soloud_shared_objs_01>
+  $<TARGET_OBJECTS:soloud_shared_objs_17>
   $<TARGET_OBJECTS:soloud_shared_objs_03>
 )
 target_compile_definitions(custom_filter_test PRIVATE WITH_NULL)
@@ -1375,7 +1382,7 @@ set_tests_properties(custom_filter_test PROPERTIES LABELS "common" SKIP_REGULAR_
 # ---- test/common/custom_source_test.sh
 add_executable(custom_source_test
   ${REPO_ROOT}/test/common/custom_source_test.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_12>
+  $<TARGET_OBJECTS:soloud_shared_objs_13>
   $<TARGET_OBJECTS:soloud_shared_objs_01>
 )
 target_compile_definitions(custom_source_test PRIVATE WITH_NULL)
@@ -1415,7 +1422,7 @@ set_tests_properties(dart_port_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPR
 add_executable(dc_removal_eq_filter_test
   ${REPO_ROOT}/test/common/dc_removal_eq_filter_test.cpp
   $<TARGET_OBJECTS:soloud_shared_objs_01>
-  $<TARGET_OBJECTS:soloud_shared_objs_16>
+  $<TARGET_OBJECTS:soloud_shared_objs_17>
 )
 target_compile_definitions(dc_removal_eq_filter_test PRIVATE WITH_NULL)
 target_include_directories(dc_removal_eq_filter_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include)
@@ -1437,7 +1444,7 @@ set_tests_properties(declick_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRES
 # ---- test/common/device_coordinator_test.sh
 add_executable(device_coordinator_test
   ${REPO_ROOT}/test/common/device_coordinator_test.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_17>
+  $<TARGET_OBJECTS:soloud_shared_objs_18>
   $<TARGET_OBJECTS:soloud_shared_objs_03>
 )
 target_compile_definitions(device_coordinator_test PRIVATE NO_XIPH_LIBS SOLOUD_LIFECYCLE_TEST_HOOKS WITH_MINIAUDIO)
@@ -1449,7 +1456,7 @@ set_tests_properties(device_coordinator_test PROPERTIES LABELS "common" SKIP_REG
 # ---- test/common/device_list_test.sh
 add_executable(device_list_test
   ${REPO_ROOT}/test/common/device_list_test.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_17>
+  $<TARGET_OBJECTS:soloud_shared_objs_18>
   $<TARGET_OBJECTS:soloud_shared_objs_03>
 )
 target_compile_definitions(device_list_test PRIVATE NO_XIPH_LIBS SOLOUD_LIFECYCLE_TEST_HOOKS WITH_MINIAUDIO)
@@ -1469,7 +1476,7 @@ set_tests_properties(device_resampler_test PROPERTIES LABELS "common" SKIP_REGUL
 # ---- test/common/engine_lifecycle_test.sh
 add_executable(engine_lifecycle_test
   ${REPO_ROOT}/test/common/engine_lifecycle_test.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_18>
+  $<TARGET_OBJECTS:soloud_shared_objs_19>
   $<TARGET_OBJECTS:soloud_shared_objs_03>
 )
 target_compile_definitions(engine_lifecycle_test PRIVATE MA_ENABLE_NULL MA_ENABLE_ONLY_SPECIFIC_BACKENDS NO_XIPH_LIBS SOLOUD_LIFECYCLE_TEST_HOOKS WITH_MINIAUDIO)
@@ -1504,14 +1511,14 @@ set_tests_properties(fft_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION
 # ---- test/common/filter_fade_test.sh
 add_executable(filter_fade_test
   ${REPO_ROOT}/test/common/filter_fade_test.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_12>
-  $<TARGET_OBJECTS:soloud_shared_objs_02>
   $<TARGET_OBJECTS:soloud_shared_objs_13>
-  $<TARGET_OBJECTS:soloud_shared_objs_11>
+  $<TARGET_OBJECTS:soloud_shared_objs_02>
   $<TARGET_OBJECTS:soloud_shared_objs_14>
+  $<TARGET_OBJECTS:soloud_shared_objs_12>
   $<TARGET_OBJECTS:soloud_shared_objs_15>
-  $<TARGET_OBJECTS:soloud_shared_objs_01>
   $<TARGET_OBJECTS:soloud_shared_objs_16>
+  $<TARGET_OBJECTS:soloud_shared_objs_01>
+  $<TARGET_OBJECTS:soloud_shared_objs_17>
   $<TARGET_OBJECTS:soloud_shared_objs_03>
 )
 target_compile_definitions(filter_fade_test PRIVATE WITH_NULL)
@@ -1523,13 +1530,13 @@ set_tests_properties(filter_fade_test PROPERTIES LABELS "common" SKIP_REGULAR_EX
 # ---- test/common/filter_ops_test.sh
 add_executable(filter_ops_test
   ${REPO_ROOT}/test/common/filter_ops_test.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_13>
-  $<TARGET_OBJECTS:soloud_shared_objs_11>
   $<TARGET_OBJECTS:soloud_shared_objs_14>
+  $<TARGET_OBJECTS:soloud_shared_objs_12>
   $<TARGET_OBJECTS:soloud_shared_objs_15>
-  $<TARGET_OBJECTS:soloud_shared_objs_01>
   $<TARGET_OBJECTS:soloud_shared_objs_16>
-  $<TARGET_OBJECTS:soloud_shared_objs_08>
+  $<TARGET_OBJECTS:soloud_shared_objs_01>
+  $<TARGET_OBJECTS:soloud_shared_objs_17>
+  $<TARGET_OBJECTS:soloud_shared_objs_09>
 )
 target_compile_definitions(filter_ops_test PRIVATE WITH_NULL)
 target_include_directories(filter_ops_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include)
@@ -1540,14 +1547,14 @@ set_tests_properties(filter_ops_test PROPERTIES LABELS "common" SKIP_REGULAR_EXP
 # ---- test/common/filter_order_test.sh
 add_executable(filter_order_test
   ${REPO_ROOT}/test/common/filter_order_test.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_12>
-  $<TARGET_OBJECTS:soloud_shared_objs_02>
   $<TARGET_OBJECTS:soloud_shared_objs_13>
-  $<TARGET_OBJECTS:soloud_shared_objs_11>
+  $<TARGET_OBJECTS:soloud_shared_objs_02>
   $<TARGET_OBJECTS:soloud_shared_objs_14>
+  $<TARGET_OBJECTS:soloud_shared_objs_12>
   $<TARGET_OBJECTS:soloud_shared_objs_15>
-  $<TARGET_OBJECTS:soloud_shared_objs_01>
   $<TARGET_OBJECTS:soloud_shared_objs_16>
+  $<TARGET_OBJECTS:soloud_shared_objs_01>
+  $<TARGET_OBJECTS:soloud_shared_objs_17>
   $<TARGET_OBJECTS:soloud_shared_objs_03>
 )
 target_compile_definitions(filter_order_test PRIVATE WITH_NULL)
@@ -1559,7 +1566,7 @@ set_tests_properties(filter_order_test PROPERTIES LABELS "common" SKIP_REGULAR_E
 # ---- test/common/filter_params_test.sh
 add_executable(filter_params_test
   ${REPO_ROOT}/test/common/filter_params_test.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_18>
+  $<TARGET_OBJECTS:soloud_shared_objs_19>
   $<TARGET_OBJECTS:soloud_shared_objs_03>
 )
 target_compile_definitions(filter_params_test PRIVATE MA_ENABLE_NULL MA_ENABLE_ONLY_SPECIFIC_BACKENDS NO_XIPH_LIBS SOLOUD_LIFECYCLE_TEST_HOOKS WITH_MINIAUDIO)
@@ -1572,7 +1579,7 @@ set_tests_properties(filter_params_test PROPERTIES LABELS "common" SKIP_REGULAR_
 if(SOLOUD_XIPH_FOUND)
   add_executable(flac_output_encoder_test
     ${REPO_ROOT}/test/common/flac_output_encoder_test.cpp
-    $<TARGET_OBJECTS:soloud_shared_objs_19>
+    $<TARGET_OBJECTS:soloud_shared_objs_20>
   )
   target_include_directories(flac_output_encoder_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include ${XIPH_INCLUDE_DIR})
   target_link_libraries(flac_output_encoder_test PRIVATE ${XIPH_FLAC_LIB} Threads::Threads ${SOLOUD_PLATFORM_LIBS})
@@ -1584,7 +1591,7 @@ endif()
 if(SOLOUD_XIPH_FOUND)
   add_executable(flac_stream_decoder_test
     ${REPO_ROOT}/test/common/flac_stream_decoder_test.cpp
-    $<TARGET_OBJECTS:soloud_shared_objs_20>
+    $<TARGET_OBJECTS:soloud_shared_objs_21>
   )
   target_include_directories(flac_stream_decoder_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src ${REPO_ROOT}/src/native_decoder ${XIPH_INCLUDE_DIR})
   target_link_libraries(flac_stream_decoder_test PRIVATE ${XIPH_FLAC_LIB} ${XIPH_VORBIS_LIB} ${XIPH_OGG_LIB} ${XIPH_OPUS_LIB} ${SOLOUD_M_LIB} Threads::Threads ${SOLOUD_PLATFORM_LIBS})
@@ -1623,7 +1630,7 @@ set_tests_properties(limiter_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRES
 # ---- test/common/load_mem_ownership_test.sh
 add_executable(load_mem_ownership_test
   ${REPO_ROOT}/test/common/load_mem_ownership_test.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_18>
+  $<TARGET_OBJECTS:soloud_shared_objs_19>
   $<TARGET_OBJECTS:soloud_shared_objs_03>
 )
 target_compile_definitions(load_mem_ownership_test PRIVATE MA_ENABLE_NULL MA_ENABLE_ONLY_SPECIFIC_BACKENDS NO_XIPH_LIBS SOLOUD_LIFECYCLE_TEST_HOOKS WITH_MINIAUDIO)
@@ -1635,7 +1642,7 @@ set_tests_properties(load_mem_ownership_test PROPERTIES LABELS "common" SKIP_REG
 # ---- test/common/lock_wait_test.sh
 add_executable(lock_wait_test
   ${REPO_ROOT}/test/common/lock_wait_test.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_18>
+  $<TARGET_OBJECTS:soloud_shared_objs_19>
   $<TARGET_OBJECTS:soloud_shared_objs_03>
 )
 target_compile_definitions(lock_wait_test PRIVATE MA_ENABLE_NULL MA_ENABLE_ONLY_SPECIFIC_BACKENDS NO_XIPH_LIBS SOLOUD_LIFECYCLE_TEST_HOOKS WITH_MINIAUDIO)
@@ -1699,8 +1706,8 @@ set_tests_properties(metadata_bounds_test PROPERTIES LABELS "common" SKIP_REGULA
 if(SOLOUD_XIPH_FOUND)
   add_executable(metadata_libfuzzer_test
     ${REPO_ROOT}/test/common/metadata_libfuzzer_test.cpp
-    $<TARGET_OBJECTS:soloud_shared_objs_20>
     $<TARGET_OBJECTS:soloud_shared_objs_21>
+    $<TARGET_OBJECTS:soloud_shared_objs_22>
   )
   target_include_directories(metadata_libfuzzer_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src ${REPO_ROOT}/src/native_decoder ${XIPH_INCLUDE_DIR})
   target_link_libraries(metadata_libfuzzer_test PRIVATE ${XIPH_FLAC_LIB} ${XIPH_VORBIS_LIB} ${XIPH_OGG_LIB} ${XIPH_OPUS_LIB} ${SOLOUD_M_LIB} Threads::Threads ${SOLOUD_PLATFORM_LIBS})
@@ -1712,8 +1719,8 @@ endif()
 if(SOLOUD_XIPH_FOUND)
   add_executable(metadata_parsers_fuzz_test
     ${REPO_ROOT}/test/common/metadata_parsers_fuzz_test.cpp
-    $<TARGET_OBJECTS:soloud_shared_objs_20>
     $<TARGET_OBJECTS:soloud_shared_objs_21>
+    $<TARGET_OBJECTS:soloud_shared_objs_22>
   )
   target_include_directories(metadata_parsers_fuzz_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src ${REPO_ROOT}/src/native_decoder ${XIPH_INCLUDE_DIR})
   target_link_libraries(metadata_parsers_fuzz_test PRIVATE ${XIPH_FLAC_LIB} ${XIPH_VORBIS_LIB} ${XIPH_OGG_LIB} ${XIPH_OPUS_LIB} ${SOLOUD_M_LIB} Threads::Threads ${SOLOUD_PLATFORM_LIBS})
@@ -1724,7 +1731,7 @@ endif()
 # ---- test/common/mixer_output_encoder_factory_test.sh
 add_executable(mixer_output_encoder_factory_test_noxiph
   ${REPO_ROOT}/test/common/mixer_output_encoder_factory_test.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_22>
+  $<TARGET_OBJECTS:soloud_shared_objs_23>
 )
 target_compile_definitions(mixer_output_encoder_factory_test_noxiph PRIVATE NO_XIPH_LIBS)
 target_include_directories(mixer_output_encoder_factory_test_noxiph PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include)
@@ -1735,9 +1742,9 @@ if(SOLOUD_XIPH_FOUND)
   add_executable(mixer_output_encoder_factory_test
     ${REPO_ROOT}/test/common/mixer_output_encoder_factory_test.cpp
     ${REPO_ROOT}/src/mixeroutput/mixer_output_encoder.cpp
-    $<TARGET_OBJECTS:soloud_shared_objs_23>
-    $<TARGET_OBJECTS:soloud_shared_objs_19>
     $<TARGET_OBJECTS:soloud_shared_objs_24>
+    $<TARGET_OBJECTS:soloud_shared_objs_20>
+    $<TARGET_OBJECTS:soloud_shared_objs_25>
   )
   target_include_directories(mixer_output_encoder_factory_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include ${XIPH_INCLUDE_DIR})
   target_link_libraries(mixer_output_encoder_factory_test PRIVATE ${XIPH_FLAC_LIB} ${XIPH_VORBISENC_LIB} ${XIPH_VORBIS_LIB} ${XIPH_OPUS_LIB} ${XIPH_OGG_LIB} Threads::Threads ${SOLOUD_PLATFORM_LIBS})
@@ -1751,7 +1758,7 @@ add_executable(mixer_output_test
   ${REPO_ROOT}/src/mixeroutput/mixer_output.cpp
   ${REPO_ROOT}/src/mixeroutput/pcm_converter.cpp
   ${REPO_ROOT}/src/mixeroutput/pcm_queue.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_22>
+  $<TARGET_OBJECTS:soloud_shared_objs_23>
 )
 target_compile_definitions(mixer_output_test PRIVATE NO_XIPH_LIBS)
 target_include_directories(mixer_output_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include)
@@ -1763,7 +1770,7 @@ set_tests_properties(mixer_output_test PROPERTIES LABELS "common" SKIP_REGULAR_E
 if(SOLOUD_XIPH_FOUND)
   add_executable(mp3_stream_decoder_test
     ${REPO_ROOT}/test/common/mp3_stream_decoder_test.cpp
-    $<TARGET_OBJECTS:soloud_shared_objs_20>
+    $<TARGET_OBJECTS:soloud_shared_objs_21>
   )
   target_include_directories(mp3_stream_decoder_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src ${REPO_ROOT}/src/native_decoder ${XIPH_INCLUDE_DIR})
   target_link_libraries(mp3_stream_decoder_test PRIVATE ${XIPH_FLAC_LIB} ${XIPH_VORBIS_LIB} ${XIPH_OGG_LIB} ${XIPH_OPUS_LIB} ${SOLOUD_M_LIB} Threads::Threads ${SOLOUD_PLATFORM_LIBS})
@@ -1871,7 +1878,7 @@ endif()
 if(SOLOUD_XIPH_FOUND)
   add_executable(ogg_flac_stream_decoder_test
     ${REPO_ROOT}/test/common/ogg_flac_stream_decoder_test.cpp
-    $<TARGET_OBJECTS:soloud_shared_objs_20>
+    $<TARGET_OBJECTS:soloud_shared_objs_21>
   )
   target_include_directories(ogg_flac_stream_decoder_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src ${REPO_ROOT}/src/native_decoder ${XIPH_INCLUDE_DIR})
   target_link_libraries(ogg_flac_stream_decoder_test PRIVATE ${XIPH_FLAC_LIB} ${XIPH_VORBIS_LIB} ${XIPH_OGG_LIB} ${XIPH_OPUS_LIB} ${SOLOUD_M_LIB} Threads::Threads ${SOLOUD_PLATFORM_LIBS})
@@ -1883,7 +1890,7 @@ endif()
 if(SOLOUD_XIPH_FOUND)
   add_executable(ogg_seek_index_test
     ${REPO_ROOT}/test/common/ogg_seek_index_test.cpp
-    $<TARGET_OBJECTS:soloud_shared_objs_20>
+    $<TARGET_OBJECTS:soloud_shared_objs_21>
   )
   target_include_directories(ogg_seek_index_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src ${REPO_ROOT}/src/native_decoder ${XIPH_INCLUDE_DIR})
   target_link_libraries(ogg_seek_index_test PRIVATE ${XIPH_FLAC_LIB} ${XIPH_VORBIS_LIB} ${XIPH_OGG_LIB} ${XIPH_OPUS_LIB} ${SOLOUD_M_LIB} Threads::Threads ${SOLOUD_PLATFORM_LIBS})
@@ -1906,7 +1913,7 @@ endif()
 if(SOLOUD_XIPH_FOUND)
   add_executable(opus_stream_decoder_test
     ${REPO_ROOT}/test/common/opus_stream_decoder_test.cpp
-    $<TARGET_OBJECTS:soloud_shared_objs_20>
+    $<TARGET_OBJECTS:soloud_shared_objs_21>
   )
   target_include_directories(opus_stream_decoder_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src ${REPO_ROOT}/src/native_decoder ${XIPH_INCLUDE_DIR})
   target_link_libraries(opus_stream_decoder_test PRIVATE ${XIPH_FLAC_LIB} ${XIPH_VORBIS_LIB} ${XIPH_OGG_LIB} ${XIPH_OPUS_LIB} ${SOLOUD_M_LIB} Threads::Threads ${SOLOUD_PLATFORM_LIBS})
@@ -2037,9 +2044,9 @@ endif()
 if(SOLOUD_XIPH_FOUND)
   add_executable(output_encoders_fuzz_test
     ${REPO_ROOT}/test/common/output_encoders_fuzz_test.cpp
-    $<TARGET_OBJECTS:soloud_shared_objs_23>
-    $<TARGET_OBJECTS:soloud_shared_objs_19>
     $<TARGET_OBJECTS:soloud_shared_objs_24>
+    $<TARGET_OBJECTS:soloud_shared_objs_20>
+    $<TARGET_OBJECTS:soloud_shared_objs_25>
   )
   target_include_directories(output_encoders_fuzz_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include ${XIPH_INCLUDE_DIR})
   target_link_libraries(output_encoders_fuzz_test PRIVATE ${XIPH_FLAC_LIB} ${XIPH_VORBISFILE_LIB} ${XIPH_VORBISENC_LIB} ${XIPH_VORBIS_LIB} ${XIPH_OPUS_LIB} ${XIPH_OGG_LIB} Threads::Threads ${SOLOUD_PLATFORM_LIBS})
@@ -2050,7 +2057,7 @@ endif()
 # ---- test/common/parametric_eq_filter_test.sh
 add_executable(parametric_eq_filter_test
   ${REPO_ROOT}/test/common/parametric_eq_filter_test.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_14>
+  $<TARGET_OBJECTS:soloud_shared_objs_15>
   $<TARGET_OBJECTS:soloud_shared_objs_01>
   $<TARGET_OBJECTS:soloud_shared_objs_03>
 )
@@ -2083,7 +2090,7 @@ set_tests_properties(pcm_queue_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPR
 # ---- test/common/pitch_shift_filter_test.sh
 add_executable(pitch_shift_filter_test
   ${REPO_ROOT}/test/common/pitch_shift_filter_test.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_15>
+  $<TARGET_OBJECTS:soloud_shared_objs_16>
   $<TARGET_OBJECTS:soloud_shared_objs_01>
 )
 target_compile_definitions(pitch_shift_filter_test PRIVATE WITH_NULL)
@@ -2095,7 +2102,7 @@ set_tests_properties(pitch_shift_filter_test PROPERTIES LABELS "common" SKIP_REG
 # ---- test/common/play_dispose_race_test.sh
 add_executable(play_dispose_race_test
   ${REPO_ROOT}/test/common/play_dispose_race_test.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_18>
+  $<TARGET_OBJECTS:soloud_shared_objs_19>
   $<TARGET_OBJECTS:soloud_shared_objs_03>
 )
 target_compile_definitions(play_dispose_race_test PRIVATE MA_ENABLE_NULL MA_ENABLE_ONLY_SPECIFIC_BACKENDS NO_XIPH_LIBS SOLOUD_LIFECYCLE_TEST_HOOKS WITH_MINIAUDIO)
@@ -2107,7 +2114,7 @@ set_tests_properties(play_dispose_race_test PROPERTIES LABELS "common" SKIP_REGU
 # ---- test/common/play_filter_race_test.sh
 add_executable(play_filter_race_test
   ${REPO_ROOT}/test/common/play_filter_race_test.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_18>
+  $<TARGET_OBJECTS:soloud_shared_objs_19>
   $<TARGET_OBJECTS:soloud_shared_objs_03>
 )
 target_compile_definitions(play_filter_race_test PRIVATE MA_ENABLE_NULL MA_ENABLE_ONLY_SPECIFIC_BACKENDS NO_XIPH_LIBS SOLOUD_LIFECYCLE_TEST_HOOKS WITH_MINIAUDIO)
@@ -2119,7 +2126,7 @@ set_tests_properties(play_filter_race_test PROPERTIES LABELS "common" SKIP_REGUL
 # ---- test/common/play_missing_file_test.sh
 add_executable(play_missing_file_test
   ${REPO_ROOT}/test/common/play_missing_file_test.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_18>
+  $<TARGET_OBJECTS:soloud_shared_objs_19>
   $<TARGET_OBJECTS:soloud_shared_objs_03>
 )
 target_compile_definitions(play_missing_file_test PRIVATE MA_ENABLE_NULL MA_ENABLE_ONLY_SPECIFIC_BACKENDS NO_XIPH_LIBS SOLOUD_LIFECYCLE_TEST_HOOKS WITH_MINIAUDIO)
@@ -2140,10 +2147,22 @@ target_link_libraries(player_concurrency_test PRIVATE ${CMAKE_DL_LIBS} ${SOLOUD_
 add_test(NAME player_concurrency_test COMMAND player_concurrency_test WORKING_DIRECTORY ${REPO_ROOT})
 set_tests_properties(player_concurrency_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
 
+# ---- test/common/preserve_pitch_test.sh
+add_executable(preserve_pitch_test
+  ${REPO_ROOT}/test/common/preserve_pitch_test.cpp
+  $<TARGET_OBJECTS:soloud_shared_objs_07>
+  $<TARGET_OBJECTS:soloud_shared_objs_08>
+)
+target_compile_definitions(preserve_pitch_test PRIVATE WITH_NULL)
+target_include_directories(preserve_pitch_test PRIVATE ${REPO_ROOT}/src/soloud/include)
+target_link_libraries(preserve_pitch_test PRIVATE Threads::Threads ${SOLOUD_PLATFORM_LIBS})
+add_test(NAME preserve_pitch_test COMMAND preserve_pitch_test WORKING_DIRECTORY ${REPO_ROOT})
+set_tests_properties(preserve_pitch_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
+
 # ---- test/common/published_voice_state_test.sh
 add_executable(published_voice_state_test
   ${REPO_ROOT}/test/common/published_voice_state_test.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_10>
+  $<TARGET_OBJECTS:soloud_shared_objs_11>
   $<TARGET_OBJECTS:soloud_shared_objs_03>
 )
 target_compile_definitions(published_voice_state_test PRIVATE MA_ENABLE_NULL MA_ENABLE_ONLY_SPECIFIC_BACKENDS NO_XIPH_LIBS SOLOUD_LIFECYCLE_TEST_HOOKS WITH_MINIAUDIO WITH_NULL)
@@ -2250,7 +2269,7 @@ add_executable(realtime_and_custom_dsp_test
   ${REPO_ROOT}/src/synth/custom_source.cpp
   ${REPO_ROOT}/src/soloud/src/filter/soloud_echofilter.cpp
   ${REPO_ROOT}/src/soloud/src/filter/soloud_biquadresonantfilter.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_09>
+  $<TARGET_OBJECTS:soloud_shared_objs_10>
 )
 target_compile_definitions(realtime_and_custom_dsp_test PRIVATE NO_XIPH_LIBS WITH_NULL)
 target_include_directories(realtime_and_custom_dsp_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/native_decoder ${REPO_ROOT}/src/audiobuffer ${REPO_ROOT}/src/soloud/include)
@@ -2364,7 +2383,7 @@ set_tests_properties(render_ring_test PROPERTIES LABELS "common" SKIP_REGULAR_EX
 # ---- test/common/repeat_voice_test.sh
 add_executable(repeat_voice_test
   ${REPO_ROOT}/test/common/repeat_voice_test.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_25>
+  $<TARGET_OBJECTS:soloud_shared_objs_26>
 )
 target_compile_definitions(repeat_voice_test PRIVATE NO_XIPH_LIBS SOLOUD_RETRO_TEST_HOOKS WITH_NULL)
 target_include_directories(repeat_voice_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/native_decoder ${REPO_ROOT}/src/audiobuffer ${REPO_ROOT}/src/soloud/include)
@@ -2436,7 +2455,7 @@ set_tests_properties(resampler_quality_test PROPERTIES LABELS "common" SKIP_REGU
 # ---- test/common/retroactive_remix_test.sh
 add_executable(retroactive_remix_test
   ${REPO_ROOT}/test/common/retroactive_remix_test.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_25>
+  $<TARGET_OBJECTS:soloud_shared_objs_26>
 )
 target_compile_definitions(retroactive_remix_test PRIVATE NO_XIPH_LIBS SOLOUD_RETRO_TEST_HOOKS WITH_NULL)
 target_include_directories(retroactive_remix_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/native_decoder ${REPO_ROOT}/src/audiobuffer ${REPO_ROOT}/src/soloud/include)
@@ -2491,7 +2510,7 @@ set_tests_properties(soloud_file_test PROPERTIES LABELS "common" SKIP_REGULAR_EX
 add_executable(soloud_filters_test
   ${REPO_ROOT}/test/common/soloud_filters_test.cpp
   $<TARGET_OBJECTS:soloud_shared_objs_01>
-  $<TARGET_OBJECTS:soloud_shared_objs_16>
+  $<TARGET_OBJECTS:soloud_shared_objs_17>
 )
 target_compile_definitions(soloud_filters_test PRIVATE WITH_NULL)
 target_include_directories(soloud_filters_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include)
@@ -2583,7 +2602,7 @@ endif()
 if(SOLOUD_XIPH_FOUND)
   add_executable(stream_decoders_fuzz_test
     ${REPO_ROOT}/test/common/stream_decoders_fuzz_test.cpp
-    $<TARGET_OBJECTS:soloud_shared_objs_20>
+    $<TARGET_OBJECTS:soloud_shared_objs_21>
   )
   target_include_directories(stream_decoders_fuzz_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src ${REPO_ROOT}/src/native_decoder ${XIPH_INCLUDE_DIR})
   target_link_libraries(stream_decoders_fuzz_test PRIVATE ${XIPH_FLAC_LIB} ${XIPH_VORBIS_LIB} ${XIPH_OGG_LIB} ${XIPH_OPUS_LIB} ${SOLOUD_M_LIB} Threads::Threads ${SOLOUD_PLATFORM_LIBS})
@@ -2661,7 +2680,7 @@ set_tests_properties(voice_virtualization_test PROPERTIES LABELS "common" SKIP_R
 if(SOLOUD_XIPH_FOUND)
   add_executable(vorbis_output_encoder_test
     ${REPO_ROOT}/test/common/vorbis_output_encoder_test.cpp
-    $<TARGET_OBJECTS:soloud_shared_objs_24>
+    $<TARGET_OBJECTS:soloud_shared_objs_25>
   )
   target_include_directories(vorbis_output_encoder_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include ${XIPH_INCLUDE_DIR})
   target_link_libraries(vorbis_output_encoder_test PRIVATE ${XIPH_VORBISFILE_LIB} ${XIPH_VORBISENC_LIB} ${XIPH_VORBIS_LIB} ${XIPH_OGG_LIB} Threads::Threads ${SOLOUD_PLATFORM_LIBS})
@@ -2673,19 +2692,24 @@ endif()
 if(SOLOUD_XIPH_FOUND)
   add_executable(vorbis_stream_decoder_test
     ${REPO_ROOT}/test/common/vorbis_stream_decoder_test.cpp
-    $<TARGET_OBJECTS:soloud_shared_objs_20>
+    $<TARGET_OBJECTS:soloud_shared_objs_21>
   )
   target_include_directories(vorbis_stream_decoder_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src ${REPO_ROOT}/src/native_decoder ${XIPH_INCLUDE_DIR})
   target_link_libraries(vorbis_stream_decoder_test PRIVATE ${XIPH_FLAC_LIB} ${XIPH_VORBISENC_LIB} ${XIPH_VORBIS_LIB} ${XIPH_OGG_LIB} ${XIPH_OPUS_LIB} ${SOLOUD_M_LIB} Threads::Threads ${SOLOUD_PLATFORM_LIBS})
  add_test(NAME vorbis_stream_decoder_test COMMAND vorbis_stream_decoder_test WORKING_DIRECTORY ${REPO_ROOT})
   set_tests_properties(vorbis_stream_decoder_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
 endif()
-# test/common/vst3_param_changes_test.sh: no executable found, not part of the CMake suite
+
+# ---- test/common/vst3_param_changes_test.sh
+if(NOT WIN32)
+  add_test(NAME vst3_param_changes_test COMMAND bash ${REPO_ROOT}/test/common/vst3_param_changes_test.sh WORKING_DIRECTORY ${REPO_ROOT})
+  set_tests_properties(vst3_param_changes_test PROPERTIES LABELS "common;script" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
+endif()
 
 # ---- test/common/wav_output_encoder_test.sh
 add_executable(wav_output_encoder_test
   ${REPO_ROOT}/test/common/wav_output_encoder_test.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_22>
+  $<TARGET_OBJECTS:soloud_shared_objs_23>
 )
 target_compile_definitions(wav_output_encoder_test PRIVATE NO_XIPH_LIBS)
 target_include_directories(wav_output_encoder_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include)
@@ -2697,7 +2721,7 @@ set_tests_properties(wav_output_encoder_test PROPERTIES LABELS "common" SKIP_REG
 if(SOLOUD_XIPH_FOUND)
   add_executable(wav_stream_decoder_test
     ${REPO_ROOT}/test/common/wav_stream_decoder_test.cpp
-    $<TARGET_OBJECTS:soloud_shared_objs_20>
+    $<TARGET_OBJECTS:soloud_shared_objs_21>
   )
   target_include_directories(wav_stream_decoder_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src ${REPO_ROOT}/src/native_decoder ${XIPH_INCLUDE_DIR})
   target_link_libraries(wav_stream_decoder_test PRIVATE ${XIPH_FLAC_LIB} ${XIPH_VORBIS_LIB} ${XIPH_OGG_LIB} ${XIPH_OPUS_LIB} ${SOLOUD_M_LIB} Threads::Threads ${SOLOUD_PLATFORM_LIBS})
@@ -2708,7 +2732,7 @@ endif()
 # ---- test/common/waveform_synth_test.sh
 add_executable(waveform_synth_test
   ${REPO_ROOT}/test/common/waveform_synth_test.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_18>
+  $<TARGET_OBJECTS:soloud_shared_objs_19>
   $<TARGET_OBJECTS:soloud_shared_objs_03>
 )
 target_compile_definitions(waveform_synth_test PRIVATE MA_ENABLE_NULL MA_ENABLE_ONLY_SPECIFIC_BACKENDS NO_XIPH_LIBS SOLOUD_LIFECYCLE_TEST_HOOKS WITH_MINIAUDIO)
@@ -2818,7 +2842,7 @@ endif()
 # ---- test/common/wavstream_seek_test.sh
 add_executable(wavstream_seek_test
   ${REPO_ROOT}/test/common/wavstream_seek_test.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_26>
+  $<TARGET_OBJECTS:soloud_shared_objs_27>
 )
 target_compile_definitions(wavstream_seek_test PRIVATE NO_XIPH_LIBS WITH_NULL)
 target_include_directories(wavstream_seek_test PRIVATE ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src/audiosource/wav)
@@ -2829,7 +2853,7 @@ set_tests_properties(wavstream_seek_test PROPERTIES LABELS "common" SKIP_REGULAR
 # ---- test/common/wavstream_trailing_data_test.sh
 add_executable(wavstream_trailing_data_test
   ${REPO_ROOT}/test/common/wavstream_trailing_data_test.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_26>
+  $<TARGET_OBJECTS:soloud_shared_objs_27>
 )
 target_compile_definitions(wavstream_trailing_data_test PRIVATE NO_XIPH_LIBS WITH_NULL)
 target_include_directories(wavstream_trailing_data_test PRIVATE ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src/audiosource/wav)

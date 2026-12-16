@@ -31,6 +31,8 @@
 #include "soloud.h"
 #include "soloud_audiosource.h"
 #include "soloud_checkpoint.h"
+// ###### flutter_soloud local patch (time stretch) ######
+#include "soloud_timestretch.h"
 
 namespace SoLoud
 {
@@ -69,6 +71,9 @@ namespace SoLoud
 			}
 			delete voice.mSourceState;
 			voice.mSourceState = NULL;
+			// ###### flutter_soloud local patch (time stretch) ######
+			delete voice.mStretchState;
+			voice.mStretchState = NULL;
 		}
 		for (i = 0; i < FILTERS_PER_STREAM; i++)
 		{
@@ -92,6 +97,9 @@ namespace SoLoud
 		}
 		aSoloud.mSourceSnapshotSpares.give(aEntry.mBirth.mSourceState);
 		aEntry.mBirth.mSourceState = NULL;
+		// ###### flutter_soloud local patch (time stretch) ######
+		aSoloud.mFilterSnapshotSpares.give(aEntry.mBirth.mStretchState);
+		aEntry.mBirth.mStretchState = NULL;
 	}
 
 	// Time of the oldest checkpoint a rollback can still target (0 when the
@@ -525,6 +533,41 @@ namespace SoLoud
 		return NULL;
 	}
 
+	// ###### flutter_soloud local patch (time stretch) ######
+	// Take the time stretch snapshot the previous capture recorded for the
+	// same voice instance out of aRecycle (ownership passes to the caller),
+	// or return NULL.
+	static FilterStateSnapshot *takeRecycledStretchState(std::vector<CheckpointVoice> *aRecycle,
+		const int *aRecycleIdxBySlot, unsigned int aSlot, unsigned int aPlayIndex)
+	{
+		if (aRecycle == NULL)
+			return NULL;
+		size_t v;
+		if (aRecycleIdxBySlot != NULL && aSlot < VOICE_COUNT)
+		{
+			const int idx = aRecycleIdxBySlot[aSlot];
+			if (idx < 0)
+				return NULL;
+			v = (size_t)idx;
+		}
+		else
+		{
+			for (v = 0; v < aRecycle->size(); v++)
+			{
+				if ((*aRecycle)[v].mSlot == aSlot && (*aRecycle)[v].mPlayIndex == aPlayIndex)
+					break;
+			}
+			if (v == aRecycle->size())
+				return NULL;
+		}
+		CheckpointVoice &old = (*aRecycle)[v];
+		if (old.mSlot != aSlot || old.mPlayIndex != aPlayIndex)
+			return NULL;
+		FilterStateSnapshot *s = old.mStretchState;
+		old.mStretchState = NULL;
+		return s;
+	}
+
 	// Fill aVoiceState with the full mix-relevant POD state of the voice at
 	// aSlot, plus owned heap snapshots of its filter instances and source
 	// consumption state. Shared by checkpoint capture and journal births.
@@ -553,6 +596,12 @@ namespace SoLoud
 		cv.mChannels = v->mChannels;
 		cv.mSetRelativePlaySpeed = v->mSetRelativePlaySpeed;
 		cv.mOverallRelativePlaySpeed = v->mOverallRelativePlaySpeed;
+		// ###### flutter_soloud local patch (time stretch) ######
+		cv.mResampleSpeed = v->mResampleSpeed;
+		cv.mPreservePitch = v->mPreservePitch;
+		cv.mStretches = v->mStretches;
+		cv.mStretchFormatPending = v->mStretchFormatPending;
+		cv.mStretchLive = v->mTimeStretch != NULL;
 		cv.mStreamTime = v->mStreamTime;
 		cv.mStreamPosition = v->mStreamPosition;
 		// Faders copied by value, never re-created (see header comment).
@@ -651,6 +700,32 @@ namespace SoLoud
 		if (cv.mSourceState == NULL)
 			cv.mSourceState = v->captureSourceState();
 		aSoloud.mSourceSnapshotSpares.give(reuse);
+		// ###### flutter_soloud local patch (time stretch) ######
+		// As a filter: the snapshot this voice's stretch filled last time, a
+		// spare of the same type, or a new one. Only a snapshot with room for
+		// all the stretch can hold: one that fits only what it holds now (at
+		// speed 1 it holds nothing) would have to be replaced, by an
+		// allocation, as soon as it holds more.
+		FilterStateSnapshot *stretchReuse = takeRecycledStretchState(aRecycle, aRecycleIdxBySlot, aSlot, v->mPlayIndex);
+		TimeStretch *stretch = v->mTimeStretch;
+		cv.mStretchState = NULL;
+		if (stretch != NULL)
+		{
+			if (stretch->fitsSnapshot(stretchReuse) && stretch->captureStateInto(stretchReuse))
+			{
+				cv.mStretchState = stretchReuse;
+				stretchReuse = NULL;
+			}
+			else
+			{
+				cv.mStretchState = aSoloud.mFilterSnapshotSpares.take(
+					[stretch](FilterStateSnapshot *s)
+					{ return stretch->fitsSnapshot(s) && stretch->captureStateInto(s); });
+			}
+			if (cv.mStretchState == NULL)
+				cv.mStretchState = stretch->captureState();
+		}
+		aSoloud.mFilterSnapshotSpares.give(stretchReuse);
 	}
 
 	// Whether a voice described by a snapshot can be re-mixed bit-exactly:
@@ -668,6 +743,10 @@ namespace SoLoud
 		if (aVoiceState.mFlags & AudioSourceInstance::PAUSED)
 			return true;
 		if (aVoiceState.mSourceState == NULL || !aVoiceState.mSourceState->mComplete)
+			return false;
+		// ###### flutter_soloud local patch (time stretch) ######
+		if (aVoiceState.mStretchLive &&
+			(aVoiceState.mStretchState == NULL || !aVoiceState.mStretchState->mComplete))
 			return false;
 		unsigned int i;
 		for (i = 0; i < FILTERS_PER_STREAM; i++)
@@ -711,6 +790,24 @@ namespace SoLoud
 		filter->mFadeTime = aVoiceState.mFilterFadeTime[aSlot];
 	}
 
+	// ###### flutter_soloud local patch (time stretch) ######
+	// Put the time stretch of the voice back where the snapshot has it. A
+	// voice keeps its stretch until it ends, so one captured without a
+	// stretch had none yet: the stretch the voice got since is emptied. One
+	// captured with a stretch and without its state (no memory for it) is
+	// restored only while paused (see voiceSnapshotRestorable()): its
+	// stretch has not moved since.
+	static void restoreTimeStretch(const CheckpointVoice &aVoiceState, AudioSourceInstance *aVoice)
+	{
+		TimeStretch *stretch = aVoice->mTimeStretch;
+		if (stretch == NULL)
+			return;
+		if (aVoiceState.mStretchState != NULL)
+			stretch->restoreState(static_cast<const TimeStretchSnapshot *>(aVoiceState.mStretchState));
+		else if (!aVoiceState.mStretchLive)
+			stretch->reset();
+	}
+
 	// Copy the POD fields of a voice snapshot back onto a live instance.
 	// Handles, resample pointers, filter instance pointers and source/filter
 	// heap snapshots are NOT touched here (the callers handle them).
@@ -731,6 +828,11 @@ namespace SoLoud
 		v->mChannels = cv.mChannels;
 		v->mSetRelativePlaySpeed = cv.mSetRelativePlaySpeed;
 		v->mOverallRelativePlaySpeed = cv.mOverallRelativePlaySpeed;
+		// ###### flutter_soloud local patch (time stretch) ######
+		v->mResampleSpeed = cv.mResampleSpeed;
+		v->mPreservePitch = cv.mPreservePitch;
+		v->mStretches = cv.mStretches;
+		v->mStretchFormatPending = cv.mStretchFormatPending;
 		v->mStreamTime = cv.mStreamTime;
 		v->mStreamPosition = cv.mStreamPosition;
 		// Faders restored by value before anything ticks them against
@@ -846,6 +948,9 @@ namespace SoLoud
 					mFilterSnapshotSpares.give(old.mFilterState[f]);
 					old.mFilterState[f] = NULL;
 				}
+				// ###### flutter_soloud local patch (time stretch) ######
+				mFilterSnapshotSpares.give(old.mStretchState);
+				old.mStretchState = NULL;
 			}
 			for (f = 0; f < FILTERS_PER_STREAM; f++)
 			{
@@ -938,6 +1043,9 @@ namespace SoLoud
 					mFilterSnapshotSpares.give(mCheckpointRecycle[r].mFilterState[f]);
 					mCheckpointRecycle[r].mFilterState[f] = NULL;
 				}
+				// ###### flutter_soloud local patch (time stretch) ######
+				mFilterSnapshotSpares.give(mCheckpointRecycle[r].mStretchState);
+				mCheckpointRecycle[r].mStretchState = NULL;
 			}
 			mCheckpointRecycle.clear();
 		}
@@ -1126,6 +1234,8 @@ namespace SoLoud
 				// ###### flutter_soloud local patch (filter fade) ######
 				restoreFilterFade(cv, voice, i);
 			}
+			// ###### flutter_soloud local patch (time stretch) ######
+			restoreTimeStretch(cv, voice);
 		}
 
 		// Resample pool: rebuild the owner table from the checkpoint, restore
@@ -1286,6 +1396,8 @@ namespace SoLoud
 		e.mBirth.mSourceState = NULL;
 		for (i = 0; i < FILTERS_PER_STREAM; i++)
 			e.mBirth.mFilterState[i] = NULL;
+		// ###### flutter_soloud local patch (time stretch) ######
+		e.mBirth.mStretchState = NULL;
 		// ###### flutter_soloud local patch (voice snapshot allocation) ######
 		captureBirthSnapshot(*this, e);
 		insertJournalEntry(*this, e);
@@ -1307,6 +1419,8 @@ namespace SoLoud
 		unsigned int i;
 		for (i = 0; i < FILTERS_PER_STREAM; i++)
 			e.mBirth.mFilterState[i] = NULL;
+		// ###### flutter_soloud local patch (time stretch) ######
+		e.mBirth.mStretchState = NULL;
 		insertJournalEntry(*this, e);
 	}
 
@@ -1379,6 +1493,8 @@ namespace SoLoud
 		e.mDeclickAction = aDeclickAction;
 		e.mBirth = CheckpointVoice();
 		e.mBirth.mSourceState = NULL;
+		// ###### flutter_soloud local patch (time stretch) ######
+		e.mBirth.mStretchState = NULL;
 		insertJournalEntry(*this, e);
 	}
 
@@ -1416,6 +1532,9 @@ namespace SoLoud
 				}
 				mSourceSnapshotSpares.give(e.mBirth.mSourceState);
 				e.mBirth.mSourceState = NULL;
+				// ###### flutter_soloud local patch (time stretch) ######
+				mFilterSnapshotSpares.give(e.mBirth.mStretchState);
+				e.mBirth.mStretchState = NULL;
 				// ###### flutter_soloud local patch (voice snapshot allocation) ######
 				captureBirthSnapshot(*this, e);
 				if (v->mDelaySamples != oldDelay && mSamplerate > 0)
@@ -1620,6 +1739,8 @@ namespace SoLoud
 					// ###### flutter_soloud local patch (filter fade) ######
 					restoreFilterFade(e.mBirth, v, k);
 				}
+				// ###### flutter_soloud local patch (time stretch) ######
+				restoreTimeStretch(e.mBirth, v);
 				mActiveVoiceDirty = true;
 			}
 			else if (e.mType == RetroJournalEntry::PARAM)

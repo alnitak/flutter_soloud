@@ -13,7 +13,7 @@
 #
 # --asan builds with AddressSanitizer and UndefinedBehaviorSanitizer. A case
 # name (formats, same, length, pitch, channels, changes, end, bad, format,
-# reset, snapshot, alloc) runs only that case. Works on macOS and Linux.
+# reset, given, snapshot, alloc) runs only that case. Works on macOS and Linux.
 
 set -e
 

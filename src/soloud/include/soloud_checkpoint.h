@@ -162,6 +162,14 @@ namespace SoLoud
 		unsigned int mChannels;
 		float mSetRelativePlaySpeed;
 		float mOverallRelativePlaySpeed;
+		// ###### flutter_soloud local patch (time stretch) ######
+		float mResampleSpeed;
+		bool mPreservePitch;
+		bool mStretches;
+		bool mStretchFormatPending;
+		// Whether the voice had a time stretch at capture time. A voice keeps
+		// the one it is given until it ends.
+		bool mStretchLive;
 		time mStreamTime;
 		time mStreamPosition;
 		// Faders are POD and must be copied by value, never re-created:
@@ -236,6 +244,11 @@ namespace SoLoud
 		// Owned heap snapshot of the source-consumption state; nullptr when
 		// the source is not restorable (live streams, synths).
 		SourceStateSnapshot *mSourceState;
+		// ###### flutter_soloud local patch (time stretch) ######
+		// Owned heap snapshot of the voice's time stretch (a
+		// TimeStretchSnapshot, recycled with the filter snapshots); nullptr
+		// without a stretch, or when the capture failed.
+		FilterStateSnapshot *mStretchState;
 	};
 
 	// One resample pool block that had an owner at capture time. Only the

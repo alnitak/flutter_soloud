@@ -633,6 +633,10 @@ namespace SoLoud
 		bool isValidVoiceHandle(handle aVoiceHandle);
 		// Get current relative play speed.
 		float getRelativePlaySpeed(handle aVoiceHandle);
+		// ###### flutter_soloud local patch (time stretch) ######
+		// Whether the relative play speed of the voice keeps its pitch: see
+		// setPreservePitch(). False for a voice it has no effect on.
+		bool getPreservePitch(handle aVoiceHandle);
 		// Get current post-clip scaler value.
 		float getPostClipScaler() const;
 		// Get the current main resampler
@@ -686,6 +690,22 @@ namespace SoLoud
 		void setPauseAll(bool aPause);
 		// Set the relative play speed
 		result setRelativePlaySpeed(handle aVoiceHandle, float aSpeed);
+		// ###### flutter_soloud local patch (time stretch) ######
+		// Makes the relative play speed of the voice change its duration
+		// only, and keep its pitch (a time stretch made for speech), or, with
+		// false, change both again. The Doppler effect still changes the
+		// pitch. Not retroactive. Allocates outside the audio mutex, so
+		// never from the audio thread. Returns NOT_IMPLEMENTED, and leaves
+		// the voice as it is, for a voice it has no effect on: a bus, a
+		// source that writes into the mix directly (REALTIME_DIRECT), or a
+		// format under 8 kHz or over 192 kHz; INVALID_PARAMETER for an
+		// invalid handle; OUT_OF_MEMORY. A source that takes its format from
+		// its data may turn out to be unsupported later, or already be: the
+		// call returns SO_NO_ERROR, the switch has no effect from the first
+		// read of the voice, and getPreservePitch() returns false from then
+		// on. setSamplerate() on a voice whose stretch is in use drops what
+		// the stretch holds, about 30 ms of the source.
+		result setPreservePitch(handle aVoiceHandle, bool aPreserve);
 		// Set the voice protection state
 		void setProtectVoice(handle aVoiceHandle, bool aProtect);
 		// Set the sample rate
@@ -1141,6 +1161,20 @@ namespace SoLoud
 		void mixBus_internal(float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize, float *aScratch, unsigned int aBus, float aSamplerate, unsigned int aChannels, unsigned int aResampler);
 		// Fill a source block while enforcing its optional loop end point.
 		unsigned int readSourceSamples_internal(AudioSourceInstance *aVoice, float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize);
+		// ###### flutter_soloud local patch (time stretch) ######
+		// The block the mixer resamples for the voice in slot aVoice: its
+		// source, through its time stretch when it has one in use. Reads
+		// nothing from a source that has ended (and does not loop), but
+		// still gives what the time stretch holds.
+		unsigned int readVoiceSamples_internal(unsigned int aVoice, float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize);
+		// Whether the voice in slot aVoice has to be read: its source has not
+		// ended, it loops, or its time stretch still holds audio.
+		bool voiceHasSamples_internal(unsigned int aVoice) const;
+		// setPreservePitch() for one voice (not a group).
+		result setVoicePreservePitch_internal(handle aVoiceHandle, bool aPreserve);
+		// Turns on the time stretch the voice in slot aVoice already has.
+		// Does not allocate.
+		result enableTimeStretch_internal(unsigned int aVoice);
 		// Find a free voice, stopping the oldest if no free voice is found.
 		int findFreeVoice_internal();
 		// Converts handle to voice, if the handle is valid. Returns -1 if not.

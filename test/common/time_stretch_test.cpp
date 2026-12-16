@@ -33,10 +33,14 @@
 //             the change, also when the format comes with no frames; a format
 //             that does not fit passes as it is until one that fits comes;
 //   reset     reset(), and a restore refused, drop what the stretch holds;
+//   given     when it reads the source, givenInRead() is what read() has
+//             written so far, and 0 once read() has returned;
 //   snapshot  restored from a snapshot, a stretch gives the same output as
 //             the original from there on; captureStateInto() refills a
 //             snapshot in place and refuses one of another type or too small;
 //             a snapshot with no room takes the state of an empty stretch;
+//             fitsSnapshot() takes only one with room for all the stretch can
+//             hold;
 //   alloc     nothing allocates or frees after init(): reads, drains, format
 //             changes, reset(), captureStateInto() and restoreState().
 //
@@ -53,6 +57,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <new>
 #include <random>
@@ -938,6 +943,60 @@ void caseReset() {
     }
 }
 
+// The source is read in the middle of a read(): givenInRead() then tells how
+// many frames read() has written, which the mixer counts when the source
+// runs out there.
+struct Watched {
+    Source src;
+    TimeStretch *ts = nullptr;
+    float *dst = nullptr;
+    unsigned stride = 0;
+    unsigned channels = 0;
+    long wrong = 0, middle = 0, calls = 0;
+
+    static unsigned int read(void *u, float *buf, unsigned frames, unsigned stride,
+                             unsigned *channels, float *rate) {
+        Watched *w = static_cast<Watched *>(u);
+        const unsigned given = w->ts->givenInRead();
+        w->calls++;
+        w->middle += given > 0;
+        // Written up to given, and not after: the read starts from NaN.
+        for (unsigned c = 0; c < w->channels; c++) {
+            const float *d = w->dst + (size_t)c * w->stride;
+            if ((given > 0 && std::isnan(d[given - 1])) ||
+                (given < kBlock && !std::isnan(d[given])))
+                w->wrong++;
+        }
+        return Source::read(&w->src, buf, frames, stride, channels, rate);
+    }
+};
+
+void caseGiven() {
+    for (double speed : {0.5, 1.0, 1.5, 3.0}) {
+        Watched w;
+        w.src.segs.push_back(tone(16000, 2, 1.0, 200, true));
+        auto ts = stretchFor(16000, 2);
+        std::vector<float> buf((size_t)kBlock * kMax);
+        w.ts = ts.get();
+        w.dst = buf.data();
+        w.stride = kBlock;
+        w.channels = 2;
+        long after = 0;
+        for (int k = 0; k < 40; k++) {
+            std::fill(buf.begin(), buf.end(), std::numeric_limits<float>::quiet_NaN());
+            ts->read(buf.data(), kBlock, kBlock, speed, Watched::read, &w);
+            after += ts->givenInRead() != 0;
+        }
+        CHECK(after == 0, "speed %.1f: givenInRead() is not 0 after %ld reads", speed, after);
+        CHECK(w.calls > 0 && w.wrong == 0,
+              "speed %.1f: %ld of %ld reads of the source see another givenInRead()", speed,
+              w.wrong, w.calls);
+        if (speed != 1.0)
+            CHECK(w.middle > 0, "speed %.1f: the source is never read in the middle of a read()",
+                  speed);
+    }
+}
+
 void caseSnapshot() {
     long compared = 0, differ = 0;
     for (int r = 0; r < 200; r++) {
@@ -1058,6 +1117,17 @@ void caseSnapshot() {
         auto configured = stretchFor(48000, 2);
         CHECK(empty && configured->captureStateInto(empty.get()) && empty->mConfigured,
               "a snapshot with no room refused the state of a stretch that holds nothing");
+        // fitsSnapshot(): only a snapshot of a stretch with room for all the
+        // stretch can hold, whatever it holds now.
+        std::unique_ptr<TimeStretchSnapshot> own(ts->captureState());
+        CHECK(own && ts->fitsSnapshot(own.get()), "a snapshot of the stretch does not fit it");
+        CHECK(!ts->fitsSnapshot(&other) && !ts->fitsSnapshot(&untagged) &&
+                  !ts->fitsSnapshot(nullptr),
+              "a snapshot of another type fits");
+        CHECK(empty && !configured->fitsSnapshot(empty.get()),
+              "a snapshot with no room fits a stretch that holds nothing");
+        CHECK(mono && !ts->fitsSnapshot(mono.get()) && t8->fitsSnapshot(mono.get()),
+              "a mono 8 kHz snapshot fits a stereo 48 kHz stretch, or not its own");
         auto t3 = stretchFor(22050, 1, true);
         CHECK(empty && t3->restoreState(empty.get()) && t3->isConfigured() &&
                   t3->getSamplerate() == 48000 && t3->isEmpty(),
@@ -1144,7 +1214,8 @@ int main(int argc, char **argv) {
         {"formats", caseFormats}, {"same", caseSame},         {"length", caseLength},
         {"pitch", casePitch},     {"channels", caseChannels}, {"changes", caseChanges},
         {"bad", caseBad},         {"format", caseFormat},     {"reset", caseReset},
-        {"end", caseEnd},         {"snapshot", caseSnapshot}, {"alloc", caseAlloc},
+        {"end", caseEnd},         {"given", caseGiven},
+        {"snapshot", caseSnapshot}, {"alloc", caseAlloc},
     };
     const char *only = argc > 1 ? argv[1] : nullptr;
     int ran = 0;

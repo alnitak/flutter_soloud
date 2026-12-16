@@ -223,7 +223,7 @@ unsigned int PullBufferStreamInstance::getAudio(float *aBuffer,
       // The mixing rate includes the voice's relative play speed (doppler
       // too), as updateVoiceRelativePlaySpeed_internal() sets it: the format
       // read on every block must keep it.
-      mSamplerate = mBaseSamplerate * mOverallRelativePlaySpeed;
+      updateSamplerate_internal();
       mChannels = mParent->mPCMformat.channels;
     }
   }
@@ -566,6 +566,11 @@ SoLoud::handle PullBufferStreamInstance::findOwnHandleLocked() const {
     if (soloud.mVoice[i] == this) return soloud.getHandleFromVoice_internal(i);
   }
   return 0;
+}
+
+bool PullBufferStreamInstance::takesFormatFromData() {
+  // The type is set once, when the stream is set up.
+  return mParent != nullptr && mParent->mPCMformat.dataType == BufferType::AUTO;
 }
 
 bool PullBufferStreamInstance::hasEnded() {

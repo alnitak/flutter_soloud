@@ -3124,15 +3124,32 @@ namespace SoLoud
 						const long long blockFrame = mMixBlockFrame + (long long)outofs;
 						// ###### flutter_soloud local patch (channel count growth) ######
 						const unsigned int channelsBeforeRead = voice->mChannels;
-						if (!voice->hasEnded() || voice->mFlags & AudioSourceInstance::LOOPING)
+						// ###### flutter_soloud local patch (time stretch) ######
+						// A source that has ended is still read for what its time
+						// stretch holds.
+						const float samplerateBeforeRead = voice->mSamplerate;
+						if (voiceHasSamples_internal(mActiveVoice[i]))
 						{
 							if (voice->mIsBus)
 								mMixBlockFrame = blockFrame;
-							readcount = readSourceSamples_internal(voice,
+							readcount = readVoiceSamples_internal(mActiveVoice[i],
 								voice->mResampleData[0], SAMPLE_GRANULARITY,
 								SAMPLE_GRANULARITY);
 							if (voice->mIsBus)
 								mMixBlockFrame = blockFrame - (long long)outofs;
+						}
+						// ###### flutter_soloud local patch (time stretch) ######
+						// The time stretch takes the speed over from the resampler,
+						// or gives it back, when it finds the format of the source:
+						// this block is resampled at the new rate.
+						if (voice->mTimeStretch != NULL && voice->mSamplerate != samplerateBeforeRead)
+						{
+							float newStep = voice->mSamplerate / aSamplerate;
+							if (!(newStep <= (1 << (32 - FIXPOINT_FRAC_BITS))))
+								newStep = 0;
+							const unsigned int newStepFixed = (unsigned int)floor(newStep * FIXPOINT_FRAC_MUL);
+							if (newStepFixed != 0)
+								step_fixed = newStepFixed;
 						}
 						// ###### flutter_soloud local patch (channel count growth) ######
 						// A stream that learns its format from its data (buffer and
@@ -3422,15 +3439,26 @@ namespace SoLoud
 						// As in the audible branch: nested buses count from the
 						// block's frame.
 						const long long blockFrame = mMixBlockFrame + (long long)outofs;
-						if (!voice->hasEnded() || voice->mFlags & AudioSourceInstance::LOOPING)
+						// ###### flutter_soloud local patch (time stretch) ######
+						// As in the audible branch.
+						const float samplerateBeforeRead = voice->mSamplerate;
+						if (voiceHasSamples_internal(mActiveVoice[i]))
 						{
 							if (voice->mIsBus)
 								mMixBlockFrame = blockFrame;
-							readcount = readSourceSamples_internal(voice,
+							readcount = readVoiceSamples_internal(mActiveVoice[i],
 								voice->mResampleData[0], SAMPLE_GRANULARITY,
 								SAMPLE_GRANULARITY);
 							if (voice->mIsBus)
 								mMixBlockFrame = blockFrame - (long long)outofs;
+						}
+						if (voice->mTimeStretch != NULL && voice->mSamplerate != samplerateBeforeRead)
+						{
+							const float newStep = voice->mSamplerate / aSamplerate;
+							const int newStepFixed = newStep <= (1 << (32 - FIXPOINT_FRAC_BITS))
+								? (int)floor(newStep * FIXPOINT_FRAC_MUL) : 0;
+							if (newStepFixed > 0)
+								step_fixed = newStepFixed;
 						}
 						// ###### flutter_soloud local patch (per-bus visualization) ######
 						// An inaudible bus voice is not mixed: what leaves it is

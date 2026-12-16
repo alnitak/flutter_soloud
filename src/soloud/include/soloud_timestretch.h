@@ -125,6 +125,10 @@ namespace SoLoud
 		// The output frames that what the stretch holds still gives at this
 		// speed.
 		double heldOutputFrames(double aSpeed) const;
+		// While read() runs, as from its ReadFunction: the frames it has
+		// already written to aDst. The source is read in the middle of a
+		// read(), when what the stretch held has run short. 0 otherwise.
+		unsigned int givenInRead() const { return mGiven; }
 
 		// Writes up to aFrames frames of the source played aSpeed times
 		// faster, channel c at aDst + c * aStride; aDst has room for
@@ -155,6 +159,11 @@ namespace SoLoud
 		// allocating. Returns false, and leaves aState as it was, when it is
 		// not a TimeStretchSnapshot or it is too small.
 		bool captureStateInto(FilterStateSnapshot *aState) const;
+		// Whether aState is a TimeStretchSnapshot with room for all this
+		// stretch can hold with its format: refilling it then cannot fail
+		// until the format changes. captureStateInto() takes a smaller one
+		// as long as the stretch holds less.
+		bool fitsSnapshot(const FilterStateSnapshot *aState) const;
 		// Restores a snapshot of a stretch with buffers as large. Returns
 		// false, and resets the stretch, when the snapshot does not fit.
 		bool restoreState(const TimeStretchSnapshot *aState);
@@ -233,6 +242,8 @@ namespace SoLoud
 		unsigned int mPassChannels;
 		// The source gave fewer frames than asked in this read().
 		bool mSourceShort;
+		// See givenInRead().
+		unsigned int mGiven;
 	};
 }
 

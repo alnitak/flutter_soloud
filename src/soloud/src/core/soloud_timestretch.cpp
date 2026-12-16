@@ -175,6 +175,7 @@ namespace SoLoud
 		mFadeMinFrames = 0;
 		mPassChannels = 0;
 		mSourceShort = false;
+		mGiven = 0;
 		clearState();
 	}
 
@@ -314,6 +315,7 @@ namespace SoLoud
 		if (aDst == 0 || aFrames == 0)
 			return 0;
 		mSourceShort = false;
+		mGiven = 0;
 		if (mRead == 0)
 		{
 			// Never allocated: the source as it is.
@@ -337,6 +339,7 @@ namespace SoLoud
 				const int hold = mPad > 0 && fabs(v - 1) >= 1e-5 ? mFadeFrames : 0;
 				if (mNOut <= hold)
 				{
+					mGiven = done;
 					// Nothing more from the source: what is left goes out.
 					if (produce(v, aRead, aUserData) == EMPTY && mNOut == 0)
 						break;
@@ -366,6 +369,7 @@ namespace SoLoud
 					break;
 				unsigned int channels = 0;
 				float rate = 0;
+				mGiven = done;
 				const unsigned int got = readSource(aRead, aUserData, BLOCK, &channels, &rate);
 				if (configure(rate, channels))
 				{
@@ -396,6 +400,7 @@ namespace SoLoud
 		}
 		// A format that came with no frames adds its channels too.
 		addChannels(aDst, aStride, done, written, mConfigured ? mChannels : mPassChannels);
+		mGiven = 0;
 		return done;
 	}
 
@@ -731,6 +736,12 @@ namespace SoLoud
 			return false;
 		fill(s);
 		return true;
+	}
+
+	bool TimeStretch::fitsSnapshot(const FilterStateSnapshot *aState) const
+	{
+		return aState != 0 && aState->mKind == &gSnapshotKind &&
+			static_cast<const TimeStretchSnapshot *>(aState)->mCapacity >= snapshotCapacity();
 	}
 
 	bool TimeStretch::restoreState(const TimeStretchSnapshot *aState)

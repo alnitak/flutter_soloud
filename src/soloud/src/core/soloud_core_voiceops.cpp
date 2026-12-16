@@ -289,8 +289,14 @@ namespace SoLoud
 	{
 		SOLOUD_ASSERT(aVoice < VOICE_COUNT);
 		SOLOUD_ASSERT(mInsideAudioThreadMutex);
-		mVoice[aVoice]->mOverallRelativePlaySpeed = m3dData[aVoice].mDopplerValue * mVoice[aVoice]->mSetRelativePlaySpeed;
-		mVoice[aVoice]->mSamplerate = mVoice[aVoice]->mBaseSamplerate * mVoice[aVoice]->mOverallRelativePlaySpeed;
+		AudioSourceInstance *voice = mVoice[aVoice];
+		voice->mOverallRelativePlaySpeed = m3dData[aVoice].mDopplerValue * voice->mSetRelativePlaySpeed;
+		// ###### flutter_soloud local patch (time stretch) ######
+		// While the time stretch gives the speed, the mixer resamples for the
+		// Doppler effect only.
+		voice->mResampleSpeed = voice->mStretches ? m3dData[aVoice].mDopplerValue
+			: voice->mOverallRelativePlaySpeed;
+		voice->updateSamplerate_internal();
 	}
 
 	void Soloud::updateVoiceVolume_internal(unsigned int aVoice)

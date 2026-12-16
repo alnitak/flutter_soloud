@@ -23,6 +23,8 @@ freely, subject to the following restrictions:
 */
 
 #include "soloud.h"
+// ###### flutter_soloud local patch (time stretch) ######
+#include "soloud_timestretch.h"
 
 namespace SoLoud
 {
@@ -139,6 +141,13 @@ namespace SoLoud
 		mWaitsForData = false;
 		mOverallVolume = 0;
 		mOverallRelativePlaySpeed = 1;
+		// ###### flutter_soloud local patch (time stretch) ######
+		mResampleSpeed = 1;
+		mPreservePitch = false;
+		mTimeStretch = NULL;
+		mStretches = false;
+		mStretchFormatPending = false;
+		mStretchDrained = 0;
 	}
 
 	// ###### flutter_soloud local patch (filter tail) ######
@@ -164,6 +173,8 @@ namespace SoLoud
 		{
 			delete mFilter[i];
 		}		
+		// ###### flutter_soloud local patch (time stretch) ######
+		delete mTimeStretch;
 	}
 
 	void AudioSourceInstance::init(AudioSource &aSource, int aPlayIndex)

@@ -36,6 +36,8 @@ namespace SoLoud
 	class AudioSource;	
 	class AudioSourceInstance;
 	class AudioSourceInstance3dData;
+	// ###### flutter_soloud local patch (time stretch) ######
+	class TimeStretch;
 
 	class AudioCollider
 	{
@@ -175,6 +177,34 @@ namespace SoLoud
 		float mSetRelativePlaySpeed;
 		// Overall relative plays peed; overall = set * 3d
 		float mOverallRelativePlaySpeed;
+		// ###### flutter_soloud local patch (time stretch) ######
+		// The speed the mixer resamples the voice at: mOverallRelativePlaySpeed,
+		// or only the Doppler effect while mTimeStretch gives the speed (see
+		// mStretches). mSamplerate = mBaseSamplerate * mResampleSpeed.
+		float mResampleSpeed;
+		// Sets mSamplerate from mBaseSamplerate and mResampleSpeed: the one
+		// place that computes the rate the mixer reads the voice at.
+		void updateSamplerate_internal() { mSamplerate = mBaseSamplerate * mResampleSpeed; }
+		// Whether the speed is to keep the pitch, as set with
+		// Soloud::setPreservePitch().
+		bool mPreservePitch;
+		// The time stretch that gives the speed while mPreservePitch is set,
+		// or NULL. Made by Soloud::setPreservePitch(), deleted with the voice:
+		// once the switch is off it gives what it still holds, then nothing.
+		TimeStretch *mTimeStretch;
+		// Whether mTimeStretch gives the speed now: mPreservePitch is set and
+		// the stretch has a format (the source's fits it). Kept by the mixer,
+		// which may see the source change format.
+		bool mStretches;
+		// The source takes its format from its data, so it may not know it
+		// yet, and may change it while it plays: getPreservePitch() is true
+		// until a format is read.
+		bool mStretchFormatPending;
+		// While the mixer reads the source directly after the switch was
+		// turned off: the frames of the block the stretch gave first, from
+		// what it still held. Soloud::pauseStarvedVoice_internal() counts
+		// them, as they play after the start of the block.
+		unsigned int mStretchDrained;
 		// How long this stream has played, in seconds.
 		time mStreamTime;
 		// Position of this stream, in seconds.
@@ -404,6 +434,12 @@ namespace SoLoud
 
 		// Get N samples from the stream to the buffer. Report samples written.
 		virtual unsigned int getAudio(float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize) = 0;
+		// ###### flutter_soloud local patch (time stretch) ######
+		// Whether the source takes its format (rate and channels) from its
+		// data, inside getAudio(): it may not know it when it starts, and may
+		// change it while it plays. A time stretch for it is made large
+		// enough for any supported format.
+		virtual bool takesFormatFromData() { return false; }
 		// ###### flutter_soloud local patch (mix checkpoints) ######
 		// Returns a heap snapshot of the subclass-specific source-consumption
 		// state (everything getAudio() mutates beyond the POD base-class

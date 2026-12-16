@@ -24,6 +24,8 @@ freely, subject to the following restrictions:
 
 #include <string.h>
 #include "soloud_internal.h"
+// ###### flutter_soloud local patch (time stretch) ######
+#include "soloud_timestretch.h"
 // ###### flutter_soloud local patch (source filters) ######
 #include "../../../device_lifecycle_test_hooks.h"
 
@@ -627,6 +629,10 @@ namespace SoLoud
 			for (unsigned int slot = 0; slot < FILTERS_PER_STREAM; slot++)
 				if (mVoice[ch]->mFilter[slot])
 					mVoice[ch]->mFilter[slot]->dropDelayedAudio();
+			// ###### flutter_soloud local patch (time stretch) ######
+			// And what the time stretch holds.
+			if (mVoice[ch]->mTimeStretch)
+				mVoice[ch]->mTimeStretch->reset();
 		}
 		// ###### flutter_soloud local patch (retroactive re-mix) ######
 		// A rollback restores the source position from before the seek.

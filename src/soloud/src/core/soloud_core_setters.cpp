@@ -23,6 +23,9 @@ freely, subject to the following restrictions:
 */
 
 #include "soloud_internal.h"
+// ###### flutter_soloud local patch (time stretch) ######
+#include "soloud_timestretch.h"
+#include <new>
 // ###### flutter_soloud local patch (voice limit allocation) ######
 #include <memory>
 #include <utility>
@@ -69,6 +72,167 @@ namespace SoLoud
 			}
 			FOR_ALL_VOICES_POST
 		return retVal;
+	}
+
+	// ###### flutter_soloud local patch (time stretch) ######
+	// A bus mixes other voices, and a source that writes into the mix
+	// directly places its audio from the voice's rate: neither can be
+	// stretched.
+	static bool canStretch(const AudioSourceInstance *aVoice)
+	{
+		return !aVoice->mIsBus &&
+			!(aVoice->mFlags & AudioSourceInstance::REALTIME_DIRECT);
+	}
+
+	// ###### flutter_soloud local patch (time stretch) ######
+	result Soloud::setPreservePitch(handle aVoiceHandle, bool aPreserve)
+	{
+		if (aVoiceHandle == 0)
+			return INVALID_PARAMETER;
+		// One voice at a time, as a time stretch is allocated with the audio
+		// mutex released. Meanwhile the group may change (a voice that has
+		// ended leaves it): its members are copied first.
+		handle members[VOICE_COUNT];
+		unsigned int count = 0;
+		lockAudioMutex_internal();
+		const handle *group = voiceGroupHandleToArray_internal(aVoiceHandle);
+		const bool inGroup = group != NULL;
+		while (inGroup && count < VOICE_COUNT && group[count] != 0)
+		{
+			members[count] = group[count];
+			count++;
+		}
+		unlockAudioMutex_internal();
+		if (!inGroup)
+			return setVoicePreservePitch_internal(aVoiceHandle, aPreserve);
+		result res = SO_NO_ERROR;
+		unsigned int i;
+		for (i = 0; i < count; i++)
+		{
+			const result r = setVoicePreservePitch_internal(members[i], aPreserve);
+			// A voice of the group that has ended meanwhile is no error.
+			if (r != SO_NO_ERROR && r != INVALID_PARAMETER)
+				res = r;
+		}
+		return res;
+	}
+
+	// ###### flutter_soloud local patch (time stretch) ######
+	result Soloud::enableTimeStretch_internal(unsigned int aVoice)
+	{
+		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+		AudioSourceInstance *voice = mVoice[aVoice];
+		TimeStretch *stretch = voice->mTimeStretch;
+		if (stretch == NULL || !canStretch(voice))
+			return NOT_IMPLEMENTED;
+		// A stretch still giving what it held since it was turned off goes
+		// on from there. An empty one starts again with the voice's format.
+		const bool stretches = stretch->isEmpty()
+			? stretch->configure(voice->mBaseSamplerate, voice->mChannels)
+			: stretch->isConfigured();
+		const bool fromData = voice->takesFormatFromData();
+		if (!stretches && !fromData)
+			return NOT_IMPLEMENTED;
+		voice->mPreservePitch = true;
+		voice->mStretches = stretches;
+		// A source that takes its format from its data may not know it yet:
+		// the stretch takes it from the first read.
+		voice->mStretchFormatPending = !stretches;
+		updateVoiceRelativePlaySpeed_internal(aVoice);
+		// ###### flutter_soloud local patch (retroactive re-mix) ######
+		voiceStateChanged_internal(aVoice);
+		return SO_NO_ERROR;
+	}
+
+	// ###### flutter_soloud local patch (time stretch) ######
+	result Soloud::setVoicePreservePitch_internal(handle aVoiceHandle, bool aPreserve)
+	{
+		lockAudioMutex_internal();
+		int ch = getVoiceFromHandle_internal(aVoiceHandle);
+		if (ch < 0)
+		{
+			unlockAudioMutex_internal();
+			return INVALID_PARAMETER;
+		}
+		AudioSourceInstance *voice = mVoice[ch];
+		if (!aPreserve)
+		{
+			// The resampler applies the speed again at once. The stretch
+			// gives what it holds, as it is, and is kept for the voice.
+			if (voice->mPreservePitch)
+			{
+				voice->mPreservePitch = false;
+				voice->mStretches = false;
+				voice->mStretchFormatPending = false;
+				updateVoiceRelativePlaySpeed_internal(ch);
+				// ###### flutter_soloud local patch (retroactive re-mix) ######
+				voiceStateChanged_internal(ch);
+			}
+			unlockAudioMutex_internal();
+			return SO_NO_ERROR;
+		}
+		if (!canStretch(voice))
+		{
+			unlockAudioMutex_internal();
+			return NOT_IMPLEMENTED;
+		}
+		if (voice->mPreservePitch)
+		{
+			const bool works = voice->mStretches || voice->mStretchFormatPending;
+			unlockAudioMutex_internal();
+			return works ? SO_NO_ERROR : NOT_IMPLEMENTED;
+		}
+		if (voice->mTimeStretch != NULL)
+		{
+			const result r = enableTimeStretch_internal(ch);
+			unlockAudioMutex_internal();
+			return r;
+		}
+		// A source that takes its format from its data can change it while
+		// it plays: its stretch fits any supported format.
+		const bool fromData = voice->takesFormatFromData();
+		const float samplerate = voice->mBaseSamplerate;
+		const unsigned int channels = voice->mChannels;
+		unlockAudioMutex_internal();
+
+		if (!fromData && !TimeStretch::supports(samplerate, channels))
+			return NOT_IMPLEMENTED;
+		TimeStretch *stretch = new (std::nothrow) TimeStretch();
+		if (stretch == NULL)
+			return OUT_OF_MEMORY;
+		const result allocated = fromData
+			? stretch->init((float)TimeStretch::MAX_SAMPLERATE, MAX_CHANNELS)
+			: stretch->init(samplerate, channels);
+		if (allocated != SO_NO_ERROR)
+		{
+			delete stretch;
+			return allocated;
+		}
+
+		result res = SO_NO_ERROR;
+		lockAudioMutex_internal();
+		ch = getVoiceFromHandle_internal(aVoiceHandle);
+		if (ch < 0)
+		{
+			res = INVALID_PARAMETER;
+		}
+		else
+		{
+			voice = mVoice[ch];
+			// Another call may have given the voice a stretch meanwhile.
+			if (voice->mTimeStretch == NULL && canStretch(voice))
+			{
+				voice->mTimeStretch = stretch;
+				stretch = NULL;
+			}
+			if (voice->mPreservePitch)
+				res = voice->mStretches || voice->mStretchFormatPending ? SO_NO_ERROR : NOT_IMPLEMENTED;
+			else
+				res = enableTimeStretch_internal(ch);
+		}
+		unlockAudioMutex_internal();
+		delete stretch;
+		return res;
 	}
 
 	void Soloud::setSamplerate(handle aVoiceHandle, float aSamplerate)
