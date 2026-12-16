@@ -3823,8 +3823,8 @@ interface class SoLoud {
   ///   late, and a repeating [play] can start up to 15 ms off, without
   ///   adding up: leave it off for a metronome. After a loop restarts, and
   ///   in a buffer stream that keeps its data (`BufferingType.preserved`)
-  ///   or repeats, [getPosition] can be up to about 40 ms of the sound
-  ///   ahead of what is heard.
+  ///   or repeats, [getPosition] can be up to about 31 ms of the sound
+  ///   further ahead of what is heard than without it.
   /// - **Render-ahead ring** (`renderAheadFrames` of [init]): the switch
   ///   takes effect after the audio that is already mixed.
   ///
