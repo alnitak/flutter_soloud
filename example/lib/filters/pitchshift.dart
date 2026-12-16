@@ -132,15 +132,20 @@ class _PitchShiftState extends State<PitchShift> {
     }
   }
 
-  /// Sets the shift of the filter, and the shift and semitones sliders.
+  /// Sets the shift slider, and the shift of the filter and the semitones
+  /// slider while the filter is active (after Deactivate there is no filter
+  /// to set).
   void setShift(double value) {
     shift.value = value;
     final double semis;
     if (useGlobalFilter) {
-      SoLoud.instance.filters.pitchShiftFilter.shift.value = value;
-      semis = SoLoud.instance.filters.pitchShiftFilter.semitones.value;
+      final ps = SoLoud.instance.filters.pitchShiftFilter;
+      if (!ps.isActive) return;
+      ps.shift.value = value;
+      semis = ps.semitones.value;
     } else {
       final ps = sound!.filters.pitchShiftFilter;
+      if (!ps.isActive) return;
       ps.shift(soundHandle: soundHandle).value = value;
       semis = ps.semitones(soundHandle: soundHandle).value;
     }
