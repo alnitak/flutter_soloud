@@ -3934,10 +3934,12 @@ interface class SoLoud {
   ///   The `preservePitch` of a play takes effect from the first sample.
   ///
   /// The sound gets its own buffers: about 60 KB for a stereo sound at
-  /// 48 kHz, 450 KB for a stream with `BufferType.auto`, and 1.2 MB more
-  /// with the music mode (1.5 MB with the render-ahead ring). They are freed
-  /// when the sound ends. With the render-ahead ring the music mode also
-  /// needs copies of its state for the points the ring can go back to:
+  /// 48 kHz, 450 KB for a stream with `BufferType.auto` (on the web also a
+  /// sound loaded with [LoadMode.memory], except M4A, MP4 and AAC), and
+  /// 1.2 MB more with the music mode (1.5 MB with the render-ahead ring).
+  /// They are freed when the sound ends. With the render-ahead ring the
+  /// music mode also needs copies of its state for the points the ring can
+  /// go back to:
   /// `renderAheadFrames / bufferSize` (rounded up) + 6 of them for each sound
   /// that has it, at least 10, of about 520 KB each for a stereo sound at
   /// 48 kHz. They are made when it is turned on, and kept after the sound
