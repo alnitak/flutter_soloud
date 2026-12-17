@@ -419,7 +419,11 @@ int main()
            "the background voice should still play at the end");
     stop(background);
     disposeSound(backgroundHash);
-    std::filesystem::remove(workDirPath);
+    // Without throwing: a copy left behind by a load that failed, or one that
+    // Wine keeps until the reader of a stopped voice closes it, would
+    // otherwise end the run before its summary.
+    std::error_code ec;
+    std::filesystem::remove_all(workDirPath, ec);
 
     EXPECT(getVoiceCount() == 0, "%u voice(s) still alive", getVoiceCount());
     EXPECT(soloudTestSoundCount() == 0, "%d sound(s) still loaded",
