@@ -160,12 +160,12 @@ void main() {
         'setPreservePitch with the ${mode.name} mode reaches every member',
         () {
           final outsider = soloud.play(tone, paused: true);
-          soloud.setPreservePitch(vg, true, mode: mode);
+          soloud.setPreservePitch(vg, mode);
           for (final v in voices) {
             expect(soloud.getPreservePitch(v), isTrue);
           }
           expect(soloud.getPreservePitch(outsider), isFalse);
-          soloud.setPreservePitch(vg, false);
+          soloud.setPreservePitch(vg, null);
           for (final v in voices) {
             expect(soloud.getPreservePitch(v), isFalse);
           }

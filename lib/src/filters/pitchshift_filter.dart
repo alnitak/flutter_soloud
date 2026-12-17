@@ -99,9 +99,9 @@ class PitchShiftSingle extends _PitchShiftInternal {
   ///
   /// The pitch is kept only while `1 / value` fits the [shift] range, that is
   /// for a [value] from 1/3 to 10. Do not use it on a sound that keeps its
-  /// pitch (played with `preservePitch`, or with [SoLoud.setPreservePitch]
-  /// on): there the speed already keeps the pitch, and the `1 / value` shift
-  /// moves it, an octave down at 2.
+  /// pitch (played with `preservePitch`, or given a mode with
+  /// [SoLoud.setPreservePitch]): there the speed already keeps the pitch,
+  /// and the `1 / value` shift moves it, an octave down at 2.
   void timeStretch(SoundHandle soundHandle, double value) {
     // Adjust the play speed
     SoLoud.instance.setRelativePlaySpeed(soundHandle!, value);

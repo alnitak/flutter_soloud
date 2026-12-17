@@ -285,7 +285,7 @@ void main() {
     SoundHandle playKeeping(double speed, {bool looping = false}) {
       final h = soloud.play(sound, paused: true, looping: looping);
       soloud
-        ..setPreservePitch(h, true)
+        ..setPreservePitch(h, PreservePitchMode.speech)
         ..setRelativePlaySpeed(h, speed)
         ..setPause(h, false);
       expect(soloud.getPreservePitch(h), isTrue);
@@ -359,7 +359,7 @@ void main() {
       );
       final h = soloud.play(short, paused: true);
       soloud
-        ..setPreservePitch(h, true)
+        ..setPreservePitch(h, PreservePitchMode.speech)
         ..setRelativePlaySpeed(h, 0.5);
       final heard = Stopwatch()..start();
       soloud.setPause(h, false);

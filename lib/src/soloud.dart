@@ -3838,21 +3838,29 @@ interface class SoLoud {
     return _controller.soLoudFFI.getRelativePlaySpeed(handle);
   }
 
-  /// Makes the speed of the sound with [handle] keep its pitch, or change it
-  /// again as it does by default.
+  /// Makes the speed of the sound with [handle] keep its pitch with [mode],
+  /// or, with `null`, change it again as it does by default.
   ///
-  /// With [preserve] on, [setRelativePlaySpeed], [fadeRelativePlaySpeed],
+  /// With a [mode], [setRelativePlaySpeed], [fadeRelativePlaySpeed],
   /// [oscillateRelativePlaySpeed] and the `scale` of [play] change how long
   /// the sound lasts and not its pitch: at 2 it plays twice as fast, at the
-  /// same pitch. The speed still means seconds of the sound for every second
-  /// heard, so [getPosition], scheduled stops and loops work as without it,
-  /// within the precision below.
-  /// The Doppler effect of 3D sounds still changes the pitch. At speed 1 the
-  /// sound plays as it is (with the music mode within rounding, and its end
-  /// fades out over 5 ms).
+  /// same pitch.
+  ///
+  /// ```dart
+  /// SoLoud.instance.setPreservePitch(handle, PreservePitchMode.speech);
+  /// SoLoud.instance.setRelativePlaySpeed(handle, 1.5);
+  /// // The speed changes the pitch again.
+  /// SoLoud.instance.setPreservePitch(handle, null);
+  /// ```
+  ///
+  /// The speed still means seconds of the sound for every second heard, so
+  /// [getPosition], scheduled stops and loops work as without it, within the
+  /// precision below. The Doppler effect of 3D sounds still changes the
+  /// pitch. At speed 1 the sound plays as it is (with the music mode within
+  /// rounding, and its end fades out over 5 ms).
   ///
   /// [mode] chooses how:
-  /// - [PreservePitchMode.speech], the default, is made for speech:
+  /// - [PreservePitchMode.speech] is made for speech:
   ///   podcasts, audiobooks, lessons, voice messages. It costs little CPU.
   ///   With music, above about 2x short sounds such as clicks and drum hits
   ///   can be skipped, and chords are less clean.
@@ -3916,9 +3924,10 @@ interface class SoLoud {
   ///   up to about 31 ms of the sound further ahead of what is heard than
   ///   without it; with the music mode up to about 160 ms at 1x, 240 ms at
   ///   2x, 0.4 s at 4x and 0.75 s at 8x (at 44.1 or 48 kHz).
-  /// - **Pitch shift filter**: do not use its `timeStretch` on the same
-  ///   sound (`sound.filters.pitchShiftFilter.timeStretch(handle, speed)`):
-  ///   with [preserve] on, it moves the pitch, an octave down at 2x.
+  /// - **Pitch shift filter**: do not use its `timeStretch` on a sound that
+  ///   keeps its pitch
+  ///   (`sound.filters.pitchShiftFilter.timeStretch(handle, speed)`): it
+  ///   moves the pitch, an octave down at 2x.
   /// - **Render-ahead ring** (`renderAheadFrames` of [init]): the switch and
   ///   a change of [mode] take effect after the audio that is already mixed.
   ///   The `preservePitch` of a play takes effect from the first sample.
@@ -3931,27 +3940,23 @@ interface class SoLoud {
   /// `renderAheadFrames / bufferSize` (rounded up) + 6 of them for each sound
   /// that has it, at least 10, of about 520 KB each for a stereo sound at
   /// 48 kHz. They are made when it is turned on, and kept after the sound
-  /// ends for the next sounds of the same format. A later call with
-  /// [preserve] on frees those no sound needs any more, and [deinit] frees
-  /// them all. There is room for 1024 of them, all sounds together.
+  /// ends for the next sounds of the same format. A later call with a [mode]
+  /// frees those no sound needs any more, and [deinit] frees them all. There
+  /// is room for 1024 of them, all sounds together.
   /// Does nothing if [handle] is not valid, as [setRelativePlaySpeed].
   ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
   ///
   /// Throws [SoLoudOutOfMemoryException] if the buffers could not be
   /// allocated, or the copies of the music mode would not fit in their room.
-  void setPreservePitch(
-    SoundHandle handle,
-    bool preserve, {
-    PreservePitchMode mode = PreservePitchMode.speech,
-  }) {
+  void setPreservePitch(SoundHandle handle, PreservePitchMode? mode) {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
     }
     final error = _controller.soLoudFFI.setPreservePitch(
       handle,
-      preserve,
-      mode,
+      mode != null,
+      mode ?? PreservePitchMode.speech,
     );
     switch (error) {
       case PlayerErrors.noError:

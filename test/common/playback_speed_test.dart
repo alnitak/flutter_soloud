@@ -162,12 +162,12 @@ void main() {
       test('turns on and off with the ${mode.name} mode, and '
           'getPreservePitch tells', () {
         expect(SoLoud.instance.getPreservePitch(handle), isFalse);
-        SoLoud.instance.setPreservePitch(handle, true, mode: mode);
+        SoLoud.instance.setPreservePitch(handle, mode);
         expect(SoLoud.instance.getPreservePitch(handle), isTrue);
         SoLoud.instance.setRelativePlaySpeed(handle, 2);
         expect(SoLoud.instance.getRelativePlaySpeed(handle), closeTo(2, 1e-2));
         expect(SoLoud.instance.getPreservePitch(handle), isTrue);
-        SoLoud.instance.setPreservePitch(handle, false, mode: mode);
+        SoLoud.instance.setPreservePitch(handle, null);
         expect(SoLoud.instance.getPreservePitch(handle), isFalse);
       });
 
@@ -176,7 +176,7 @@ void main() {
         final sound = await loadSine(duration: const Duration(seconds: 5));
         final normal = SoLoud.instance.play(sound, paused: true);
         final fast = SoLoud.instance.play(sound, paused: true);
-        SoLoud.instance.setPreservePitch(fast, true, mode: mode);
+        SoLoud.instance.setPreservePitch(fast, mode);
         SoLoud.instance.setRelativePlaySpeed(fast, 2);
         SoLoud.instance.setPause(normal, false);
         SoLoud.instance.setPause(fast, false);
@@ -193,11 +193,11 @@ void main() {
         final bus = SoLoud.instance.createMixingBus(name: 'preserve pitch');
         addTearDown(bus.dispose);
         final busHandle = bus.playOnEngine();
-        SoLoud.instance.setPreservePitch(busHandle, true, mode: mode);
+        SoLoud.instance.setPreservePitch(busHandle, mode);
         expect(SoLoud.instance.getPreservePitch(busHandle), isFalse);
 
         const bogus = SoundHandle(0x0BAD0BAD);
-        SoLoud.instance.setPreservePitch(bogus, true, mode: mode);
+        SoLoud.instance.setPreservePitch(bogus, mode);
         expect(SoLoud.instance.getPreservePitch(bogus), isFalse);
       });
     }
@@ -207,7 +207,7 @@ void main() {
       () async {
         final sound = await loadSine(duration: const Duration(seconds: 5));
         final h = SoLoud.instance.play(sound, paused: true);
-        SoLoud.instance.setPreservePitch(h, true);
+        SoLoud.instance.setPreservePitch(h, PreservePitchMode.speech);
         SoLoud.instance.setRelativePlaySpeed(h, 1.5);
         SoLoud.instance.setPause(h, false);
         for (final mode in [
@@ -216,7 +216,7 @@ void main() {
           PreservePitchMode.music,
         ]) {
           await Future<void>.delayed(const Duration(milliseconds: 150));
-          SoLoud.instance.setPreservePitch(h, true, mode: mode);
+          SoLoud.instance.setPreservePitch(h, mode);
           expect(
             SoLoud.instance.getPreservePitch(h),
             isTrue,
@@ -394,7 +394,7 @@ void main() {
       for (final MapEntry(key: kind, value: low) in sounds.entries) {
         final plain = SoLoud.instance.play(low);
         expect(logged, isEmpty, reason: '$kind, a play without preservePitch');
-        SoLoud.instance.setPreservePitch(plain, true);
+        SoLoud.instance.setPreservePitch(plain, PreservePitchMode.speech);
         expect(SoLoud.instance.getPreservePitch(plain), isFalse, reason: kind);
         expect(logged, [
           contains('setPreservePitch(): no effect on this sound'),

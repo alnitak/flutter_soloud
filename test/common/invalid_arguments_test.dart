@@ -123,7 +123,7 @@ void main() {
       test(
         'setRelativePlaySpeed with setPreservePitch, ${mode.name} mode',
         () async {
-          soloud.setPreservePitch(handle, true, mode: mode);
+          soloud.setPreservePitch(handle, mode);
           for (final v in [..._badDoubles, 0.0, 1e-30, 1e30]) {
             await _rejectOrAccept(
               'setRelativePlaySpeed($v)',
@@ -134,7 +134,7 @@ void main() {
             expect(speed, greaterThan(0));
             await expectSaneOutput();
           }
-          soloud.setPreservePitch(handle, false);
+          soloud.setPreservePitch(handle, null);
           await expectSaneOutput();
         },
       );

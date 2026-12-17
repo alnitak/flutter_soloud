@@ -240,8 +240,7 @@ class _PitchShiftState extends State<PitchShift> {
                               preservePitch.value = value;
                               SoLoud.instance.setPreservePitch(
                                 soundHandle!,
-                                value,
-                                mode: preservePitchMode.value,
+                                value ? preservePitchMode.value : null,
                               );
 
                               /// The speed now keeps the pitch by itself:
@@ -279,8 +278,7 @@ class _PitchShiftState extends State<PitchShift> {
                           }
                           SoLoud.instance.setPreservePitch(
                             soundHandle!,
-                            true,
-                            mode: selected.first,
+                            selected.first,
                           );
                         },
                       );

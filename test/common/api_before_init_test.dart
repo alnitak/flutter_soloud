@@ -74,7 +74,8 @@ final Map<String, _Call> _calls = {
   'getPause': (s, _, h) => s.getPause(h),
   'setRelativePlaySpeed': (s, _, h) => s.setRelativePlaySpeed(h, 1),
   'getRelativePlaySpeed': (s, _, h) => s.getRelativePlaySpeed(h),
-  'setPreservePitch': (s, _, h) => s.setPreservePitch(h, true),
+  'setPreservePitch': (s, _, h) =>
+      s.setPreservePitch(h, PreservePitchMode.speech),
   'getPreservePitch': (s, _, h) => s.getPreservePitch(h),
   'getApproximateVolume': (s, _, _) => s.getApproximateVolume(0),
   'stop': (s, _, h) => s.stop(h),
