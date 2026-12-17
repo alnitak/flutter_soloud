@@ -665,6 +665,26 @@ CASE("play") {
                         &handle));
     ERR(play3dRepeating(s, false, 0.0, 0.0, 0.1, 0, 0, 0, 0, 0, 0, 0, 1, 1,
                         &handle));
+    unsigned int preserves = 0;
+    for (int mode : {(int)PRESERVE_PITCH_SPEECH, (int)PRESERVE_PITCH_MUSIC}) {
+      ERR(playWithPreservePitch(s, 0, 1, 0, false, false, 0, 0, -1, -1, 1,
+                                0.0, mode, &handle, &preserves));
+      ERR(playTimedWithPreservePitch(s, true, 0.0, 0.0, 0, 1, 0, 1, false, 0,
+                                     0, -1, -1, 0.0, mode, &handle,
+                                     &preserves));
+      ERR(playTimedWithPreservePitch(s, false, 0.0, 0.0, 0, 1, 0, 1, false,
+                                     0, 0, -1, -1, 0.1, mode, &handle,
+                                     &preserves));
+      ERR(play3dWithPreservePitch(s, 0, 0, 0, 0, 0, 0, 0, 1, false, false, 0,
+                                  0, -1, -1, 1, 0.0, mode, &handle,
+                                  &preserves));
+      ERR(play3dTimedWithPreservePitch(s, true, 0.0, 0.0, 0, 0, 0, 0, 0, 0, 0,
+                                       1, 1, false, 0, 0, -1, -1, 0.1, mode,
+                                       &handle, &preserves));
+      ERR(play3dTimedWithPreservePitch(s, false, 0.0, 0.0, 0, 0, 0, 0, 0, 0,
+                                       0, 1, 1, false, 0, 0, -1, -1, 0.0, mode,
+                                       &handle, &preserves));
+    }
   }
 }
 CASE("playValidHashBadArgs") {
@@ -720,6 +740,121 @@ CASE("playValidHashBadArgs") {
                       &handle));
     ERR(play3dScheduled(s, 0.0, 0.0, b, 0, 0, 0, 0, 0, 0, 1, 1, false, 0, 0,
                         -1, -1, &handle));
+  }
+  ctx("valid hash, plays with the pitch kept");
+  {
+    unsigned int preserves = 0;
+    const int speech = PRESERVE_PITCH_SPEECH;
+    ERR(playWithPreservePitch(s, 0, 1, 0, true, false, 0, 0, -1, -1, 1, 0.0,
+                              speech, nullptr, &preserves));
+    ERR(playWithPreservePitch(s, 0, 1, 0, true, false, 0, 0, -1, -1, 1, 0.0,
+                              speech, &handle, nullptr));
+    ERR(playTimedWithPreservePitch(s, true, 0.0, 0.0, 0, 1, 0, 1, false, 0, 0,
+                                   -1, -1, 0.0, speech, nullptr, &preserves));
+    ERR(playTimedWithPreservePitch(s, false, 0.0, 0.0, 0, 1, 0, 1, false, 0,
+                                   0, -1, -1, 0.0, speech, &handle, nullptr));
+    ERR(play3dWithPreservePitch(s, 0, 0, 0, 0, 0, 0, 0, 1, true, false, 0, 0,
+                                -1, -1, 1, 0.0, speech, nullptr, &preserves));
+    ERR(play3dWithPreservePitch(s, 0, 0, 0, 0, 0, 0, 0, 1, true, false, 0, 0,
+                                -1, -1, 1, 0.0, speech, &handle, nullptr));
+    ERR(play3dTimedWithPreservePitch(s, true, 0.0, 0.0, 0, 0, 0, 0, 0, 0, 0,
+                                     1, 1, false, 0, 0, -1, -1, 0.0, speech,
+                                     nullptr, &preserves));
+    ERR(play3dTimedWithPreservePitch(s, false, 0.0, 0.0, 0, 0, 0, 0, 0, 0, 0,
+                                     1, 1, false, 0, 0, -1, -1, 0.0, speech,
+                                     &handle, nullptr));
+    // A mode that is not a PreservePitchMode.
+    for (int mode : {-1, 2, std::numeric_limits<int>::min(),
+                     std::numeric_limits<int>::max()}) {
+      ERR(playWithPreservePitch(s, 0, 1, 0, true, false, 0, 0, -1, -1, 1, 0.0,
+                                mode, &handle, &preserves));
+      for (bool clocked : {true, false}) {
+        ERR(playTimedWithPreservePitch(s, clocked, 0.0, 0.0, 0, 1, 0, 1,
+                                       false, 0, 0, -1, -1, 0.0, mode,
+                                       &handle, &preserves));
+        ERR(play3dTimedWithPreservePitch(s, clocked, 0.0, 0.0, 0, 0, 0, 0, 0,
+                                         0, 0, 1, 1, false, 0, 0, -1, -1, 0.0,
+                                         mode, &handle, &preserves));
+      }
+      ERR(play3dWithPreservePitch(s, 0, 0, 0, 0, 0, 0, 0, 1, true, false, 0,
+                                  0, -1, -1, 1, 0.0, mode, &handle,
+                                  &preserves));
+    }
+    // A fade in that is not a time, values that are not numbers.
+    for (double fade : {-0.02, (double)kNaN, (double)kInf, -(double)kInf}) {
+      ERR(playWithPreservePitch(s, 0, 1, 0, true, false, 0, 0, -1, -1, 1,
+                                fade, speech, &handle, &preserves));
+      ERR(play3dWithPreservePitch(s, 0, 0, 0, 0, 0, 0, 0, 1, true, false, 0,
+                                  0, -1, -1, 1, fade, speech, &handle,
+                                  &preserves));
+    }
+    ERR(playWithPreservePitch(s, 0, kNaN, 0, true, false, 0, 0, -1, -1, 1,
+                              0.0, speech, &handle, &preserves));
+    ERR(playWithPreservePitch(s, 0, 1, kInf, true, false, 0, 0, -1, -1, 1,
+                              0.0, speech, &handle, &preserves));
+    ERR(playWithPreservePitch(s, 0, 1, 0, true, true, kNaN, 0, -1, -1, 1, 0.0,
+                              speech, &handle, &preserves));
+    ERR(playWithPreservePitch(s, 0, 1, 0, true, false, 0, 0, -1, -1, kNaN,
+                              0.0, speech, &handle, &preserves));
+    ERR(play3dWithPreservePitch(s, 0, kNaN, 0, 0, 0, 0, 0, 1, true, false, 0,
+                                0, -1, -1, 1, 0.0, speech, &handle,
+                                &preserves));
+    ERR(play3dWithPreservePitch(s, 0, 0, 0, 0, 0, 0, -kInf, 1, true, false, 0,
+                                0, -1, -1, 1, 0.0, speech, &handle,
+                                &preserves));
+    for (bool clocked : {true, false}) {
+      ERR(playTimedWithPreservePitch(s, clocked, kNaN, 0.0, 0, 1, 0, 1, false,
+                                     0, 0, -1, -1, 0.0, speech, &handle,
+                                     &preserves));
+      ERR(playTimedWithPreservePitch(s, clocked, 0.0, kInf, 0, 1, 0, 1, false,
+                                     0, 0, -1, -1, 0.0, speech, &handle,
+                                     &preserves));
+      ERR(playTimedWithPreservePitch(s, clocked, 0.0, 0.0, 0, 1, 0, kNaN,
+                                     false, 0, 0, -1, -1, 0.0, speech, &handle,
+                                     &preserves));
+      ERR(play3dTimedWithPreservePitch(s, clocked, 0.0, 0.0, 0, 0, kInf, 0, 0,
+                                       0, 0, 1, 1, false, 0, 0, -1, -1, 0.0,
+                                       speech, &handle, &preserves));
+      ERR(play3dTimedWithPreservePitch(s, clocked, 0.0, 0.0, 0, 0, 0, 0, 0, 0,
+                                       0, kNaN, 1, false, 0, 0, -1, -1, 0.0,
+                                       speech, &handle, &preserves));
+      // A period that is not a positive, finite time (0 plays once).
+      for (double every : {-0.1, (double)kNaN, (double)kInf, 1e-9}) {
+        ERR(playTimedWithPreservePitch(s, clocked, 0.0, 0.0, 0, 1, 0, 1, false,
+                                       0, 0, -1, -1, every, speech, &handle,
+                                       &preserves));
+        ERR(play3dTimedWithPreservePitch(s, clocked, 0.0, 0.0, 0, 0, 0, 0, 0,
+                                         0, 0, 1, 1, false, 0, 0, -1, -1,
+                                         every, speech, &handle, &preserves));
+      }
+    }
+    FOR_BUSES {
+      ERR(playWithPreservePitch(s, b, 1, 0, true, false, 0, 0, -1, -1, 1, 0.0,
+                                speech, &handle, &preserves));
+      ERR(playTimedWithPreservePitch(s, false, 0.0, 0.0, b, 1, 0, 1, false, 0,
+                                     0, -1, -1, 0.0, speech, &handle,
+                                     &preserves));
+      ERR(play3dWithPreservePitch(s, b, 0, 0, 0, 0, 0, 0, 1, true, false, 0, 0,
+                                  -1, -1, 1, 0.0, speech, &handle,
+                                  &preserves));
+      ERR(play3dTimedWithPreservePitch(s, true, 0.0, 0.0, b, 0, 0, 0, 0, 0, 0,
+                                       1, 1, false, 0, 0, -1, -1, 0.0, speech,
+                                       &handle, &preserves));
+    }
+    // Odd but valid: a looping region beyond the sound, a speed of 0 or
+    // below (left as it is), a period with a loop (the loop is not used).
+    CALL(playWithPreservePitch(s, 0, 1, 0, true, true, 1e30, 1e-30,
+                               0x7FFFFFFF, 0x7FFFFFFF, -1.0f, 1e300,
+                               PRESERVE_PITCH_MUSIC, &handle, &preserves));
+    CALL(playTimedWithPreservePitch(s, false, -1.0, -1.0, 0, 1, 0, 0.0f, true,
+                                    1e30, 1e-30, -1, -1, 0.1,
+                                    PRESERVE_PITCH_MUSIC, &handle,
+                                    &preserves));
+    CALL(play3dTimedWithPreservePitch(s, true, -1.0, -1.0, 0, 0, 0, 0, 0, 0,
+                                      0, 1, -1.0f, true, 0, 0, 0x7FFFFFFF,
+                                      0x7FFFFFFF, 0.0, speech, &handle,
+                                      &preserves));
+    CALL((stopAll(), 0));
   }
   ctx("valid hash, odd values");
   // Odd but not invalid values: they may play, but must not crash.

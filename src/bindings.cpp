@@ -3874,6 +3874,115 @@ extern "C"
                                       0.0, -1, -1, repeatEvery); });
   }
 
+  /// [playWithFadeIn] for a voice that keeps its pitch when its speed
+  /// changes, from its first sample, as with [setPreservePitch] right before
+  /// it.
+  ///
+  /// This additive entry point preserves the ABI of [play] and
+  /// [playWithFadeIn].
+  ///
+  /// [preservePitch] the PreservePitchMode of the time stretch.
+  /// [preservesPitch] pointer to whether the voice keeps its pitch: 0 where
+  /// [setPreservePitch] has no effect, which is not an error.
+  /// Return [outOfMemory], with no voice, when the time stretch cannot be
+  /// allocated, [invalidParameter] for a [preservePitch] that is not a mode,
+  /// any other error of [play], and a new [handle] of this sound.
+  FFI_PLUGIN_EXPORT enum PlayerErrors playWithPreservePitch(
+      unsigned int soundHash, unsigned int busId, float volume, float pan,
+      bool paused, bool looping, double loopingStartAt, double loopingEndAt,
+      int loopingStartOffsetAt, int loopingEndOffsetAt,
+      float scale, double fadeIn, int preservePitch, unsigned int *handle,
+      unsigned int *preservesPitch)
+  {
+    const PlayerPin pin(PlayerPinKind::operation);
+    if (handle != nullptr)
+      *handle = 0;
+    if (preservesPitch != nullptr)
+      *preservesPitch = 0;
+    if (pin.get() == nullptr || !pin.get()->isInited())
+      return backendNotInited;
+    if (handle == nullptr || preservesPitch == nullptr)
+      return nullPointer;
+    if (!allFinite(volume, pan, loopingStartAt, loopingEndAt, scale, fadeIn) ||
+        fadeIn < 0 ||
+        (preservePitch != PRESERVE_PITCH_SPEECH &&
+         preservePitch != PRESERVE_PITCH_MUSIC))
+      return invalidParameter;
+    return noThrow([&]
+                   {
+                     bool preserves = false;
+                     const PlayerErrors e = pin.get()->play(
+                         soundHash, *handle, busId, volume, pan,
+                         paused, looping, loopingStartAt, loopingEndAt,
+                         loopingStartOffsetAt, loopingEndOffsetAt, scale,
+                         fadeIn, preservePitch, &preserves);
+                     *preservesPitch = preserves ? 1 : 0;
+                     return e; });
+  }
+
+  /// [playClocked], [playScheduled] or [playRepeating] for a voice that
+  /// keeps its pitch when its speed changes, from its first sample, as with
+  /// [setPreservePitch] right before it.
+  ///
+  /// This additive entry point preserves the ABI of those three.
+  ///
+  /// [clocked] whether [startTime] is on the caller's clock, as the
+  /// `soundTime` of [playClocked], or on the engine clock, as the `atTime` of
+  /// [playScheduled].
+  /// [startTime] when the sound starts, in seconds.
+  /// [duration] with [clocked] false and greater than zero, the voice is
+  /// stopped at [startTime] + [duration].
+  /// [repeatEvery] if greater than zero, the voice starts the sound again
+  /// every that many seconds, as with [playRepeating]; the looping
+  /// parameters are then not used. 0 plays the sound once.
+  /// [preservePitch] the PreservePitchMode of the time stretch.
+  /// [preservesPitch] pointer to whether the voice keeps its pitch: 0 where
+  /// [setPreservePitch] has no effect, which is not an error.
+  /// Return [outOfMemory], with no voice, when the time stretch cannot be
+  /// allocated, [invalidParameter] for a [preservePitch] that is not a mode,
+  /// any other error of the plays, and a new [handle] of this sound.
+  FFI_PLUGIN_EXPORT enum PlayerErrors playTimedWithPreservePitch(
+      unsigned int soundHash, bool clocked, double startTime, double duration,
+      unsigned int busId, float volume, float pan, float scale, bool looping,
+      double loopingStartAt, double loopingEndAt, int loopingStartOffsetAt,
+      int loopingEndOffsetAt, double repeatEvery, int preservePitch,
+      unsigned int *handle, unsigned int *preservesPitch)
+  {
+    const PlayerPin pin(PlayerPinKind::operation);
+    if (handle != nullptr)
+      *handle = 0;
+    if (preservesPitch != nullptr)
+      *preservesPitch = 0;
+    if (pin.get() == nullptr || !pin.get()->isInited())
+      return backendNotInited;
+    if (handle == nullptr || preservesPitch == nullptr)
+      return nullPointer;
+    if (!allFinite(startTime, duration, volume, pan, scale, loopingStartAt,
+                   loopingEndAt, repeatEvery) ||
+        repeatEvery < 0 ||
+        (preservePitch != PRESERVE_PITCH_SPEECH &&
+         preservePitch != PRESERVE_PITCH_MUSIC))
+      return invalidParameter;
+    return noThrow([&]
+                   {
+                     bool preserves = false;
+                     const PlayerErrors e = clocked
+                         ? pin.get()->playClocked(
+                               soundHash, *handle, startTime, busId, volume,
+                               pan, scale, looping, loopingStartAt,
+                               loopingEndAt, loopingStartOffsetAt,
+                               loopingEndOffsetAt, repeatEvery, preservePitch,
+                               &preserves)
+                         : pin.get()->playScheduled(
+                               soundHash, *handle, startTime, duration, busId,
+                               volume, pan, scale, looping, loopingStartAt,
+                               loopingEndAt, loopingStartOffsetAt,
+                               loopingEndOffsetAt, repeatEvery, 0.0,
+                               preservePitch, &preserves);
+                     *preservesPitch = preserves ? 1 : 0;
+                     return e; });
+  }
+
   /// Make a repeating voice (see [playRepeating]) start no further pass.
   ///
   /// The passes that sound play to their end and the voice ends with the
@@ -6082,6 +6191,101 @@ extern "C"
                                       busId, posX, posY, posZ, velX, velY,
                                       velZ, volume, scale, false, 0.0, 0.0,
                                       -1, -1, repeatEvery); });
+  }
+
+  /// [play3dWithFadeIn] for a voice that keeps its pitch when its speed
+  /// changes, from its first sample, as with [setPreservePitch] right before
+  /// it: see [playWithPreservePitch].
+  ///
+  /// This additive entry point preserves the ABI of [play3d],
+  /// [play3dWithLoopPoints] and [play3dWithFadeIn].
+  FFI_PLUGIN_EXPORT PlayerErrors play3dWithPreservePitch(
+      unsigned int soundHash, unsigned int busId,
+      float posX, float posY, float posZ,
+      float velX, float velY, float velZ,
+      float volume, bool paused, bool looping, double loopingStartAt,
+      double loopingEndAt, int loopingStartOffsetAt, int loopingEndOffsetAt,
+      float scale, double fadeIn, int preservePitch, unsigned int *handle,
+      unsigned int *preservesPitch)
+  {
+    const PlayerPin pin(PlayerPinKind::operation);
+    if (handle != nullptr)
+      *handle = 0;
+    if (preservesPitch != nullptr)
+      *preservesPitch = 0;
+    if (pin.get() == nullptr || !pin.get()->isInited() ||
+        pin.get()->getSoundsCount() == 0)
+      return backendNotInited;
+    if (handle == nullptr || preservesPitch == nullptr)
+      return nullPointer;
+    if (!allFinite(posX, posY, posZ, velX, velY, velZ, volume,
+                   loopingStartAt, loopingEndAt, scale, fadeIn) ||
+        fadeIn < 0 ||
+        (preservePitch != PRESERVE_PITCH_SPEECH &&
+         preservePitch != PRESERVE_PITCH_MUSIC))
+      return invalidParameter;
+
+    return noThrow([&]
+                   {
+                     bool preserves = false;
+                     const PlayerErrors e = pin.get()->play3d(
+                         soundHash, *handle, busId, posX, posY, posZ, velX,
+                         velY, velZ, volume, paused, looping, loopingStartAt,
+                         loopingEndAt, loopingStartOffsetAt,
+                         loopingEndOffsetAt, scale, fadeIn, preservePitch,
+                         &preserves);
+                     *preservesPitch = preserves ? 1 : 0;
+                     return e; });
+  }
+
+  /// [play3dClocked], [play3dScheduled] or [play3dRepeating] for a voice that
+  /// keeps its pitch when its speed changes, from its first sample: the 3d
+  /// version of [playTimedWithPreservePitch], whose parameters it takes.
+  ///
+  /// This additive entry point preserves the ABI of those three.
+  FFI_PLUGIN_EXPORT PlayerErrors play3dTimedWithPreservePitch(
+      unsigned int soundHash, bool clocked, double startTime, double duration,
+      unsigned int busId, float posX, float posY, float posZ, float velX,
+      float velY, float velZ, float volume, float scale, bool looping,
+      double loopingStartAt, double loopingEndAt, int loopingStartOffsetAt,
+      int loopingEndOffsetAt, double repeatEvery, int preservePitch,
+      unsigned int *handle, unsigned int *preservesPitch)
+  {
+    const PlayerPin pin(PlayerPinKind::operation);
+    if (handle != nullptr)
+      *handle = 0;
+    if (preservesPitch != nullptr)
+      *preservesPitch = 0;
+    if (pin.get() == nullptr || !pin.get()->isInited() ||
+        pin.get()->getSoundsCount() == 0)
+      return backendNotInited;
+    if (handle == nullptr || preservesPitch == nullptr)
+      return nullPointer;
+    if (!allFinite(startTime, duration, posX, posY, posZ, velX, velY, velZ,
+                   volume, scale, loopingStartAt, loopingEndAt, repeatEvery) ||
+        repeatEvery < 0 ||
+        (preservePitch != PRESERVE_PITCH_SPEECH &&
+         preservePitch != PRESERVE_PITCH_MUSIC))
+      return invalidParameter;
+
+    return noThrow([&]
+                   {
+                     bool preserves = false;
+                     const PlayerErrors e = clocked
+                         ? pin.get()->play3dClocked(
+                               soundHash, *handle, startTime, busId, posX,
+                               posY, posZ, velX, velY, velZ, volume, scale,
+                               looping, loopingStartAt, loopingEndAt,
+                               loopingStartOffsetAt, loopingEndOffsetAt,
+                               repeatEvery, preservePitch, &preserves)
+                         : pin.get()->play3dScheduled(
+                               soundHash, *handle, startTime, duration, busId,
+                               posX, posY, posZ, velX, velY, velZ, volume,
+                               scale, looping, loopingStartAt, loopingEndAt,
+                               loopingStartOffsetAt, loopingEndOffsetAt,
+                               repeatEvery, 0.0, preservePitch, &preserves);
+                     *preservesPitch = preserves ? 1 : 0;
+                     return e; });
   }
 
   /// You can set and get the current value of the speed of

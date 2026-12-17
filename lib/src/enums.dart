@@ -729,7 +729,9 @@ enum LinuxAudioBackend {
   };
 }
 
-/// The algorithm that keeps the pitch of a sound whose speed changes, for
+/// The algorithm that keeps the pitch of a sound whose speed changes: the
+/// `preservePitch` of the plays (`SoLoud.play`, `SoLoud.playClocked`,
+/// `SoLoud.playScheduled`, their 3D versions and those of `Bus`), and
 /// `SoLoud.setPreservePitch`.
 ///
 /// Each mode has its own speed limits: beyond them the sound plays at the

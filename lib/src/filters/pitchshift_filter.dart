@@ -89,16 +89,19 @@ class PitchShiftSingle extends _PitchShiftInternal {
   /// pitch: it sets the speed with [SoLoud.setRelativePlaySpeed] and the
   /// [shift] to `1 / value`, which undoes the change of pitch.
   ///
-  /// [SoLoud.setPreservePitch] does this without a filter and without a
-  /// delay: for speech (podcasts, audiobooks, voice messages) by default, and
-  /// for music with `mode: PreservePitchMode.music`, which keeps chords and
-  /// high notes cleaner than this filter. The filter costs more CPU, and the
-  /// sound is heard late: 120 ms at speed 1, 240 ms at 0.5, 60 ms at 2.
+  /// The `preservePitch` of the plays ([SoLoud.play] and the others), and
+  /// [SoLoud.setPreservePitch] on a sound that already plays, do this without
+  /// a filter and without a delay: `PreservePitchMode.speech` for speech
+  /// (podcasts, audiobooks, voice messages), and `PreservePitchMode.music`
+  /// for music, which keeps chords and high notes cleaner than this filter.
+  /// The filter costs more CPU, and the sound is heard late: 120 ms at speed
+  /// 1, 240 ms at 0.5, 60 ms at 2.
   ///
   /// The pitch is kept only while `1 / value` fits the [shift] range, that is
-  /// for a [value] from 1/3 to 10. Do not use it on a sound that has
-  /// [SoLoud.setPreservePitch] on: there the speed already keeps the pitch,
-  /// and the `1 / value` shift moves it, an octave down at 2.
+  /// for a [value] from 1/3 to 10. Do not use it on a sound that keeps its
+  /// pitch (played with `preservePitch`, or with [SoLoud.setPreservePitch]
+  /// on): there the speed already keeps the pitch, and the `1 / value` shift
+  /// moves it, an octave down at 2.
   void timeStretch(SoundHandle soundHandle, double value) {
     // Adjust the play speed
     SoLoud.instance.setRelativePlaySpeed(soundHandle!, value);

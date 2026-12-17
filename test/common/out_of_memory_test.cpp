@@ -35,6 +35,7 @@
 #include "soloud.h"
 #include "soloud_bus.h"
 #include "soloud_echofilter.h"
+#include "soloud_timestretch.h"
 #include "soloud_wav.h"
 #include "soloud_wavstream.h"
 
@@ -815,6 +816,193 @@ void scenarioBirthSnapshot() {
   }
 }
 
+// The plays of the engine that take a PreservePitchRequest.
+enum class BirthPlay { PLAY, CLOCKED, SCHEDULED, PLAY3D, CLOCKED3D, SCHEDULED3D };
+
+const char *birthPlayName(BirthPlay play) {
+  switch (play) {
+    case BirthPlay::PLAY:
+      return "play";
+    case BirthPlay::CLOCKED:
+      return "playClocked";
+    case BirthPlay::SCHEDULED:
+      return "playScheduled";
+    case BirthPlay::PLAY3D:
+      return "play3d";
+    case BirthPlay::CLOCKED3D:
+      return "play3dClocked";
+    case BirthPlay::SCHEDULED3D:
+      return "play3dScheduled";
+  }
+  return "?";
+}
+
+// A voice born with its pitch kept (a play with a PreservePitchRequest): the
+// play makes the time stretch, the MusicStretch of the music mode and, with
+// the render-ahead ring, the copies of its state that the spares get for the
+// checkpoints. Whatever allocation fails, the play makes a voice that keeps
+// its pitch, with the algorithm asked for and the copies it needs, or no
+// voice; a failure of the stretch is OUT_OF_MEMORY in the request, never a
+// voice that plays without it or falls back to the speech algorithm. The
+// same play works right after, and nothing is left behind. Every N gets its
+// own engine: the spares keep the copies after the voice ends, for the next
+// voices of the format, and its deinit frees them.
+void birthStretch(const char *label, unsigned int mode, bool ring,
+                  BirthPlay play) {
+  const Bytes data = makeWav(20000);
+  std::vector<float> out(512 * 2);
+  auto run = [&](long n, bool &injected, int &outcome) {
+    SoLoud::Soloud engine;
+    if (ring) engine.setRenderAheadConfig(512, 2048);
+    engine.init(0, SoLoud::Soloud::NULLDRIVER, 44100, 512, 2);
+    SoLoud::Wav wav;
+    wav.loadMem(data.data(), static_cast<unsigned>(data.size()), true, false);
+    // Now, at twice the speed (play() at its own); the 3D voices straight
+    // ahead of the listener, heard.
+    auto playOnce = [&](SoLoud::PreservePitchRequest *request) {
+      switch (play) {
+        case BirthPlay::PLAY:
+          break;
+        case BirthPlay::CLOCKED:
+          return engine.playClocked(0, wav, -1.0f, 0.0f, 0, 2.0f, false, 0, 0,
+                                    -1, -1, 0, request);
+        case BirthPlay::SCHEDULED:
+          return engine.playScheduled(0, wav, -1.0f, 0.0f, 0, 2.0f, false, 0, 0,
+                                      -1, -1, 0, 0, request);
+        case BirthPlay::PLAY3D:
+          return engine.play3d(wav, 0, 0, -1, 0, 0, 0, 1, false, 0, 2.0f, false,
+                               0, 0, -1, -1, request);
+        case BirthPlay::CLOCKED3D:
+          return engine.play3dClocked(0, wav, 0, 0, -1, 0, 0, 0, 1, 0, 2.0f,
+                                      false, 0, 0, -1, -1, 0, request);
+        case BirthPlay::SCHEDULED3D:
+          return engine.play3dScheduled(0, wav, 0, 0, -1, 0, 0, 0, 1, 0, 2.0f,
+                                        false, 0, 0, -1, -1, 0, 0, request);
+      }
+      return engine.play(wav, -1.0f, 0.0f, false, 0, request);
+    };
+    SoLoud::PreservePitchRequest request = {mode, SoLoud::SO_NO_ERROR};
+    SoLoud::handle h = 0;
+    bool threw = false;
+    oom::arm(n);
+    try {
+      h = playOnce(&request);
+    } catch (const std::bad_alloc &) {
+      // Creating the source instance can throw before the request is read.
+      threw = true;
+    }
+    injected = oom::disarm();
+    unsigned count = 0;
+    if (!finishesWithin([&] { count = engine.getVoiceCount(); }, 5000))
+      wedged(label, n);
+    // 0: a voice that keeps its pitch, with the algorithm asked for and,
+    // with the ring, all the copies of its MusicStretch the checkpoints
+    // need. 1: no voice, OUT_OF_MEMORY in the request. 2: no voice, for
+    // another reason (an exception). 3: wrong.
+    outcome = 3;
+    if (h != 0) {
+      bool music = false;
+      unsigned missing = ~0u;
+      engine.lockAudioMutex_internal();
+      const int slot = engine.getVoiceFromHandle_internal(h);
+      const SoLoud::TimeStretch *stretch =
+          slot >= 0 ? engine.mVoice[slot]->mTimeStretch : nullptr;
+      if (stretch != nullptr) {
+        music = stretch->usesMusic();
+        missing = stretch->getMusic() == nullptr
+                      ? 0
+                      : engine.missingMusicSnapshots_internal(
+                            *stretch->getMusic(), 44100, 2, 0);
+      }
+      engine.unlockAudioMutex_internal();
+      if (request.mResult == SoLoud::SO_NO_ERROR &&
+          engine.getPreservePitch(h) && count == 1 &&
+          music == (mode == SoLoud::TimeStretch::MUSIC) && missing == 0)
+        outcome = 0;
+    } else if (count == 0) {
+      if (!threw && request.mResult == SoLoud::OUT_OF_MEMORY)
+        outcome = 1;
+      else if (threw || request.mResult == SoLoud::SO_NO_ERROR)
+        outcome = 2;
+    }
+    if (h == 0) {
+      SoLoud::PreservePitchRequest again = {mode, SoLoud::SO_NO_ERROR};
+      h = playOnce(&again);
+      if (h == 0 || again.mResult != SoLoud::SO_NO_ERROR ||
+          !engine.getPreservePitch(h)) {
+        CHECK(false, "%s: the play fails again after allocation #%ld failed",
+              label, n);
+      }
+    }
+    if (!finishesWithin(
+            [&] {
+              if (ring)
+                engine.renderRingTopUp_internal();
+              else
+                engine.mix(out.data(), 512);
+            },
+            5000))
+      wedged(label, n);
+    CHECK(engine.isValidVoiceHandle(h), "%s: voice lost at #%ld", label, n);
+    engine.deinit();
+  };
+  { // Warm-up: what is made once for the whole process is not a leak.
+    bool injected = false;
+    int outcome = 0;
+    run(-1, injected, outcome);
+  }
+  int counts[4] = {0, 0, 0, 0}, leaks = 0;
+  long firstWrong = -1;
+  long n = 0;
+  for (; n < kMaxN; n = nextN(n)) {
+    oom::clearTracked();
+    bool injected = false;
+    int outcome = 3;
+    run(n, injected, outcome);
+    ++counts[outcome];
+    if (outcome == 3 && firstWrong < 0) firstWrong = n;
+    if (oom::liveTracked() != 0) {
+      ++leaks;
+      if (leaks <= 3)
+        std::printf("    %s: N=%ld left %ld allocations behind\n", label, n,
+                    oom::liveTracked());
+    }
+    if (!injected) break;
+  }
+  std::printf("  %s: %ld allocation points, %d out of memory, %d threw\n",
+              label, n, counts[1], counts[2]);
+  CHECK(n < kMaxN, "%s: never completed", label);
+  CHECK(counts[1] > 0,
+        "%s: no failure reached the time stretch: the countdown does not "
+        "cover it",
+        label);
+  CHECK(counts[3] == 0,
+        "%s: %d plays made a voice that does not keep its pitch, with "
+        "another algorithm or without the copies of its state, or left a "
+        "voice behind (first at allocation #%ld)",
+        label, counts[3], firstWrong);
+  CHECK(leaks == 0, "%s: %d failed plays leaked", label, leaks);
+}
+
+void scenarioBirthStretch() {
+  std::printf("Soloud voices born with their pitch kept\n");
+  for (const BirthPlay play :
+       {BirthPlay::PLAY, BirthPlay::CLOCKED, BirthPlay::SCHEDULED,
+        BirthPlay::PLAY3D, BirthPlay::CLOCKED3D, BirthPlay::SCHEDULED3D}) {
+    for (const bool ring : {false, true}) {
+      for (const unsigned int mode :
+           {(unsigned)SoLoud::TimeStretch::SPEECH,
+            (unsigned)SoLoud::TimeStretch::MUSIC}) {
+        char label[64];
+        std::snprintf(label, sizeof label, "%s, %s%s", birthPlayName(play),
+                      mode == SoLoud::TimeStretch::MUSIC ? "music" : "speech",
+                      ring ? ", ring" : "");
+        birthStretch(label, mode, ring, play);
+      }
+    }
+  }
+}
+
 void scenarioBindings() {
   std::printf("bindings exports (miniaudio null backend)\n");
   if (initEngine(-1, 44100, 1024, 2, 0, 0, 0) != noError) {
@@ -894,6 +1082,78 @@ void scenarioBindings() {
                       &handle);
       },
       stopVoice, alive);
+
+  // The plays of a voice that keeps its pitch: a failure of its time
+  // stretch is outOfMemory with no voice, and a voice is never reported
+  // without it. With valid arguments and the voices stopped between the
+  // steps, a play makes a voice or fails for want of memory: a
+  // std::bad_alloc that the export maps, or a time stretch that could not
+  // be made (new (std::nothrow), OUT_OF_MEMORY in the request), which the
+  // Player reports as outOfMemory too. Any other error is wrong.
+  for (int mode = PRESERVE_PITCH_SPEECH; mode <= PRESERVE_PITCH_MUSIC;
+       ++mode) {
+    const char *name = mode == PRESERVE_PITCH_MUSIC ? "music" : "speech";
+    unsigned int preserves = 0;
+    int inconsistent = 0;
+    // No allocation in here: the checks run while the countdown is armed.
+    auto check = [&](PlayerErrors e) {
+      if (e == noError ? (handle == 0 || preserves != 1)
+                       : (e != outOfMemory || handle != 0 || preserves != 0))
+        ++inconsistent;
+      return e;
+    };
+    const std::string labels[] = {
+        std::string("playWithPreservePitch, ") + name,
+        std::string("playTimedWithPreservePitch clocked, ") + name,
+        std::string("playTimedWithPreservePitch scheduled, ") + name,
+        std::string("play3dWithPreservePitch, ") + name,
+        std::string("play3dTimedWithPreservePitch scheduled, ") + name,
+    };
+    exportCountdown(
+        labels[0].c_str(),
+        [&] {
+          return check(playWithPreservePitch(playHash, 0, 1.0f, 0.0f, false,
+                                             false, 0, 0, -1, -1, 1.5f, 0.0,
+                                             mode, &handle, &preserves));
+        },
+        stopVoice, alive);
+    exportCountdown(
+        labels[1].c_str(),
+        [&] {
+          return check(playTimedWithPreservePitch(
+              playHash, true, 0.0, 0.0, 0, 1.0f, 0.0f, 1.5f, false, 0, 0, -1,
+              -1, 0.0, mode, &handle, &preserves));
+        },
+        stopVoice, alive);
+    exportCountdown(
+        labels[2].c_str(),
+        [&] {
+          return check(playTimedWithPreservePitch(
+              playHash, false, 0.0, 0.0, 0, 1.0f, 0.0f, 1.5f, false, 0, 0, -1,
+              -1, 0.0, mode, &handle, &preserves));
+        },
+        stopVoice, alive);
+    exportCountdown(
+        labels[3].c_str(),
+        [&] {
+          return check(play3dWithPreservePitch(
+              playHash, 0, 0, 0, 0, 0, 0, 0, 1.0f, false, false, 0, 0, -1, -1,
+              1.5f, 0.0, mode, &handle, &preserves));
+        },
+        stopVoice, alive);
+    exportCountdown(
+        labels[4].c_str(),
+        [&] {
+          return check(play3dTimedWithPreservePitch(
+              playHash, false, 0.0, 0.0, 0, 0, 0, 0, 0, 0, 0, 1.0f, 1.5f,
+              false, 0, 0, -1, -1, 0.0, mode, &handle, &preserves));
+        },
+        stopVoice, alive);
+    CHECK(inconsistent == 0,
+          "plays with the pitch kept (%s): %d results are not a voice that "
+          "keeps its pitch or outOfMemory with no voice",
+          name, inconsistent);
+  }
 
   // disposeSound with a voice playing. Whatever allocation fails, the sound
   // is gone afterwards, and so is its voice: a disposal that throws after it
@@ -1037,6 +1297,7 @@ const Scenario kScenarios[] = {
     {"voice_groups", scenarioVoiceGroups},
     {"voice_limit", scenarioVoiceLimit},
     {"birth_snapshot", scenarioBirthSnapshot},
+    {"birth_stretch", scenarioBirthStretch},
     {"filter_global_add", [] { liveFilter(FilterTarget::global, false); }},
     {"filter_global_insert", [] { liveFilter(FilterTarget::global, true); }},
     {"filter_sound_add", [] { liveFilter(FilterTarget::sound, false); }},

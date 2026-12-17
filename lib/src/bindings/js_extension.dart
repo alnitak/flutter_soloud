@@ -491,6 +491,50 @@ external int wasmPlayRepeating(
   int handlePtr,
 );
 
+@JS('Module_soloud._playWithPreservePitch')
+external int wasmPlayWithPreservePitch(
+  int soundHash,
+  int busId,
+  double volume,
+  double pan,
+  // ignore: avoid_positional_boolean_parameters
+  bool paused,
+  // ignore: avoid_positional_boolean_parameters
+  bool looping,
+  double loopingStartAt,
+  double loopingEndAt,
+  int loopingStartOffsetAt,
+  int loopingEndOffsetAt,
+  double scale,
+  double fadeIn,
+  int preservePitch,
+  int handlePtr,
+  int preservesPitchPtr,
+);
+
+@JS('Module_soloud._playTimedWithPreservePitch')
+external int wasmPlayTimedWithPreservePitch(
+  int soundHash,
+  // ignore: avoid_positional_boolean_parameters
+  bool clocked,
+  double startTime,
+  double duration,
+  int busId,
+  double volume,
+  double pan,
+  double scale,
+  // ignore: avoid_positional_boolean_parameters
+  bool looping,
+  double loopingStartAt,
+  double loopingEndAt,
+  int loopingStartOffsetAt,
+  int loopingEndOffsetAt,
+  double repeatEvery,
+  int preservePitch,
+  int handlePtr,
+  int preservesPitchPtr,
+);
+
 @JS('Module_soloud._stopRepeating')
 external void wasmStopRepeating(int handle);
 
@@ -932,6 +976,57 @@ external int wasmPlay3dRepeating(
   double volume,
   double scale,
   int handlePtr,
+);
+
+@JS('Module_soloud._play3dWithPreservePitch')
+external int wasmPlay3dWithPreservePitch(
+  int soundHash,
+  int busId,
+  double posX,
+  double posY,
+  double posZ,
+  double velX,
+  double velY,
+  double velZ,
+  double volume,
+  int paused,
+  int looping,
+  double loopingStartAt,
+  double loopingEndAt,
+  int loopingStartOffsetAt,
+  int loopingEndOffsetAt,
+  double scale,
+  double fadeIn,
+  int preservePitch,
+  int handlePtr,
+  int preservesPitchPtr,
+);
+
+@JS('Module_soloud._play3dTimedWithPreservePitch')
+external int wasmPlay3dTimedWithPreservePitch(
+  int soundHash,
+  // ignore: avoid_positional_boolean_parameters
+  bool clocked,
+  double startTime,
+  double duration,
+  int busId,
+  double posX,
+  double posY,
+  double posZ,
+  double velX,
+  double velY,
+  double velZ,
+  double volume,
+  double scale,
+  int looping,
+  double loopingStartAt,
+  double loopingEndAt,
+  int loopingStartOffsetAt,
+  int loopingEndOffsetAt,
+  double repeatEvery,
+  int preservePitch,
+  int handlePtr,
+  int preservesPitchPtr,
 );
 
 @JS('Module_soloud._set3dSoundSpeed')

@@ -1,10 +1,13 @@
-// Relative play speed on a playing voice (set, fade, oscillate), with the
-// real engine and a generated sound.
+// Relative play speed on a playing voice (set, fade, oscillate), and the
+// pitch kept when it changes (setPreservePitch, the preservePitch of the
+// plays), with the real engine and a generated sound.
 @Tags(['device'])
 library;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:logging/logging.dart';
 
 import '../support/sounds.dart';
 
@@ -153,5 +156,232 @@ void main() {
         await SoLoud.instance.stop(h);
       },
     );
+  });
+
+  group('preservePitch of the plays', () {
+    // Every play of SoLoud and of a Bus, at speed 1.5.
+    final plays =
+        <String, SoundHandle Function(AudioSource, PreservePitchMode?, Bus)>{
+          'play': (s, m, _) =>
+              SoLoud.instance.play(s, scale: 1.5, preservePitch: m),
+          'playClocked': (s, m, _) => SoLoud.instance.playClocked(
+            s,
+            Duration.zero,
+            scale: 1.5,
+            preservePitch: m,
+          ),
+          'playScheduled': (s, m, _) => SoLoud.instance.playScheduled(
+            s,
+            SoLoud.instance.getEngineTime(),
+            scale: 1.5,
+            preservePitch: m,
+          ),
+          'play3d': (s, m, _) =>
+              SoLoud.instance.play3d(s, 1, 0, 0, scale: 1.5, preservePitch: m),
+          'play3dClocked': (s, m, _) => SoLoud.instance.play3dClocked(
+            s,
+            Duration.zero,
+            1,
+            0,
+            0,
+            scale: 1.5,
+            preservePitch: m,
+          ),
+          'play3dScheduled': (s, m, _) => SoLoud.instance.play3dScheduled(
+            s,
+            SoLoud.instance.getEngineTime(),
+            1,
+            0,
+            0,
+            scale: 1.5,
+            preservePitch: m,
+          ),
+          'Bus.play': (s, m, bus) => bus.play(s, scale: 1.5, preservePitch: m),
+          'Bus.playClocked': (s, m, bus) =>
+              bus.playClocked(s, Duration.zero, scale: 1.5, preservePitch: m),
+          'Bus.playScheduled': (s, m, bus) => bus.playScheduled(
+            s,
+            SoLoud.instance.getEngineTime(),
+            scale: 1.5,
+            preservePitch: m,
+          ),
+          'Bus.play3d': (s, m, bus) =>
+              bus.play3d(s, 1, 0, 0, scale: 1.5, preservePitch: m),
+          'Bus.play3dClocked': (s, m, bus) => bus.play3dClocked(
+            s,
+            Duration.zero,
+            1,
+            0,
+            0,
+            scale: 1.5,
+            preservePitch: m,
+          ),
+          'Bus.play3dScheduled': (s, m, bus) => bus.play3dScheduled(
+            s,
+            SoLoud.instance.getEngineTime(),
+            1,
+            0,
+            0,
+            scale: 1.5,
+            preservePitch: m,
+          ),
+        };
+
+    Bus playingBus() {
+      final bus = SoLoud.instance.createMixingBus(name: 'preservePitch');
+      addTearDown(bus.dispose);
+      bus.playOnEngine();
+      return bus;
+    }
+
+    List<String> warnings() {
+      final messages = <String>[];
+      final sub = Logger.root.onRecord.listen((r) {
+        if (r.level == Level.WARNING) messages.add(r.message);
+      });
+      addTearDown(sub.cancel);
+      return messages;
+    }
+
+    for (final MapEntry(key: name, value: playWith) in plays.entries) {
+      test('$name: the voice keeps its pitch from the play with either '
+          'mode, and not without one', () async {
+        final sound = await loadSine(duration: const Duration(seconds: 2));
+        final bus = playingBus();
+        final logged = warnings();
+        for (final mode in <PreservePitchMode?>[
+          ...PreservePitchMode.values,
+          null,
+        ]) {
+          final h = playWith(sound, mode, bus);
+          expect(
+            SoLoud.instance.getIsValidVoiceHandle(h),
+            isTrue,
+            reason: '$mode',
+          );
+          expect(
+            SoLoud.instance.getPreservePitch(h),
+            mode != null,
+            reason: '$mode',
+          );
+          expect(
+            SoLoud.instance.getRelativePlaySpeed(h),
+            closeTo(1.5, 1e-2),
+            reason: '$mode',
+          );
+          await SoLoud.instance.stop(h);
+        }
+        expect(logged, isEmpty);
+      });
+    }
+
+    for (final mode in PreservePitchMode.values) {
+      test('a voice played at speed 2 with the ${mode.name} mode advances '
+          'twice as fast', () async {
+        final sound = await loadSine(duration: const Duration(seconds: 5));
+        final normal = SoLoud.instance.play(sound);
+        final fast = SoLoud.instance.play(sound, scale: 2, preservePitch: mode);
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        final n = SoLoud.instance.getPosition(normal).inMilliseconds;
+        final f = SoLoud.instance.getPosition(fast).inMilliseconds;
+        expect(n, greaterThan(0));
+        expect(f / n, closeTo(2, 0.3), reason: 'positions: normal $n, fast $f');
+        expect(SoLoud.instance.getPreservePitch(fast), isTrue);
+      });
+    }
+
+    test('a sound that cannot keep its pitch plays as without it, and each '
+        'play logs a warning', () async {
+      // Below 8 kHz the speed changes the pitch (see setPreservePitch). Read
+      // as it plays (LoadMode.disk), as on the web too: there a sound loaded
+      // in memory plays from a stream with BufferType.auto (see below).
+      final low = await loadTestSound(sampleRate: 4000, mode: LoadMode.disk);
+      final bus = playingBus();
+      final logged = warnings();
+      SoLoud.instance.play(low);
+      expect(logged, isEmpty, reason: 'a play without preservePitch');
+      for (final MapEntry(key: name, value: playWith) in plays.entries) {
+        final h = playWith(low, PreservePitchMode.music, bus);
+        expect(SoLoud.instance.getIsValidVoiceHandle(h), isTrue, reason: name);
+        expect(SoLoud.instance.getPreservePitch(h), isFalse, reason: name);
+      }
+      expect(
+        logged,
+        everyElement(contains('preservePitch has no effect on this sound')),
+      );
+      expect(logged, hasLength(plays.length));
+    });
+
+    test('a stream with BufferType.auto at a rate that cannot keep its '
+        'pitch logs no warning, and keeps the switch on until it plays its '
+        'data', () async {
+      // It takes its format from its data, which could change.
+      const duration = Duration(seconds: 3);
+      final stream = SoLoud.instance.setBufferStream(format: BufferType.auto);
+      SoLoud.instance
+        ..addAudioDataStream(
+          stream,
+          wavBytes(sampleRate: 4000, duration: duration),
+        )
+        ..setDataIsEnded(stream);
+      final sounds = <String, AudioSource>{'BufferType.auto': stream};
+      if (kIsWeb) {
+        // On the web a sound loaded in memory plays from such a stream.
+        sounds['loadMem'] = await loadSine(
+          sampleRate: 4000,
+          duration: duration,
+        );
+      }
+      final bus = playingBus();
+      final logged = warnings();
+      for (final MapEntry(key: kind, value: sound) in sounds.entries) {
+        final handles = {
+          for (final MapEntry(key: name, value: playWith) in plays.entries)
+            name: playWith(sound, PreservePitchMode.music, bus),
+        };
+        for (final MapEntry(key: name, value: h) in handles.entries) {
+          expect(
+            SoLoud.instance.getPreservePitch(h),
+            isTrue,
+            reason: '$kind, $name, right after the play',
+          );
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        for (final MapEntry(key: name, value: h) in handles.entries) {
+          expect(
+            SoLoud.instance.getIsValidVoiceHandle(h),
+            isTrue,
+            reason: '$kind, $name',
+          );
+          expect(
+            SoLoud.instance.getPreservePitch(h),
+            isFalse,
+            reason: '$kind, $name, once it plays its data',
+          );
+          await SoLoud.instance.stop(h);
+        }
+      }
+      expect(logged, isEmpty);
+    });
+
+    test('with the render-ahead ring the voice keeps its pitch from the '
+        'play', () async {
+      SoLoud.instance.deinit();
+      await SoLoud.instance.init(renderAheadFrames: 4096);
+      SoLoud.instance.setGlobalVolume(0.1);
+      final sound = await loadSine(duration: const Duration(seconds: 2));
+      final bus = playingBus();
+      for (final MapEntry(key: name, value: playWith) in plays.entries) {
+        for (final mode in PreservePitchMode.values) {
+          final h = playWith(sound, mode, bus);
+          expect(
+            SoLoud.instance.getPreservePitch(h),
+            isTrue,
+            reason: '$name, ${mode.name}',
+          );
+          await SoLoud.instance.stop(h);
+        }
+      }
+    });
   });
 }

@@ -2781,6 +2781,28 @@ bool Player::getPreservePitch(unsigned int handle)
     return soloud.getPreservePitch(handle);
 }
 
+// Whether a preservePitch argument of the plays is valid: PRESERVE_PITCH_OFF
+// or a PreservePitchMode.
+static bool validPreservePitch(int preservePitch)
+{
+    return preservePitch == PRESERVE_PITCH_OFF ||
+           preservePitch == PRESERVE_PITCH_SPEECH ||
+           preservePitch == PRESERVE_PITCH_MUSIC;
+}
+
+// The error of a play that made no voice: [outOfMemory] when its request for
+// a voice born with its pitch kept could not be met (asked is the request,
+// or null), [failedToStartPlayback] otherwise (no free voice, a bus that is
+// not playing).
+static PlayerErrors failedPlay(const SoLoud::PreservePitchRequest *asked)
+{
+    if (asked != nullptr && asked->mResult == SoLoud::OUT_OF_MEMORY)
+        return PlayerErrors::outOfMemory;
+    if (asked != nullptr && asked->mResult == SoLoud::INVALID_PARAMETER)
+        return PlayerErrors::invalidParameter;
+    return failedToStartPlayback;
+}
+
 float Player::getApproximateVolume(unsigned int channel)
 {
     // SoLoud's own visualization, which this used to read, is never enabled:
@@ -2927,9 +2949,15 @@ PlayerErrors Player::play(
     long long loopingStartOffsetAt,
     long long loopingEndOffsetAt,
     float scale,
-    double fadeIn)
+    double fadeIn,
+    int preservePitch,
+    bool *preservesPitch)
 {
     handle = 0;
+    if (preservesPitch != nullptr)
+        *preservesPitch = false;
+    if (!validPreservePitch(preservePitch))
+        return PlayerErrors::invalidParameter;
 
     // With the render-ahead ring, a voice that starts now goes through
     // playScheduled() at time 0, which clamps to the playhead: it inserts,
@@ -2942,7 +2970,7 @@ PlayerErrors Player::play(
         return playScheduled(soundHash, handle, 0.0, 0.0, busId, volume, pan,
                              scale, looping, loopingStartAt, loopingEndAt,
                              loopingStartOffsetAt, loopingEndOffsetAt, 0.0,
-                             fadeIn);
+                             fadeIn, preservePitch, preservesPitch);
 
     // Pinned: a disposal on another thread waits for this play to be done
     // with the sound (see registerVoice()).
@@ -2978,6 +3006,13 @@ PlayerErrors Player::play(
     if (!makeRoomForVoice(*sound))
         return PlayerErrors::maxActiveVoiceCountReached;
 
+    // A voice born with its pitch kept (see SoLoud::PreservePitchRequest).
+    SoLoud::PreservePitchRequest request = {
+        preservePitch == PRESERVE_PITCH_OFF ? 0u : (unsigned int)preservePitch,
+        SoLoud::SO_NO_ERROR};
+    SoLoud::PreservePitchRequest *asked =
+        preservePitch == PRESERVE_PITCH_OFF ? nullptr : &request;
+
     // Create paused so the voice cannot render before its handle and initial
     // state have been registered, and so a voice requested `paused` (or a
     // looping voice whose loop region is not set up yet) never produces audio.
@@ -2986,11 +3021,11 @@ PlayerErrors Player::play(
     SoLoud::handle newHandle = 0;
     if (busId == 0)
     {
-        newHandle = soloud.play(*sound->sound.get(), volume, pan, true, 0);
+        newHandle = soloud.play(*sound->sound.get(), volume, pan, true, 0, asked);
     }
     else
     {
-        newHandle = targetBus->bus.play(*sound->sound.get(), volume, pan, true);
+        newHandle = targetBus->bus.play(*sound->sound.get(), volume, pan, true, asked);
     }
 
     // `Soloud::play()` returns the invalid-handle sentinel 0 when it could not
@@ -2998,7 +3033,7 @@ PlayerErrors Player::play(
     // be safe: handles are `(voice + 1) | (playIndex << 12)`, so a failure code
     // can collide with the real handle of an existing voice.
     if (newHandle == 0)
-        return failedToStartPlayback;
+        return failedPlay(asked);
 
     // A voice the caller asked to start paused is user-paused: the
     // BufferStream buffering logic must not silently unpause it once
@@ -3054,6 +3089,8 @@ PlayerErrors Player::play(
     }
 
     handle = newHandle;
+    if (preservesPitch != nullptr)
+        *preservesPitch = asked != nullptr && request.mResult == SoLoud::SO_NO_ERROR;
 
     if (soloud.isValidVoiceHandle(newHandle) &&
         !soloud.getPause(newHandle))
@@ -3091,9 +3128,15 @@ PlayerErrors Player::playClocked(
     double loopingEndAt,
     long long loopingStartOffsetAt,
     long long loopingEndOffsetAt,
-    double repeatEvery)
+    double repeatEvery,
+    int preservePitch,
+    bool *preservesPitch)
 {
     handle = 0;
+    if (preservesPitch != nullptr)
+        *preservesPitch = false;
+    if (!validPreservePitch(preservePitch))
+        return PlayerErrors::invalidParameter;
 
     // Pinned: a disposal on another thread waits for this play to be done
     // with the sound (see registerVoice()).
@@ -3130,12 +3173,18 @@ PlayerErrors Player::playClocked(
     if (!makeRoomForVoice(*sound))
         return PlayerErrors::maxActiveVoiceCountReached;
 
+    // A voice born with its pitch kept (see SoLoud::PreservePitchRequest).
+    SoLoud::PreservePitchRequest request = {
+        preservePitch == PRESERVE_PITCH_OFF ? 0u : (unsigned int)preservePitch,
+        SoLoud::SO_NO_ERROR};
+    SoLoud::PreservePitchRequest *asked =
+        preservePitch == PRESERVE_PITCH_OFF ? nullptr : &request;
     SoLoud::handle newHandle = 0;
     if (busId == 0)
     {
         newHandle = soloud.playClocked(
             soundTime, *sound->sound.get(), volume, pan, 0, scale, looping,
-            loopingStartAt, loopingEndAt, loopingStartOffsetAt, loopingEndOffsetAt, repeatEvery);
+            loopingStartAt, loopingEndAt, loopingStartOffsetAt, loopingEndOffsetAt, repeatEvery, asked);
     }
     else
     {
@@ -3143,14 +3192,14 @@ PlayerErrors Player::playClocked(
         if (it != busMap.end())
             newHandle = it->second.bus.playClocked(
                 soundTime, *sound->sound.get(), volume, pan, scale, looping,
-                loopingStartAt, loopingEndAt, loopingStartOffsetAt, loopingEndOffsetAt, repeatEvery);
+                loopingStartAt, loopingEndAt, loopingStartOffsetAt, loopingEndOffsetAt, repeatEvery, asked);
         else
             return PlayerErrors::busIdNotFound;
     }
 
     // 0 is the invalid-handle sentinel: no voice could be allocated.
     if (newHandle == 0)
-        return failedToStartPlayback;
+        return failedPlay(asked);
 
     if (!registerVoice(*sound, newHandle, false))
         return soundHashNotFound;
@@ -3160,6 +3209,8 @@ PlayerErrors Player::playClocked(
         static_cast<SoLoud::BufferStream *>(sound->sound.get())->checkBuffering(0);
     }
     handle = newHandle;
+    if (preservesPitch != nullptr)
+        *preservesPitch = asked != nullptr && request.mResult == SoLoud::SO_NO_ERROR;
 
     // Queue the device start rather than performing it inline. The scheduled
     // delay is expressed in *samples* against mStreamTime, which only advances
@@ -3228,9 +3279,15 @@ PlayerErrors Player::playScheduled(
     long long loopingStartOffsetAt,
     long long loopingEndOffsetAt,
     double repeatEvery,
-    double fadeIn)
+    double fadeIn,
+    int preservePitch,
+    bool *preservesPitch)
 {
     handle = 0;
+    if (preservesPitch != nullptr)
+        *preservesPitch = false;
+    if (!validPreservePitch(preservePitch))
+        return PlayerErrors::invalidParameter;
 
     // Pinned: a disposal on another thread waits for this play to be done
     // with the sound (see registerVoice()).
@@ -3267,13 +3324,19 @@ PlayerErrors Player::playScheduled(
     if (!makeRoomForVoice(*sound))
         return PlayerErrors::maxActiveVoiceCountReached;
 
+    // A voice born with its pitch kept (see SoLoud::PreservePitchRequest).
+    SoLoud::PreservePitchRequest request = {
+        preservePitch == PRESERVE_PITCH_OFF ? 0u : (unsigned int)preservePitch,
+        SoLoud::SO_NO_ERROR};
+    SoLoud::PreservePitchRequest *asked =
+        preservePitch == PRESERVE_PITCH_OFF ? nullptr : &request;
     SoLoud::handle newHandle = 0;
     if (busId == 0)
     {
         newHandle = soloud.playScheduled(
             atTime, *sound->sound.get(), volume, pan, 0, scale, looping,
             loopingStartAt, loopingEndAt, loopingStartOffsetAt, loopingEndOffsetAt, repeatEvery,
-                fadeIn);
+                fadeIn, asked);
     }
     else
     {
@@ -3282,14 +3345,14 @@ PlayerErrors Player::playScheduled(
             newHandle = it->second.bus.playScheduled(
                 atTime, *sound->sound.get(), volume, pan, scale, looping,
                 loopingStartAt, loopingEndAt, loopingStartOffsetAt, loopingEndOffsetAt, repeatEvery,
-                fadeIn);
+                fadeIn, asked);
         else
             return PlayerErrors::busIdNotFound;
     }
 
     // 0 is the invalid-handle sentinel: no voice could be allocated.
     if (newHandle == 0)
-        return failedToStartPlayback;
+        return failedPlay(asked);
 
     if (soloud.isValidVoiceHandle(newHandle))
     {
@@ -3306,6 +3369,8 @@ PlayerErrors Player::playScheduled(
         static_cast<SoLoud::BufferStream *>(sound->sound.get())->checkBuffering(0);
     }
     handle = newHandle;
+    if (preservesPitch != nullptr)
+        *preservesPitch = asked != nullptr && request.mResult == SoLoud::SO_NO_ERROR;
 
     // Queue the device start rather than performing it inline. The scheduled
     // delay is expressed in *samples* against mStreamTime, which only advances
@@ -4250,9 +4315,15 @@ PlayerErrors Player::play3d(
     long long loopingStartOffsetAt,
     long long loopingEndOffsetAt,
     float scale,
-    double fadeIn)
+    double fadeIn,
+    int preservePitch,
+    bool *preservesPitch)
 {
     handle = 0;
+    if (preservesPitch != nullptr)
+        *preservesPitch = false;
+    if (!validPreservePitch(preservePitch))
+        return PlayerErrors::invalidParameter;
 
     // As in play(): with the render-ahead ring, a voice that starts now goes
     // through play3dScheduled() at time 0, so it is placed at the playhead.
@@ -4261,7 +4332,7 @@ PlayerErrors Player::play3d(
                                posZ, velX, velY, velZ, volume, scale, looping,
                                loopingStartAt, loopingEndAt,
                                loopingStartOffsetAt, loopingEndOffsetAt, 0.0,
-                               fadeIn);
+                               fadeIn, preservePitch, preservesPitch);
 
     // Pinned: a disposal on another thread waits for this play to be done
     // with the sound (see registerVoice()).
@@ -4296,6 +4367,13 @@ PlayerErrors Player::play3d(
     if (!makeRoomForVoice(*sound))
         return PlayerErrors::maxActiveVoiceCountReached;
 
+    // A voice born with its pitch kept (see SoLoud::PreservePitchRequest).
+    SoLoud::PreservePitchRequest request = {
+        preservePitch == PRESERVE_PITCH_OFF ? 0u : (unsigned int)preservePitch,
+        SoLoud::SO_NO_ERROR};
+    SoLoud::PreservePitchRequest *asked =
+        preservePitch == PRESERVE_PITCH_OFF ? nullptr : &request;
+
     // Create paused so the 3D voice and its initial state are fully registered
     // before it can render or request device startup, and so a voice requested
     // `paused` (or a looping voice whose loop region is not set up yet) never
@@ -4310,7 +4388,7 @@ PlayerErrors Player::play3d(
             velX, velY, velZ,
             volume,
             true,
-            0);
+            0, 1.0f, false, 0.0, 0.0, -1, -1, asked);
     }
     else
     {
@@ -4319,12 +4397,12 @@ PlayerErrors Player::play3d(
             posX, posY, posZ,
             velX, velY, velZ,
             volume,
-            true);
+            true, 1.0f, false, 0.0, 0.0, -1, -1, asked);
     }
 
     // 0 is the invalid-handle sentinel: no voice could be allocated.
     if (newHandle == 0)
-        return failedToStartPlayback;
+        return failedPlay(asked);
 
     // A voice the caller asked to start paused is user-paused: the
     // BufferStream buffering logic must not silently unpause it once
@@ -4380,6 +4458,8 @@ PlayerErrors Player::play3d(
     }
 
     handle = newHandle;
+    if (preservesPitch != nullptr)
+        *preservesPitch = asked != nullptr && request.mResult == SoLoud::SO_NO_ERROR;
 
     if (soloud.isValidVoiceHandle(newHandle) &&
         !soloud.getPause(newHandle))
@@ -4406,9 +4486,15 @@ PlayerErrors Player::play3dClocked(
     double loopingEndAt,
     long long loopingStartOffsetAt,
     long long loopingEndOffsetAt,
-    double repeatEvery)
+    double repeatEvery,
+    int preservePitch,
+    bool *preservesPitch)
 {
     handle = 0;
+    if (preservesPitch != nullptr)
+        *preservesPitch = false;
+    if (!validPreservePitch(preservePitch))
+        return PlayerErrors::invalidParameter;
 
     // Pinned: a disposal on another thread waits for this play to be done
     // with the sound (see registerVoice()).
@@ -4444,6 +4530,12 @@ PlayerErrors Player::play3dClocked(
     if (!makeRoomForVoice(*sound))
         return PlayerErrors::maxActiveVoiceCountReached;
 
+    // A voice born with its pitch kept (see SoLoud::PreservePitchRequest).
+    SoLoud::PreservePitchRequest request = {
+        preservePitch == PRESERVE_PITCH_OFF ? 0u : (unsigned int)preservePitch,
+        SoLoud::SO_NO_ERROR};
+    SoLoud::PreservePitchRequest *asked =
+        preservePitch == PRESERVE_PITCH_OFF ? nullptr : &request;
     SoLoud::handle newHandle = 0;
     if (busId == 0)
     {
@@ -4459,7 +4551,7 @@ PlayerErrors Player::play3dClocked(
             loopingStartAt,
             loopingEndAt,
             loopingStartOffsetAt,
-            loopingEndOffsetAt, repeatEvery);
+            loopingEndOffsetAt, repeatEvery, asked);
     }
     else
     {
@@ -4476,14 +4568,14 @@ PlayerErrors Player::play3dClocked(
                 loopingStartAt,
                 loopingEndAt,
                 loopingStartOffsetAt,
-                loopingEndOffsetAt, repeatEvery);
+                loopingEndOffsetAt, repeatEvery, asked);
         else
             return PlayerErrors::busIdNotFound;
     }
 
     // 0 is the invalid-handle sentinel: no voice could be allocated.
     if (newHandle == 0)
-        return failedToStartPlayback;
+        return failedPlay(asked);
 
     if (!registerVoice(*sound, newHandle, false))
         return soundHashNotFound;
@@ -4493,6 +4585,8 @@ PlayerErrors Player::play3dClocked(
         static_cast<SoLoud::BufferStream *>(sound->sound.get())->checkBuffering(0);
     }
     handle = newHandle;
+    if (preservesPitch != nullptr)
+        *preservesPitch = asked != nullptr && request.mResult == SoLoud::SO_NO_ERROR;
 
     // Queue the device start rather than performing it inline. The scheduled
     // delay is expressed in *samples* against mStreamTime, which only advances
@@ -4526,9 +4620,15 @@ PlayerErrors Player::play3dScheduled(
     long long loopingStartOffsetAt,
     long long loopingEndOffsetAt,
     double repeatEvery,
-    double fadeIn)
+    double fadeIn,
+    int preservePitch,
+    bool *preservesPitch)
 {
     handle = 0;
+    if (preservesPitch != nullptr)
+        *preservesPitch = false;
+    if (!validPreservePitch(preservePitch))
+        return PlayerErrors::invalidParameter;
 
     // Pinned: a disposal on another thread waits for this play to be done
     // with the sound (see registerVoice()).
@@ -4564,6 +4664,12 @@ PlayerErrors Player::play3dScheduled(
     if (!makeRoomForVoice(*sound))
         return PlayerErrors::maxActiveVoiceCountReached;
 
+    // A voice born with its pitch kept (see SoLoud::PreservePitchRequest).
+    SoLoud::PreservePitchRequest request = {
+        preservePitch == PRESERVE_PITCH_OFF ? 0u : (unsigned int)preservePitch,
+        SoLoud::SO_NO_ERROR};
+    SoLoud::PreservePitchRequest *asked =
+        preservePitch == PRESERVE_PITCH_OFF ? nullptr : &request;
     SoLoud::handle newHandle = 0;
     if (busId == 0)
     {
@@ -4579,7 +4685,7 @@ PlayerErrors Player::play3dScheduled(
             loopingStartAt,
             loopingEndAt,
             loopingStartOffsetAt,
-            loopingEndOffsetAt, repeatEvery, fadeIn);
+            loopingEndOffsetAt, repeatEvery, fadeIn, asked);
     }
     else
     {
@@ -4596,14 +4702,14 @@ PlayerErrors Player::play3dScheduled(
                 loopingStartAt,
                 loopingEndAt,
                 loopingStartOffsetAt,
-                loopingEndOffsetAt, repeatEvery, fadeIn);
+                loopingEndOffsetAt, repeatEvery, fadeIn, asked);
         else
             return PlayerErrors::busIdNotFound;
     }
 
     // 0 is the invalid-handle sentinel: no voice could be allocated.
     if (newHandle == 0)
-        return failedToStartPlayback;
+        return failedPlay(asked);
 
     if (soloud.isValidVoiceHandle(newHandle))
     {
@@ -4621,6 +4727,8 @@ PlayerErrors Player::play3dScheduled(
         static_cast<SoLoud::BufferStream *>(sound->sound.get())->checkBuffering(0);
     }
     handle = newHandle;
+    if (preservesPitch != nullptr)
+        *preservesPitch = asked != nullptr && request.mResult == SoLoud::SO_NO_ERROR;
 
     // Queue the device start rather than performing it inline. The scheduled
     // delay is expressed in *samples* against mStreamTime, which only advances

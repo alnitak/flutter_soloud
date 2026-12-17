@@ -935,6 +935,54 @@ extern "C"
       double repeatEvery, unsigned int busId, float volume, float pan,
       float scale, unsigned int *handle);
 
+  /// [playWithFadeIn] for a voice that keeps its pitch when its speed
+  /// changes, from its first sample, as with [setPreservePitch] right before
+  /// it.
+  ///
+  /// This additive entry point preserves the ABI of [play] and
+  /// [playWithFadeIn].
+  ///
+  /// [preservePitch] the PreservePitchMode of the time stretch.
+  /// [preservesPitch] pointer to whether the voice keeps its pitch: 0 where
+  /// [setPreservePitch] has no effect, which is not an error.
+  /// Return [outOfMemory], with no voice, when the time stretch cannot be
+  /// allocated, [invalidParameter] for a [preservePitch] that is not a mode,
+  /// any other error of [play], and a new [handle] of this sound.
+  FFI_PLUGIN_EXPORT enum PlayerErrors playWithPreservePitch(
+      unsigned int soundHash, unsigned int busId, float volume, float pan,
+      bool paused, bool looping, double loopingStartAt, double loopingEndAt,
+      int loopingStartOffsetAt, int loopingEndOffsetAt,
+      float scale, double fadeIn, int preservePitch, unsigned int *handle,
+      unsigned int *preservesPitch);
+
+  /// [playClocked], [playScheduled] or [playRepeating] for a voice that
+  /// keeps its pitch when its speed changes, from its first sample, as with
+  /// [setPreservePitch] right before it.
+  ///
+  /// This additive entry point preserves the ABI of those three.
+  ///
+  /// [clocked] whether [startTime] is on the caller's clock, as the
+  /// `soundTime` of [playClocked], or on the engine clock, as the `atTime` of
+  /// [playScheduled].
+  /// [startTime] when the sound starts, in seconds.
+  /// [duration] with [clocked] false and greater than zero, the voice is
+  /// stopped at [startTime] + [duration].
+  /// [repeatEvery] if greater than zero, the voice starts the sound again
+  /// every that many seconds, as with [playRepeating]; the looping
+  /// parameters are then not used. 0 plays the sound once.
+  /// [preservePitch] the PreservePitchMode of the time stretch.
+  /// [preservesPitch] pointer to whether the voice keeps its pitch: 0 where
+  /// [setPreservePitch] has no effect, which is not an error.
+  /// Return [outOfMemory], with no voice, when the time stretch cannot be
+  /// allocated, [invalidParameter] for a [preservePitch] that is not a mode,
+  /// any other error of the plays, and a new [handle] of this sound.
+  FFI_PLUGIN_EXPORT enum PlayerErrors playTimedWithPreservePitch(
+      unsigned int soundHash, bool clocked, double startTime, double duration,
+      unsigned int busId, float volume, float pan, float scale, bool looping,
+      double loopingStartAt, double loopingEndAt, int loopingStartOffsetAt,
+      int loopingEndOffsetAt, double repeatEvery, int preservePitch,
+      unsigned int *handle, unsigned int *preservesPitch);
+
   /// Make a repeating voice (see [playRepeating]) start no further pass.
   ///
   /// The passes that sound play to their end and the voice ends with the
@@ -1793,6 +1841,34 @@ extern "C"
       double repeatEvery, unsigned int busId, float posX, float posY,
       float posZ, float velX, float velY, float velZ, float volume,
       float scale, unsigned int *handle);
+
+  /// [play3dWithFadeIn] for a voice that keeps its pitch when its speed
+  /// changes, from its first sample, as with [setPreservePitch] right before
+  /// it: see [playWithPreservePitch].
+  ///
+  /// This additive entry point preserves the ABI of [play3d],
+  /// [play3dWithLoopPoints] and [play3dWithFadeIn].
+  FFI_PLUGIN_EXPORT enum PlayerErrors play3dWithPreservePitch(
+      unsigned int soundHash, unsigned int busId,
+      float posX, float posY, float posZ,
+      float velX, float velY, float velZ,
+      float volume, bool paused, bool looping, double loopingStartAt,
+      double loopingEndAt, int loopingStartOffsetAt, int loopingEndOffsetAt,
+      float scale, double fadeIn, int preservePitch, unsigned int *handle,
+      unsigned int *preservesPitch);
+
+  /// [play3dClocked], [play3dScheduled] or [play3dRepeating] for a voice that
+  /// keeps its pitch when its speed changes, from its first sample: the 3d
+  /// version of [playTimedWithPreservePitch], whose parameters it takes.
+  ///
+  /// This additive entry point preserves the ABI of those three.
+  FFI_PLUGIN_EXPORT enum PlayerErrors play3dTimedWithPreservePitch(
+      unsigned int soundHash, bool clocked, double startTime, double duration,
+      unsigned int busId, float posX, float posY, float posZ, float velX,
+      float velY, float velZ, float volume, float scale, bool looping,
+      double loopingStartAt, double loopingEndAt, int loopingStartOffsetAt,
+      int loopingEndOffsetAt, double repeatEvery, int preservePitch,
+      unsigned int *handle, unsigned int *preservesPitch);
 
   /// You can set and get the current value of the speed of
   /// sound width the get3dSoundSpeed() and set3dSoundSpeed() functions.

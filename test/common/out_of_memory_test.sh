@@ -6,12 +6,16 @@
 #   - SoLoud::Wav loads WAV / MP3 / Ogg Vorbis / FLAC from memory,
 #   - SoLoud::WavStream loads and starts a voice,
 #   - Soloud::play / play3d / Bus voices are created (with and without a
-#     filter on the sound),
+#     filter on the sound), and voices born with their pitch kept (the time
+#     stretch made by each of the six plays, with and without the
+#     render-ahead ring),
 #   - voice groups are created and grown (createVoiceGroup, addVoiceToGroup),
 #   - the stream decoders are fed,
-#   - the FFI exports loadMem, play, play3d, loadWaveform, setBufferStream +
-#     addAudioDataStream, createBus + busPlayOnEngine run, and disposeSound
-#     disposes a sound with a voice playing.
+#   - the FFI exports loadMem, play, play3d, the plays with the pitch kept
+#     (playWithPreservePitch, playTimedWithPreservePitch,
+#     play3dWithPreservePitch, play3dTimedWithPreservePitch), loadWaveform,
+#     setBufferStream + addAudioDataStream, createBus + busPlayOnEngine run,
+#     and disposeSound disposes a sound with a voice playing.
 # Checks: no crash or deadlock (each scenario runs in a child process), an
 # error or a complete success, the object usable again, no leaked
 # allocation, no C++ exception escaping an FFI export. malloc failures inside
@@ -23,7 +27,7 @@
 #
 #   ./test/common/out_of_memory_test.sh [--asan] [--strict] [scenario]
 #   scenarios: wav wavstream voices voices_filter voice_groups
-#              stream_decoders bindings
+#              birth_stretch stream_decoders bindings
 #
 # --asan builds with AddressSanitizer and UndefinedBehaviorSanitizer.
 # --strict (passed to the test) makes checks marked KNOWN BUG fail the run.

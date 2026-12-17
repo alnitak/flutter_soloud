@@ -40,6 +40,8 @@ const int _streamHash = 7;
 /// Defines the exports whose arguments are only reached by position: each
 /// play export writes [_handle] to its last argument, its handle
 /// out-pointer, and each stream export writes [_streamHash] to its first.
+/// The plays with the pitch kept write it to the argument before the last,
+/// and 1 to the last, the out-pointer of whether the voice keeps its pitch.
 const String _positionalExports =
     '''
 (function () {
@@ -51,6 +53,15 @@ const String _positionalExports =
     function (name) {
       m[name] = function () {
         view.setUint32(arguments[arguments.length - 1], $_handle, true);
+        return 0;
+      };
+    });
+  ['_playWithPreservePitch', '_playTimedWithPreservePitch',
+   '_play3dWithPreservePitch', '_play3dTimedWithPreservePitch'].forEach(
+    function (name) {
+      m[name] = function () {
+        view.setUint32(arguments[arguments.length - 2], $_handle, true);
+        view.setUint32(arguments[arguments.length - 1], 1, true);
         return 0;
       };
     });
@@ -122,6 +133,45 @@ void main() {
   for (final MapEntry(key: name, value: play) in plays.entries) {
     test('$name returns a handle with bit 31 set unsigned', () {
       expect(play(FlutterSoLoudWeb()).id, _handle);
+    });
+  }
+
+  // With preservePitch every play goes through the exports with the pitch
+  // kept, repeating or not.
+  const music = PreservePitchMode.music;
+  final kept = <String, PlayResult Function(FlutterSoLoudWeb)>{
+    'play': (b) => b.play(hash, preservePitch: music),
+    'playClocked': (b) =>
+        b.playClocked(hash, Duration.zero, preservePitch: music),
+    'playScheduled': (b) =>
+        b.playScheduled(hash, Duration.zero, preservePitch: music),
+    'play3d': (b) => b.play3d(hash, 0, 0, 0, preservePitch: music),
+    'play3dClocked': (b) =>
+        b.play3dClocked(hash, Duration.zero, 0, 0, 0, preservePitch: music),
+    'play3dScheduled': (b) =>
+        b.play3dScheduled(hash, Duration.zero, 0, 0, 0, preservePitch: music),
+    'playClocked, repeating': (b) => b.playClocked(
+      hash,
+      Duration.zero,
+      repeatEvery: _every,
+      preservePitch: music,
+    ),
+    'play3dScheduled, repeating': (b) => b.play3dScheduled(
+      hash,
+      Duration.zero,
+      0,
+      0,
+      0,
+      repeatEvery: _every,
+      preservePitch: music,
+    ),
+  };
+  for (final MapEntry(key: name, value: play) in kept.entries) {
+    test('$name with preservePitch returns a handle with bit 31 set '
+        'unsigned, and whether the voice keeps its pitch', () {
+      final r = play(FlutterSoLoudWeb());
+      expect(r.newHandle.id, _handle);
+      expect(r.preservesPitch, isTrue);
     });
   }
 
@@ -203,3 +253,10 @@ void main() {
     expect(handles, [_handle]);
   });
 }
+
+/// What the plays return.
+typedef PlayResult = ({
+  PlayerErrors error,
+  SoundHandle newHandle,
+  bool preservesPitch,
+});

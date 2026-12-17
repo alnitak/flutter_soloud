@@ -1185,7 +1185,7 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
   }
 
   @override
-  ({PlayerErrors error, SoundHandle newHandle}) play(
+  ({PlayerErrors error, SoundHandle newHandle, bool preservesPitch}) play(
     SoundHash soundHash, {
     int busId = 0,
     double volume = 1,
@@ -1198,10 +1198,30 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
     int? loopingEndOffsetAt,
     double scale = 1,
     Duration fadeIn = Duration.zero,
+    PreservePitchMode? preservePitch,
   }) {
     final ffi.Pointer<ffi.UnsignedInt> handle = calloc();
+    final ffi.Pointer<ffi.UnsignedInt> preserves = calloc();
     final hash = soundHash.hash;
-    final e = fadeIn > Duration.zero
+    final e = preservePitch != null
+        ? native.playWithPreservePitch(
+            hash,
+            busId,
+            volume,
+            pan,
+            paused,
+            looping,
+            loopingStartAt.toDouble(),
+            loopingEndAt?.toDouble() ?? 0,
+            loopingStartOffsetAt ?? -1,
+            loopingEndOffsetAt ?? -1,
+            scale,
+            fadeIn.toDouble(),
+            preservePitch.value,
+            handle,
+            preserves,
+          )
+        : fadeIn > Duration.zero
         ? native.playWithFadeIn(
             hash,
             busId,
@@ -1234,13 +1254,17 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
     final ret = (
       error: PlayerErrors.values[e.value],
       newHandle: SoundHandle(handle.value),
+      preservesPitch: preserves.value != 0,
     );
-    calloc.free(handle);
+    calloc
+      ..free(handle)
+      ..free(preserves);
     return ret;
   }
 
   @override
-  ({PlayerErrors error, SoundHandle newHandle}) playClocked(
+  ({PlayerErrors error, SoundHandle newHandle, bool preservesPitch})
+  playClocked(
     SoundHash soundHash,
     Duration soundTime, {
     int busId = 0,
@@ -1253,9 +1277,31 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
     Duration? repeatEvery,
+    PreservePitchMode? preservePitch,
   }) {
     final ffi.Pointer<ffi.UnsignedInt> handle = calloc();
-    final e = repeatEvery == null
+    final ffi.Pointer<ffi.UnsignedInt> preserves = calloc();
+    final e = preservePitch != null
+        ? native.playTimedWithPreservePitch(
+            soundHash.hash,
+            true,
+            soundTime.toDouble(),
+            0,
+            busId,
+            volume,
+            pan,
+            scale,
+            looping,
+            loopingStartAt.toDouble(),
+            loopingEndAt?.toDouble() ?? 0,
+            loopingStartOffsetAt ?? -1,
+            loopingEndOffsetAt ?? -1,
+            repeatEvery?.toDouble() ?? 0,
+            preservePitch.value,
+            handle,
+            preserves,
+          )
+        : repeatEvery == null
         ? native.playClocked(
             soundHash.hash,
             soundTime.toDouble(),
@@ -1285,8 +1331,11 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
     final ret = (
       error: PlayerErrors.values[e.value],
       newHandle: SoundHandle(handle.value),
+      preservesPitch: preserves.value != 0,
     );
-    calloc.free(handle);
+    calloc
+      ..free(handle)
+      ..free(preserves);
     return ret;
   }
 
@@ -1335,7 +1384,8 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
   }
 
   @override
-  ({PlayerErrors error, SoundHandle newHandle}) playScheduled(
+  ({PlayerErrors error, SoundHandle newHandle, bool preservesPitch})
+  playScheduled(
     SoundHash soundHash,
     Duration atTime, {
     Duration duration = Duration.zero,
@@ -1349,9 +1399,31 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
     Duration? repeatEvery,
+    PreservePitchMode? preservePitch,
   }) {
     final ffi.Pointer<ffi.UnsignedInt> handle = calloc();
-    final e = repeatEvery == null
+    final ffi.Pointer<ffi.UnsignedInt> preserves = calloc();
+    final e = preservePitch != null
+        ? native.playTimedWithPreservePitch(
+            soundHash.hash,
+            false,
+            atTime.toDouble(),
+            duration.toDouble(),
+            busId,
+            volume,
+            pan,
+            scale,
+            looping,
+            loopingStartAt.toDouble(),
+            loopingEndAt?.toDouble() ?? 0,
+            loopingStartOffsetAt ?? -1,
+            loopingEndOffsetAt ?? -1,
+            repeatEvery?.toDouble() ?? 0,
+            preservePitch.value,
+            handle,
+            preserves,
+          )
+        : repeatEvery == null
         ? native.playScheduled(
             soundHash.hash,
             atTime.toDouble(),
@@ -1382,8 +1454,11 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
     final ret = (
       error: PlayerErrors.values[e.value],
       newHandle: SoundHandle(handle.value),
+      preservesPitch: preserves.value != 0,
     );
-    calloc.free(handle);
+    calloc
+      ..free(handle)
+      ..free(preserves);
     return ret;
   }
 
@@ -2079,7 +2154,7 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
   /////////////////////////////////////////
 
   @override
-  ({PlayerErrors error, SoundHandle newHandle}) play3d(
+  ({PlayerErrors error, SoundHandle newHandle, bool preservesPitch}) play3d(
     SoundHash soundHash,
     double posX,
     double posY,
@@ -2097,9 +2172,34 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
     int? loopingEndOffsetAt,
     double scale = 1,
     Duration fadeIn = Duration.zero,
+    PreservePitchMode? preservePitch,
   }) {
     final ffi.Pointer<ffi.UnsignedInt> handle = calloc();
-    final e = fadeIn > Duration.zero
+    final ffi.Pointer<ffi.UnsignedInt> preserves = calloc();
+    final e = preservePitch != null
+        ? native.play3dWithPreservePitch(
+            soundHash.hash,
+            busId,
+            posX,
+            posY,
+            posZ,
+            velX,
+            velY,
+            velZ,
+            volume,
+            paused,
+            looping,
+            loopingStartAt.toDouble(),
+            loopingEndAt?.toDouble() ?? 0,
+            loopingStartOffsetAt ?? -1,
+            loopingEndOffsetAt ?? -1,
+            scale,
+            fadeIn.toDouble(),
+            preservePitch.value,
+            handle,
+            preserves,
+          )
+        : fadeIn > Duration.zero
         ? native.play3dWithFadeIn(
             soundHash.hash,
             busId,
@@ -2142,13 +2242,17 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
     final ret = (
       error: PlayerErrors.values[e.value],
       newHandle: SoundHandle(handle.value),
+      preservesPitch: preserves.value != 0,
     );
-    calloc.free(handle);
+    calloc
+      ..free(handle)
+      ..free(preserves);
     return ret;
   }
 
   @override
-  ({PlayerErrors error, SoundHandle newHandle}) play3dClocked(
+  ({PlayerErrors error, SoundHandle newHandle, bool preservesPitch})
+  play3dClocked(
     SoundHash soundHash,
     Duration soundTime,
     double posX,
@@ -2166,9 +2270,36 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
     Duration? repeatEvery,
+    PreservePitchMode? preservePitch,
   }) {
     final ffi.Pointer<ffi.UnsignedInt> handle = calloc();
-    final e = repeatEvery == null
+    final ffi.Pointer<ffi.UnsignedInt> preserves = calloc();
+    final e = preservePitch != null
+        ? native.play3dTimedWithPreservePitch(
+            soundHash.hash,
+            true,
+            soundTime.toDouble(),
+            0,
+            busId,
+            posX,
+            posY,
+            posZ,
+            velX,
+            velY,
+            velZ,
+            volume,
+            scale,
+            looping,
+            loopingStartAt.toDouble(),
+            loopingEndAt?.toDouble() ?? 0,
+            loopingStartOffsetAt ?? -1,
+            loopingEndOffsetAt ?? -1,
+            repeatEvery?.toDouble() ?? 0,
+            preservePitch.value,
+            handle,
+            preserves,
+          )
+        : repeatEvery == null
         ? native.play3dClocked(
             soundHash.hash,
             soundTime.toDouble(),
@@ -2208,13 +2339,17 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
     final ret = (
       error: PlayerErrors.values[e.value],
       newHandle: SoundHandle(handle.value),
+      preservesPitch: preserves.value != 0,
     );
-    calloc.free(handle);
+    calloc
+      ..free(handle)
+      ..free(preserves);
     return ret;
   }
 
   @override
-  ({PlayerErrors error, SoundHandle newHandle}) play3dScheduled(
+  ({PlayerErrors error, SoundHandle newHandle, bool preservesPitch})
+  play3dScheduled(
     SoundHash soundHash,
     Duration atTime,
     double posX,
@@ -2233,9 +2368,36 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
     Duration? repeatEvery,
+    PreservePitchMode? preservePitch,
   }) {
     final ffi.Pointer<ffi.UnsignedInt> handle = calloc();
-    final e = repeatEvery == null
+    final ffi.Pointer<ffi.UnsignedInt> preserves = calloc();
+    final e = preservePitch != null
+        ? native.play3dTimedWithPreservePitch(
+            soundHash.hash,
+            false,
+            atTime.toDouble(),
+            duration.toDouble(),
+            busId,
+            posX,
+            posY,
+            posZ,
+            velX,
+            velY,
+            velZ,
+            volume,
+            scale,
+            looping,
+            loopingStartAt.toDouble(),
+            loopingEndAt?.toDouble() ?? 0,
+            loopingStartOffsetAt ?? -1,
+            loopingEndOffsetAt ?? -1,
+            repeatEvery?.toDouble() ?? 0,
+            preservePitch.value,
+            handle,
+            preserves,
+          )
+        : repeatEvery == null
         ? native.play3dScheduled(
             soundHash.hash,
             atTime.toDouble(),
@@ -2276,8 +2438,11 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
     final ret = (
       error: PlayerErrors.values[e.value],
       newHandle: SoundHandle(handle.value),
+      preservesPitch: preserves.value != 0,
     );
-    calloc.free(handle);
+    calloc
+      ..free(handle)
+      ..free(preserves);
     return ret;
   }
 

@@ -2,6 +2,7 @@
 
 ### Added
 - **Speed without a change of pitch**: after `setPreservePitch(handle, true)`, `setRelativePlaySpeed`, `fadeRelativePlaySpeed` and `oscillateRelativePlaySpeed` change how fast a sound plays but not its pitch, like `playbackRate` with `preservesPitch` in a browser. The default mode is made for podcasts, audiobooks and voice messages: clearer than the pitch shift filter's `timeStretch`, with much less CPU and no delay. For music, `setPreservePitch(handle, true, mode: PreservePitchMode.music)` keeps chords, instruments and high notes clean, with more CPU and memory #649
+- **Keep the pitch from the first sample**: `play`, `playClocked`, `playScheduled`, their 3D versions and the plays of a bus take `preservePitch`, as in `play(podcast, scale: 1.5, preservePitch: PreservePitchMode.speech)`. The sound keeps its pitch from its very start, also when it is scheduled or the render-ahead ring is on. Without `preservePitch` nothing changes #649
 - **License page**: the licenses of the libraries inside the plugin (SoLoud, miniaudio, dr_libs, Signalsmith, pffft, Ogg, Vorbis, Opus, FLAC, Sonic, and the VST3 SDK when enabled) now appear on your app's license page, next to the plugin's own.
 
 ### Fixes
