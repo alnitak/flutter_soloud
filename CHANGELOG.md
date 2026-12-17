@@ -10,7 +10,7 @@
 - **Pitch shift filter on a single sound**: changing the speed no longer silences the sound for about 110 ms, and a speed fade or a moving 3D sound (Doppler effect) no longer silences it for as long as the speed changes. Fast speech with `timeStretch` is clearer; chords at 1.5x and above are slightly less clean.
 - **Streams with `BufferType.auto`**: a stream that turns out to have more channels than it was set up with (a mono stream that receives stereo data) no longer plays a short burst of another sound in its new channels, when it plays at a speed other than 1 or at a sample rate other than the engine's.
 - **`Bus.annexSound`** with the render-ahead ring: a sound moved to another bus no longer goes back to the bus it left when another sound is played or changed right after.
-- **A `scale` below 0.05** now plays at 0.05 with every play, as with `setRelativePlaySpeed`. `playClocked`, `playScheduled`, their 3D versions, and `play` with the render-ahead ring played it as it was.
+- **A `scale` between 0 and 0.05** now plays at 0.05 with every play, as with `setRelativePlaySpeed`. `playClocked`, `playScheduled`, their 3D versions, and `play` and `play3d` with the render-ahead ring played it as it was, also on a bus.
 
 ## 5.6.0 (14 Dec 2026)
 
