@@ -1,3 +1,8 @@
+## 5.6.1 (unreleased)
+
+### Fixes
+- **`seek`** of a sound paused without a `fade` while it was still fading out to a pause: the sound is moved at once, and a `fade` of the seek is heard when the sound resumes. Before, the seek waited for the rest of the fade that the pause had cut, plus 300 ms with the output device stopped.
+
 ## 5.6.0 (14 Dec 2026)
 
 ### Added

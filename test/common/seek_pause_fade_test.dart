@@ -644,6 +644,20 @@ void main() {
       expect(largestStep(out), lessThan(rampStep));
     });
 
+    test('does not wait once a pause without fade has cut it', () async {
+      final handle = await playHeard();
+      soloud.setPause(handle, true, fade: const Duration(seconds: 3));
+      // Nothing is mixed from here on, so nothing but the pause can end the
+      // fade.
+      await soloud.stopAudioDevice(force: true);
+      expect(soloud.getAudioDeviceState(), AudioDeviceState.stopped);
+      soloud.setPause(handle, true);
+      final moved = soloud.seek(handle, late_);
+      expect(soloud.getPosition(handle), late_);
+      await moved.timeout(const Duration(milliseconds: 50));
+      expect(soloud.getPause(handle), isTrue);
+    });
+
     test('with a shorter fade brings the pause nearer', () async {
       final handle = await playHeard(from: late_);
       soloud.setPause(handle, true, fade: const Duration(seconds: 3));

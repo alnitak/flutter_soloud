@@ -694,6 +694,33 @@ void pauseWithFade() {
     CHECK(maxStep(out, L) <= 1e-6, "resumed, it is off the level by %g",
           maxStep(out, L));
   }
+  // Paused so, or in the middle of the fade out of a seek, it has nothing
+  // left to fade from the call on, not from the next mix: with the device
+  // stopped no mix comes, and a seek would wait for the fade. The fade in of
+  // that seek is heard when the voice is resumed.
+  for (int seeking = 0; seeking < 2; seeking++) {
+    Engine e;
+    DcSource src;
+    SoLoud::handle h;
+    const float L = start(e, src, h);
+    if (seeking)
+      e.s.fadeOutAndHold(h, longFade);
+    else
+      e.s.setPauseWithFade(h, true, longFade);
+    e.mix(2);
+    CHECK(e.s.getFadeOutTimeLeft(h) > 0, "no fade out is running (%d)",
+          seeking);
+    e.s.setPause(h, true);
+    CHECK(e.s.getFadeOutTimeLeft(h) == 0,
+          "paused at once, it still has %g s to fade (%d)",
+          e.s.getFadeOutTimeLeft(h), seeking);
+    e.s.fadeIn(h, fade);
+    e.s.setPause(h, false);
+    const std::vector<float> out = e.mix(fadeSamples / 512 + 2);
+    CHECK(fadeInError(out, L, fadeSamples) <= 1e-5,
+          "moved and resumed, its fade in is off its line by %g (%d)",
+          fadeInError(out, L, fadeSamples), seeking);
+  }
   // A second pause keeps the nearest end.
   {
     Engine e;
