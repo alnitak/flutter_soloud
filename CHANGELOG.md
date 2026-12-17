@@ -2,6 +2,7 @@
 
 ### Fixes
 - **`seek`** of a sound paused without a `fade` while it was still fading out to a pause: the sound is moved at once, and a `fade` of the seek is heard when the sound resumes. Before, the seek waited for the rest of the fade that the pause had cut, plus 300 ms with the output device stopped.
+- **`seek`** of a sound with a filter in its last 5 ms at most, when it has ended and fades out: it throws a `SoLoudInvalidParameterException`, as for any sound that has ended. Before, the seek was accepted and the sound stopped all the same, after the start of the new position was heard for what was left of the fade. A seek of a voice group still moves its other sounds.
 
 ## 5.6.0 (14 Dec 2026)
 

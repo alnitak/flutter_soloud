@@ -4597,7 +4597,9 @@ interface class SoLoud {
   /// [SoLoudOutOfMemoryException] instead.
   ///
   /// Throws [SoLoudInvalidParameterException] if [handle] does not belong to
-  /// a seekable sound.
+  /// a seekable sound, or if the sound has ended. One with filters has ended
+  /// when they have given what they hold and its last fade, of 5 ms at most,
+  /// has begun: its handle is still valid then.
   ///
   /// Throws
   /// [SoLoudBufferStreamWithReleasedBufferTypeCannotBeSeekedCppException]
