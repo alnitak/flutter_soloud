@@ -1087,6 +1087,25 @@ void hold() {
     CHECK(!e.s.isValidVoiceHandle(h),
           "the halves of a seek kept a voice that was stopping");
   }
+  // The seek itself says when the voice has ended: the mix can end it after
+  // the caller has last looked. A voice group without voices has none to move,
+  // which is not an error.
+  {
+    Engine e;
+    DcSource src;
+    SoLoud::handle h;
+    start(e, src, h);
+    const SoLoud::handle group = e.s.createVoiceGroup();
+    e.s.addVoiceToGroup(group, h);
+    CHECK(e.s.seek(h, 1) == SoLoud::SO_NO_ERROR, "a voice was not moved");
+    CHECK(e.s.seek(group, 2) == SoLoud::SO_NO_ERROR, "a group was not moved");
+    e.s.stop(h);
+    CHECK(e.s.seek(h, 3) == SoLoud::INVALID_PARAMETER,
+          "a voice that has ended reads as moved");
+    CHECK(e.s.seek(group, 3) == SoLoud::SO_NO_ERROR,
+          "a group whose voices have ended cannot be moved");
+    e.s.destroyVoiceGroup(group);
+  }
   // A voice that is not heard is left alone, and plays on at its gain.
   for (int setLater = 0; setLater < 2; setLater++) {
     Engine e(512, 2);

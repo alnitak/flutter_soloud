@@ -607,7 +607,9 @@ namespace SoLoud
 		result res = SO_NO_ERROR;
 		result singleres = SO_NO_ERROR;
 		const bool group = (aVoiceHandle & 0xfffff000) == 0xfffff000;
+		bool found = false;
 		FOR_ALL_VOICES_PRE
+			found = true;
 			// ###### flutter_soloud local patch (filter tail) ######
 			// In the fade that ends it once its source has (see
 			// endVoice_internal()), a voice has ended: moved, it would play
@@ -646,6 +648,11 @@ namespace SoLoud
 		if (singleres != SO_NO_ERROR && !(ended && group))
 			res = singleres;
 		FOR_ALL_VOICES_POST
+		// ###### flutter_soloud local patch (seek of an ended voice) ######
+		// A voice can end in the very block this has waited for, after its
+		// caller found it alive. The voices of a group may all have ended.
+		if (!found && !group)
+			res = INVALID_PARAMETER;
 		return res;
 	}
 

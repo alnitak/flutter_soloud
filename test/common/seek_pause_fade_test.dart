@@ -11,7 +11,7 @@
 //   has been moved, and getPosition() keeps the old position until then;
 // - seeks that arrive during the fade out move the sound once, to the last
 //   position; a sound that is not heard is moved at once; one that ends or
-//   is stopped during the fade out is not moved;
+//   is stopped during the fade out is not moved, and the future says so;
 // - a fade out that cannot end, because the device stopped during it, does
 //   not leave the future of seek() waiting;
 // - setPause() with fade ramps to silence before the pause and back from it
@@ -102,6 +102,12 @@ void main() {
     expect(heard, isTrue, reason: 'the voice does not advance');
     return handle;
   }
+
+  /// [moved] fails as a seek of a sound that has ended does.
+  Future<void> expectNotMoved(Future<void> moved) => expectLater(
+    moved.timeout(timeout),
+    throwsA(isA<SoLoudInvalidParameterException>()),
+  );
 
   /// The mixer output around [action]. A silent voice keeps the device
   /// mixing whatever [action] does to the others.
@@ -330,25 +336,36 @@ void main() {
       final handle = await playHeard(
         from: length - const Duration(milliseconds: 250),
       );
-      await soloud.seek(handle, early, fade: longFade).timeout(timeout);
+      final first = soloud.seek(handle, late_, fade: longFade);
+      final last = soloud.seek(handle, early, fade: longFade);
+      await Future.wait([expectNotMoved(first), expectNotMoved(last)]);
       expect(soloud.getIsValidVoiceHandle(handle), isFalse);
+    });
+
+    test('a seek nobody waits for fails quietly', () async {
+      final handle = await playHeard();
+      unawaited(soloud.seek(handle, late_, fade: longFade));
+      await soloud.stop(handle);
+      // An error that nobody handles fails the test.
+      await Future<void>.delayed(longFade * 2);
     });
 
     test('a sound stopped during the fade out is not moved', () async {
       final handle = await playHeard();
       final moved = soloud.seek(handle, late_, fade: longFade);
       await soloud.stop(handle);
-      await moved.timeout(timeout);
+      await expectNotMoved(moved);
       expect(soloud.getIsValidVoiceHandle(handle), isFalse);
     });
 
     test('stop() with fadeOut during the fade out keeps its end', () async {
       final handle = await playHeard();
-      final moved = soloud.seek(handle, late_, fade: longFade);
+      // Long enough for the sound to have stopped, also on a busy machine.
+      final moved = soloud.seek(handle, late_, fade: longFade * 3);
       final watch = Stopwatch()..start();
       await soloud.stop(handle, fadeOut: fade).timeout(timeout);
       expect(watch.elapsedMilliseconds, lessThan(fade.inMilliseconds + giveUp));
-      await moved.timeout(timeout);
+      await expectNotMoved(moved);
       expect(soloud.getIsValidVoiceHandle(handle), isFalse);
     });
 
@@ -642,6 +659,15 @@ void main() {
       // Moved during the fade, the sound would go on from the level of its
       // start: silence, a step.
       expect(largestStep(out), lessThan(rampStep));
+    });
+
+    test('a sound that ends before its pause is not moved', () async {
+      final handle = await playHeard(
+        from: length - const Duration(milliseconds: 250),
+      );
+      soloud.setPause(handle, true, fade: longFade);
+      await expectNotMoved(soloud.seek(handle, early));
+      expect(soloud.getIsValidVoiceHandle(handle), isFalse);
     });
 
     test('does not wait once a pause without fade has cut it', () async {
