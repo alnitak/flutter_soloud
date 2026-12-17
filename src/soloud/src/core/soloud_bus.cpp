@@ -340,8 +340,14 @@ namespace SoLoud
 		FOR_ALL_VOICES_PRE_EXT
 			// mInstance is cleared under the audio mutex when the engine
 			// deletes the bus voice, and a handle of 0 is the main bus.
-			if (mInstance && mChannelHandle != 0)
+			if (mInstance && mChannelHandle != 0 && mSoloud->mVoice[ch]->mBusHandle != mChannelHandle)
+			{
 				mSoloud->mVoice[ch]->mBusHandle = mChannelHandle;
+				// ###### flutter_soloud local patch (retroactive re-mix) ######
+				// A change no rollback can replay: the checkpoints from before
+				// it would put the voice back in the bus it left.
+				mSoloud->voiceStateChanged_internal(ch);
+			}
 		FOR_ALL_VOICES_POST_EXT
 	}
 

@@ -16,6 +16,7 @@
 
 #include "soloud.h"
 #include "soloud_audiosource.h"
+#include "soloud_bus.h"
 #include "soloud_wav.h"
 
 #include <algorithm>
@@ -2360,6 +2361,35 @@ void testVoiceFlagsSurviveARollback()
     }
 }
 
+// A voice moved to another bus (Bus::annexSound()) stays there: a rollback
+// to a checkpoint from before the move does not put it back in the bus it
+// left.
+void testAVoiceMovedToABusStaysThere()
+{
+    Rig rig;
+    PulseSource a(1 << 20, 0.5f, false, true);
+    PulseSource b(64, 0.5f, true, true);
+    SoLoud::Bus from, to;
+    rig.engine.play(from);
+    const SoLoud::handle toHandle = rig.engine.play(to);
+    const SoLoud::handle h = from.play(a);
+
+    rig.topUp();
+    rig.discard(1024);
+    rig.topUp();
+    to.annexSound(h);
+    rig.discard(300);
+    rig.engine.play(b);  // at the playhead, before the move
+
+    const int slot = (int)(h & 0xfff) - 1;
+    const SoLoud::AudioSourceInstance* voice = rig.engine.mVoice[slot];
+    EXPECT(voice != nullptr && rig.engine.isValidVoiceHandle(h), "A is gone");
+    if (voice != nullptr)
+        EXPECT(voice->mBusHandle == toHandle,
+               "A is back in the bus it left after a rollback (bus %u, %u expected)",
+               voice->mBusHandle, toHandle);
+}
+
 // A stop() cuts the voice at the playhead, inside a quantum. A play() right
 // after starts at the playhead, and the re-mix cuts the stopped voice at the
 // same frame again instead of playing it to the end of the quantum.
@@ -2907,6 +2937,7 @@ void runAll()
     testSoundsPlayedInARowKeepTheirSpacing();
     testSettingUpAVoiceAfterItsPlayKeepsTheSpacing();
     testVoiceFlagsSurviveARollback();
+    testAVoiceMovedToABusStaysThere();
     testAStartAfterAStop();
     testAStartAfterAStopAtTheWriteHead();
     testASourceDestroyedWithAKeptVoice();
