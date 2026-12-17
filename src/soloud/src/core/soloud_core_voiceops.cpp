@@ -23,6 +23,7 @@ freely, subject to the following restrictions:
 */
 
 #include "soloud.h"
+#include "soloud_timestretch.h"
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten/threading.h>
@@ -43,7 +44,16 @@ namespace SoLoud
 
 		if (mVoice[aVoice])
 		{
-			mVoice[aVoice]->mSetRelativePlaySpeed = aSpeed;
+			// ###### flutter_soloud local patch (time stretch) ######
+			// What the time stretch has given and the resampler has not
+			// played yet was counted at the old speed: the mixer counts it
+			// at the new one (TimeStretch::recountShift()).
+			AudioSourceInstance *voice = mVoice[aVoice];
+			if (voice->mTimeStretch != NULL && voice->mPreservePitch && voice->mStretches &&
+				voice->mDeclickAction != AudioSourceInstance::DECLICK_STARVED)
+				voice->mHeardShift += voice->mTimeStretch->recountShift(voice->mSetRelativePlaySpeed,
+					aSpeed, unplayedFrames_internal(voice, true));
+			voice->mSetRelativePlaySpeed = aSpeed;
 			updateVoiceRelativePlaySpeed_internal(aVoice);
 		}
 

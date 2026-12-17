@@ -609,6 +609,12 @@ namespace SoLoud
 		cv.mStretches = v->mStretches;
 		cv.mStretchFormatPending = v->mStretchFormatPending;
 		cv.mStretchLive = v->mTimeStretch != NULL;
+		cv.mHeardShift = v->mHeardShift;
+		cv.mHeardCarry = v->mHeardCarry;
+		cv.mBlocksRead = v->mBlocksRead;
+		cv.mBusRunStart = v->mBusRunStart;
+		cv.mBusRunEnd = v->mBusRunEnd;
+		cv.mBusRunOf = v->mBusRunOf;
 		cv.mStreamTime = v->mStreamTime;
 		cv.mStreamPosition = v->mStreamPosition;
 		// Faders copied by value, never re-created (see header comment).
@@ -843,6 +849,12 @@ namespace SoLoud
 		v->mPreservePitch = cv.mPreservePitch;
 		v->mStretches = cv.mStretches;
 		v->mStretchFormatPending = cv.mStretchFormatPending;
+		v->mHeardShift = cv.mHeardShift;
+		v->mHeardCarry = cv.mHeardCarry;
+		v->mBlocksRead = cv.mBlocksRead;
+		v->mBusRunStart = cv.mBusRunStart;
+		v->mBusRunEnd = cv.mBusRunEnd;
+		v->mBusRunOf = cv.mBusRunOf;
 		v->mStreamTime = cv.mStreamTime;
 		v->mStreamPosition = cv.mStreamPosition;
 		// Faders restored by value before anything ticks them against

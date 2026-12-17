@@ -38,6 +38,7 @@ namespace SoLoud
 		unsigned int mPendingMode;
 		unsigned int mFadeInLeft;
 		bool mFadeInWanted;
+		double mPositionShift;
 
 		// Room, in frames of each channel.
 		unsigned int mRingCapacity;
@@ -64,6 +65,10 @@ namespace SoLoud
 		long long mDrainEnd;
 		unsigned int mCrossfade;
 		unsigned int mCrossfadeDone;
+		// The source frame heard at the first output frame not given yet,
+		// and at the end of a piece that has ended (see heardFrame()).
+		double mTailFrom;
+		double mTailTo;
 	};
 
 	// Changes the duration of audio and keeps its pitch: a phase vocoder,
@@ -137,6 +142,16 @@ namespace SoLoud
 		// The output frames that what it holds still gives at this speed; at
 		// speed 1 while it drains, the frames drain() still gives.
 		double heldOutputFrames(double aSpeed) const;
+		// The source frame heard at the next output frame give() or drain()
+		// writes, counted from the first frame of the piece, or of what
+		// drain() gives. It is what the output is aligned with: the first
+		// output latency of a piece plays at speed 1, and a change of speed
+		// is heard the output latency later. It starts again from 0 with
+		// the next piece, which only produce(), append() and resume()
+		// start (the output of the piece before, still to give, then comes
+		// before 0): the TimeStretch takes how much it moves in a give() or
+		// a drain(), to keep the position of the voice on what is heard.
+		double heardFrame() const;
 
 		// Whether it needs more source frames before produce() can run.
 		bool needsInput(double aSpeed) const;
@@ -231,6 +246,10 @@ namespace SoLoud
 		void stretch(long long aInput, int aOutput, unsigned int aOffset);
 		void run(long long aInput, int aOutput);
 		void finishSegment();
+		// heardFrame() for the output frames of a piece that has ended,
+		// given after its breakpoints have gone: within the last of them,
+		// which finishSegment() keeps.
+		double tailHeard() const;
 		// The first source frame that the drain, or a snapshot, keeps.
 		long long keptFrom() const;
 		long long keptEnd() const;
@@ -273,6 +292,11 @@ namespace SoLoud
 		long long mDrainEnd;
 		unsigned int mCrossfade;      // drained frames that cross from mOutput
 		unsigned int mCrossfadeDone;
+		// The source frames heard at the first and after the last of the
+		// output frames in mOutput when the piece they belong to ended (see
+		// tailHeard()); after a drain, the frame it ended at.
+		double mTailFrom;
+		double mTailTo;
 	};
 }
 

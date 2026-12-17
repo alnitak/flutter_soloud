@@ -105,14 +105,26 @@
 //   music-held      a source that runs out: the stretch gives what
 //             heldOutputFrames() said, within 1 + 1 / speed frames;
 //   music-given     givenInRead() as in given;
-//   music-snapshot  restored from a snapshot (also while draining or after
-//             the end), the same output as the original; snapshots of the
-//             other algorithm, of another format or damaged are refused, and
-//             a snapshot of the speech algorithm restores that one;
+//   music-snapshot  restored from a snapshot (also while draining, after
+//             the end, and between two pieces with part of the output of the
+//             first given), the same output as the original, and the same
+//             moves of the position (with one pending in the snapshot);
+//             snapshots of the other algorithm, of another format or damaged
+//             are refused, and a snapshot of the speech algorithm restores
+//             that one;
 //   music-alloc     nothing allocates or frees after init(): reads, drains,
 //             gaps, format and speed changes, refilled and restored spares;
 //   music-bad       NaN and infinities as in bad; a speed that is not one
-//             plays at speed 1, speeds beyond 1/64x and 64x at those.
+//             plays at speed 1, speeds beyond 1/64x and 64x at those;
+//   music-heard     MusicStretch::heardFrame(), which keeps the position of
+//             a voice on what is heard, moves in each give() by what the
+//             frames play of the source, within 2 frames: 1 a frame in the
+//             first output latency of a piece, then the speed of the chunk
+//             made the output latency before (a change of speed is heard
+//             that much later); by their number in a drain(); from a piece
+//             to the next only between them: also while the output of a
+//             piece that has ended is given, before and after the next
+//             piece starts, and after a drain and a resume.
 //
 // No audio device and no assets.
 //
@@ -2344,6 +2356,168 @@ void caseMusicGap() {
                 worstRatio, worstLength);
 }
 
+void caseMusicHeard() {
+    int tails = 0;
+    for (double v : {0.5, 2.0}) {
+        const double other = v < 1 ? 0.8 : 1.5;
+        MusicStretch m;
+        CHECK(m.init(48000, 1, false) == SoLoud::SO_NO_ERROR, "init");
+        std::vector<float> src(144000), out(512);
+        for (size_t i = 0; i < src.size(); i++)
+            src[i] = (float)(0.3 * std::sin(2 * kPi * 220.0 * (double)i / 48000.0));
+        // The source of the piece: frames fed, and where it has no more (its
+        // last chunk then holds more than 300 frames at both speeds).
+        unsigned fed = 0, limit = 24400;
+        // What heardFrame() is due to be at output frame aOut of a piece: the
+        // first output latency plays at speed 1, then each frame plays at the
+        // speed of the chunk made the output latency before it (speeds: the
+        // output frame where each starts, and the speed).
+        const double latency = m.getOutputLatency();
+        std::vector<std::pair<double, double>> speeds;
+        auto heardAt = [&](double aOut) {
+            if (aOut <= latency)
+                return aOut;
+            const double to = aOut - latency;
+            double h = latency;
+            for (size_t i = 0; i < speeds.size(); i++) {
+                const double a = speeds[i].first;
+                const double b = i + 1 < speeds.size() ? std::min(speeds[i + 1].first, to) : to;
+                if (b > a)
+                    h += (b - a) * speeds[i].second;
+            }
+            return h;
+        };
+        // The output frames of the piece given so far.
+        double given = 0;
+        auto startPiece = [&](double aSpeed) {
+            given = 0;
+            speeds.assign(1, {0.0, aSpeed});
+        };
+        // One chunk of output at aSpeed, the source fed as the TimeStretch
+        // feeds it (TimeStretch::produceMusic()); false when none comes. A
+        // chunk is made once the one before has been given: it starts at
+        // output frame `given`.
+        auto produce = [&](double aSpeed) {
+            if (speeds.back().second != aSpeed)
+                speeds.push_back({given, aSpeed});
+            for (;;) {
+                if (!m.needsInput(aSpeed)) {
+                    if (m.produce(aSpeed))
+                        return true;
+                    if (m.isIdle() || !m.needsInput(aSpeed))
+                        return false;
+                    continue;
+                }
+                if (fed >= limit) {
+                    if (m.isIdle())
+                        return false;
+                    m.end();
+                    continue;
+                }
+                const unsigned k = std::min(512u, limit - fed);
+                m.append(src.data() + fed, k, k);
+                fed += k;
+            }
+        };
+        int gives = 0;
+        // Gives what it holds in pieces of 100 frames, each moving
+        // heardFrame() by what heardAt() says, within 2 frames (the library
+        // reads whole frames: a chunk at speed s reads within a frame of its
+        // frames times s).
+        auto give = [&](const char *aWhat) {
+            for (;;) {
+                const double before = m.heardFrame();
+                const unsigned k = m.give(out.data(), 512, 0, 100);
+                if (k == 0)
+                    return;
+                gives++;
+                const double moved = m.heardFrame() - before;
+                const double due = heardAt(given + k) - heardAt(given);
+                CHECK(std::fabs(moved - due) <= 2,
+                      "%.1fx, %s: heardFrame() moved by %.3f in a give() of %u frames from output frame %.0f, "
+                      "%.3f due", v, aWhat, moved, k, given, due);
+                given += k;
+            }
+        };
+        // The output of a piece that has ended, aLast frames still to give
+        // when it ended: given in pieces of 100 frames, but aKeep frames, each
+        // moving heardFrame() at the pace of its last chunk, which the frames
+        // left cover.
+        auto giveTail = [&](double aEnd, double aLast, const char *aWhat, unsigned aKeep) {
+            const double pace = (heardAt(aEnd) - heardAt(aEnd - aLast)) / aLast;
+            for (;;) {
+                const double left = aEnd - given - aKeep;
+                if (left < 1)
+                    return;
+                const double before = m.heardFrame();
+                const unsigned k = m.give(out.data(), 512, 0, (unsigned)std::min(100.0, left));
+                if (k == 0)
+                    return;
+                gives++;
+                const double moved = m.heardFrame() - before;
+                CHECK(std::fabs(moved - k * pace) <= 2,
+                      "%.1fx, %s: heardFrame() moved by %.3f in a give() of %u frames, %.3f due", v, aWhat, moved,
+                      k, k * pace);
+                given += k;
+            }
+        };
+        // A piece that ends: its last output is still to give when it ends.
+        startPiece(v);
+        bool ended = false;
+        while (!ended && produce(v)) {
+            ended = m.isIdle();
+            if (!ended)
+                give("the first piece");
+        }
+        CHECK(ended, "%.1fx: the first piece ends with output still to give", v);
+        // Part of it while no piece runs.
+        const double held = m.heldOutputFrames(1);
+        const double end = given + held;
+        giveTail(end, held, "the end of the first piece", 60);
+        tails += held >= 160 && m.isIdle() && m.heldOutputFrames(1) == 60;
+        // The next piece starts first: the output of the one before goes
+        // first, and ends where it starts.
+        limit = fed + 96000;
+        m.append(src.data() + fed, 512, 512);
+        fed += 512;
+        giveTail(end, held, "the end of the first piece, the next one started", 0);
+        CHECK(std::fabs(m.heardFrame()) < 1e-9 && m.heldOutputFrames(1) > 0 && given == end,
+              "%.1fx: heardFrame() %.3f at the start of the next piece, %.0f of %.0f frames given", v,
+              m.heardFrame(), given, end);
+        // Its start at speed 1, then the speed, then another, heard the
+        // output latency later.
+        startPiece(v);
+        int chunks = 0;
+        for (int r = 0; r < 20 && produce(v); r++, chunks++)
+            give("the second piece");
+        for (int r = 0; r < 20 && produce(other); r++, chunks++)
+            give("after a change of speed");
+        CHECK(chunks == 40, "%.1fx: %d chunks of the second piece", v, chunks);
+        // A drain from the frame heard next, one frame of the source a frame.
+        int drains = 0;
+        for (int i = 0; i < 20; i++) {
+            const double before = m.heardFrame();
+            const unsigned k = m.drain(out.data(), 512, 0, 100);
+            if (k == 0)
+                break;
+            drains++;
+            const double moved = m.heardFrame() - before;
+            CHECK(std::fabs(moved - k) <= 1, "%.1fx: heardFrame() moved by %.3f in a drain() of %u frames", v,
+                  moved, k);
+        }
+        CHECK(drains == 20, "%.1fx: %d drains", v, drains);
+        // Then a new piece from there.
+        m.resume();
+        CHECK(std::fabs(m.heardFrame()) < 1e-9, "%.1fx: heardFrame() %.3f after resume()", v, m.heardFrame());
+        startPiece(other);
+        int after = 0;
+        for (int r = 0; r < 20 && produce(other); r++, after++)
+            give("after resume()");
+        CHECK(after == 20 && gives > 200, "%.1fx: %d chunks after resume(), %d gives", v, after, gives);
+    }
+    CHECK(tails == 2, "the end of the first piece given while no piece runs at %d of 2 speeds", tails);
+}
+
 void caseMusicFormat() {
     // 44.1 kHz stereo with the music algorithm, then 22.05 kHz with 8
     // channels, which has no MusicStretch and takes the speech algorithm,
@@ -2487,8 +2661,18 @@ void caseMusicGiven() {
 }
 
 void caseMusicSnapshot() {
-    long compared = 0, differ = 0, drains = 0, ends = 0;
+    long compared = 0, differ = 0, shiftsDiffer = 0, pending = 0, drains = 0, ends = 0;
     std::vector<float> buf((size_t)kBlock * kMax);
+    // The moves of the position, in seconds, as the original's: a restore
+    // counts the output still to give from the source frame heard at its
+    // first frame, which the snapshot holds, so they may differ in the last
+    // bits.
+    auto sameShifts = [](const std::vector<double> &a, const std::vector<double> &b) {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); i++)
+            if (!(std::fabs(a[i] - b[i]) <= 1e-12)) return false;
+        return true;
+    };
     for (int r = 0; r < 60; r++) {
         const int rate = kRates[1 + gRng() % 7];
         const unsigned ch = 1 + (unsigned)(gRng() % 3);
@@ -2502,9 +2686,10 @@ void caseMusicSnapshot() {
             return gg() % 6 == 0 ? 1.0
                                  : std::exp(std::uniform_real_distribution<double>(std::log(0.1), std::log(8.0))(gg));
         };
-        // A read, or a drain (switched off), of a random length.
+        // A read, or a drain (switched off), of a random length, and what
+        // it moves the position by.
         auto act = [&](TimeStretch &t, Source &s, std::mt19937 &gg, double &vv,
-                       std::vector<std::vector<float>> *o) {
+                       std::vector<std::vector<float>> *o, std::vector<double> *shifts) {
             if (gg() % 5 == 0) vv = speed(gg);
             const bool off = gg() % 8 == 0;
             const unsigned n = 1 + (unsigned)(gg() % kBlock);
@@ -2516,10 +2701,12 @@ void caseMusicSnapshot() {
                     o->back().insert(o->back().end(), buf.begin() + (size_t)c * kBlock,
                                      buf.begin() + (size_t)c * kBlock + got);
             }
+            if (shifts) shifts->push_back(t.takePositionShift());
         };
         double v = speed(g);
         const int before = 1 + (int)(g() % 80);
-        for (int k = 0; k < before; k++) act(*ts, src, g, v, nullptr);
+        // What these move the position by is not taken: the snapshot holds it.
+        for (int k = 0; k < before; k++) act(*ts, src, g, v, nullptr, nullptr);
         if (r % 5 == 1) ts->drain(buf.data(), 1 + (unsigned)(g() % kBlock), kBlock);
         if (r % 5 == 2) {
             // The source has ended: what the stretch holds plays to its end.
@@ -2539,7 +2726,14 @@ void caseMusicSnapshot() {
         const std::mt19937 gSaved = g;
         const double vSaved = v;
         std::vector<std::vector<float>> want;
-        for (int k = 0; k < 150; k++) act(*ts, src, g, v, &want);
+        std::vector<double> wantShifts;
+        for (int k = 0; k < 150; k++) act(*ts, src, g, v, &want, &wantShifts);
+        // The move of the position the snapshot holds, not taken yet.
+        {
+            auto t3 = musicFor((float)rate, ch);
+            CHECK(t3->restoreState(snap.get()), "restoreState() refused its own snapshot");
+            pending += t3->takePositionShift() != 0;
+        }
         for (int which = 0; which < 2; which++) {
             SoLoud::FilterStateSnapshot *from = which == 0 ? snap.get() : spare.get();
             if (which == 1 && !refilled) {
@@ -2552,13 +2746,60 @@ void caseMusicSnapshot() {
             std::mt19937 g2 = gSaved;
             double v2 = vSaved;
             std::vector<std::vector<float>> got;
-            for (int k = 0; k < 150; k++) act(*t2, s2, g2, v2, &got);
+            std::vector<double> gotShifts;
+            for (int k = 0; k < 150; k++) act(*t2, s2, g2, v2, &got, &gotShifts);
             compared++;
             differ += got != want;
+            shiftsDiffer += !sameShifts(gotShifts, wantShifts);
         }
     }
     CHECK(differ == 0, "%ld of %ld restored stretches gave other samples", differ, compared);
+    CHECK(shiftsDiffer == 0, "%ld of %ld restored stretches moved the position by other amounts", shiftsDiffer,
+          compared);
+    CHECK(pending > 10, "only %ld of 60 snapshots taken with a move of the position pending", pending);
     CHECK(drains > 0 && ends > 0, "snapshots while draining: %ld, after the end: %ld", drains, ends);
+
+    // Taken between two pieces, part of the last output of the first given:
+    // the rest of it and the next piece, the same samples and the same moves
+    // of the position as from the original.
+    for (int rate : {44100, 48000})
+        for (double v : {0.6, 1.7, 3.0}) {
+            Source src;
+            src.segs.push_back(tone((float)rate, 2, 3.0, 220, true));
+            src.gapEvery = 20;
+            MusicStretch *m = nullptr;
+            auto ts = musicFor((float)rate, 2, false, &m);
+            for (int k = 0; k < 100000 && !(m->isIdle() && !m->isEmpty()); k++)
+                ts->read(buf.data(), 7, kBlock, v, Source::read, &src);
+            const unsigned held = (unsigned)m->heldOutputFrames(v);
+            if (held >= 4) ts->read(buf.data(), held / 2, kBlock, v, Source::read, &src);
+            if (!m->isIdle() || m->isEmpty()) {
+                CHECK(false, "%d Hz, %.1fx: no piece ended with output still to give", rate, v);
+                continue;
+            }
+            std::unique_ptr<SoLoud::FilterStateSnapshot> snap(ts->captureState());
+            CHECK(snap != nullptr, "%d Hz, %.1fx: no snapshot between two pieces", rate, v);
+            if (!snap) continue;
+            const Source saved = src;
+            auto play = [&](TimeStretch &t, Source &s, std::vector<float> &o, std::vector<double> &shifts) {
+                for (int k = 0; k < 40; k++) {
+                    const unsigned got = t.read(buf.data(), 97, kBlock, v, Source::read, &s);
+                    for (unsigned c = 0; c < 2; c++)
+                        o.insert(o.end(), buf.begin() + (size_t)c * kBlock, buf.begin() + (size_t)c * kBlock + got);
+                    shifts.push_back(t.takePositionShift());
+                }
+            };
+            std::vector<float> want, got;
+            std::vector<double> wantShifts, gotShifts;
+            play(*ts, src, want, wantShifts);
+            auto t2 = musicFor((float)rate, 2);
+            CHECK(t2->restoreState(snap.get()), "%d Hz, %.1fx: restoreState() refused its own snapshot", rate, v);
+            Source s2 = saved;
+            play(*t2, s2, got, gotShifts);
+            CHECK(got == want, "%d Hz, %.1fx: restored between two pieces, other samples", rate, v);
+            CHECK(sameShifts(gotShifts, wantShifts),
+                  "%d Hz, %.1fx: restored between two pieces, other moves of the position", rate, v);
+        }
 
     // The kinds of snapshot.
     {
@@ -2784,6 +3025,7 @@ int main(int argc, char **argv) {
         {"music-format", caseMusicFormat},   {"music-held", caseMusicHeld},
         {"music-given", caseMusicGiven},     {"music-snapshot", caseMusicSnapshot},
         {"music-alloc", caseMusicAlloc},     {"music-bad", caseMusicBad},
+        {"music-heard", caseMusicHeard},
     };
     const char *only = argc > 1 ? argv[1] : nullptr;
     int ran = 0;

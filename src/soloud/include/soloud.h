@@ -1177,6 +1177,16 @@ namespace SoLoud
 		// Whether the voice in slot aVoice has to be read: its source has not
 		// ended, it loops, or its time stretch still holds audio.
 		bool voiceHasSamples_internal(unsigned int aVoice) const;
+		// The frames of the last block read for the voice that the
+		// resampler has not played yet. With aInBuses, for a voice played
+		// through a bus, also those of its output that the bus that mixed
+		// it has not played yet, or has played into a bus that has not
+		// (each bus up to the main mix): they play as they were mixed,
+		// whatever the voice does now, so a change of speed (which changes
+		// how far the mixer moves the position for each) concerns them, and
+		// a turn of the switch (which changes how the voice is read from
+		// now on) does not.
+		double unplayedFrames_internal(const AudioSourceInstance *aVoice, bool aInBuses);
 		// setPreservePitch() for one voice (not a group).
 		result setVoicePreservePitch_internal(handle aVoiceHandle, bool aPreserve, unsigned int aMode);
 		// Turns on the time stretch the voice in slot aVoice already has.

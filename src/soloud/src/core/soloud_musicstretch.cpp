@@ -133,6 +133,7 @@ namespace SoLoud
 		mPendingMode = 0;
 		mFadeInLeft = 0;
 		mFadeInWanted = false;
+		mPositionShift = 0;
 		mRingCapacity = 0;
 		mBreakpointCapacity = 0;
 		mEngine = 0;
@@ -156,6 +157,8 @@ namespace SoLoud
 		mDrainEnd = 0;
 		mCrossfade = 0;
 		mCrossfadeDone = 0;
+		mTailFrom = 0;
+		mTailTo = 0;
 	}
 
 	MusicStretchSnapshot::~MusicStretchSnapshot()
@@ -295,12 +298,24 @@ namespace SoLoud
 		mDrainEnd = 0;
 		mCrossfade = 0;
 		mCrossfadeDone = 0;
+		mTailFrom = 0;
+		mTailTo = 0;
 	}
 
 	// A new piece starts with the next frames read. The output frames not
-	// given yet stay.
+	// given yet stay, and what they play of the source (see tailHeard()).
 	void MusicStretch::finishSegment()
 	{
+		if (mState == DRAIN)
+		{
+			mTailFrom = (double)mDrainPos;
+			mTailTo = mTailFrom;
+		}
+		else if ((mState == RUN || mState == END) && mBreakpointCount > 0)
+		{
+			mTailFrom = heardAt(mOut - (long long)(mOutputPos + mOutputFrames));
+			mTailTo = heardAt(mOut);
+		}
 		mState = IDLE;
 		mEnded = false;
 		mRead = 0;
@@ -676,6 +691,35 @@ namespace SoLoud
 		return held;
 	}
 
+	double MusicStretch::tailHeard() const
+	{
+		// The library read its input at one pace within the call that made
+		// these frames, as inputAt() takes it.
+		const unsigned int frames = mOutputPos + mOutputFrames;
+		if (mOutputFrames == 0 || frames == 0)
+			return mTailTo;
+		return mTailFrom + (mTailTo - mTailFrom) * (double)mOutputPos / (double)frames;
+	}
+
+	double MusicStretch::heardFrame() const
+	{
+		switch (mState)
+		{
+		case RUN:
+		case END:
+			return heardAt(mOut - (long long)mOutputFrames);
+		case DRAIN:
+			return (double)mDrainPos;
+		case FILL:
+			// Nothing of the piece has been heard. The output frames of the
+			// one before go first (produce() starts it once they have), and
+			// end where it starts: counted from there, they come before 0.
+			return mOutputFrames > 0 ? tailHeard() - mTailTo : 0;
+		default:
+			return tailHeard();
+		}
+	}
+
 	long long MusicStretch::keptEnd() const
 	{
 		if (mState == DRAIN)
@@ -904,6 +948,10 @@ namespace SoLoud
 		aState->mDrainEnd = mDrainEnd;
 		aState->mCrossfade = mCrossfade;
 		aState->mCrossfadeDone = mCrossfadeDone;
+		// From the first output frame not given yet, which a restore puts
+		// first.
+		aState->mTailFrom = tailHeard();
+		aState->mTailTo = mTailTo;
 
 		// The source frames still to be read: by the library, and by a
 		// drain from the frame heard next.
@@ -958,6 +1006,8 @@ namespace SoLoud
 			!(s->mCarry >= -1e-9 && s->mCarry < 1 + 1e-9) ||
 			!(s->mSpeed >= 1.0 / MAX_SPEED && s->mSpeed <= MAX_SPEED) ||
 			s->mEndFade < 0 || s->mEndFade > mFadeFrames ||
+			!(s->mTailFrom > -1e300 && s->mTailFrom < 1e300) ||
+			!(s->mTailTo > -1e300 && s->mTailTo < 1e300) ||
 			!mEngine->mStretcher.loadState(s->mEngine->mState))
 		{
 			reset();
@@ -977,6 +1027,8 @@ namespace SoLoud
 		mDrainEnd = s->mDrainEnd;
 		mCrossfade = s->mCrossfade;
 		mCrossfadeDone = s->mCrossfadeDone;
+		mTailFrom = s->mTailFrom;
+		mTailTo = s->mTailTo;
 
 		const long long mask = (long long)mRingCapacity - 1;
 		const unsigned int at = (unsigned int)(s->mRingFrom & mask);

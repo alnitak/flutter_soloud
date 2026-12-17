@@ -14,11 +14,31 @@
 //   duration  a sound lasts its length divided by the speed
 //   pitch     the pitch stays, at any speed; without the switch it moves
 //   doppler   the Doppler effect still changes the pitch
-//   position  the position advances as without the switch
+//   position  the position advances as without the switch, and with the
+//             music mode by the first output latency at speed 1
+//   heard     (music only) the position follows what is heard: at its
+//             speed, after a change of speed, switched off and on again
+//   steady    the position never goes back, nor before where the sound
+//             starts, in passes of the mixer that do not line up with its
+//             blocks, also with a source that sets it as it reads, a change
+//             of speed made in the mixer, and through a bus
+//   dropped   (music only) the rest of a block the mixer throws away takes
+//             what the stretch was to move the position by for it along,
+//             and a seek what waits to come off the position too
+//   carry     (music only) through a bus, the position holds while what
+//             the stretch moves it by waits to come off, which comes off
+//             what follows first
+//   recount   (music only) a change of speed counts again the frames not
+//             played yet, in the buses too, also through a bus in a bus,
+//             but none of a voice not mixed yet, still waiting out its
+//             delay or paused before what the buses have left, nor from
+//             before its delay ended; also for a voice or a bus inaudible
+//             and ticking, and for a voice moved to another bus, whose
+//             output the bus it left still plays
 //   seek      no audio from before a seek after it
-//   loop      a loop without gaps, whose position does not drift from the
-//             time heard times the speed with the wraps; a loop fade still
-//             takes the click out of the wraps
+//   loop      a loop without gaps, whose position does not drift from what
+//             is heard with the wraps; a loop fade still takes the click out
+//             of the wraps
 //   end       the voice gives all the stretch holds, then ends, also while
 //             inaudible
 //   starved   a source without data plays what the stretch holds, then
@@ -45,6 +65,12 @@
 //   retro     speed changes, a speed fade, a pause and a stop placed at
 //             the playhead while the ring holds frames after it: the same
 //             samples as when made with nothing ahead
+//   retrobus  speed changes placed at the playhead of voices played
+//             through a bus, delayed: the same positions as when made with
+//             nothing ahead (where the output of each is in the stream of
+//             the bus, and what waits to come off its position)
+//   retromoved  and of a voice moved to another bus: from what the bus it
+//             left still plays
 //   spares    the checkpoints do not give a stretch a spare snapshot too
 //             small for it, which a speed change would make them replace
 //   spares-many  (music only) the checkpoints do not allocate snapshots of
@@ -99,7 +125,12 @@
 // ---- Allocation counter ----------------------------------------------------
 
 namespace {
+// While set, the allocations of the thread that set it are counted (the
+// mix runs on the thread of the test): those of other threads of the
+// process are not the mix's (on an iPhone, UIKit's on the main thread of
+// the app that runs the test). Set with countAllocations().
 std::atomic<bool> gCountAllocations(false);
+std::atomic<std::thread::id> gCountThread;
 std::atomic<long> gAllocations(0);
 // Called once, from the next allocation of kHookSize bytes or more: a time
 // stretch allocates its buffers with the audio mutex released.
@@ -109,7 +140,8 @@ constexpr std::size_t kHookSize = 4096;
 
 void onAllocation(std::size_t aSize)
 {
-    if (gCountAllocations.load(std::memory_order_relaxed))
+    if (gCountAllocations.load(std::memory_order_relaxed) &&
+        gCountThread.load(std::memory_order_relaxed) == std::this_thread::get_id())
         gAllocations.fetch_add(1, std::memory_order_relaxed);
     if (aSize >= kHookSize && gOnLargeAllocation != nullptr)
     {
@@ -117,6 +149,13 @@ void onAllocation(std::size_t aSize)
         gOnLargeAllocation = nullptr;
         hook(gOnLargeAllocationArg);
     }
+}
+
+void countAllocations(bool aOn)
+{
+    if (aOn)
+        gCountThread.store(std::this_thread::get_id(), std::memory_order_relaxed);
+    gCountAllocations.store(aOn, std::memory_order_relaxed);
 }
 }
 
@@ -186,17 +225,17 @@ double musicLatency(float aRate)
 }
 
 // The most the music algorithm reads of its source ahead of what is heard,
-// in seconds of the source at aRate: its two latencies (the first output
-// latency of a piece plays at speed 1, which makes up for the second), the
-// 5 ms it keeps back to fade an end, the rest of a read of the source, and
-// at the speed the output it holds and what the mixer holds of it.
+// in seconds of the source at aRate: its input latency, its output latency
+// at the speed, the 5 ms it keeps back to fade an end, the rest of a read of
+// the source, and at the speed the output it holds and what the mixer holds
+// of it.
 double musicLead(float aRate, double aSpeed)
 {
     SoLoud::MusicStretch m;
     if (m.init(aRate, 1, false) != SoLoud::SO_NO_ERROR)
         return 0;
     const double fade = std::min(std::max(std::lround(aRate * 0.005), 1L), (long)SoLoud::MusicStretch::BLOCK);
-    return (m.getInputLatency() + m.getOutputLatency() + fade + SoLoud::MusicStretch::BLOCK - 1 +
+    return (m.getInputLatency() + aSpeed * m.getOutputLatency() + fade + SoLoud::MusicStretch::BLOCK - 1 +
             aSpeed * (SoLoud::MusicStretch::CHUNK_FRAMES + SAMPLE_GRANULARITY)) /
         aRate;
 }
@@ -210,6 +249,17 @@ double pieceFrames(double aFrames, double aSpeed, float aRate)
         return aFrames / aSpeed;
     const double l = musicLatency(aRate);
     return aFrames <= l ? aFrames : l + (aFrames - l) / aSpeed;
+}
+
+// The seconds of a source at aRate heard aSeconds after a piece started at
+// aSpeed: the time times the speed, and with the music algorithm its first
+// output latency at speed 1.
+double heardSeconds(double aSeconds, double aSpeed, float aRate)
+{
+    if (!music())
+        return aSeconds * aSpeed;
+    const double l = musicLatency(aRate) / aRate;
+    return aSeconds <= l ? aSeconds : l + (aSeconds - l) * aSpeed;
 }
 
 // ---- Test sounds ------------------------------------------------------------
@@ -228,10 +278,12 @@ float noiseSample(unsigned int i)
     return 0.2f + 0.3f * (float)(x >> 8) / 16777216.0f;
 }
 
-enum Kind { NOISE, TONE, MARKED };
+enum Kind { NOISE, TONE, MARKED, BURSTS };
 
 // A sound in memory, like a Wav: its frame i of channel c comes from
 // sample(). MARKED is a tone over +0.5 before mMark and over -0.5 after it.
+// BURSTS is silence with a burst every mFrequency seconds, half of that
+// after the start: 2 ms of a 3 kHz tone under a Hann window.
 struct Sound;
 
 // What a checkpoint saves of a sound in memory: where it reads.
@@ -261,6 +313,10 @@ struct SoundInstance : SoLoud::AudioSourceInstance
         mStreamPosition = 0;
         return SoLoud::SO_NO_ERROR;
     }
+    // To the frame, as a Wav seeks (the generic seek reads on from where
+    // the source is by the difference to mStreamPosition, which a source
+    // that sets it does not keep).
+    SoLoud::result seek(double aSeconds, float *aScratch, unsigned int aScratchSize) override;
     const Sound &mSound;
     unsigned int mOffset = 0;
 };
@@ -290,14 +346,30 @@ struct Sound : SoLoud::AudioSource
         case MARKED:
             return (aFrame < mMark ? 0.5f : -0.5f) +
                 (float)(0.1 * std::sin(2 * kPi * mFrequency * t));
+        case BURSTS:
+        {
+            const unsigned int every = burstEvery();
+            const unsigned int i = (aFrame + every - every / 2) % every;
+            const unsigned int n = (unsigned int)mBaseSamplerate / 500;
+            if (i >= n)
+                return 0;
+            const double w = 0.5 - 0.5 * std::cos(2 * kPi * (i + 0.5) / n);
+            return (float)(0.8 * w * std::sin(2 * kPi * 3000.0 * i / mBaseSamplerate));
+        }
         }
         return 0;
     }
+    // BURSTS: the frames from one burst to the next.
+    unsigned int burstEvery() const { return (unsigned int)std::lround(mFrequency * mBaseSamplerate); }
     Kind mKind;
     unsigned int mFrames;
     double mFrequency;
     unsigned int mMark;
     bool mRestorable = false;
+    // Sets the position to 0 at each read, as a buffer stream that does not
+    // keep its data (BufferingType.released), and counts those reads.
+    bool mSetsPosition = false;
+    mutable unsigned int mSets = 0;
 };
 
 SoundInstance::SoundInstance(const Sound &aSound) : mSound(aSound) {}
@@ -326,10 +398,23 @@ unsigned int SoundInstance::getAudio(float *aBuffer, unsigned int aSamples, unsi
         for (unsigned int i = 0; i < n; i++)
             aBuffer[c * aStride + i] = mSound.sample(mOffset + i, c);
     mOffset += n;
+    if (mSound.mSetsPosition)
+    {
+        mStreamPosition = 0;
+        mSound.mSets++;
+    }
     return n;
 }
 
 bool SoundInstance::hasEnded() { return mOffset >= mSound.mFrames; }
+
+SoLoud::result SoundInstance::seek(double aSeconds, float *, unsigned int)
+{
+    const double frame = std::floor(std::max(0.0, aSeconds) * mBaseSamplerate + 0.5);
+    mOffset = frame < mSound.mFrames ? (unsigned int)frame : mSound.mFrames;
+    mStreamPosition = mOffset / mBaseSamplerate;
+    return SoLoud::SO_NO_ERROR;
+}
 
 // A source that writes into the mix directly, as a realtime stream or a
 // custom DSP source.
@@ -557,9 +642,9 @@ struct Engine
         for (unsigned int done = 0; done < aFrames; done += kBlock)
         {
             aEach(done);
-            gCountAllocations.store(mCountMix);
+            countAllocations(mCountMix);
             s.mix(block.data(), kBlock);
-            gCountAllocations.store(false);
+            countAllocations(false);
             for (unsigned int i = 0; i < kBlock && done + i < aFrames; i++)
             {
                 left.push_back(block[2 * i]);
@@ -884,20 +969,754 @@ void testDoppler()
 
 void testPosition()
 {
-    for (float speed : {0.5f, 1.7f})
+    // The music algorithm plays the first output latency of the sound at
+    // speed 1: the position, which follows what is heard, is that latency
+    // times 1 - speed further, within a source frame. Above 64x it plays at
+    // 64x, and the position goes on at the speed set: as at 64x, then.
+    for (float speed : {0.5f, 1.7f, 128.0f})
     {
         double position[2] = {0, 0};
         for (int on = 0; on < 2; on++)
         {
             Engine e;
-            Sound sound(TONE, 44100, 1, 4.0);
+            Sound sound(TONE, 44100, 1, 60.0);
             const SoLoud::handle h = start(e.s, sound, on != 0, speed);
             e.render(40 * kBlock);
             position[on] = e.s.getStreamPosition(h);
         }
-        EXPECT(std::fabs(position[0] - position[1]) < 1e-9,
-               "speed %.1f: position %.6f, %.6f without the switch", speed, position[1], position[0]);
+        const double start =
+            music() ? musicLatency(44100) * (1 - SoLoud::MusicStretch::clampSpeed(speed)) / 44100 : 0;
+        EXPECT(std::fabs(position[1] - position[0] - start) < (music() ? 1.0 / 44100 : 1e-9),
+               "speed %.1f: position %.6f, %.6f without the switch, want %.6f more", speed,
+               position[1], position[0], start);
     }
+}
+
+// What testHeard measures over its runs.
+struct HeardTally
+{
+    double worst = 0;        // of the bursts held to 1.5 ms
+    double worstLate = 0;    // through a bus, within 120 ms of a change
+    int near[3] = {0, 0, 0}; // bursts within 75 ms after each kind of change
+    int settled[3] = {0, 0, 0}; // through a bus, held to 1.5 ms after each
+};
+
+// One run of testHeard: a sound of bursts at aSpeed, then a change of
+// speed (made with a call, or with a fade shorter than a pass, which the
+// mixer makes as it starts the next pass), the switch turned off and on.
+// aViaBus plays it through a bus at 44.1 kHz.
+void heardRun(float aRate, float aSpeed, double aLead, bool aByFader, bool aViaBus, HeardTally &aTally)
+{
+    const float other = aSpeed == 0.5f ? 0.8f : aSpeed == 0.8f ? 0.5f : aSpeed == 1.5f ? 2.0f : 1.5f;
+    Engine e;
+    // At most a burst every half second of output.
+    Sound sound(BURSTS, aRate, 1, 16.0, 0.5 * std::max(aSpeed, other));
+    const unsigned int every = sound.burstEvery();
+    const unsigned int n = (unsigned int)aRate / 500;
+    // Where in the sound burst k is, in seconds.
+    const auto placeOf = [&](unsigned int k) {
+        const unsigned int at = every / 2 + k * every;
+        double m = 0, power = 0;
+        for (unsigned int i = at; i < at + n; i++)
+        {
+            const double x = sound.sample(i, 0);
+            m += i * x * x;
+            power += x * x;
+        }
+        return m / power / aRate;
+    };
+    SoLoud::Bus bus;
+    bus.mBaseSamplerate = 44100;
+    SoLoud::handle h;
+    if (aViaBus)
+    {
+        e.s.play(bus);
+        h = bus.play(sound, 1, 0, true);
+        e.s.setPreservePitch(h, true, gMode);
+        e.s.setRelativePlaySpeed(h, aSpeed);
+        e.s.setPause(h, false);
+    }
+    else
+        h = start(e.s, sound, true, aSpeed);
+    // A change of speed, the switch turned off, and on: each after the
+    // given block, about aLead seconds before a burst is heard, at the pace
+    // the position goes at then (the speed before the change, as the change
+    // is heard later; the new one when the switch turns off; 1 when it turns
+    // on).
+    const unsigned int earliest[3] = {135 * kBlock, 295 * kBlock, 400 * kBlock};
+    const double pace[3] = {aSpeed, other, 1.0};
+    unsigned int changes[3] = {0, 0, 0};
+    int next = 0;
+    unsigned int burst = 0;
+    std::vector<double> position;
+    const std::vector<float> out = e.render(660 * kBlock, [&](unsigned int frame) {
+        const double p = e.s.getStreamPosition(h);
+        while (placeOf(burst) <= p)
+            burst++;
+        if (next < 3 && frame >= earliest[next] && (placeOf(burst) - p) / pace[next] <= aLead)
+        {
+            changes[next] = frame;
+            if (next == 0 && aByFader)
+                e.s.fadeRelativePlaySpeed(h, other, 0.0005);
+            else if (next == 0)
+                e.s.setRelativePlaySpeed(h, other);
+            else if (next == 1)
+                e.s.setPreservePitch(h, false);
+            else
+                e.s.setPreservePitch(h, true, gMode);
+            next++;
+        }
+        position.push_back(e.s.getStreamPosition(h));
+    });
+    position.push_back(e.s.getStreamPosition(h));
+    const char *how = aViaBus ? ", through a bus" : aByFader ? ", the speed changed by a fade" : "";
+    EXPECT(next == 3, "%.0f Hz, %.1fx%s, a burst %.0f ms after each change: only %d changes made", aRate, aSpeed,
+           how, aLead * 1000, next);
+    const double half = 0.25 * kRate;
+    int bursts = 0;
+    for (unsigned int k = 0;; k++)
+    {
+        const double place = placeOf(k);
+        // Where the position reaches it: the output of the resampler is a
+        // frame late.
+        size_t b = 0;
+        while (b + 1 < position.size() && position[b + 1] < place)
+            b++;
+        if (b + 1 >= position.size())
+            break;
+        const double want = b * kBlock + 1 + kBlock * (place - position[b]) / (position[b + 1] - position[b]);
+        if (want + half >= out.size())
+            break;
+        const double got = [&] {
+            double mo = 0, po = 0;
+            for (size_t i = (size_t)std::max(0.0, want - half); i < (size_t)(want + half); i++)
+            {
+                mo += (double)i * out[i] * out[i];
+                po += (double)out[i] * out[i];
+            }
+            return po > 0 ? mo / po : -1e9;
+        }();
+        const double ms = (got - want) * 1000 / kRate;
+        // Through a bus, what the stretch moves the position by comes with
+        // each block of the bus as the bus reads it: up to a block (11.6 ms
+        // at 44.1 kHz) times the difference early while the piece starts or
+        // a change is heard. Held to 1.5 ms once that is over.
+        double since = want / kRate;
+        int last = -1;
+        for (int c = 0; c < 3; c++)
+            if (changes[c] != 0 && want >= changes[c])
+            {
+                since = (want - changes[c]) / kRate;
+                last = c;
+            }
+        const double limit = aViaBus && since < 0.12 ? 25.0 : 1.5;
+        if (!aViaBus)
+            for (int c = 0; c < 3; c++)
+                if (want >= changes[c] && want < changes[c] + 0.075 * kRate)
+                    aTally.near[c]++;
+        if (limit == 1.5)
+        {
+            aTally.worst = std::max(aTally.worst, std::fabs(ms));
+            if (aViaBus && last >= 0)
+                aTally.settled[last]++;
+        }
+        else
+            aTally.worstLate = std::max(aTally.worstLate, std::fabs(ms));
+        bursts++;
+        EXPECT(std::fabs(ms) <= limit,
+               "%.0f Hz, %.1fx then %.1fx%s, a burst %.0f ms after each change: the burst at %.3f s of the "
+               "sound heard %.2f ms from where the position reaches it (output frame %.0f)",
+               aRate, aSpeed, other, how, aLead * 1000, place, ms, want);
+    }
+    EXPECT(bursts >= 8, "%.0f Hz, %.1fx%s: only %d bursts measured", aRate, aSpeed, how, bursts);
+}
+
+// (music only) The position follows what is heard. Bursts in silence, each
+// heard where the position reaches its place in the source, within 1.5 ms
+// (the stretch spreads the frames of a burst, which it places up to about
+// 1 ms off): at speeds below and above 1; after a change of speed, which the
+// music algorithm makes heard its output latency later; switched off, as
+// the stretch gives what it holds as it is (at the speed, from the
+// resampler); switched on again without a seek, which starts a piece again.
+// Each piece plays its first output latency at speed 1, and the position
+// counts the time at the speed: without the stretch telling the difference
+// it is 60 ms * (1 - speed) of the sound off what is heard after the first
+// start, twice that after the second. The stretch tells it for each block
+// it gives, which the position takes as the block plays. A source at the
+// mixing rate, whose blocks the mixer plays in its own, and one at
+// 44.1 kHz, whose blocks it plays across its own: the frames of a block not
+// played yet when the speed changes, or the switch, were counted at what
+// the resampler did before, and are counted again. Each change comes at
+// the start of the block of the mixer about 8, 25 or 45 ms before a burst
+// is heard, so that bursts are heard within 75 ms after each kind (its
+// output latency and a block of the resampler), while the position takes
+// up the change, and the change falls at different places in the blocks.
+// The change of speed is also made with a fade shorter than a pass, which
+// the mixer makes as it starts a pass: the pass is counted at the new
+// speed, as the stretch counts what it gives in it. And through a bus at
+// 44.1 kHz, whose blocks the mixer plays across its own: the frames the bus
+// has mixed but not played when the speed changes are counted again too
+// (not when the switch changes: what the bus has mixed plays as it was
+// mixed).
+void testHeard()
+{
+    if (!music())
+        return;
+    HeardTally tally;
+    for (int variant = 0; variant < 3; variant++)
+        for (float rate : {48000.f, 44100.f})
+            for (float speed : {0.5f, 0.8f, 1.5f, 2.0f})
+                for (double lead : {0.008, 0.025, 0.045})
+                    heardRun(rate, speed, lead, variant == 1, variant == 2, tally);
+    EXPECT(tally.near[0] > 0 && tally.near[1] > 0 && tally.near[2] > 0,
+           "bursts within 75 ms after a change of speed: %d, after the switch turned off: %d, on: %d",
+           tally.near[0], tally.near[1], tally.near[2]);
+    EXPECT(tally.settled[0] > 0 && tally.settled[1] > 0 && tally.settled[2] > 0,
+           "through a bus, bursts held to 1.5 ms after a change of speed: %d, after the switch turned off: %d, "
+           "on: %d", tally.settled[0], tally.settled[1], tally.settled[2]);
+    std::printf("  a burst is heard up to %.2f ms from where the position reaches it (through a bus, up to "
+                "%.2f ms within 120 ms of a change); %d, %d and %d bursts within 75 ms after a change of speed, "
+                "the switch turned off and on\n",
+                tally.worst, tally.worstLate, tally.near[0], tally.near[1], tally.near[2]);
+}
+
+// How testSteady changes the speed: with a call between two passes; with
+// a fade shorter than a pass, which the mixer makes as it starts the next
+// one (as the render-ahead ring makes a change of speed); with a long fade;
+// with an oscillation.
+enum SteadyChange
+{
+    BY_CALL,
+    BY_JUMP,
+    BY_FADE,
+    BY_OSCILLATION
+};
+const char *const kSteadyChanges[] = {"a call", "a fade shorter than a pass", "a long fade",
+                                      "an oscillation"};
+
+// One run of testSteady: 400 passes of aQuantum frames; a seek, a change
+// of speed, the switch turned off and on.
+void steadyRun(unsigned int aQuantum, float aRate, float aSpeed, bool aSets, SteadyChange aHow,
+               bool aViaBus)
+{
+    Engine e;
+    Sound sound(NOISE, aRate, 1, 40.0);
+    sound.mSetsPosition = aSets;
+    SoLoud::Bus bus;
+    // Mixed at the mixing rate, as the plugin plays its buses.
+    bus.mBaseSamplerate = kRate;
+    SoLoud::handle h;
+    if (aViaBus)
+    {
+        e.s.play(bus);
+        h = bus.play(sound, 1, 0, true);
+        e.s.setPreservePitch(h, true, gMode);
+        e.s.setRelativePlaySpeed(h, aSpeed);
+        e.s.setPause(h, false);
+    }
+    else
+        h = start(e.s, sound, true, aSpeed);
+    const float other = aSpeed < 1 ? 1.5f : 0.7f;
+    std::vector<float> buf(2 * 1100);
+    double last = 0, lowest = 0, back = 0, below = 0, off = 0;
+    const char *what = "the start", *backAfter = "", *belowAfter = "", *offAfter = "";
+    for (int q = 0; q < 400; q++)
+    {
+        switch (q)
+        {
+        case 100:
+            e.s.seek(h, 2.0);
+            lowest = last = aSets ? 0 : 2.0;
+            what = "a seek";
+            break;
+        case 160:
+            if (aHow == BY_CALL)
+                e.s.setRelativePlaySpeed(h, other);
+            else if (aHow == BY_JUMP)
+                e.s.fadeRelativePlaySpeed(h, other, 0.0005);
+            else if (aHow == BY_FADE)
+                e.s.fadeRelativePlaySpeed(h, other, 0.3);
+            else
+                e.s.oscillateRelativePlaySpeed(h, std::min(aSpeed, other), std::max(aSpeed, other), 0.2);
+            what = "a change of speed";
+            break;
+        case 220:
+            e.s.setPreservePitch(h, false);
+            what = "the switch turned off";
+            break;
+        case 280:
+            e.s.setPreservePitch(h, true, gMode);
+            what = "the switch turned on";
+            break;
+        default:
+            break;
+        }
+        const unsigned int sets = sound.mSets;
+        e.s.mix(buf.data(), aQuantum);
+        const double p = e.s.getStreamPosition(h);
+        if (lowest - p > below)
+        {
+            below = lowest - p;
+            belowAfter = what;
+        }
+        // After a pass in which the source set it, where the source set it:
+        // the mixer moves it on before the reads of the pass, and what the
+        // stretch moves it by for the blocks read after it goes.
+        if (sound.mSets != sets && std::fabs(p) > off)
+        {
+            off = std::fabs(p);
+            offAfter = what;
+        }
+        if (!aSets && last - p > back)
+        {
+            back = last - p;
+            backAfter = what;
+        }
+        last = p;
+    }
+    const char *by = kSteadyChanges[aHow];
+    EXPECT(e.s.isValidVoiceHandle(h), "passes of %u frames, %.0f Hz, %.1fx%s%s, speed changed by %s: the voice "
+           "has ended", aQuantum, aRate, aSpeed, aSets ? ", the source sets it" : "",
+           aViaBus ? ", through a bus" : "", by);
+    EXPECT(below <= 1e-12, "passes of %u frames, %.0f Hz, %.1fx%s%s, speed changed by %s: the position %.3f ms "
+           "before %s after %s", aQuantum, aRate, aSpeed, aSets ? ", the source sets it" : "",
+           aViaBus ? ", through a bus" : "", by, below * 1000, aSets ? "0" : "where it started", belowAfter);
+    EXPECT(back <= 1e-12, "passes of %u frames, %.0f Hz, %.1fx%s, speed changed by %s: the position goes back "
+           "by %.3f ms after %s", aQuantum, aRate, aSpeed, aViaBus ? ", through a bus" : "", by, back * 1000,
+           backAfter);
+    EXPECT(off <= 1e-12, "passes of %u frames, %.0f Hz, %.1fx, the source sets it%s, speed changed by %s: the "
+           "position %.3f ms from 0 at the end of a pass in which the source set it, after %s", aQuantum, aRate,
+           aSpeed, aViaBus ? ", through a bus" : "", by, off * 1000, offAfter);
+    EXPECT(!aSets || sound.mSets > 20, "passes of %u frames, %.0f Hz, %.1fx%s, speed changed by %s: the source "
+           "set the position in %u reads", aQuantum, aRate, aSpeed, aViaBus ? ", through a bus" : "", by,
+           sound.mSets);
+}
+
+// The position never goes back, nor before where the sound starts, while
+// the stretch moves it by the difference between what it gives and what the
+// mixer counts: from the start, after a seek, a change of speed, the switch
+// turned off and on, in passes of the mixer of 256, 100 and 1100 frames,
+// which do not line up with the blocks of the resampler (the last reads two
+// or three of them in a pass), at the mixing rate and at 44.1 kHz, from
+// 0.5x to 8x. With a source that sets it to 0 at each read, as a buffer
+// stream that does not keep its data, it never goes below 0: also when it
+// sets 0 again in the next read of the same pass. The same when the speed
+// changes in the mixer (a fade or an oscillation: the pass is counted at the
+// speed it is mixed at), and for a voice played through a bus, which spends
+// what the stretch moves the position by for a whole block of the bus as
+// the bus reads it, in passes of 128 and 256 frames: shorter than a block.
+void testSteady()
+{
+    for (unsigned int quantum : {256u, 100u, 1100u})
+        for (float rate : {48000.f, 44100.f})
+            for (float speed : {0.5f, 2.0f, 4.0f, 8.0f})
+                for (int sets = 0; sets < 2; sets++)
+                    steadyRun(quantum, rate, speed, sets != 0, BY_CALL, false);
+    for (unsigned int quantum : {256u, 1100u})
+        for (float rate : {48000.f, 44100.f})
+            for (float speed : {0.5f, 4.0f})
+                for (SteadyChange how : {BY_JUMP, BY_FADE, BY_OSCILLATION})
+                    steadyRun(quantum, rate, speed, false, how, false);
+    for (unsigned int quantum : {128u, 256u})
+        for (float rate : {48000.f, 44100.f})
+            for (float speed : {2.0f, 4.0f, 8.0f})
+                for (SteadyChange how : {BY_CALL, BY_JUMP})
+                    for (int sets = 0; sets < 2; sets++)
+                        steadyRun(quantum, rate, speed, sets != 0, how, true);
+}
+
+// What the voice in aHandle has of the shift the stretch gives, its
+// resampler block, and whether it has a channel.
+struct VoiceBlock
+{
+    double heardShift = 0;
+    double heardCarry = 0;
+    unsigned int leftover = 0;
+    unsigned int srcOffset = 0;
+    bool channel = false;
+    unsigned int blocksRead = 0;
+    // Where its output is in the stream of the bus it plays through.
+    unsigned long long busRunStart = 0;
+    unsigned long long busRunEnd = 0;
+    unsigned int busRunOf = 0;
+    // The frames left of its block, as the mixer counts them (0 once it
+    // has played it all).
+    double left() const
+    {
+        return leftover > 0 && channel ? (512.0 * (1 << 20) - srcOffset) / (1 << 20) : 0;
+    }
+    // For a bus: where the block it plays starts in its stream.
+    unsigned long long blockFrom() const { return blocksRead > 0 ? (blocksRead - 1) * 512ull : 0; }
+};
+VoiceBlock voiceBlock(SoLoud::Soloud &s, SoLoud::handle aHandle)
+{
+    VoiceBlock b;
+    s.lockAudioMutex_internal();
+    const int slot = s.getVoiceFromHandle_internal(aHandle);
+    if (slot >= 0 && s.mVoice[slot] != nullptr)
+    {
+        b.heardShift = s.mVoice[slot]->mHeardShift;
+        b.heardCarry = s.mVoice[slot]->mHeardCarry;
+        b.leftover = s.mVoice[slot]->mLeftoverSamples;
+        b.srcOffset = s.mVoice[slot]->mSrcOffset;
+        b.channel = s.mVoice[slot]->mResampleData[0] != nullptr;
+        b.blocksRead = s.mVoice[slot]->mBlocksRead;
+        b.busRunStart = s.mVoice[slot]->mBusRunStart;
+        b.busRunEnd = s.mVoice[slot]->mBusRunEnd;
+        b.busRunOf = s.mVoice[slot]->mBusRunOf;
+    }
+    s.unlockAudioMutex_internal();
+    return b;
+}
+
+// The rest of a block the mixer throws away is never played: what the
+// stretch was to move the position by for it goes too. A voice at 4x,
+// 44.1 kHz, in the first output latency of its piece (its frames heard at
+// speed 1, counted at 4: a shift for each block), stopped one pass in, in
+// the middle of a block: paused, its channel taken by two voices when the
+// mixer has two; and quieter than another voice when the count of active
+// voices goes down to one. A seek throws the block away too, and what a
+// voice played through a bus has left to take off its position
+// (AudioSourceInstance::mHeardCarry): the position is where the seek puts
+// it.
+void testDropped()
+{
+    if (!music())
+        return;
+    std::vector<float> buf(2 * kBlock);
+    {
+        // Declared after the engine, the sounds go first: they stop their
+        // voices in it.
+        Engine e;
+        Sound sound(NOISE, 44100, 1, 5.0), plain(NOISE, 48000, 1, 5.0);
+        e.s.setMaxActiveVoiceCount(2);
+        const SoLoud::handle h = start(e.s, sound, true, 4.0f);
+        e.s.mix(buf.data(), kBlock);
+        const VoiceBlock before = voiceBlock(e.s, h);
+        EXPECT(before.heardShift != 0 && before.leftover > 0 && before.channel,
+               "paused: the voice has no shift left in a block (%.6f, %u frames left)", before.heardShift,
+               before.leftover);
+        e.s.setPause(h, true);
+        e.s.play(plain);
+        e.s.play(plain);
+        e.s.mix(buf.data(), kBlock);
+        const VoiceBlock after = voiceBlock(e.s, h);
+        EXPECT(!after.channel, "paused: the voice keeps its channel");
+        EXPECT(after.heardShift == 0, "paused, its channel taken: %.3f ms of shift kept for frames never played",
+               after.heardShift * 1000);
+    }
+    {
+        Engine e;
+        Sound sound(NOISE, 44100, 1, 5.0), plain(NOISE, 48000, 1, 5.0);
+        const SoLoud::handle h = start(e.s, sound, true, 4.0f);
+        e.s.setVolume(h, 0.2f);
+        e.s.play(plain);
+        e.s.mix(buf.data(), kBlock);
+        const VoiceBlock before = voiceBlock(e.s, h);
+        EXPECT(before.heardShift != 0 && before.leftover > 0 && before.channel,
+               "fewer voices: the voice has no shift left in a block (%.6f, %u frames left)", before.heardShift,
+               before.leftover);
+        e.s.setMaxActiveVoiceCount(1);
+        const VoiceBlock after = voiceBlock(e.s, h);
+        EXPECT(!after.channel, "fewer voices: the quieter voice keeps its channel");
+        EXPECT(after.heardShift == 0, "fewer voices: %.3f ms of shift kept for frames never played",
+               after.heardShift * 1000);
+    }
+    {
+        Engine e;
+        Sound sound(NOISE, 44100, 1, 5.0);
+        const SoLoud::handle h = start(e.s, sound, true, 4.0f);
+        e.s.mix(buf.data(), kBlock);
+        const VoiceBlock before = voiceBlock(e.s, h);
+        EXPECT(before.heardShift != 0 && before.leftover > 0,
+               "seek: the voice has no shift left in a block (%.6f, %u frames left)", before.heardShift,
+               before.leftover);
+        e.s.seek(h, 1.0);
+        const VoiceBlock after = voiceBlock(e.s, h);
+        EXPECT(after.heardShift == 0, "seek: %.3f ms of shift kept for frames of before the seek",
+               after.heardShift * 1000);
+    }
+    {
+        // Through a bus that mixes a block of its own (512 frames) every
+        // fourth pass of 128 frames: the voice spends what the stretch moves
+        // its position by for that block as the bus reads it, more than the
+        // pass moves it on.
+        Engine e;
+        Sound sound(NOISE, 44100, 1, 5.0);
+        SoLoud::Bus bus;
+        bus.mBaseSamplerate = kRate;
+        e.s.play(bus);
+        const SoLoud::handle h = bus.play(sound, 1, 0, true);
+        e.s.setPreservePitch(h, true, gMode);
+        e.s.setRelativePlaySpeed(h, 4.0f);
+        e.s.setPause(h, false);
+        e.s.mix(buf.data(), 128);
+        const VoiceBlock before = voiceBlock(e.s, h);
+        EXPECT(before.heardCarry < 0, "seek through a bus: the voice has nothing to take off its position "
+               "(%.6f)", before.heardCarry);
+        e.s.seek(h, 1.0);
+        const VoiceBlock after = voiceBlock(e.s, h);
+        EXPECT(after.heardShift == 0 && after.heardCarry == 0,
+               "seek through a bus: %.3f ms of shift and %.3f ms to take off kept from before the seek",
+               after.heardShift * 1000, after.heardCarry * 1000);
+        // The bus does not read in this pass: the position moves on by the
+        // step of the pass, and nothing from before the seek takes it off.
+        e.s.mix(buf.data(), 128);
+        const double p = e.s.getStreamPosition(h), step = 128 * 4.0 / kRate;
+        EXPECT(std::fabs(p - (1.0 + step)) <= 1e-9,
+               "seek through a bus: the position %.3f ms past where the seek put it, after a pass that moves it "
+               "%.3f ms on", (p - 1.0) * 1000, step * 1000);
+    }
+}
+
+// A voice played through a bus spends what the stretch moves its position
+// by for a whole block of the bus as the bus reads it, which can take the
+// position back further than the pass moved it on: the rest waits
+// (AudioSourceInstance::mHeardCarry) while the position holds, and comes
+// off what follows first, so that the position does not move on while some
+// waits. A voice at 8x (the first output latency of its piece heard at
+// speed 1, counted at 8) through a bus at the mixing rate, which reads a
+// block every fourth pass of 128 frames, slowed down to 0.5x after the
+// first pass: what its frames still to play were counted at comes back,
+// and the next block of the bus brings it while some waits.
+void testCarry()
+{
+    if (!music())
+        return;
+    for (float rate : {48000.f, 44100.f})
+    {
+        Engine e;
+        Sound sound(NOISE, rate, 1, 5.0);
+        SoLoud::Bus bus;
+        bus.mBaseSamplerate = kRate;
+        e.s.play(bus);
+        const SoLoud::handle h = bus.play(sound, 1, 0, true);
+        e.s.setPreservePitch(h, true, gMode);
+        e.s.setRelativePlaySpeed(h, 8.0f);
+        e.s.setPause(h, false);
+        std::vector<float> buf(2 * 128);
+        int waited = 0, ahead = 0;
+        double most = 0;
+        for (int q = 0; q < 120; q++)
+        {
+            if (q == 1)
+                e.s.setRelativePlaySpeed(h, 0.5f);
+            const double before = e.s.getStreamPosition(h);
+            e.s.mix(buf.data(), 128);
+            const double p = e.s.getStreamPosition(h);
+            if (voiceBlock(e.s, h).heardCarry < 0)
+            {
+                waited++;
+                if (p != before)
+                {
+                    ahead++;
+                    most = std::max(most, p - before);
+                }
+            }
+        }
+        EXPECT(waited > 2, "%.0f Hz: nothing waited to come off the position in %d passes", rate, waited);
+        EXPECT(ahead == 0, "%.0f Hz: the position moved on, by up to %.3f ms, in %d passes after which some still "
+               "waited to come off it", rate, most * 1000, ahead);
+    }
+}
+
+// A change of speed counts again the frames of a voice not played yet:
+// those of the block of its resampler, and those of its output that a bus
+// it plays through has not played yet, or has played into a bus that has
+// not. Only those: none of a voice not mixed yet, or still waiting out its
+// delay, none from before its delay ended, and none of a voice paused
+// before the frames the buses have left. The same for a voice, or a bus,
+// inaudible and ticking, which the mixer reads without mixing it.
+void testRecount()
+{
+    if (!music())
+        return;
+    std::vector<float> buf(2 * 128);
+    // The bus, and the inner one, read a block (512 frames) at the first
+    // pass of 128 and at every fourth after it: on the fifth pass the bus
+    // has just read its second block and played 128 frames of it.
+    const struct
+    {
+        const char *name;
+        // The rate of the sound: at 44.1 kHz its blocks do not line up
+        // with those of the bus, so that some of its own is left.
+        float rate;
+        // Resumed (or not: never mixed), with this delay, and paused
+        // before the pass pauseAt (-1: not paused).
+        bool plays;
+        unsigned int delay;
+        int pauseAt;
+        // The passes of 128 frames mixed before the change of speed.
+        int passes;
+        // Through a bus that plays through the bus, started with this
+        // delay in it.
+        bool nested;
+        unsigned int innerDelay;
+        // Inaudible and ticking: a 3D voice too quiet to hear, which the
+        // mixer reads but does not mix.
+        bool ticking, tickingBus;
+        // Then: the frames of its block the bus has left, and those of
+        // them, or of those the bus has played into the outer one and the
+        // outer one has left, that hold the voice.
+        double busLeft, inBus;
+    } variants[] = {
+        {"not mixed yet", (float)kRate, false, 0, -1, 1, false, 0, false, false, 384, 0},
+        // Then it has read three blocks: the bus plays the seventh.
+        {"paused", 44100.f, true, 0, 16, 26, false, 0, false, false, 256, 0},
+        {"paused, through a ticking bus", 44100.f, true, 0, 16, 26, false, 0, false, true, 256, 0},
+        {"delayed", (float)kRate, true, 4096, -1, 1, true, 0, false, false, 384, 0},
+        {"delayed, ticking", (float)kRate, true, 4096, -1, 1, true, 0, true, false, 384, 0},
+        // The delay takes the first block of the bus and ends 384 frames
+        // into the second: 128 of the 384 left hold the voice.
+        {"delay ends in the block", (float)kRate, true, 512 + 384, -1, 5, false, 0, false, false, 384, 128},
+        {"delay ends in the block, ticking", (float)kRate, true, 512 + 384, -1, 5, false, 0, true, false, 384, 128},
+        // A bus that ticks plays its blocks as one that is heard.
+        {"delay ends in the block, the bus ticking", (float)kRate, true, 512 + 384, -1, 5, false, 0, false, true, 384,
+         128},
+        // The same in the inner bus, which plays the whole block into the
+        // outer one: there 128 of the 384 left hold the voice.
+        {"delay ends in the block, nested", (float)kRate, true, 512 + 384, -1, 5, true, 0, false, false, 384, 128},
+        // The inner bus starts 256 frames into the block of the outer one:
+        // the second block of the outer one starts with the last 256 frames
+        // of the first block of the inner one, and the 384 frames of it
+        // not played yet are the last 128 of them and the first 256 of the
+        // second, of which the inner one has 256 left. A voice in both
+        // blocks of the inner one is in all 640.
+        {"nested, the inner bus delayed", 44100.f, true, 0, -1, 5, true, 256, false, false, 384, 640},
+        // Mixed into the first block of the inner one only: in 128.
+        {"paused, nested, the inner bus delayed", 44100.f, true, 0, 2, 5, true, 256, false, false, 384, 128},
+    };
+    for (const auto &v : variants)
+    {
+        Engine e;
+        Sound sound(NOISE, v.rate, 1, 5.0);
+        SoLoud::Bus bus, inner;
+        bus.mBaseSamplerate = kRate;
+        inner.mBaseSamplerate = kRate;
+        const SoLoud::handle busHandle =
+            v.tickingBus ? e.s.play3d(bus, 0, 0, 0, 0, 0, 0, 0.0005f) : e.s.play(bus);
+        if (v.tickingBus)
+            e.s.setInaudibleBehavior(busHandle, true, false);
+        const SoLoud::handle other = bus.play(sound);
+        if (v.nested)
+        {
+            const SoLoud::handle innerHandle = bus.play(inner, 1, 0, true);
+            e.s.setDelaySamples(innerHandle, v.innerDelay);
+            e.s.setPause(innerHandle, false);
+        }
+        SoLoud::Bus &into = v.nested ? inner : bus;
+        const SoLoud::handle h = v.ticking ? into.play3d(sound, 0, 0, 0, 0, 0, 0, 0.0005f, true)
+                                           : into.play(sound, 1, 0, true);
+        if (v.ticking)
+            e.s.setInaudibleBehavior(h, true, false);
+        e.s.setPreservePitch(h, true, gMode);
+        if (v.delay)
+            e.s.setDelaySamples(h, v.delay);
+        if (v.plays)
+            e.s.setPause(h, false);
+        if (v.ticking || v.tickingBus)
+            e.s.update3dAudio();
+        for (int q = 0; q < v.passes; q++)
+        {
+            if (q == v.pauseAt)
+                e.s.setPause(h, true);
+            e.s.mix(buf.data(), 128);
+        }
+        // A count that took a voice for one the bus holds would add some
+        // of these frames.
+        const double busLeft = voiceBlock(e.s, busHandle).left();
+        EXPECT(busLeft == v.busLeft, "%s: %.3f frames of the block of the bus left, %.0f expected", v.name,
+               busLeft, v.busLeft);
+        const VoiceBlock before = voiceBlock(e.s, h);
+        e.s.setRelativePlaySpeed(h, 4.0f);
+        const VoiceBlock after = voiceBlock(e.s, h);
+        // Its frames not played yet were counted at 1 (the music algorithm
+        // gives the speed), and are counted at 4 now.
+        const double own = before.left();
+        const double inBus = v.inBus * v.rate / kRate;
+        const double want = -(4.0 - 1.0) * (own + inBus) / v.rate;
+        EXPECT(std::fabs(after.heardShift - before.heardShift - want) <= 1e-12,
+               "%s: the change of speed moved what is to come off the position by %.9f ms, %.9f ms due (%.6f "
+               "frames of its block, %.6f in the buses)", v.name, (after.heardShift - before.heardShift) * 1000,
+               want * 1000, own, inBus);
+        EXPECT(!(v.pauseAt >= 0 || (v.delay > 0 && v.delay < 4096)) || own > 0, "%s: nothing left of its own block",
+               v.name);
+        e.s.stop(other);
+    }
+
+    // A voice moved to another bus (Bus::annexSound()): what it gave the
+    // bus it left, or the main mix, plays there, and the bus it is moved to
+    // has none of it until it mixes it.
+    auto recountMoved = [](const char *aName, SoLoud::Soloud &s, SoLoud::handle h, double aInBus) {
+        const VoiceBlock before = voiceBlock(s, h);
+        s.setRelativePlaySpeed(h, 4.0f);
+        const VoiceBlock after = voiceBlock(s, h);
+        const double own = before.left();
+        const double want = -(4.0 - 1.0) * (own + aInBus) / kRate;
+        EXPECT(std::fabs(after.heardShift - before.heardShift - want) <= 1e-12,
+               "%s: the change of speed moved what is to come off the position by %.9f ms, %.9f ms due (%.6f "
+               "frames of its block, %.6f in the buses)", aName, (after.heardShift - before.heardShift) * 1000,
+               want * 1000, own, aInBus);
+        return own;
+    };
+    {
+        // From the main mix, its delay ended 1000 frames into a pass of
+        // 2048, into a bus that has read no block yet (paused): the main
+        // mix keeps none of its output.
+        Engine e;
+        std::vector<float> big(2 * 2048);
+        Sound sound(NOISE, (float)kRate, 1, 5.0);
+        const SoLoud::handle h = e.s.play(sound, 1, 0, true);
+        e.s.setPreservePitch(h, true, gMode);
+        e.s.setDelaySamples(h, 1000);
+        e.s.setPause(h, false);
+        e.s.mix(big.data(), 2048);
+        SoLoud::Bus to;
+        to.mBaseSamplerate = kRate;
+        e.s.play(to, 1, 0, true);
+        to.annexSound(h);
+        const double own = recountMoved("moved from the main mix", e.s, h, 0);
+        EXPECT(own == 488, "moved from the main mix: %.3f frames of its block left, 488 expected", own);
+    }
+    // From a bus that has played 128 frames of its second block, all of them
+    // from the voice, into a bus started a pass later, which has played all
+    // of its first block. Moved while it waits out a delay, it is not in the
+    // block the bus it is moved to reads at the next pass: the bus it left
+    // still has 256 of its frames to play then. Also inaudible and ticking.
+    auto movedToBus = [&](const char *aName, bool aDelayed, bool aTicking) {
+        Engine e;
+        Sound sound(NOISE, (float)kRate, 1, 5.0);
+        SoLoud::Bus from, to;
+        from.mBaseSamplerate = kRate;
+        to.mBaseSamplerate = kRate;
+        const SoLoud::handle fromHandle = e.s.play(from);
+        const SoLoud::handle h = aTicking ? from.play3d(sound, 0, 0, 0, 0, 0, 0, 0.0005f, true)
+                                          : from.play(sound, 1, 0, true);
+        if (aTicking)
+            e.s.setInaudibleBehavior(h, true, false);
+        e.s.setPreservePitch(h, true, gMode);
+        e.s.setPause(h, false);
+        if (aTicking)
+            e.s.update3dAudio();
+        e.s.mix(buf.data(), 128);
+        const SoLoud::handle toHandle = e.s.play(to);
+        for (int q = 1; q < 5; q++)
+            e.s.mix(buf.data(), 128);
+        if (aDelayed)
+            e.s.setDelaySamples(h, 4096);
+        to.annexSound(h);
+        if (aDelayed)
+            e.s.mix(buf.data(), 128);
+        const double fromLeft = voiceBlock(e.s, fromHandle).left(), toLeft = voiceBlock(e.s, toHandle).left();
+        const double fromWant = aDelayed ? 256 : 384, toWant = aDelayed ? 384 : 0;
+        EXPECT(fromLeft == fromWant && toLeft == toWant,
+               "%s: %.3f and %.3f frames left in the blocks of the buses, %.0f and %.0f expected", aName, fromLeft,
+               toLeft, fromWant, toWant);
+        recountMoved(aName, e.s, h, fromWant);
+    };
+    movedToBus("moved to another bus", false, false);
+    movedToBus("moved while it waits out a delay", true, false);
+    movedToBus("moved while it waits out a delay, ticking", true, true);
 }
 
 void testSeek()
@@ -947,7 +1766,7 @@ void testLoop()
         e.s.setPreservePitch(h, true, gMode);
         e.s.setRelativePlaySpeed(h, speed);
         e.s.setPause(h, false);
-        // The position against the time heard times the speed, wrapped into
+        // The position against what is heard (heardSeconds()), wrapped into
         // the loop region. A wrap seeks the source, which sets the position to
         // the point the stretch reads at: up to 31 ms of the source ahead of
         // what is heard (it reads twice the longest period ahead), plus a
@@ -958,7 +1777,7 @@ void testLoop()
         const double region = length - loopPoint;
         double worst = 0;
         const std::vector<float> out = e.render(3 * kRate, [&](unsigned int frame) {
-            const double t = frame / (double)kRate * speed;
+            const double t = heardSeconds(frame / (double)kRate, speed, 44100);
             const double want = t < length ? t : loopPoint + std::fmod(t - length, region);
             double err = e.s.getStreamPosition(h) - want;
             if (err > region / 2)
@@ -972,12 +1791,10 @@ void testLoop()
         EXPECT(e.s.isValidVoiceHandle(h), "speed %.1f: the loop plays on", speed);
         const double limit =
             music() ? musicLead(44100, speed) : 0.031 + (kBlock + kLongestPeriod) / kRate * speed;
-        std::printf("  speed %.1f: the position is up to %.1f ms of the sound from the time "
-                    "heard times the speed\n",
+        std::printf("  speed %.1f: the position is up to %.1f ms of the sound from what is heard\n",
                     speed, worst * 1000);
         EXPECT(worst <= limit,
-               "speed %.1f: the position is up to %.1f ms from the time heard times the speed, "
-               "more than %.1f ms",
+               "speed %.1f: the position is up to %.1f ms from what is heard, more than %.1f ms",
                speed, worst * 1000, limit * 1000);
     }
     // A loop region whose ends are far apart in the cycle of a tone, with a
@@ -1446,13 +2263,19 @@ void testRing()
     Sound a(NOISE, 44100, 2, 20.0), b(TONE, 22050, 1, 20.0, 300), c(TONE, 48000, 2, 20.0, 200);
     Sound shortSound(NOISE, 48000, 1, 0.4), later(TONE, 32000, 1, 20.0, 250);
     Sound plain(TONE, 44100, 1, 20.0, 330), silent(NOISE, 48000, 1, 2.0);
-    for (Sound *x : {&a, &b, &c, &shortSound, &later, &plain, &silent})
+    // Played through a bus at 44.1 kHz, which reads a block of its own as it
+    // needs one: the shift of a whole block of the bus comes at once
+    // (testRetroBus places a change where some of it waits to come off the
+    // position).
+    Sound viaBus(NOISE, 48000, 1, 20.0);
+    for (Sound *x : {&a, &b, &c, &shortSound, &later, &plain, &silent, &viaBus})
         x->mRestorable = true;
     SoLoud::EchoFilter echo;
     echo.setParams(0.03f, 0.5f);
     c.setFilter(0, &echo);
+    SoLoud::Bus bus[2];
 
-    SoLoud::handle ha[2], hb[2], hc[2], hs[2], hl[2] = {0, 0}, hp[2];
+    SoLoud::handle ha[2], hb[2], hc[2], hs[2], hl[2] = {0, 0}, hp[2], hu[2] = {0, 0};
     for (int r = 0; r < 2; r++)
     {
         SoLoud::Soloud &s = rings[r]->s;
@@ -1461,8 +2284,12 @@ void testRing()
         hc[r] = start(s, c, true, 2.2f);
         hs[r] = start(s, shortSound, true, 0.8f);
         hp[r] = start(s, plain, false, 1.3f);
+        bus[r].mBaseSamplerate = 44100;
+        s.play(bus[r]);
     }
     int rounds = 0, rolledBack = 0, differ = 0, heardDiffer = 0, firstDiffer = -1;
+    int positionsDiffer = 0, firstPositionDiffer = -1;
+    double positionOff = 0;
     long allocations = -1;
     for (int round = 0; round < 60; round++)
     {
@@ -1472,7 +2299,13 @@ void testRing()
             switch (round)
             {
             case 3: s.fadeRelativePlaySpeed(ha[r], 0.7f, 0.15); break;
-            case 6: hl[r] = start(s, later, true, 1.7f); break;
+            case 6:
+                hl[r] = start(s, later, true, 1.7f);
+                hu[r] = bus[r].play(viaBus, 1, 0, true);
+                s.setPreservePitch(hu[r], true, gMode);
+                s.setRelativePlaySpeed(hu[r], 3.0f);
+                s.setPause(hu[r], false);
+                break;
             case 9: s.setRelativePlaySpeed(hb[r], 1.9f); break;
             case 12: s.setPause(hc[r], true); break;
             case 14: s.setPause(hc[r], false); break;
@@ -1481,17 +2314,19 @@ void testRing()
             case 24: s.setPreservePitch(ha[r], true, gMode); break;
             case 27: s.oscillateRelativePlaySpeed(hl[r], 0.5f, 2.5f, 0.3); break;
             case 31: s.setRelativePlaySpeed(hc[r], 0.45f); break;
+            case 33: s.setRelativePlaySpeed(hu[r], 0.6f); break;
+            case 36: s.setRelativePlaySpeed(hu[r], 3.0f); break;
             default: break;
             }
         }
         // Steady rounds: the checkpoints refill the snapshots they have.
         const bool count = round >= 40;
         if (count)
-            gCountAllocations.store(true);
+            countAllocations(true);
         ref.topUp();
         rig.topUp();
         if (count)
-            gCountAllocations.store(false);
+            countAllocations(false);
         // Mixed from the state the re-mix of the round before left.
         const unsigned int heard = 300 + (unsigned int)(round * 389) % 2600;
         if (ref.read(heard) != rig.read(heard))
@@ -1523,6 +2358,21 @@ void testRing()
             if (firstDiffer < 0)
                 firstDiffer = round;
         }
+        // And the positions: the checkpoint holds what the stretch moves
+        // them by that has not been added yet.
+        for (SoLoud::handle *hh : {ha, hc, hl, hp, hu})
+        {
+            if (hh[0] == 0)
+                continue;
+            const double off = std::fabs(ref.s.getStreamPosition(hh[0]) - rig.s.getStreamPosition(hh[1]));
+            positionOff = std::max(positionOff, off);
+            if (off > 1e-9)
+            {
+                positionsDiffer++;
+                if (firstPositionDiffer < 0)
+                    firstPositionDiffer = round;
+            }
+        }
         if (round == 40)
             gAllocations.store(0);
     }
@@ -1531,10 +2381,12 @@ void testRing()
            differ, rounds, firstDiffer);
     EXPECT(heardDiffer == 0, "in %d of %d rounds the frames heard before the rollback differ, "
            "first in round %d", heardDiffer, rounds, firstDiffer);
+    EXPECT(positionsDiffer == 0, "%d positions differ from the reference after the rollbacks, by up to %.3f ms, "
+           "first in round %d", positionsDiffer, positionOff * 1000, firstPositionDiffer);
     EXPECT(rolledBack >= rounds * 3 / 4, "only %d of %d inaudible plays rolled back", rolledBack,
            rounds);
     EXPECT(rig.s.getPreservePitch(ha[1]) && rig.s.getPreservePitch(hc[1]) &&
-               rig.s.getPreservePitch(hl[1]),
+               rig.s.getPreservePitch(hl[1]) && rig.s.getPreservePitch(hu[1]),
            "the switch is off on a voice that stretches");
     EXPECT(!rig.s.isValidVoiceHandle(hs[1]), "the short sound has not ended");
     EXPECT(allocations == 0, "%ld allocations in the steady rounds", allocations);
@@ -1609,6 +2461,156 @@ void testRetro()
            "the switch is off on a voice that stretches");
 }
 
+// A change placed at the playhead counts again the frames not played yet of
+// a voice played through a bus from what the checkpoint there puts back:
+// where the output of the voice is in the stream of the bus
+// (AudioSourceInstance::mBusRunStart), and how much of its block the bus has
+// played. Not from what the mix ahead left: the same positions as when the
+// change is made with nothing ahead. `now` and `retro` as in testRetro, with
+// three voices through a bus at 44.1 kHz, each started with a delay. At the
+// playhead (4096 frames, the bus at its frame 3763.2, in the block from
+// 3584) one still waits, and the mix ahead mixes it; the delay of another
+// ended in that block, at its frame 3900. Both get a change of speed. The
+// checkpoint also puts back what waits to come off a position
+// (mHeardCarry): the third voice plays at 32x in the first output latency of
+// its piece, heard at speed 1, and with the two blocks the bus reads in the
+// quantum, more is to come off its position than the quantum moves it on
+// (music only). Its position is checked too.
+void testRetroBus()
+{
+    Ring now, retro;
+    Ring *rings[2] = {&now, &retro};
+    Sound sound(NOISE, 48000, 1, 20.0);
+    sound.mRestorable = true;
+    SoLoud::Bus bus[2];
+    SoLoud::handle hbus[2], waits[2], starts[2], carries[2];
+    for (int r = 0; r < 2; r++)
+    {
+        SoLoud::Soloud &s = rings[r]->s;
+        bus[r].mBaseSamplerate = 44100;
+        hbus[r] = s.play(bus[r]);
+        auto delayed = [&](unsigned int aDelay, float aSpeed) {
+            const SoLoud::handle h = bus[r].play(sound, 1, 0, true);
+            s.setPreservePitch(h, true, gMode);
+            s.setRelativePlaySpeed(h, aSpeed);
+            s.setDelaySamples(h, aDelay);
+            s.setPause(h, false);
+            return h;
+        };
+        waits[r] = delayed(5000, 1.0f);
+        starts[r] = delayed(3900, 1.0f);
+        carries[r] = delayed(1500, 32.0f);
+    }
+    now.topUp();
+    retro.topUp();
+    const unsigned int n = now.available();
+    EXPECT(n == 4096 && n == retro.available() && now.read(n) == retro.read(n),
+           "the rings play differently before the change (%u frames)", n);
+    // Here the playhead is a checkpoint of both: `retro` mixes ahead.
+    retro.topUp();
+    const VoiceBlock busAt = voiceBlock(now.s, hbus[0]), busAhead = voiceBlock(retro.s, hbus[1]);
+    const VoiceBlock waitsAt = voiceBlock(now.s, waits[0]), waitsAhead = voiceBlock(retro.s, waits[1]);
+    const VoiceBlock startsAt = voiceBlock(now.s, starts[0]), startsAhead = voiceBlock(retro.s, starts[1]);
+    const VoiceBlock carriesAt = voiceBlock(now.s, carries[0]), carriesAhead = voiceBlock(retro.s, carries[1]);
+    const bool waitsInBusAt = waitsAt.busRunOf == hbus[0] && waitsAt.busRunEnd > busAt.blockFrom();
+    const bool waitsInBusAhead = waitsAhead.busRunOf == hbus[1] && waitsAhead.busRunEnd > busAhead.blockFrom();
+    EXPECT(!waitsInBusAt && waitsInBusAhead,
+           "the voice that waits is in the block the bus plays at the playhead (%d), or not in the one it "
+           "plays at the write head (%d): the case shows nothing", waitsInBusAt, waitsInBusAhead);
+    const double played = 512 - busAt.left();
+    const bool startsInBusAt = startsAt.busRunOf == hbus[0] && startsAt.busRunEnd > busAt.blockFrom() &&
+                               startsAt.busRunStart >= busAt.blockFrom();
+    const double startsFrom = (double)(startsAt.busRunStart - busAt.blockFrom());
+    EXPECT(startsInBusAt && startsFrom > played && startsAhead.busRunStart < busAhead.blockFrom(),
+           "the voice whose delay ended: in the block the bus plays %d, from its frame %.0f, the bus at %.1f, "
+           "from before the block at the write head %d: the case shows nothing", startsInBusAt, startsFrom,
+           played, startsAhead.busRunStart < busAhead.blockFrom());
+    EXPECT(!music() || (carriesAt.heardCarry < 0 && carriesAhead.heardCarry != carriesAt.heardCarry),
+           "the voice at 32x: %.3f ms to come off its position at the playhead, %.3f ms at the write head: "
+           "the case shows nothing", carriesAt.heardCarry * 1000, carriesAhead.heardCarry * 1000);
+    for (int r = 0; r < 2; r++)
+    {
+        rings[r]->s.setRelativePlaySpeed(waits[r], 2.5f);
+        rings[r]->s.setRelativePlaySpeed(starts[r], 2.5f);
+    }
+    now.topUp();
+    const unsigned int m = now.available();
+    EXPECT(m == retro.available() && now.read(m) == retro.read(m),
+           "the changes placed at the playhead differ from the same changes made with nothing ahead");
+    const char *const names[] = {"the voice that waits", "the voice whose delay ended", "the voice at 32x"};
+    const SoLoud::handle *voices[] = {waits, starts, carries};
+    for (int i = 0; i < 3; i++)
+    {
+        const double at = now.s.getStreamPosition(voices[i][0]), ahead = retro.s.getStreamPosition(voices[i][1]);
+        EXPECT(std::fabs(at - ahead) <= 1e-9,
+               "%s: the position %.3f ms off the one with the change made with nothing ahead", names[i],
+               (ahead - at) * 1000);
+    }
+}
+
+// A change placed at the playhead counts the frames not played yet of a
+// voice moved to another bus (Bus::annexSound()) from what the checkpoint
+// there puts back: what it gave the bus it left, which still plays it, and
+// not the bus the mix ahead has it in (AudioSourceInstance::mBusRunOf).
+// `now` and `retro` as in testRetro. The bus it leaves runs at 2 kHz: its
+// first block lasts 12288 frames of the mix, and at the playhead (8192)
+// 4096 of them, all of the voice, are left to play. The voice waits out a
+// delay in the bus it is moved to until 2048 frames after the playhead.
+void testRetroMoved()
+{
+    Ring now, retro;
+    Ring *rings[2] = {&now, &retro};
+    Sound sound(NOISE, 48000, 1, 20.0);
+    sound.mRestorable = true;
+    SoLoud::Bus from[2], to[2];
+    SoLoud::handle hfrom[2], hto[2], h[2];
+    for (int r = 0; r < 2; r++)
+    {
+        SoLoud::Soloud &s = rings[r]->s;
+        from[r].mBaseSamplerate = 2000;
+        to[r].mBaseSamplerate = 48000;
+        hfrom[r] = s.play(from[r]);
+        hto[r] = s.play(to[r]);
+        h[r] = from[r].play(sound, 1, 0, true);
+        s.setPreservePitch(h[r], true, gMode);
+        s.setPause(h[r], false);
+    }
+    for (int round = 0; round < 2; round++)
+    {
+        for (int r = 0; r < 2; r++)
+        {
+            rings[r]->topUp();
+            rings[r]->read(rings[r]->available());
+        }
+        if (round > 0)
+            break;
+        for (int r = 0; r < 2; r++)
+        {
+            rings[r]->s.setDelaySamples(h[r], 4096 + 2048);
+            to[r].annexSound(h[r]);
+        }
+    }
+    // Here the playhead is a checkpoint of both: `retro` mixes ahead.
+    retro.topUp();
+    const VoiceBlock fromAt = voiceBlock(now.s, hfrom[0]);
+    const VoiceBlock at = voiceBlock(now.s, h[0]), ahead = voiceBlock(retro.s, h[1]);
+    EXPECT(at.busRunOf == hfrom[0] && at.busRunEnd > fromAt.blockFrom() && fromAt.left() > 0,
+           "at the playhead the voice is not in the block the bus it left plays (of %u, to %llu, %.1f frames "
+           "left): the case shows nothing", at.busRunOf, at.busRunEnd, fromAt.left());
+    EXPECT(ahead.busRunOf == hto[1] && ahead.busRunStart >= 8192,
+           "at the write head the voice is not in the bus it was moved to (of %u, from %llu): the case shows "
+           "nothing", ahead.busRunOf, ahead.busRunStart);
+    for (int r = 0; r < 2; r++)
+        rings[r]->s.setRelativePlaySpeed(h[r], 2.5f);
+    now.topUp();
+    const unsigned int m = now.available();
+    EXPECT(m == retro.available() && now.read(m) == retro.read(m),
+           "the change placed at the playhead differs from the same change made with nothing ahead");
+    const double posAt = now.s.getStreamPosition(h[0]), posAhead = retro.s.getStreamPosition(h[1]);
+    EXPECT(std::fabs(posAt - posAhead) <= 1e-9,
+           "the position %.3f ms off the one with the change made with nothing ahead", (posAhead - posAt) * 1000);
+}
+
 // The checkpoints reuse a snapshot left by a voice that has ended only when
 // it has room for all a stretch can hold in its format. One taken at speed 1,
 // when the stretch holds nothing, would be too small once the speed changes:
@@ -1639,9 +2641,9 @@ void testSpares()
     gAllocations.store(0);
     for (int i = 0; i < 20; i++)
     {
-        gCountAllocations.store(true);
+        countAllocations(true);
         ring.topUp();
-        gCountAllocations.store(false);
+        countAllocations(false);
         ring.read(1024);
     }
     const long allocations = gAllocations.load();
@@ -1680,9 +2682,9 @@ void testSparesMany()
         gAllocations.store(0);
         for (int i = 0; i < aRounds; i++)
         {
-            gCountAllocations.store(true);
+            countAllocations(true);
             aRing.topUp();
-            gCountAllocations.store(false);
+            countAllocations(false);
             aRing.read(1024);
         }
         return gAllocations.load();
@@ -1843,9 +2845,9 @@ long mixCounted(Ring &aRing, int aRounds)
     gAllocations.store(0);
     for (int i = 0; i < aRounds; i++)
     {
-        gCountAllocations.store(true);
+        countAllocations(true);
         aRing.topUp();
-        gCountAllocations.store(false);
+        countAllocations(false);
         aRing.read(1024);
     }
     return gAllocations.load();
@@ -2267,11 +3269,12 @@ struct Case { const char *mName; void (*mRun)(); };
 const Case kCases[] = {
     {"api", testApi}, {"group", testGroup}, {"same", testSame}, {"duration", testDuration},
     {"pitch", testPitch}, {"doppler", testDoppler}, {"position", testPosition},
-    {"seek", testSeek}, {"loop", testLoop}, {"end", testEnd},
+    {"heard", testHeard}, {"steady", testSteady}, {"dropped", testDropped}, {"carry", testCarry}, {"recount", testRecount}, {"seek", testSeek}, {"loop", testLoop}, {"end", testEnd},
     {"starved", testStarved}, {"starved-tail", testStarvedTail},
     {"stop", testStop}, {"switch", testSwitch},
     {"format", testFormat}, {"onset", testOnset}, {"alloc", testAlloc},
-    {"ring", testRing}, {"retro", testRetro}, {"spares", testSpares},
+    {"ring", testRing}, {"retro", testRetro}, {"retrobus", testRetroBus}, {"retromoved", testRetroMoved},
+    {"spares", testSpares},
     {"spares-many", testSparesMany}, {"install", testInstall},
     {"spares-race", testSparesRace}, {"spares-free", testSparesFree},
 };

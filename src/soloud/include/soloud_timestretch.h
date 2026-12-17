@@ -67,6 +67,7 @@ namespace SoLoud
 		unsigned int mPendingMode;
 		unsigned int mFadeInLeft;
 		bool mFadeInWanted;
+		double mPositionShift;
 	};
 
 	// Changes the duration of audio and keeps its pitch: pitch-synchronous
@@ -166,6 +167,27 @@ namespace SoLoud
 		// already written to aDst. The source is read in the middle of a
 		// read(), when what the stretch held has run short. 0 otherwise.
 		unsigned int givenInRead() const { return mGiven; }
+		// The seconds of the source heard beyond what the engine counts,
+		// since the last call, which starts them again from 0. The engine
+		// counts the position of a voice as its speed times the time, each
+		// output frame of the stretch as aSpeed source frames (as one while
+		// it drains, when the resampler applies the speed). The MusicStretch
+		// plays the first 60 ms of each piece at speed 1, and a change of
+		// speed is heard 60 ms later: the engine takes these seconds after
+		// each read() and drain(), and adds them to the position as the
+		// frames given play, which keeps it on what is heard, as exactly as
+		// the MusicStretch knows what it gives. Beyond the speeds it plays
+		// (MusicStretch::clampSpeed()) the position goes on at the speed. 0
+		// with the speech algorithm. reset() drops them, as a seek sets the
+		// position.
+		double takePositionShift();
+		// The seconds to add to what takePositionShift() gave for aFrames
+		// frames given that the resampler has not played yet, which the
+		// engine counts aNew source frames each from now on, where they were
+		// counted aOld each: the speed of the voice changes, or the resampler
+		// applies it again (switched off: aNew is 1) or no longer (switched
+		// on: aOld is 1). 0 with the speech algorithm.
+		double recountShift(double aOld, double aNew, double aFrames) const;
 
 		// Writes up to aFrames frames of the source played aSpeed times
 		// faster, channel c at aDst + c * aStride; aDst has room for
@@ -254,6 +276,10 @@ namespace SoLoud
 		// all been given, and no silence follows its input.
 		void handOver();
 		int produceMusic(double aSpeed, ReadFunction aRead, void *aUserData);
+		// After the MusicStretch has given aFrames frames, heard from source
+		// frame aHeard on (MusicStretch::heardFrame()), which the engine
+		// counts aCount source frames each.
+		void shiftPosition(double aHeard, unsigned int aFrames, double aCount);
 		// Fades in frames aFrom to aTo of aDst while mFadeInLeft says so.
 		void fadeIn(float *aDst, unsigned int aStride, unsigned int aFrom,
 			unsigned int aTo, unsigned int aChannels);
@@ -326,6 +352,8 @@ namespace SoLoud
 		// with the next frame of the source.
 		unsigned int mFadeInLeft;
 		bool mFadeInWanted;
+		// See takePositionShift(), in seconds.
+		double mPositionShift;
 	};
 }
 

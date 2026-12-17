@@ -137,6 +137,12 @@ namespace SoLoud
 			return NOT_IMPLEMENTED;
 		voice->mPreservePitch = true;
 		voice->mStretches = stretches;
+		// What the resampler has not played yet was counted one source
+		// frame each, as it applied the speed: the mixer counts it at the
+		// speed now (TimeStretch::recountShift()).
+		if (stretches && voice->mDeclickAction != AudioSourceInstance::DECLICK_STARVED)
+			voice->mHeardShift += stretch->recountShift(1, voice->mSetRelativePlaySpeed,
+				unplayedFrames_internal(voice, false));
 		// A source that takes its format from its data may not know it yet:
 		// the stretch takes it from the first read.
 		voice->mStretchFormatPending = !stretches;
@@ -251,6 +257,13 @@ namespace SoLoud
 			// gives what it holds, as it is, and is kept for the voice.
 			if (voice->mPreservePitch)
 			{
+				// What the stretch has given and the resampler has not
+				// played yet was counted at the speed: the mixer counts it
+				// one source frame each now (TimeStretch::recountShift()).
+				if (voice->mStretches && voice->mTimeStretch != NULL &&
+					voice->mDeclickAction != AudioSourceInstance::DECLICK_STARVED)
+					voice->mHeardShift += voice->mTimeStretch->recountShift(
+						voice->mSetRelativePlaySpeed, 1, unplayedFrames_internal(voice, false));
 				voice->mPreservePitch = false;
 				voice->mStretches = false;
 				voice->mStretchFormatPending = false;
@@ -520,6 +533,10 @@ namespace SoLoud
 			{
 				voice->mResampleData[0] = voice->mResampleData[1] = NULL;
 				voice->mLeftoverSamples = voice->mSrcOffset = 0;
+				// ###### flutter_soloud local patch (time stretch) ######
+				// The rest of the block is never played: what the stretch
+				// moves the position by for it does not apply.
+				voice->mHeardShift = 0;
 				return;
 			}
 			for (unsigned int k = 0; k < 2; ++k)

@@ -8,8 +8,8 @@
 # NaN and infinities, the speed limits, format changes of the source, reset,
 # what the stretch still gives when its source runs out, snapshots, no
 # allocation after init(); for the music algorithm also onsets, chords, high
-# tones, channels, silence and gaps in the source and the change of
-# algorithm.
+# tones, channels, silence and gaps in the source, the change of algorithm
+# and the frame of the source heard at each output frame.
 #
 # Device: none. Assets: none.
 #
@@ -21,7 +21,7 @@
 # music-length, music-onset, music-pitch, music-high, music-channels,
 # music-end, music-silence, music-changes, music-drain, music-switch, music-gap,
 # music-format, music-held, music-given, music-snapshot, music-alloc,
-# music-bad) runs only that case. Works on macOS and Linux.
+# music-bad, music-heard) runs only that case. Works on macOS and Linux.
 
 set -e
 

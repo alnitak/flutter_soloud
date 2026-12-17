@@ -2128,6 +2128,143 @@ namespace SoLoud
 
 
 
+	// ###### flutter_soloud local patch (time stretch) ######
+	// The positions left in the block of the resampler of aVoice. It has
+	// positions left in the block only while it has output left to write
+	// from it (see mixBus_internal()). A voice whose channel was taken drops
+	// the rest of its block when it gets one again
+	// (mapResampleBuffers_internal()).
+	static double unplayedInBlock(const AudioSourceInstance *aVoice)
+	{
+		if (aVoice->mLeftoverSamples == 0 || aVoice->mResampleData[0] == NULL ||
+			aVoice->mSrcOffset >= (unsigned int)SAMPLE_GRANULARITY * FIXPOINT_FRAC_MUL)
+			return 0;
+		return (double)((unsigned int)SAMPLE_GRANULARITY * FIXPOINT_FRAC_MUL - aVoice->mSrcOffset) /
+			(double)FIXPOINT_FRAC_MUL;
+	}
+
+	// ###### flutter_soloud local patch (time stretch) ######
+	// The output of aVoice goes into the frames aFrom to aTo of the stream
+	// of the bus aBus (0: the main mix, which keeps none). Its run there
+	// goes on when it starts where the last one ended, and starts there
+	// otherwise (AudioSourceInstance::mBusRunStart).
+	static void markBusRun(AudioSourceInstance *aVoice, unsigned int aBus,
+		unsigned long long aFrom, unsigned long long aTo)
+	{
+		if (aBus == 0)
+		{
+			aVoice->mBusRunOf = 0;
+			return;
+		}
+		if (aVoice->mBusRunOf != aBus || aVoice->mBusRunEnd != aFrom)
+		{
+			aVoice->mBusRunOf = aBus;
+			aVoice->mBusRunStart = aFrom;
+		}
+		aVoice->mBusRunEnd = aTo;
+	}
+
+	double Soloud::unplayedFrames_internal(const AudioSourceInstance *aVoice, bool aInBuses)
+	{
+		double frames = unplayedInBlock(aVoice);
+		if (!aInBuses)
+			return frames;
+		// A bus mixes its voices a block of its own at a time
+		// (BusInstance::getAudio()), and plays its stream into the bus it
+		// plays through, or into the main mix. The frames of its stream
+		// left in its block, and those it has played into a bus that has
+		// not played them yet, have not been heard. Those that hold the
+		// output of aVoice count, each as aVoice->mSamplerate / the bus's
+		// frames. The buses are those the output went into
+		// (AudioSourceInstance::mBusRunOf), which annexSound() does not
+		// change: what a voice moved to another bus has given the one it
+		// left plays there. Counted from the bus that plays into the main
+		// mix down: what a bus has played and is not heard yet depends on
+		// the bus it plays into.
+		enum { MAX_DEPTH = 8 };
+		const AudioSourceInstance *chain[MAX_DEPTH + 1];
+		unsigned int depth = 0;
+		chain[0] = aVoice;
+		while (depth < MAX_DEPTH && chain[depth]->mBusRunOf != 0)
+		{
+			const int ch = getVoiceFromHandle_internal(chain[depth]->mBusRunOf);
+			if (ch < 0 || mVoice[ch] == NULL || !(mVoice[ch]->mSamplerate > 0))
+				break;
+			depth++;
+			chain[depth] = mVoice[ch];
+		}
+		// Of the stream of chain[i], the frames played and not heard yet,
+		// in its own frames: none for the one that plays into the main mix.
+		double unheard = 0;
+		unsigned int i;
+		for (i = depth; i > 0; i--)
+		{
+			const AudioSourceInstance *bus = chain[i];
+			const AudioSourceInstance *voice = chain[i - 1];
+			// The frames of the stream of the bus not heard yet, and those of
+			// them that hold the output of the voice.
+			const double end = (double)bus->mBlocksRead * (double)SAMPLE_GRANULARITY;
+			const double from = end - unplayedInBlock(bus) - unheard;
+			const double runStart = (double)voice->mBusRunStart;
+			const double runEnd = (double)voice->mBusRunEnd;
+			const double start = runStart > from ? runStart : from;
+			const double stop = runEnd < end ? runEnd : end;
+			const double held = stop > start ? stop - start : 0;
+			unheard = held * ((double)voice->mSamplerate / (double)bus->mSamplerate);
+		}
+		return frames + unheard;
+	}
+
+	// ###### flutter_soloud local patch (time stretch) ######
+	// The resampler has moved from aOffsetBefore to the voice's mSrcOffset
+	// in its block: the part of mHeardShift for those positions goes to the
+	// position, all of it once the block has been played. Not while the
+	// voice is starved: its position holds at the end of its source's audio.
+	// Never below where the position was before the mixer moved it on for
+	// this pass: the rest waits in mHeardCarry, which comes off with what
+	// follows first. For a voice mixed directly the part is never as low,
+	// as the frames of the pass make heard at least nothing; a voice played
+	// through a bus spends the part of a whole block of the bus as the bus
+	// reads it.
+	static void spendHeardShift(AudioSourceInstance *aVoice, unsigned int aOffsetBefore)
+	{
+		const double shift = aVoice->mHeardShift;
+		if (shift == 0)
+			return;
+		const unsigned int end = (unsigned int)SAMPLE_GRANULARITY * FIXPOINT_FRAC_MUL;
+		double part = shift;
+		if (aOffsetBefore < end && aVoice->mSrcOffset < end)
+			part = shift * (double)(aVoice->mSrcOffset - aOffsetBefore) / (double)(end - aOffsetBefore);
+		aVoice->mHeardShift = shift - part;
+		if (aVoice->mDeclickAction == AudioSourceInstance::DECLICK_STARVED)
+			return;
+		part += aVoice->mHeardCarry;
+		aVoice->mHeardCarry = 0;
+		const double room = aVoice->mStreamPosition - aVoice->mPositionFloor;
+		if (part < -room)
+		{
+			const double use = room > 0 ? -room : 0;
+			aVoice->mHeardCarry = part - use;
+			part = use;
+		}
+		aVoice->mStreamPosition += part;
+	}
+
+	// ###### flutter_soloud local patch (time stretch) ######
+	// The mixer moves the voice's position on by aStep for this pass: what
+	// is in mHeardCarry comes off it, as much as the step allows.
+	static void stepPosition(AudioSourceInstance *aVoice, double aStep)
+	{
+		aVoice->mPositionFloor = aVoice->mStreamPosition;
+		aVoice->mStreamPosition += aStep;
+		const double carry = aVoice->mHeardCarry;
+		if (carry == 0)
+			return;
+		const double use = carry < -aStep ? -aStep : carry;
+		aVoice->mHeardCarry = carry - use;
+		aVoice->mStreamPosition += use;
+	}
+
 	void panAndExpand(AudioSourceInstance *aVoice, float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize, float *aScratch, unsigned int aChannels)
 	{
 		if (aSamplesToRead == 0)
@@ -2961,6 +3098,17 @@ namespace SoLoud
 		{
 			memset(aBuffer + j * aBufferSize, 0, sizeof(float) * aSamplesToRead);
 		}
+		// ###### flutter_soloud local patch (time stretch) ######
+		// Where the block of the bus these voices are mixed into starts in
+		// the stream of the bus: it is the block the bus has read last
+		// (see AudioSourceInstance::mBusRunStart).
+		unsigned long long busBlockFrom = 0;
+		if (aBus != 0)
+		{
+			const int busVoice = getVoiceFromHandle_internal(aBus);
+			if (busVoice >= 0 && mVoice[busVoice] != NULL && mVoice[busVoice]->mBlocksRead > 0)
+				busBlockFrom = (unsigned long long)(mVoice[busVoice]->mBlocksRead - 1) * SAMPLE_GRANULARITY;
+		}
 
 		// Accumulate sound sources		
 		for (i = 0; i < mActiveVoiceCount; i++)
@@ -3002,9 +3150,15 @@ namespace SoLoud
 					unsigned int k;
 					for (k = 0; k < voice->mChannels; k++)
 					{
-						memset(aScratch + k * aBufferSize, 0, sizeof(float) * outofs); 
+						memset(aScratch + k * aBufferSize, 0, sizeof(float) * outofs);
 					}
-				}												
+				}
+				// ###### flutter_soloud local patch (time stretch) ######
+				// Its output goes into this block of the bus from outofs on,
+				// unless its delay takes all of it
+				// (AudioSourceInstance::mBusRunStart).
+				if (outofs < aSamplesToRead)
+					markBusRun(voice, aBus, busBlockFrom + outofs, busBlockFrom + aSamplesToRead);
 				// ###### flutter_soloud local patch (fade in) ######
 				// The samples of this pass before the voice starts.
 				const unsigned int startOfs = outofs;
@@ -3114,6 +3268,8 @@ namespace SoLoud
 						{
 							break;
 						}
+						// ###### flutter_soloud local patch (time stretch) ######
+						voice->mBlocksRead++;
 
 						// Get a block of source data
 
@@ -3301,7 +3457,10 @@ namespace SoLoud
 					outofs += writesamples;
 
 					// Move source pointer onwards (writesamples may be zero)
+					// ###### flutter_soloud local patch (time stretch) ######
+					const unsigned int offsetBefore = voice->mSrcOffset;
 					voice->mSrcOffset += writesamples * step_fixed;
+					spendHeardShift(voice, offsetBefore);
 				}
 				
 				// If the resampler loop exited early (e.g. no resample buffer),
@@ -3396,6 +3555,10 @@ namespace SoLoud
 						voice->mDelaySamples = 0;
 					}
 				}
+				// ###### flutter_soloud local patch (time stretch) ######
+				// As in the audible branch.
+				if (outofs < aSamplesToRead)
+					markBusRun(voice, aBus, busBlockFrom + outofs, busBlockFrom + aSamplesToRead);
 
 				// Scheduled absolute-time stop (scheduleStopAt): ticking
 				// voices produce no audible output, so counting down here
@@ -3428,6 +3591,8 @@ namespace SoLoud
 						{
 							break;
 						}
+						// ###### flutter_soloud local patch (time stretch) ######
+						voice->mBlocksRead++;
 
 						// Get a block of source data
 
@@ -3519,7 +3684,10 @@ namespace SoLoud
 					outofs += writesamples;
 
 					// Move source pointer onwards (writesamples may be zero)
+					// ###### flutter_soloud local patch (time stretch) ######
+					const unsigned int offsetBefore = voice->mSrcOffset;
 					voice->mSrcOffset += writesamples * step_fixed;
+					spendHeardShift(voice, offsetBefore);
 				}
 
 				// clear voice if the sound is over
@@ -3669,6 +3837,10 @@ namespace SoLoud
 				{
 					mResampleDataOwner[found]->mResampleData[0] = 0;
 					mResampleDataOwner[found]->mResampleData[1] = 0;
+					// ###### flutter_soloud local patch (time stretch) ######
+					// The rest of its block is never played: what the
+					// stretch moves the position by for it does not apply.
+					mResampleDataOwner[found]->mHeardShift = 0;
 				}
 				mResampleDataOwner[found] = voice;
 				live[found] |= 1;
@@ -3873,6 +4045,9 @@ namespace SoLoud
 		for (i = 0; i < (signed)mHighestVoice; i++)
 		{
 			positionStep[i] = 0;
+			// ###### flutter_soloud local patch (time stretch) ######
+			if (mVoice[i])
+				mVoice[i]->mPositionSet = false;
 			if (mVoice[i] && !(mVoice[i]->mFlags & AudioSourceInstance::PAUSED))
 			{
 				float volume[2];
@@ -3885,11 +4060,6 @@ namespace SoLoud
 				}
 
 				mVoice[i]->mStreamTime += buffertime;
-				// ###### flutter_soloud local patch (starved voice) ######
-				// The position of a starved voice is at the end of its
-				// source's audio already.
-				if (mVoice[i]->mDeclickAction != AudioSourceInstance::DECLICK_STARVED)
-					positionStep[i] = (double)buffertime * (double)mVoice[i]->mOverallRelativePlaySpeed;
 
 				// TODO: this is actually unstable, because mStreamTime depends on the relative
 				// play speed.
@@ -3898,6 +4068,17 @@ namespace SoLoud
 					float speed = mVoice[i]->mRelativePlaySpeedFader.get(mVoice[i]->mStreamTime);
 					setVoiceRelativePlaySpeed_internal(i, speed);
 				}
+
+				// ###### flutter_soloud local patch (starved voice) ######
+				// The position of a starved voice is at the end of its
+				// source's audio already.
+				// ###### flutter_soloud local patch (position step after the speed fader) ######
+				// At the speed the fader has just set: the mixer plays this
+				// pass at it, as after a change made between two passes, and
+				// the time stretch counts the frames it gives in the pass at
+				// it too (TimeStretch::takePositionShift()).
+				if (mVoice[i]->mDeclickAction != AudioSourceInstance::DECLICK_STARVED)
+					positionStep[i] = (double)buffertime * (double)mVoice[i]->mOverallRelativePlaySpeed;
 
 				volume[0] = mVoice[i]->mOverallVolume;
 				if (mVoice[i]->mVolumeFader.mActive > 0)
@@ -4014,7 +4195,7 @@ namespace SoLoud
 				// its position holds, as its audio does, until the bus
 				// resumes.
 				if (mVoice[i] && mixed[i] && !isHeldByBus_internal(i))
-					mVoice[i]->mStreamPosition += positionStep[i];
+					stepPosition(mVoice[i], positionStep[i]);
 				// ###### flutter_soloud local patch (unmixed voice replay) ######
 				// replayJournal_internal winds the clocks back and adds delay
 				// for whole quanta before a voice was inserted. Even when a
@@ -4024,7 +4205,7 @@ namespace SoLoud
 				else if (mRemixing && mVoice[i] && positionStep[i] > 0 &&
 				         mVoice[i]->mStreamTime < 0.5 / mSamplerate)
 				{
-					mVoice[i]->mStreamPosition += positionStep[i];
+					stepPosition(mVoice[i], positionStep[i]);
 					unsigned int &delay = mVoice[i]->mDelaySamples;
 					delay = delay > aSamples ? delay - aSamples : 0;
 				}

@@ -240,6 +240,12 @@ namespace SoLoud
 		// Whether the voice had a time stretch at capture time. A voice keeps
 		// the one it is given until it ends.
 		bool mStretchLive;
+		double mHeardShift;
+		double mHeardCarry;
+		unsigned int mBlocksRead;
+		unsigned long long mBusRunStart;
+		unsigned long long mBusRunEnd;
+		unsigned int mBusRunOf;
 		time mStreamTime;
 		time mStreamPosition;
 		// Faders are POD and must be copied by value, never re-created:

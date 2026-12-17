@@ -148,6 +148,14 @@ namespace SoLoud
 		mStretches = false;
 		mStretchFormatPending = false;
 		mStretchDrained = 0;
+		mHeardShift = 0;
+		mPositionSet = false;
+		mPositionFloor = 0;
+		mHeardCarry = 0;
+		mBlocksRead = 0;
+		mBusRunStart = 0;
+		mBusRunEnd = 0;
+		mBusRunOf = 0;
 	}
 
 	// ###### flutter_soloud local patch (filter tail) ######
@@ -185,6 +193,15 @@ namespace SoLoud
 		mChannels = aSource.mChannels;
 		mStreamTime = 0.0f;
 		mStreamPosition = 0.0f;
+		// ###### flutter_soloud local patch (time stretch) ######
+		mHeardShift = 0;
+		mPositionSet = false;
+		mPositionFloor = 0;
+		mHeardCarry = 0;
+		mBlocksRead = 0;
+		mBusRunStart = 0;
+		mBusRunEnd = 0;
+		mBusRunOf = 0;
 		mLoopPoint = aSource.mLoopPoint;
 		mLoopEndPoint = 0;
 		mSourceSamplePosition = 0;

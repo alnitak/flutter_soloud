@@ -3,7 +3,8 @@
 # (Soloud::setPreservePitch(), test/common/preserve_pitch_test.cpp), with the
 # speech algorithm and then the music one: the switch on every kind of voice
 # and on a group, the change of algorithm, speed 1 as it is, duration,
-# pitch, Doppler, position, seek, loops (their position and loop fade), the
+# pitch, Doppler, position, which follows what is heard with the music one
+# and never goes back, seek, loops (their position and loop fade), the
 # end of a voice, a source without data and the fade after what the stretch
 # holds, a scheduled stop, the switch while the voice plays, a source that
 # takes its format from its data, from its first frame, no allocation while
@@ -20,10 +21,11 @@
 # --asan builds with AddressSanitizer and UndefinedBehaviorSanitizer.
 # --strict (passed to the test) makes checks marked KNOWN BUG fail the run.
 # --speech or --music (passed to the test) runs one algorithm only. A
-# case name (api, group, same, duration, pitch, doppler, position, seek, loop,
-# end, starved, starved-tail, stop, switch, format, onset, alloc, ring,
-# retro, spares, spares-many, install, spares-race, spares-free) runs only
-# that case.
+# case name (api, group, same, duration, pitch, doppler, position, heard,
+# steady, dropped, carry, recount, seek, loop, end, starved, starved-tail,
+# stop, switch, format, onset, alloc, ring, retro, retrobus, retromoved,
+# spares, spares-many, install, spares-race, spares-free) runs only that
+# case.
 #
 # Built with SOLOUD_LIFECYCLE_TEST_HOOKS, for the test barriers
 # (src/device_lifecycle_test_hooks.h), which no shipping build defines.

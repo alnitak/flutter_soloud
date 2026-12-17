@@ -3800,14 +3800,13 @@ interface class SoLoud {
   ///   high notes stay clean. It costs more CPU and memory (see below).
   ///   Each time it starts (when the sound starts, after a seek, when it is
   ///   turned on or comes from the speech mode, after a stream has run out
-  ///   of data) the next 60 ms of the sound play at speed 1. From the first
-  ///   start what is heard is 60 ms × (1 − speed) of the sound ahead of
-  ///   [getPosition] (behind it above speed 1: 30 ms at 1.5x), and each later
-  ///   start without a seek adds as much. A sound ends
-  ///   60 ms × (1 − 1 / speed) later (30 ms later at 2x, 60 ms earlier at
-  ///   0.5x). Below 0.5x tones blur a little, as in a chorus, and above 4x
-  ///   short sounds such as drum hits can be lost. Above 64x it plays at
-  ///   64x, while [getPosition] goes on at the speed set.
+  ///   of data) the next 60 ms of the sound play at speed 1, and a change of
+  ///   speed is heard 60 to 85 ms later (more below 44.1 kHz): [getPosition]
+  ///   follows what is heard. A sound ends 60 ms × (1 − 1 / speed) later
+  ///   (30 ms later at 2x, 60 ms earlier at 0.5x). Below 0.5x tones blur a
+  ///   little, as in a chorus, and above 4x short sounds such as drum hits
+  ///   can be lost. Above 64x it plays at 64x, and below 1/64x at 1/64x,
+  ///   while [getPosition] goes on at the speed set.
   ///
   /// Turn it on while the sound is paused, before it is heard:
   ///
@@ -3846,8 +3845,8 @@ interface class SoLoud {
   ///   restarts, and in a buffer stream that keeps its data
   ///   (`BufferingType.preserved`) or repeats, [getPosition] can be up to
   ///   about 31 ms of the sound further ahead of what is heard than without
-  ///   it; with the music mode up to about 180 ms up to 2x, 220 ms at 4x and
-  ///   0.3 s at 8x (at 44.1 or 48 kHz).
+  ///   it; with the music mode up to about 160 ms at 1x, 240 ms at 2x,
+  ///   0.4 s at 4x and 0.75 s at 8x (at 44.1 or 48 kHz).
   /// - **Pitch shift filter**: do not use its `timeStretch` on the same
   ///   sound (`sound.filters.pitchShiftFilter.timeStretch(handle, speed)`):
   ///   with [preserve] on, it moves the pitch, an octave down at 2x.

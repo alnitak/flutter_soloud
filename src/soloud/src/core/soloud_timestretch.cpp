@@ -130,6 +130,11 @@ namespace SoLoud
 				memset(aDst + (size_t)c * aStride, 0, sizeof(float) * aDone);
 			aWritten = aChannels;
 		}
+
+		double finiteOr0(double a)
+		{
+			return a > -1e300 && a < 1e300 ? a : 0;
+		}
 	}
 
 	TimeStretchSnapshot::TimeStretchSnapshot()
@@ -152,6 +157,7 @@ namespace SoLoud
 		mPendingMode = TimeStretch::SPEECH;
 		mFadeInLeft = 0;
 		mFadeInWanted = false;
+		mPositionShift = 0;
 	}
 
 	TimeStretchSnapshot::~TimeStretchSnapshot()
@@ -188,6 +194,7 @@ namespace SoLoud
 		mMusicActive = false;
 		mFadeInLeft = 0;
 		mFadeInWanted = false;
+		mPositionShift = 0;
 		clearState();
 	}
 
@@ -223,6 +230,7 @@ namespace SoLoud
 		if (mMusic != 0)
 			mMusic->reset();
 		clearState();
+		mPositionShift = 0;
 		if (!supports(aMaxSamplerate, aMaxChannels))
 			return INVALID_PARAMETER;
 
@@ -313,6 +321,7 @@ namespace SoLoud
 	void TimeStretch::reset()
 	{
 		clearState();
+		mPositionShift = 0;
 		if (mMusic != 0)
 			mMusic->reset();
 		// Empty, the stretch takes the algorithm set last.
@@ -486,6 +495,10 @@ namespace SoLoud
 		// plays stretched again.
 		if (mMusicActive && aRead != 0)
 			mMusic->resume();
+		// What the engine counts of the source for each frame given, at the
+		// speed the MusicStretch plays: beyond it the position goes on at
+		// the speed, without the steps a block of the resampler would make.
+		const double count = MusicStretch::clampSpeed(aSpeed);
 
 		unsigned int done = 0;
 		unsigned int written = 0;
@@ -541,9 +554,11 @@ namespace SoLoud
 			if (mMusicActive)
 			{
 				addChannels(aDst, aStride, done, written, mChannels);
+				const double heard = mMusic->heardFrame();
 				const unsigned int k = mMusic->give(aDst, aStride, done, aFrames - done);
 				if (k > 0)
 				{
+					shiftPosition(heard, k, count);
 					done += k;
 					continue;
 				}
@@ -788,9 +803,35 @@ namespace SoLoud
 		if (aDst == 0 || aFrames == 0)
 			return 0;
 		mGiven = 0;
+		const double heard = mMusic->heardFrame();
 		const unsigned int done = mMusic->drain(aDst, aStride, 0, aFrames);
+		// The resampler applies the speed to what the stretch gives now: the
+		// engine counts each frame as one of the source, and the stretched
+		// frames still to give hold more.
+		shiftPosition(heard, done, 1.0);
 		fadeIn(aDst, aStride, 0, done, mChannels);
 		return done;
+	}
+
+	double TimeStretch::recountShift(double aOld, double aNew, double aFrames) const
+	{
+		if (!mMusicActive || !(mSamplerate > 0) || !(aFrames > 0))
+			return 0;
+		return -(MusicStretch::clampSpeed(aNew) - MusicStretch::clampSpeed(aOld)) * aFrames /
+			(double)mSamplerate;
+	}
+
+	double TimeStretch::takePositionShift()
+	{
+		const double shift = mPositionShift;
+		mPositionShift = 0;
+		return shift;
+	}
+
+	void TimeStretch::shiftPosition(double aHeard, unsigned int aFrames, double aCount)
+	{
+		if (mSamplerate > 0)
+			mPositionShift += (mMusic->heardFrame() - aHeard - (double)aFrames * aCount) / (double)mSamplerate;
 	}
 
 	void TimeStretch::append(unsigned int aFrames)
@@ -1001,6 +1042,7 @@ namespace SoLoud
 		aState->mPendingMode = mPendingMode;
 		aState->mFadeInLeft = mFadeInLeft;
 		aState->mFadeInWanted = mFadeInWanted;
+		aState->mPositionShift = mPositionShift;
 		float *d = aState->mData;
 		unsigned int c;
 		if (mConfigured)
@@ -1028,6 +1070,7 @@ namespace SoLoud
 				m->mPendingMode = mPendingMode;
 				m->mFadeInLeft = mFadeInLeft;
 				m->mFadeInWanted = mFadeInWanted;
+				m->mPositionShift = mPositionShift;
 			}
 			return m;
 		}
@@ -1062,6 +1105,7 @@ namespace SoLoud
 			m->mPendingMode = mPendingMode;
 			m->mFadeInLeft = mFadeInLeft;
 			m->mFadeInWanted = mFadeInWanted;
+			m->mPositionShift = mPositionShift;
 			return true;
 		}
 		if (aState == 0 || aState->mKind != &gSnapshotKind)
@@ -1101,6 +1145,7 @@ namespace SoLoud
 			}
 			mFadeInLeft = umin(m->mFadeInLeft, (unsigned int)BLOCK);
 			mFadeInWanted = m->mFadeInWanted;
+			mPositionShift = finiteOr0(m->mPositionShift);
 			return true;
 		}
 		if (aSnapshot == 0 || aSnapshot->mKind != &gSnapshotKind || mIn == 0)
@@ -1129,6 +1174,7 @@ namespace SoLoud
 			mPassChannels = aState->mPassChannels;
 			mFadeInLeft = umin(aState->mFadeInLeft, (unsigned int)BLOCK);
 			mFadeInWanted = aState->mFadeInWanted;
+			mPositionShift = finiteOr0(aState->mPositionShift);
 			return true;
 		}
 		if (!setFormat(aState->mSamplerate, aState->mChannels, false) ||
@@ -1148,6 +1194,7 @@ namespace SoLoud
 		mErr = aState->mErr == aState->mErr ? aState->mErr : 0;
 		mFadeInLeft = umin(aState->mFadeInLeft, (unsigned int)BLOCK);
 		mFadeInWanted = aState->mFadeInWanted;
+		mPositionShift = finiteOr0(aState->mPositionShift);
 		for (c = 0; c < mChannels; c++, d += mNIn)
 			copyFloats(in(c), d, (unsigned int)mNIn);
 		for (c = 0; c < mChannels; c++, d += mNOut)

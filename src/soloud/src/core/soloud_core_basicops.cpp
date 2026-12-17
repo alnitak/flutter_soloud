@@ -630,9 +630,12 @@ namespace SoLoud
 				if (mVoice[ch]->mFilter[slot])
 					mVoice[ch]->mFilter[slot]->dropDelayedAudio();
 			// ###### flutter_soloud local patch (time stretch) ######
-			// And what the time stretch holds.
+			// And what the time stretch holds, and what it was to move
+			// the position by.
 			if (mVoice[ch]->mTimeStretch)
 				mVoice[ch]->mTimeStretch->reset();
+			mVoice[ch]->mHeardShift = 0;
+			mVoice[ch]->mHeardCarry = 0;
 		}
 		// ###### flutter_soloud local patch (retroactive re-mix) ######
 		// A rollback restores the source position from before the seek.
