@@ -312,7 +312,9 @@ struct Source {
             return 0;
         }
         const unsigned k = std::min(frames, g.frames - std::min(g.frames, s->pos));
-        for (unsigned c = 0; c < g.channels; c++)
+        // A segment without frames has no samples: memcpy takes no null
+        // pointer, even for no bytes.
+        for (unsigned c = 0; c < g.channels && k > 0; c++)
             std::memcpy(buf + (size_t)c * stride, g.x.data() + (size_t)c * g.frames + s->pos,
                         sizeof(float) * k);
         s->pos += k;
