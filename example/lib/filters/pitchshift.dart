@@ -501,15 +501,14 @@ class _PitchShiftState extends State<PitchShift> {
                             /// playing it.
                             sound!.filters.pitchShiftFilter.activate();
 
-                            /// start playing.
+                            /// start playing, keeping the pitch from the first
+                            /// sample when it is asked.
                             soundHandle = SoLoud.instance.play(
                               sound!,
                               looping: true,
-                            );
-                            SoLoud.instance.setPreservePitch(
-                              soundHandle!,
-                              preservePitch.value,
-                              mode: preservePitchMode.value,
+                              preservePitch: preservePitch.value
+                                  ? preservePitchMode.value
+                                  : null,
                             );
                           }
                         },
