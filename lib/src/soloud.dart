@@ -3909,10 +3909,10 @@ interface class SoLoud {
   ///   about 140 ms, 170 ms at 4x and above (at 44.1 or 48 kHz; more at
   ///   lower rates, up to 380 ms at 8 kHz). With `BufferType.auto` the rate
   ///   that counts is the one of the data. A stream that has no audio data
-  ///   yet, also after [resetBufferStream], takes the switch, which takes
-  ///   effect once its data comes: while its data is below 8 kHz or above
-  ///   192 kHz, the speed changes the pitch, without a warning, and
-  ///   [getPreservePitch] returns false. The
+  ///   yet, also after [resetBufferStream] or [resetPullBufferStream], takes
+  ///   the switch, which takes effect once its data comes: while its data is
+  ///   below 8 kHz or above 192 kHz, the speed changes the pitch, without a
+  ///   warning, and [getPreservePitch] returns false. The
   ///   music mode needs that format when it is turned on: turned on before
   ///   the stream has decoded its first data, it stretches with the speech
   ///   mode until it is turned on again.
@@ -3984,8 +3984,9 @@ interface class SoLoud {
   ///
   /// False where [setPreservePitch] has no effect, and for a handle that is
   /// not valid. A stream with `BufferType.auto` that has no audio data yet,
-  /// also after [resetBufferStream], returns true, and false while its data
-  /// is below 8 kHz or above 192 kHz (see [setPreservePitch]).
+  /// also after [resetBufferStream] or [resetPullBufferStream], returns true,
+  /// and false while its data is below 8 kHz or above 192 kHz (see
+  /// [setPreservePitch]).
   ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
   bool getPreservePitch(SoundHandle handle) {

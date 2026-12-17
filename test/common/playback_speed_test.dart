@@ -487,6 +487,11 @@ void main() {
       );
       await Future<void>.delayed(const Duration(milliseconds: 300));
       expect(
+        SoLoud.instance.getPosition(h),
+        greaterThan(Duration.zero),
+        reason: 'it plays its data at 4 kHz',
+      );
+      expect(
         SoLoud.instance.getPreservePitch(h),
         isFalse,
         reason: 'its data at 4 kHz',
@@ -517,6 +522,53 @@ void main() {
         SoLoud.instance.getPreservePitch(h),
         isTrue,
         reason: 'as it plays its data at 44.1 kHz',
+      );
+      expect(logged, isEmpty);
+      await SoLoud.instance.stop(h);
+    });
+
+    test('a pull stream with BufferType.auto has no audio data again after '
+        'resetPullBufferStream, and takes the switch without a '
+        'warning', () async {
+      // Its data at 4 kHz, which the switch has no effect on, is given by
+      // hand: without onMoreDataIsNeeded nothing comes after the reset.
+      final low = wavBytes(
+        sampleRate: 4000,
+        duration: const Duration(seconds: 3),
+      );
+      final stream = SoLoud.instance.setPullBufferStream(
+        audioSizeBytes: low.length,
+      );
+      final logged = warnings();
+      final h = SoLoud.instance.play(
+        stream,
+        scale: 1.5,
+        preservePitch: PreservePitchMode.music,
+      );
+      expect(
+        SoLoud.instance.getPreservePitch(h),
+        isTrue,
+        reason: 'before its data',
+      );
+      SoLoud.instance.addPullBufferDataStream(stream, low);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(
+        SoLoud.instance.getPosition(h),
+        greaterThan(Duration.zero),
+        reason: 'it plays its data at 4 kHz',
+      );
+      expect(
+        SoLoud.instance.getPreservePitch(h),
+        isFalse,
+        reason: 'its data at 4 kHz',
+      );
+      SoLoud.instance.resetPullBufferStream(stream);
+      expect(SoLoud.instance.getPreservePitch(h), isTrue, reason: 'reset');
+      SoLoud.instance.setPreservePitch(h, PreservePitchMode.music);
+      expect(
+        SoLoud.instance.getPreservePitch(h),
+        isTrue,
+        reason: 'reset, set again',
       );
       expect(logged, isEmpty);
       await SoLoud.instance.stop(h);
