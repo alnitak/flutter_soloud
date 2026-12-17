@@ -44,6 +44,12 @@ else()
 endif()
 
 set(SOLOUD_TEST_SANITIZE "" CACHE STRING "address, thread or empty")
+# The time limit of each test with a sanitizer, in seconds (900 without):
+# the tests that process audio run many times slower, and time_stretch_test
+# alone takes about 20 minutes with ASan in the Linux image of test/docker.
+if(SOLOUD_TEST_SANITIZE)
+  set(SOLOUD_TEST_TIMEOUT 3600)
+endif()
 if(SOLOUD_TEST_SANITIZE STREQUAL "address")
   if(MSVC)
     add_compile_options(/fsanitize=address)
@@ -54,6 +60,14 @@ if(SOLOUD_TEST_SANITIZE STREQUAL "address")
   else()
     add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
     add_link_options(-fsanitize=address,undefined)
+    # With GCC (13), UBSan's object-size check alongside ASan makes the code
+    # that processes audio many times slower: a case of the music stretch in
+    # preserve_pitch_test takes 366 s instead of 23 s with ASan alone, and
+    # the stretch tests ran past the time limit. ASan finds the accesses
+    # past the end of an object that the check looks for.
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+      add_compile_options(-fno-sanitize=object-size)
+    endif()
     # Leaks inside system libraries, not plugin code (see lsan.supp).
     set(SOLOUD_TEST_ENV
       "LSAN_OPTIONS=suppressions=${REPO_ROOT}/test/support/lsan.supp:print_suppressions=0")
@@ -2887,4 +2901,10 @@ set_tests_properties(wavstream_trailing_data_test PROPERTIES LABELS "common" SKI
 if(SOLOUD_TEST_ENV)
   get_property(_soloud_tests DIRECTORY PROPERTY TESTS)
   set_tests_properties(${_soloud_tests} PROPERTIES ENVIRONMENT "${SOLOUD_TEST_ENV}")
+endif()
+
+# The time limit of every test with a sanitizer (see the header).
+if(SOLOUD_TEST_TIMEOUT)
+  get_property(_soloud_tests DIRECTORY PROPERTY TESTS)
+  set_tests_properties(${_soloud_tests} PROPERTIES TIMEOUT "${SOLOUD_TEST_TIMEOUT}")
 endif()
