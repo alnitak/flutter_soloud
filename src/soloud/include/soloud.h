@@ -727,9 +727,9 @@ namespace SoLoud
 		// over 192 kHz; INVALID_PARAMETER for an invalid handle or an aMode
 		// that is neither; OUT_OF_MEMORY. For a source that takes its format
 		// from its data the format is the one its data has, which the voice
-		// takes with its next read. Without data yet the call returns
-		// SO_NO_ERROR: when the data comes with a format under 8 kHz or over
-		// 192 kHz, the switch has no effect from then on, and
+		// takes with its next read. Without data yet, as after a reset of a
+		// stream, the call returns SO_NO_ERROR: while its data has a format
+		// under 8 kHz or over 192 kHz, the switch has no effect, and
 		// getPreservePitch() returns false. setSamplerate() on a voice whose
 		// stretch is in use drops what the stretch holds, about 30 ms of the
 		// source (125 ms with music).
@@ -1220,10 +1220,9 @@ namespace SoLoud
 		result setTimeStretchMode_internal(unsigned int aVoice, unsigned int aMode, bool aMusicChanged);
 		// Whether the voice in slot aVoice keeps its pitch, as
 		// getPreservePitch() reads it: the switch is on, and the stretch
-		// gives the speed or waits for the format of a source that takes it
-		// from its data. Not when the data of such a source has a format
-		// the stretch does not support, which the voice takes with its next
-		// read.
+		// gives the speed. For a source that takes its format from its
+		// data: the stretch supports the format its data has, which the
+		// voice takes with its next read, or the source has no data yet.
 		bool keepsPitch_internal(unsigned int aVoice);
 		// ###### flutter_soloud local patch (birth stretch) ######
 		// The time stretch of a voice born with its pitch kept, made with the

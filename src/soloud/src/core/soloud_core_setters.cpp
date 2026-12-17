@@ -151,9 +151,6 @@ namespace SoLoud
 		if (stretches && voice->mDeclickAction != AudioSourceInstance::DECLICK_STARVED)
 			voice->mHeardShift += stretch->recountShift(1, voice->mSetRelativePlaySpeed,
 				unplayedFrames_internal(voice, false));
-		// A source that takes its format from its data may not know it yet:
-		// the stretch takes it from the first read.
-		voice->mStretchFormatPending = !stretches;
 		updateVoiceRelativePlaySpeed_internal(aVoice);
 		// ###### flutter_soloud local patch (retroactive re-mix) ######
 		voiceStateChanged_internal(aVoice);
@@ -181,15 +178,18 @@ namespace SoLoud
 	{
 		SOLOUD_ASSERT(mInsideAudioThreadMutex);
 		AudioSourceInstance *voice = mVoice[aVoice];
-		if (!voice->mPreservePitch || !(voice->mStretches || voice->mStretchFormatPending))
+		if (!voice->mPreservePitch)
 			return false;
-		// The data of a source that takes its format from its data may have
-		// a format the stretch does not support, which the voice takes with
-		// its next read.
+		if (!voice->takesFormatFromData())
+			return voice->mStretches;
+		// A source that takes its format from its data: the format its data
+		// has, which the voice takes with its next read, and its stretch,
+		// made for every format it supports, with it. Without data yet, as
+		// after a reset of a stream, the voice keeps its pitch once data
+		// comes in such a format.
 		float samplerate = voice->mBaseSamplerate;
 		unsigned int channels = voice->mChannels;
-		return !voice->takesFormatFromData() || !voice->dataFormat(samplerate, channels) ||
-			TimeStretch::supports(samplerate, channels);
+		return !voice->dataFormat(samplerate, channels) || TimeStretch::supports(samplerate, channels);
 	}
 
 	// ###### flutter_soloud local patch (time stretch) ######
@@ -307,7 +307,6 @@ namespace SoLoud
 						voice->mSetRelativePlaySpeed, 1, unplayedFrames_internal(voice, false));
 				voice->mPreservePitch = false;
 				voice->mStretches = false;
-				voice->mStretchFormatPending = false;
 				updateVoiceRelativePlaySpeed_internal(ch);
 				// ###### flutter_soloud local patch (retroactive re-mix) ######
 				voiceStateChanged_internal(ch);

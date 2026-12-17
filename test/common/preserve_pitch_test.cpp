@@ -58,6 +58,10 @@
 //             in the middle of a block of the mixer; with data decoded
 //             before the voice reads it, the music mode has a MusicStretch
 //             for its format
+//   data-gone such a source whose data under 8 kHz is gone, as after a
+//             reset of a stream: the switch is on again, and set again is
+//             taken; with new data at 44.1 kHz it is on before the voice
+//             reads it, and keeps the pitch
 //   alloc     the mixer does not allocate for the stretch
 //   ring      with the render-ahead ring, a rollback puts every stretch back
 //             as it was: the window mixed again is the same, sample for
@@ -737,7 +741,9 @@ bool StreamInstance::hasEnded()
 // BufferType::AUTO: it learns it in a read, and a script changes it later.
 // The data of a step comes with the read it starts at; with mPublished, the
 // data of the first step has come before (the stream has decoded it), and
-// the voice has not read it yet: dataFormat() gives its format.
+// the voice has not read it yet: dataFormat() gives its format. A step
+// without channels has no data, as a stream after a reset: its reads give
+// nothing, and the voice keeps the format it has.
 struct Auto;
 
 // What a checkpoint saves of it: where it reads, and its reads, which give
@@ -830,8 +836,8 @@ unsigned int AutoInstance::getAudio(float *aBuffer, unsigned int aSamples, unsig
 {
     const unsigned int read = mReads++;
     const Auto::Step *step = mAuto.stepFor(read);
-    if (step == nullptr)
-        return 0;  // no data yet
+    if (step == nullptr || step->mChannels == 0)
+        return 0;  // no data yet, or none since a reset
     if (step->mRate != mBaseSamplerate || step->mChannels != mChannels)
     {
         mBaseSamplerate = step->mRate;
@@ -920,6 +926,17 @@ bool usesMusic(SoLoud::Soloud &s, SoLoud::handle h)
         s.mVoice[slot]->mTimeStretch->usesMusic();
     s.unlockAudioMutex_internal();
     return uses;
+}
+
+// The reads the voice of an Auto source has made: a step that starts there
+// gives the data of its next read.
+unsigned int readsOf(SoLoud::Soloud &s, SoLoud::handle h)
+{
+    s.lockAudioMutex_internal();
+    const int slot = s.getVoiceFromHandle_internal(h);
+    const unsigned int reads = slot >= 0 ? static_cast<AutoInstance *>(s.mVoice[slot])->mReads : 0;
+    s.unlockAudioMutex_internal();
+    return reads;
 }
 
 // The longest period the stretch looks for, at 65 Hz, in output frames.
@@ -2454,6 +2471,38 @@ void testOnset()
         EXPECT(std::fabs(measured / 300 - 1) < 0.03, "speed %.1f: %.1f Hz from the first frame, want 300",
                speed, measured);
     }
+}
+
+void testDataGone()
+{
+    // A source that takes its format from its data, whose voice keeps its
+    // pitch at speed 1.5: its data comes under 8 kHz, which the switch has
+    // no effect on, then is gone, as after a reset of a stream, and comes
+    // again at 44.1 kHz. Without data the switch is on, and set again it is
+    // taken, as on a voice that has no data yet; with the new data it is on
+    // before the voice reads it, and keeps the pitch of the tone.
+    Engine e;
+    Auto source(44100, 2, {{2, 4000, 1}});
+    const SoLoud::handle h = start(e.s, source, true, 1.5f);
+    e.render(kRate / 4);
+    EXPECT(!e.s.getPreservePitch(h), "data under 8 kHz: no effect");
+    EXPECT(e.s.setPreservePitch(h, true, gMode) == SoLoud::NOT_IMPLEMENTED,
+           "data under 8 kHz: refused when set again");
+    source.mSteps.push_back({readsOf(e.s, h), 0, 0});
+    EXPECT(e.s.getPreservePitch(h), "its data gone: on");
+    EXPECT(e.s.setPreservePitch(h, true, gMode) == SoLoud::SO_NO_ERROR, "its data gone: taken when set again");
+    e.render(4 * kBlock);
+    EXPECT(e.s.getPreservePitch(h), "its data gone, the voice reading: on");
+    source.mSteps.push_back({readsOf(e.s, h), 44100, 2});
+    EXPECT(e.s.getPreservePitch(h), "data at 44.1 kHz the voice has not read: on");
+    EXPECT(e.s.setPreservePitch(h, true, gMode) == SoLoud::SO_NO_ERROR,
+           "data at 44.1 kHz the voice has not read: taken when set again");
+    const std::vector<float> out = e.render(kRate);
+    EXPECT(e.s.getPreservePitch(h), "data at 44.1 kHz read: on");
+    EXPECT(usesMusic(e.s, h) == music(), "data at 44.1 kHz read: the music algorithm %s",
+           music() ? "not used" : "in the speech mode");
+    const double measured = frequency(out, kRate / 4, kRate);
+    EXPECT(std::fabs(measured / 300 - 1) < 0.03, "data at 44.1 kHz: %.1f Hz, want 300", measured);
 }
 
 void testAlloc()
@@ -4663,7 +4712,7 @@ const Case kCases[] = {
     {"heard", testHeard}, {"steady", testSteady}, {"dropped", testDropped}, {"carry", testCarry}, {"recount", testRecount}, {"seek", testSeek}, {"loop", testLoop}, {"end", testEnd},
     {"starved", testStarved}, {"starved-tail", testStarvedTail},
     {"stop", testStop}, {"switch", testSwitch},
-    {"format", testFormat}, {"onset", testOnset}, {"alloc", testAlloc},
+    {"format", testFormat}, {"onset", testOnset}, {"data-gone", testDataGone}, {"alloc", testAlloc},
     {"ring", testRing}, {"retro", testRetro}, {"retrobus", testRetroBus}, {"retromoved", testRetroMoved},
     {"spares", testSpares},
     {"spares-many", testSparesMany}, {"install", testInstall},

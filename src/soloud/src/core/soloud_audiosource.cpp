@@ -146,7 +146,6 @@ namespace SoLoud
 		mPreservePitch = false;
 		mTimeStretch = NULL;
 		mStretches = false;
-		mStretchFormatPending = false;
 		mStretchDrained = 0;
 		mHeardShift = 0;
 		mPositionSet = false;

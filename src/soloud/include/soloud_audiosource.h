@@ -197,11 +197,6 @@ namespace SoLoud
 		// the stretch has a format (the source's fits it). Kept by the mixer,
 		// which may see the source change format.
 		bool mStretches;
-		// The source takes its format from its data, so it may not know it
-		// yet, and may change it while it plays: getPreservePitch() is true
-		// until a format is read, unless its data has come with a format the
-		// stretch does not support (Soloud::keepsPitch_internal()).
-		bool mStretchFormatPending;
 		// While the mixer reads the source directly after the switch was
 		// turned off: the frames of the block the stretch gave first, from
 		// what it still held. Soloud::pauseStarvedVoice_internal() counts

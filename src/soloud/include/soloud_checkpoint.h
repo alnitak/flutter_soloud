@@ -236,7 +236,6 @@ namespace SoLoud
 		float mResampleSpeed;
 		bool mPreservePitch;
 		bool mStretches;
-		bool mStretchFormatPending;
 		// Whether the voice had a time stretch at capture time. A voice keeps
 		// the one it is given until it ends.
 		bool mStretchLive;

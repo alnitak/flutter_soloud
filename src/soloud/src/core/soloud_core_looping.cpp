@@ -400,8 +400,6 @@ namespace SoLoud
 			// The source may have given its format, or a new one, which the
 			// stretch may not support: the resampler then applies the speed.
 			const bool stretches = stretch->isConfigured();
-			if (stretches || read > 0)
-				voice->mStretchFormatPending = false;
 			if (stretches != voice->mStretches)
 			{
 				voice->mStretches = stretches;

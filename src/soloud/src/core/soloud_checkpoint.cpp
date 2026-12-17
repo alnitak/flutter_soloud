@@ -607,7 +607,6 @@ namespace SoLoud
 		cv.mResampleSpeed = v->mResampleSpeed;
 		cv.mPreservePitch = v->mPreservePitch;
 		cv.mStretches = v->mStretches;
-		cv.mStretchFormatPending = v->mStretchFormatPending;
 		cv.mStretchLive = v->mTimeStretch != NULL;
 		cv.mHeardShift = v->mHeardShift;
 		cv.mHeardCarry = v->mHeardCarry;
@@ -848,7 +847,6 @@ namespace SoLoud
 		v->mResampleSpeed = cv.mResampleSpeed;
 		v->mPreservePitch = cv.mPreservePitch;
 		v->mStretches = cv.mStretches;
-		v->mStretchFormatPending = cv.mStretchFormatPending;
 		v->mHeardShift = cv.mHeardShift;
 		v->mHeardCarry = cv.mHeardCarry;
 		v->mBlocksRead = cv.mBlocksRead;

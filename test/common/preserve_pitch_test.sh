@@ -7,12 +7,12 @@
 # and never goes back, seek, loops (their position and loop fade), the
 # end of a voice, a source without data and the fade after what the stretch
 # holds, a scheduled stop, the switch while the voice plays, a source that
-# takes its format from its data, from its first frame, no allocation while
-# mixing, rollbacks of the render-ahead ring, changes placed at its playhead,
-# the size of the snapshots the checkpoints give, the snapshots of the
-# MusicStretches made before the mix needs them, also by two calls at the same
-# time, and freed once no voice needs them, a MusicStretch given while the
-# voice plays.
+# takes its format from its data, from its first frame and again once its
+# data is gone, no allocation while mixing, rollbacks of the render-ahead
+# ring, changes placed at its playhead, the size of the snapshots the
+# checkpoints give, the snapshots of the MusicStretches made before the mix
+# needs them, also by two calls at the same time, and freed once no voice
+# needs them, a MusicStretch given while the voice plays.
 #
 # Device: none (SoLoud's null driver). Assets: none.
 #
@@ -23,8 +23,8 @@
 # --speech or --music (passed to the test) runs one algorithm only. A
 # case name (api, group, same, duration, pitch, doppler, position, heard,
 # steady, dropped, carry, recount, seek, loop, end, starved, starved-tail,
-# stop, switch, format, onset, alloc, ring, retro, retrobus, retromoved,
-# spares, spares-many, install, spares-race, spares-free, birth,
+# stop, switch, format, onset, data-gone, alloc, ring, retro, retrobus,
+# retromoved, spares, spares-many, install, spares-race, spares-free, birth,
 # birth-retro, birth-unlocked, birth-spares, birth-spares-race, birth-room,
 # birth-room-race, birth-free, birth-oom, birth-unsupported,
 # birth-data-changed, birth-changed, birth-killed, birth-invalid,
