@@ -2362,9 +2362,9 @@ void testFormat()
     EXPECT(e.s.getPreservePitch(h), "on while the format is unknown");
     e.s.setRelativePlaySpeed(h, 1.5f);
     e.s.setPause(h, false);
-    // Each format as the voice had it after a block, the switch, and the
-    // algorithm.
-    struct Seen { unsigned int mFrame; float mRate; bool mOn; bool mMusic; };
+    // Each format as the voice had it after a block, the one of the data it
+    // reads next, the switch, and the algorithm.
+    struct Seen { unsigned int mFrame; float mRate; float mNext; bool mOn; bool mMusic; };
     std::vector<Seen> seen;
     bool again = false;
     const std::vector<float> out = e.render(6 * kRate, [&](unsigned int frame) {
@@ -2376,11 +2376,17 @@ void testFormat()
             again = true;
             EXPECT(e.s.setPreservePitch(h, true, gMode) == SoLoud::SO_NO_ERROR, "turned on again");
         }
-        seen.push_back({frame, rate, e.s.getPreservePitch(h), usesMusic(e.s, h)});
+        const Auto::Step *next = source.stepFor(readsOf(e.s, h));
+        seen.push_back({frame, rate, next != nullptr ? next->mRate : 0.f, e.s.getPreservePitch(h),
+                        usesMusic(e.s, h)});
     });
+    // A block counts for a format when the voice has it and reads it next:
+    // the switch follows the format of the data the voice reads next
+    // (Soloud::keepsPitch_internal()), which after the last read of a format
+    // is already the one of the next.
     auto saw = [&](float aRate, bool aOn) {
         for (const Seen &x : seen)
-            if (std::fabs(x.mRate - aRate) < 1 && x.mOn == aOn)
+            if (std::fabs(x.mRate - aRate) < 1 && std::fabs(x.mNext - aRate) < 1 && x.mOn == aOn)
                 return true;
         return false;
     };
