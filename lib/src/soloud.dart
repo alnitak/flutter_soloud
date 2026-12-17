@@ -2811,7 +2811,8 @@ interface class SoLoud {
   ///
   /// Where it has no effect (see [setPreservePitch]) the speed changes the
   /// pitch as without it, and a warning goes to the log, except for a
-  /// stream with `BufferType.auto` (see [setPreservePitch]).
+  /// stream with `BufferType.auto` that has no audio data yet (see
+  /// [setPreservePitch]).
   ///
   /// **When to use [play] vs [playClocked | playScheduled]:** [play] starts
   /// the sound at the next output buffer boundary, so it has the lowest
@@ -3894,19 +3895,18 @@ interface class SoLoud {
   ///   the mix directly ([setRealtimeStream], [createCustomAudioSource]), and
   ///   on a sound below 8 kHz or above 192 kHz: there the speed changes the
   ///   pitch as before, a warning goes to the log and [getPreservePitch]
-  ///   returns false. A stream with `BufferType.auto` gets no warning (see
-  ///   below).
+  ///   returns false. A stream with `BufferType.auto` that has no audio data
+  ///   yet finds out when its data comes, without a warning (see below).
   /// - **Streams** need about 31 ms more data ahead; with the music mode
   ///   about 140 ms, 170 ms at 4x and above (at 44.1 or 48 kHz; more at
-  ///   lower rates, up to 380 ms at 8 kHz). With `BufferType.auto` the
-  ///   switch takes effect once the format of the data is known, and has no
-  ///   effect if it is below 8 kHz or above 192 kHz: then without a warning,
-  ///   and [getPreservePitch] returns true until the sound starts to play its
-  ///   data. On the web a sound loaded with [LoadMode.memory] plays from such
-  ///   a stream, unless it is M4A, MP4 or AAC. The music mode needs
-  ///   that format when it is turned on: turned on before the stream has
-  ///   decoded its first data, it stretches with the speech mode until it is
-  ///   turned on again.
+  ///   lower rates, up to 380 ms at 8 kHz). With `BufferType.auto` the rate
+  ///   that counts is the one of the data. A stream that has no audio data
+  ///   yet takes the switch, which takes effect once its data comes: if its
+  ///   data is below 8 kHz or above 192 kHz, the speed changes the pitch from
+  ///   then on, without a warning, and [getPreservePitch] returns false. The
+  ///   music mode needs that format when it is turned on: turned on before
+  ///   the stream has decoded its first data, it stretches with the speech
+  ///   mode until it is turned on again.
   /// - **Precision**: with the speech mode the end of the sound can come up
   ///   to 15 ms early or late, and the passes of a sound played with
   ///   `repeatEvery` can start up to 15 ms off, without adding up; with the
@@ -3975,9 +3975,9 @@ interface class SoLoud {
   /// [setPreservePitch]).
   ///
   /// False where [setPreservePitch] has no effect, and for a handle that is
-  /// not valid. A stream with `BufferType.auto` returns true until it starts
-  /// to play its data, also where it then has no effect (see
-  /// [setPreservePitch]).
+  /// not valid. A stream with `BufferType.auto` that has no audio data yet
+  /// returns true, and false from when its data comes if it has no effect
+  /// there (see [setPreservePitch]).
   ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
   bool getPreservePitch(SoundHandle handle) {

@@ -127,12 +127,20 @@ namespace SoLoud
 		TimeStretch *stretch = voice->mTimeStretch;
 		if (stretch == NULL || !canStretch(voice))
 			return NOT_IMPLEMENTED;
+		// The format the voice has, or the one the data of a source that
+		// takes its format from its data has: the voice takes it with its
+		// next read. Its data may have come since the stretch was made.
+		const bool fromData = voice->takesFormatFromData();
+		float samplerate = voice->mBaseSamplerate;
+		unsigned int channels = voice->mChannels;
+		if ((!fromData || voice->dataFormat(samplerate, channels)) &&
+			!TimeStretch::supports(samplerate, channels))
+			return NOT_IMPLEMENTED;
 		// A stretch still giving what it held since it was turned off goes
 		// on from there. An empty one starts again with the voice's format.
 		const bool stretches = stretch->isEmpty()
 			? stretch->configure(voice->mBaseSamplerate, voice->mChannels)
 			: stretch->isConfigured();
-		const bool fromData = voice->takesFormatFromData();
 		if (!stretches && !fromData)
 			return NOT_IMPLEMENTED;
 		voice->mPreservePitch = true;
@@ -165,7 +173,23 @@ namespace SoLoud
 		// ###### flutter_soloud local patch (retroactive re-mix) ######
 		if (changed)
 			voiceStateChanged_internal(aVoice);
-		return voice->mStretches || voice->mStretchFormatPending ? SO_NO_ERROR : NOT_IMPLEMENTED;
+		return keepsPitch_internal(aVoice) ? SO_NO_ERROR : NOT_IMPLEMENTED;
+	}
+
+	// ###### flutter_soloud local patch (time stretch) ######
+	bool Soloud::keepsPitch_internal(unsigned int aVoice)
+	{
+		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+		AudioSourceInstance *voice = mVoice[aVoice];
+		if (!voice->mPreservePitch || !(voice->mStretches || voice->mStretchFormatPending))
+			return false;
+		// The data of a source that takes its format from its data may have
+		// a format the stretch does not support, which the voice takes with
+		// its next read.
+		float samplerate = voice->mBaseSamplerate;
+		unsigned int channels = voice->mChannels;
+		return !voice->takesFormatFromData() || !voice->dataFormat(samplerate, channels) ||
+			TimeStretch::supports(samplerate, channels);
 	}
 
 	// ###### flutter_soloud local patch (time stretch) ######
@@ -306,6 +330,15 @@ namespace SoLoud
 		float samplerate = voice->mBaseSamplerate;
 		unsigned int channels = voice->mChannels;
 		const bool formatKnown = !fromData || voice->dataFormat(samplerate, channels);
+		// A format the stretch does not support, the voice's or the one its
+		// data has: the resampler applies the speed, and the voice is left
+		// as it is (getPreservePitch() reads false). A source that does not
+		// know its format yet takes the switch, and finds out with the data.
+		if (formatKnown && !TimeStretch::supports(samplerate, channels))
+		{
+			unlockAudioMutex_internal();
+			return NOT_IMPLEMENTED;
+		}
 		const bool needsStretch = voice->mTimeStretch == NULL;
 		const bool wantsMusic = aMode == TimeStretch::MUSIC && formatKnown &&
 			MusicStretch::supports(samplerate, channels);
@@ -334,8 +367,6 @@ namespace SoLoud
 		if (checkpoints > 0)
 			freeUnneededMusicSnapshots_internal(samplerate, channels, needsMusic ? 1 : 0);
 
-		if (needsStretch && !fromData && !TimeStretch::supports(samplerate, channels))
-			return NOT_IMPLEMENTED;
 		TimeStretch *stretch = NULL;
 		if (needsStretch)
 		{
@@ -484,7 +515,7 @@ namespace SoLoud
 		const bool formatKnown = !fromData || aInstance->dataFormat(samplerate, channels);
 		const unsigned int checkpoints = (unsigned int)mCheckpointPool.size();
 		unlockAudioMutex_internal();
-		if (!fromData && !TimeStretch::supports(samplerate, channels))
+		if (formatKnown && !TimeStretch::supports(samplerate, channels))
 		{
 			request->mResult = NOT_IMPLEMENTED;
 			return;

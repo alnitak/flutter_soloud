@@ -7,7 +7,9 @@
 //
 // Cases:
 //   api       what the switch does on every kind of voice, its result, and
-//             the change of algorithm while it is on
+//             the change of algorithm while it is on; a source that takes
+//             its format from its data counts the one its data has, before
+//             its voice reads it
 //   group     every voice of a group gets it, also when the group changes
 //             during the call
 //   same      at speed 1 the voice gives the same samples as without it
@@ -120,8 +122,12 @@
 //             ring all the snapshots it needs, or none (OUT_OF_MEMORY) and
 //             nothing left behind; no exception leaves the play
 //   birth-unsupported  a voice that cannot keep its pitch (a source that
-//             writes into the mix, 4 kHz) is made, without a stretch
-//             (NOT_IMPLEMENTED)
+//             writes into the mix, 4 kHz, a source whose data has come at
+//             4 kHz) is made, without a stretch (NOT_IMPLEMENTED)
+//   birth-data-changed  (music only) the data of a source that takes its
+//             format from its data comes at 4 kHz while the play makes the
+//             stretch: the voice is made without it (NOT_IMPLEMENTED), and
+//             the spares get nothing for it
 //   birth-changed  (music only) a sound whose format changes while the play
 //             makes the stretch: the voice is made without it
 //             (NOT_IMPLEMENTED), and nothing is left behind
@@ -895,6 +901,16 @@ SoLoud::handle start(SoLoud::Soloud &s, SoLoud::AudioSource &aSound, bool aPrese
     return h;
 }
 
+// Whether the voice has a time stretch.
+bool hasStretch(SoLoud::Soloud &s, SoLoud::handle h)
+{
+    s.lockAudioMutex_internal();
+    const int slot = s.getVoiceFromHandle_internal(h);
+    const bool has = slot >= 0 && s.mVoice[slot]->mTimeStretch != nullptr;
+    s.unlockAudioMutex_internal();
+    return has;
+}
+
 // Whether the stretch of the voice stretches with its MusicStretch now.
 bool usesMusic(SoLoud::Soloud &s, SoLoud::handle h)
 {
@@ -1047,12 +1063,35 @@ void testApi()
     Auto tooHigh(44100, 0, {{1, 250000, 1}});
     const SoLoud::handle hx = s.play(tooHigh, 1, 0, true);
     EXPECT(s.setPreservePitch(hx, true, gMode) == SoLoud::SO_NO_ERROR, "format not known yet");
+    // Such a source whose data has come with a format the stretch does not
+    // support, which the voice has not read yet: refused, as a sound of
+    // that format, though the voice still has a format the stretch supports.
+    Auto lowData(44100, 2, {{2, 4000, 1}});
+    lowData.mPublished = true;
+    const SoLoud::handle hl4 = s.play(lowData, 1, 0, true);
+    EXPECT(s.setPreservePitch(hl4, true, gMode) == SoLoud::NOT_IMPLEMENTED, "its data under 8 kHz");
+    EXPECT(!s.getPreservePitch(hl4), "its data under 8 kHz reads false");
+    EXPECT(!hasStretch(s, hl4), "its data under 8 kHz: no stretch made for it");
+    // Its data comes after the switch, while the voice is paused: the switch
+    // reads false from then, before the voice reads the data, and is refused
+    // when set again.
+    Auto later(44100, 2, {{2, 250000, 1}});
+    const SoLoud::handle hlt = s.play(later, 1, 0, true);
+    EXPECT(s.setPreservePitch(hlt, true, gMode) == SoLoud::SO_NO_ERROR, "before its data");
+    EXPECT(s.getPreservePitch(hlt), "reads true before its data");
+    later.mPublished = true;
+    EXPECT(!s.getPreservePitch(hlt), "its data has come over 192 kHz: reads false");
+    EXPECT(s.setPreservePitch(hlt, true, gMode) == SoLoud::NOT_IMPLEMENTED, "set again, its data over 192 kHz");
+    EXPECT(!s.getPreservePitch(hlt), "set again, its data over 192 kHz: reads false");
     s.setPause(ha, false);
     s.setPause(hx, false);
+    s.setPause(hl4, false);
+    s.setPause(hlt, false);
     s.setRelativePlaySpeed(hx, 1.5f);
     e.render(8 * kBlock);
     EXPECT(s.getPreservePitch(ha), "a supported format came: on");
     EXPECT(!s.getPreservePitch(hx), "an unsupported format came: no effect");
+    EXPECT(!s.getPreservePitch(hl4) && !s.getPreservePitch(hlt), "its data read: no effect");
 }
 
 void testSame()
@@ -3608,16 +3647,6 @@ double firstFrequency(const std::vector<float> &aOut, int aOnset)
     return aOnset >= 0 ? frequency(aOut, (size_t)aOnset + 240, (size_t)aOnset + 240 + 1440) : 0;
 }
 
-// Whether the voice has a time stretch.
-bool hasStretch(SoLoud::Soloud &s, SoLoud::handle h)
-{
-    s.lockAudioMutex_internal();
-    const int slot = s.getVoiceFromHandle_internal(h);
-    const bool has = slot >= 0 && s.mVoice[slot]->mTimeStretch != nullptr;
-    s.unlockAudioMutex_internal();
-    return has;
-}
-
 // The record of the birth of a voice in the journal of the render-ahead
 // ring, which a rollback replays: whether there is one, whether it can be
 // replayed, and whether it has the voice with its pitch kept and its time
@@ -4271,6 +4300,80 @@ void testBirthUnsupported()
         const double f = firstFrequency(left, firstHeard(left));
         EXPECT(std::fabs(f / 880 - 1) <= 0.02, "%s at 4 kHz: %.1f Hz, 880 expected", playName(play), f);
     }
+    // A source that takes its format from its data, whose data has come at
+    // 4 kHz: as a sound of 4 kHz, though until it reads the data its voice
+    // has a format the stretch supports. The play makes nothing for a
+    // stretch: as many large allocations as without the request.
+    for (const Play play : kPlays)
+    {
+        long large[2] = {0, 0};
+        for (int asked = 0; asked < 2; asked++)
+        {
+            Engine e;
+            Auto low(44100, 2, {{0, 4000, 1}});
+            low.mPublished = true;
+            SoLoud::PreservePitchRequest request = {gMode, SoLoud::SO_NO_ERROR};
+            watchLargeAllocations(&e.s);
+            const SoLoud::handle h = playWith(e.s, play, low, 2.0f, asked ? &request : nullptr);
+            large[asked] = gLargeAllocations.load();
+            watchLargeAllocations(nullptr);
+            if (!asked)
+                continue;
+            EXPECT(h != 0, "%s, its data at 4 kHz: no voice", playName(play));
+            EXPECT(request.mResult == SoLoud::NOT_IMPLEMENTED, "%s, its data at 4 kHz: result %d", playName(play),
+                   (int)request.mResult);
+            EXPECT(!e.s.getPreservePitch(h) && !hasStretch(e.s, h), "%s, its data at 4 kHz: the voice has a stretch",
+                   playName(play));
+            const std::vector<float> left = e.render(16384);
+            // After the block of its first read: the resampler plays that
+            // one at the rate the voice had before it took the format of
+            // the data.
+            const int onset = firstHeard(left);
+            const double f = firstFrequency(left, onset >= 0 ? onset + (int)kBlock : -1);
+            EXPECT(std::fabs(f / 600 - 1) <= 0.02, "%s, its data at 4 kHz: %.1f Hz, 600 expected", playName(play), f);
+        }
+        EXPECT(large[1] == large[0], "%s, its data at 4 kHz: %ld large allocations with a request, %ld without",
+               playName(play), large[1], large[0]);
+    }
+}
+
+// The data of a source that takes its format from its data comes at 4 kHz
+// while a play makes the time stretch of its voice for the format it had
+// (test barrier birthMusicSparesMade): the voice is made without a stretch,
+// as one that cannot keep its pitch (NOT_IMPLEMENTED), and the spares get
+// none of the snapshots made for it. Each play, with the render-ahead ring
+// and the music algorithm, which make the snapshots.
+void testBirthDataChanged()
+{
+    if (!music())
+        return;
+    for (const Play play : kPlays)
+    {
+        Ring ring;
+        SoLoud::Soloud &s = ring.s;
+        Auto source(44100, 2, {{0, 48000, 2}});
+        source.mPublished = true;
+        source.mRestorable = true;
+        const unsigned int spares = musicSnapshots(s, 48000, 2).mSpares;
+        using soloud_test::DeviceBarrier;
+        soloud_test::armBarrier(DeviceBarrier::birthMusicSparesMade);
+        SoLoud::PreservePitchRequest request = {SoLoud::TimeStretch::MUSIC, SoLoud::SO_NO_ERROR};
+        SoLoud::handle h = 0;
+        std::thread first([&] { h = playWith(s, play, source, 1.5f, &request); });
+        waitBarrierReachedOrEnd(DeviceBarrier::birthMusicSparesMade, "the play never made snapshots for its voice");
+        source.mSteps[0].mRate = 4000;
+        soloud_test::releaseBarrier(DeviceBarrier::birthMusicSparesMade);
+        first.join();
+        EXPECT(h != 0 && request.mResult == SoLoud::NOT_IMPLEMENTED, "%s: handle %u, result %d", playName(play), h,
+               (int)request.mResult);
+        EXPECT(!s.getPreservePitch(h) && !hasStretch(s, h), "%s: the voice keeps its pitch %d, has a stretch %d",
+               playName(play), s.getPreservePitch(h), hasStretch(s, h));
+        EXPECT(musicSnapshots(s, 48000, 2).mSpares == spares, "%s: %u spares of 48 kHz stereo, %u before",
+               playName(play), musicSnapshots(s, 48000, 2).mSpares, spares);
+        mixCounted(ring, 10);
+        EXPECT(s.isValidVoiceHandle(h) && !s.getPreservePitch(h), "%s: the voice does not play on as it should",
+               playName(play));
+    }
 }
 
 // The sound changes its format while a play makes the time stretch of its
@@ -4568,7 +4671,8 @@ const Case kCases[] = {
     {"birth", testBirth}, {"birth-retro", testBirthRetro}, {"birth-unlocked", testBirthUnlocked},
     {"birth-spares", testBirthSpares}, {"birth-spares-race", testBirthSparesRace}, {"birth-room", testBirthRoom},
     {"birth-room-race", testBirthRoomRace}, {"birth-free", testBirthFree}, {"birth-oom", testBirthOom},
-    {"birth-unsupported", testBirthUnsupported}, {"birth-changed", testBirthChanged},
+    {"birth-unsupported", testBirthUnsupported}, {"birth-data-changed", testBirthDataChanged},
+    {"birth-changed", testBirthChanged},
     {"birth-killed", testBirthKilled},
     {"birth-invalid", testBirthInvalid}, {"birth-pending", testBirthPending},
     {"birth-repeat", testBirthRepeat}, {"birth-bus", testBirthBus},

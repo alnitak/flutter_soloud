@@ -360,12 +360,7 @@ namespace SoLoud
 		const int ch = getVoiceFromHandle_internal(aVoiceHandle);
 		bool v = false;
 		if (ch != -1)
-		{
-			const AudioSourceInstance *voice = mVoice[ch];
-			// On, and in use or waiting for the format of the source.
-			v = voice->mPreservePitch &&
-				(voice->mStretches || voice->mStretchFormatPending);
-		}
+			v = keepsPitch_internal((unsigned int)ch);
 		unlockAudioMutex_internal();
 		return v;
 	}

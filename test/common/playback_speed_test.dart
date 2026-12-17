@@ -4,7 +4,6 @@
 @Tags(['device'])
 library;
 
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:logging/logging.dart';
@@ -365,31 +364,11 @@ void main() {
     }
 
     test('a sound that cannot keep its pitch plays as without it, and each '
-        'play logs a warning', () async {
-      // Below 8 kHz the speed changes the pitch (see setPreservePitch). Read
-      // as it plays (LoadMode.disk), as on the web too: there a sound loaded
-      // in memory plays from a stream with BufferType.auto (see below).
-      final low = await loadTestSound(sampleRate: 4000, mode: LoadMode.disk);
-      final bus = playingBus();
-      final logged = warnings();
-      SoLoud.instance.play(low);
-      expect(logged, isEmpty, reason: 'a play without preservePitch');
-      for (final MapEntry(key: name, value: playWith) in plays.entries) {
-        final h = playWith(low, PreservePitchMode.music, bus);
-        expect(SoLoud.instance.getIsValidVoiceHandle(h), isTrue, reason: name);
-        expect(SoLoud.instance.getPreservePitch(h), isFalse, reason: name);
-      }
-      expect(
-        logged,
-        everyElement(contains('preservePitch has no effect on this sound')),
-      );
-      expect(logged, hasLength(plays.length));
-    });
-
-    test('a stream with BufferType.auto at a rate that cannot keep its '
-        'pitch logs no warning, and keeps the switch on until it plays its '
-        'data', () async {
-      // It takes its format from its data, which could change.
+        'play and setPreservePitch log a warning', () async {
+      // Below 8 kHz the speed changes the pitch (see setPreservePitch): read
+      // as it plays (LoadMode.disk), in memory (on the web a stream with
+      // BufferType.auto that has all its data), and a stream with
+      // BufferType.auto whose data has come.
       const duration = Duration(seconds: 3);
       final stream = SoLoud.instance.setBufferStream(format: BufferType.auto);
       SoLoud.instance
@@ -398,30 +377,31 @@ void main() {
           wavBytes(sampleRate: 4000, duration: duration),
         )
         ..setDataIsEnded(stream);
-      final sounds = <String, AudioSource>{'BufferType.auto': stream};
-      if (kIsWeb) {
-        // On the web a sound loaded in memory plays from such a stream.
-        sounds['loadMem'] = await loadSine(
+      final sounds = <String, AudioSource>{
+        'LoadMode.disk': await loadTestSound(
           sampleRate: 4000,
           duration: duration,
-        );
-      }
+          mode: LoadMode.disk,
+        ),
+        'LoadMode.memory': await loadTestSound(
+          sampleRate: 4000,
+          duration: duration,
+        ),
+        'BufferType.auto with its data': stream,
+      };
       final bus = playingBus();
       final logged = warnings();
-      for (final MapEntry(key: kind, value: sound) in sounds.entries) {
-        final handles = {
-          for (final MapEntry(key: name, value: playWith) in plays.entries)
-            name: playWith(sound, PreservePitchMode.music, bus),
-        };
-        for (final MapEntry(key: name, value: h) in handles.entries) {
-          expect(
-            SoLoud.instance.getPreservePitch(h),
-            isTrue,
-            reason: '$kind, $name, right after the play',
-          );
-        }
-        await Future<void>.delayed(const Duration(milliseconds: 300));
-        for (final MapEntry(key: name, value: h) in handles.entries) {
+      for (final MapEntry(key: kind, value: low) in sounds.entries) {
+        final plain = SoLoud.instance.play(low);
+        expect(logged, isEmpty, reason: '$kind, a play without preservePitch');
+        SoLoud.instance.setPreservePitch(plain, true);
+        expect(SoLoud.instance.getPreservePitch(plain), isFalse, reason: kind);
+        expect(logged, [
+          contains('setPreservePitch(): no effect on this sound'),
+        ], reason: '$kind, setPreservePitch');
+        logged.clear();
+        for (final MapEntry(key: name, value: playWith) in plays.entries) {
+          final h = playWith(low, PreservePitchMode.music, bus);
           expect(
             SoLoud.instance.getIsValidVoiceHandle(h),
             isTrue,
@@ -430,10 +410,61 @@ void main() {
           expect(
             SoLoud.instance.getPreservePitch(h),
             isFalse,
-            reason: '$kind, $name, once it plays its data',
+            reason: '$kind, $name',
           );
           await SoLoud.instance.stop(h);
         }
+        expect(
+          logged,
+          everyElement(contains('preservePitch has no effect on this sound')),
+          reason: kind,
+        );
+        expect(logged, hasLength(plays.length), reason: kind);
+        logged.clear();
+        await SoLoud.instance.stop(plain);
+      }
+    });
+
+    test('a stream with BufferType.auto that has no audio data yet takes the '
+        'switch without a warning, which has no effect from when its data '
+        'comes at a rate that cannot keep its pitch', () async {
+      // It takes its format from its data, which could change.
+      final stream = SoLoud.instance.setBufferStream(format: BufferType.auto);
+      final bus = playingBus();
+      final logged = warnings();
+      final handles = {
+        for (final MapEntry(key: name, value: playWith) in plays.entries)
+          name: playWith(stream, PreservePitchMode.music, bus),
+      };
+      for (final MapEntry(key: name, value: h) in handles.entries) {
+        expect(
+          SoLoud.instance.getPreservePitch(h),
+          isTrue,
+          reason: '$name, before its data',
+        );
+      }
+      SoLoud.instance
+        ..addAudioDataStream(
+          stream,
+          wavBytes(sampleRate: 4000, duration: const Duration(seconds: 3)),
+        )
+        ..setDataIsEnded(stream);
+      for (final MapEntry(key: name, value: h) in handles.entries) {
+        expect(
+          SoLoud.instance.getPreservePitch(h),
+          isFalse,
+          reason: '$name, once its data has come',
+        );
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      for (final MapEntry(key: name, value: h) in handles.entries) {
+        expect(SoLoud.instance.getIsValidVoiceHandle(h), isTrue, reason: name);
+        expect(
+          SoLoud.instance.getPreservePitch(h),
+          isFalse,
+          reason: '$name, as it plays its data',
+        );
+        await SoLoud.instance.stop(h);
       }
       expect(logged, isEmpty);
     });

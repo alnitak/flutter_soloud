@@ -26,9 +26,9 @@
 # stop, switch, format, onset, alloc, ring, retro, retrobus, retromoved,
 # spares, spares-many, install, spares-race, spares-free, birth,
 # birth-retro, birth-unlocked, birth-spares, birth-spares-race, birth-room,
-# birth-room-race, birth-free, birth-oom, birth-unsupported, birth-changed,
-# birth-killed, birth-invalid, birth-pending, birth-repeat, birth-bus) runs
-# only that case.
+# birth-room-race, birth-free, birth-oom, birth-unsupported,
+# birth-data-changed, birth-changed, birth-killed, birth-invalid,
+# birth-pending, birth-repeat, birth-bus) runs only that case.
 #
 # Built with SOLOUD_LIFECYCLE_TEST_HOOKS, for the test barriers
 # (src/device_lifecycle_test_hooks.h), which no shipping build defines.

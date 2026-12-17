@@ -124,7 +124,8 @@ namespace SoLoud
 	// when the voice cannot keep its pitch (it plays, and its speed changes
 	// its pitch), OUT_OF_MEMORY or INVALID_PARAMETER when it makes no voice
 	// because of the request. A source that takes its format from its data
-	// and has none yet keeps its pitch once it has one (SO_NO_ERROR). A play
+	// counts the one its data has; without data yet, it keeps its pitch
+	// once its data has a format the stretch supports (SO_NO_ERROR). A play
 	// of a bus that is not playing leaves it as it is.
 	struct PreservePitchRequest
 	{
@@ -724,12 +725,14 @@ namespace SoLoud
 		// is, for a voice it has no effect on: a bus, a source that writes
 		// into the mix directly (REALTIME_DIRECT), or a format under 8 kHz or
 		// over 192 kHz; INVALID_PARAMETER for an invalid handle or an aMode
-		// that is neither; OUT_OF_MEMORY. A source that takes its format from
-		// its data may turn out to be unsupported later, or already be: the
-		// call returns SO_NO_ERROR, the switch has no effect from the first
-		// read of the voice, and getPreservePitch() returns false from then
-		// on. setSamplerate() on a voice whose stretch is in use drops what
-		// the stretch holds, about 30 ms of the source (125 ms with music).
+		// that is neither; OUT_OF_MEMORY. For a source that takes its format
+		// from its data the format is the one its data has, which the voice
+		// takes with its next read. Without data yet the call returns
+		// SO_NO_ERROR: when the data comes with a format under 8 kHz or over
+		// 192 kHz, the switch has no effect from then on, and
+		// getPreservePitch() returns false. setSamplerate() on a voice whose
+		// stretch is in use drops what the stretch holds, about 30 ms of the
+		// source (125 ms with music).
 		result setPreservePitch(handle aVoiceHandle, bool aPreserve, unsigned int aMode = 0);
 		// Set the voice protection state
 		void setProtectVoice(handle aVoiceHandle, bool aProtect);
@@ -1215,6 +1218,13 @@ namespace SoLoud
 		// the stretch has just taken another MusicStretch, which changes
 		// what the voice plays as another mode does.
 		result setTimeStretchMode_internal(unsigned int aVoice, unsigned int aMode, bool aMusicChanged);
+		// Whether the voice in slot aVoice keeps its pitch, as
+		// getPreservePitch() reads it: the switch is on, and the stretch
+		// gives the speed or waits for the format of a source that takes it
+		// from its data. Not when the data of such a source has a format
+		// the stretch does not support, which the voice takes with its next
+		// read.
+		bool keepsPitch_internal(unsigned int aVoice);
 		// ###### flutter_soloud local patch (birth stretch) ######
 		// The time stretch of a voice born with its pitch kept, made with the
 		// audio mutex released for the instance a play has made and not
