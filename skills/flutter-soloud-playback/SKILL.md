@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-playback
-version: 19
+version: 20
 description: Teaches everyday playback control in the flutter_soloud package — play()/playSource, pause/stop/seek, looping regions, play speed, per-play pitch/volume variation, voice limit and protection, and voice groups. Use when the user asks to play a sound or sound effect, play the same sound many times (gunshots, footsteps, hits, UI clicks), loop music or an engine hum, pause/resume/stop playback or build a pause menu, seek or show position, loop a region of a track, change playback speed, or manage concurrent voices with flutter_soloud. For repeated sounds on a regular cadence, the lowest latency on a tap, or sample-accurate timing (playClocked, playScheduled), see flutter-soloud-scheduling.
 ---
 
@@ -191,7 +191,7 @@ Speed changes the effective sample rate, so the pitch moves with it. Faster = mo
 
 #### Speed without a change of pitch
 
-To change the speed and keep the pitch, give the play a `preservePitch` mode: the voice keeps its pitch from its first sample. `PreservePitchMode.speech` is for speech (podcasts, audiobooks, voice messages), `PreservePitchMode.music` for music. On a voice that already plays, `setPreservePitch` turns it on and off:
+To change the speed and keep the pitch, give the play a `preservePitch` mode: the voice keeps its pitch from its first sample. `PreservePitchMode.speech` is for speech (podcasts, audiobooks, voice messages), `PreservePitchMode.music` for music. On a voice that already plays, `setPreservePitch` turns it on with a mode and off with `null`:
 
 ```dart
 final h = SoLoud.instance.play(
@@ -205,18 +205,19 @@ final on = SoLoud.instance.getPreservePitch(h);
 // A song: chords, instruments and high notes stay clean.
 SoLoud.instance.play(song, scale: 0.8, preservePitch: PreservePitchMode.music);
 
-// A voice that already plays.
-SoLoud.instance.setPreservePitch(handle, true, mode: PreservePitchMode.music);
+// A voice that already plays: on with the music mode, then off.
+SoLoud.instance.setPreservePitch(handle, PreservePitchMode.music);
+SoLoud.instance.setPreservePitch(handle, null);
 ```
 
 - `preservePitch` is on `play`, `playClocked`, `playScheduled`, `play3d`, `play3dClocked`, `play3dScheduled` and the same plays of a `Bus`. It also holds for a scheduled voice and for one that starts in audio the render-ahead ring has already mixed, where `setPreservePitch` after the play would come too late. Prefer it to `play(paused: true)` + `setPreservePitch` + `setPause(false)`.
 
 - Works with `setRelativePlaySpeed`, `fadeRelativePlaySpeed`, `oscillateRelativePlaySpeed` and `scale`; `getPosition`, loops and scheduled stops stay as without it, except that after a loop restarts, and in a buffer stream that keeps its data or repeats, `getPosition` can be up to ~31 ms of the sound further ahead of what is heard than without it (with the music mode ~160 ms at 1x, ~240 ms at 2x, ~0.4 s at 4x, ~0.75 s at 8x). The 3D Doppler effect still changes the pitch. Speed 1 plays the sound as it is (the music mode within rounding, with a 5 ms fade at its end). Can be switched on and off while playing, and the mode changed (speech to music without a gap, music to speech with a ~10 ms dip).
-- No effect (warning in the log, `getPreservePitch` false) on a `Bus` handle, `setRealtimeStream`, `createCustomAudioSource`, and sounds below 8 kHz or above 192 kHz: a play with `preservePitch` of such a sound plays as without it. A `BufferType.auto` stream applies it once its format is known, with no warning when that format has no effect, and `getPreservePitch` stays true until it starts to play its data; on the web a sound loaded with `LoadMode.memory` plays from such a stream (except M4A, MP4 and AAC). The music mode needs that format when it is turned on: turned on before the stream has decoded its first data, it stretches with the speech mode until turned on again.
+- No effect (warning in the log, `getPreservePitch` false) on a `Bus` handle, `setRealtimeStream`, `createCustomAudioSource`, and sounds below 8 kHz or above 192 kHz: a play with `preservePitch` of such a sound plays as without it. A `BufferType.auto` stream counts the rate of its data: one with no audio data yet takes it without a warning, and if its data comes below 8 kHz or above 192 kHz it has no effect from then on (`getPreservePitch` false, still no warning). The music mode needs that format when it is turned on: turned on before the stream has decoded its first data, it stretches with the speech mode until turned on again.
 - The speech mode (a modified [Sonic](https://github.com/waywardgeek/sonic)) skips short hits in music above ~2x and makes chords less clean: use the music mode for music. Speed limits: up to the sound's sample rate / 400 (110x at 44.1 kHz, 120x at 48 kHz, 20x at 8 kHz) and down to the inverse; past them it plays at the limit while `getPosition` goes on at the speed set.
 - The music mode ([Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch)) costs more CPU, starts each time (start, seek, turned on, a stream that ran out of data) with 60 ms at speed 1, and makes a change of speed heard 60 to 85 ms later (more below 44.1 kHz): `getPosition` follows what is heard. The sound ends 60 ms × (1 − 1 / speed) later, and with `repeatEvery` every pass after the first comes as much later, or by less if it starts within the first 60 ms of the sound (`repeatEvery` × speed under 60 ms); keep the music mode off for a metronome. Streams need ~140 ms of data ahead with it, ~170 ms at 4x and above, more below 44.1 kHz (~31 ms with the speech mode). Below 0.5x tones blur a little; above 4x drum hits can be lost. Above 64x it plays at 64x, and below 1/64x at 1/64x, while `getPosition` goes on at the speed set.
 - Don't combine it with the pitch shift filter's `timeStretch` on the same voice: the filter's `1 / speed` shift then moves the pitch.
-- Allocates per voice (~60 KB stereo 48 kHz, ~450 KB for a `BufferType.auto` stream; ~1.2 MB more with the music mode, ~1.5 MB with the render-ahead ring), freed when the voice ends. With the ring the music mode also makes copies of its state, ~520 KB each, `renderAheadFrames / bufferSize` + 6 (at least 10) per voice that has it; they stay allocated after the voice ends, for later voices of the same format; a later `setPreservePitch(…, true)` frees those no voice needs, `deinit` frees all. Room for 1024 copies, all voices together: past it `setPreservePitch` throws `SoLoudOutOfMemoryException`, and so does a play with `preservePitch`, which then makes no voice. With `renderAheadFrames`, `setPreservePitch` and a change of mode apply after the audio already mixed; the `preservePitch` of a play applies from the first sample.
+- Allocates per voice (~60 KB stereo 48 kHz, ~450 KB for a `BufferType.auto` stream; ~1.2 MB more with the music mode, ~1.5 MB with the render-ahead ring), freed when the voice ends. With the ring the music mode also makes copies of its state, ~520 KB each, `renderAheadFrames / bufferSize` + 6 (at least 10) per voice that has it; they stay allocated after the voice ends, for later voices of the same format; a later `setPreservePitch` with a mode frees those no voice needs, `deinit` frees all. Room for 1024 copies, all voices together: past it `setPreservePitch` throws `SoLoudOutOfMemoryException`, and so does a play with `preservePitch`, which then makes no voice. With `renderAheadFrames`, `setPreservePitch` and a change of mode apply after the audio already mixed; the `preservePitch` of a play applies from the first sample.
 
 ### Voice introspection
 
