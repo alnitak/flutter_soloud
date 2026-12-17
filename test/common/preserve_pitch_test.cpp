@@ -88,6 +88,54 @@
 //             have ended still hold their snapshots gets its own; a voice
 //             whose snapshots would not fit in the spares, all formats
 //             together, gets no MusicStretch
+//   birth     a play asked for a voice that keeps its pitch
+//             (PreservePitchRequest), each play of the engine, with the
+//             render-ahead ring and without: it keeps its pitch from its
+//             first frame; with the ring the record of its birth has its
+//             stretch, and a play at the playhead after it rolls back; one
+//             played paused has its stretch before it is unpaused
+//   birth-retro  with the ring, such a voice started at the playhead starts
+//             at the same frame as without the request, also in 3D, and the
+//             record of its birth has its stretch
+//   birth-unlocked  the play makes the stretch, and with the ring the
+//             snapshots of its MusicStretch, with the audio mutex released
+//   birth-spares  (music only) with the ring, it brings the snapshots its
+//             checkpoints need: its birth can be replayed, and the mix
+//             allocates nothing
+//   birth-spares-race  (music only) and counts them again as it is inserted:
+//             a call for another voice of the format made meanwhile changes
+//             what the spares lack
+//   birth-room  (music only) a voice whose snapshots would not fit in the
+//             spares is not made (OUT_OF_MEMORY), and leaves nothing behind;
+//             the same request makes one once there is room; one whose
+//             snapshots just fit is made
+//   birth-room-race  (music only) and the room is counted again as the voice
+//             is inserted: a call for a voice of another format made
+//             meanwhile takes it
+//   birth-free  (music only) the play frees the snapshots no voice needs
+//             before it counts the room, as setPreservePitch() does, and
+//             keeps those its own voice needs
+//   birth-oom  each allocation of the play failing in turn: a voice that
+//             keeps its pitch, with the algorithm asked for and with the
+//             ring all the snapshots it needs, or none (OUT_OF_MEMORY) and
+//             nothing left behind; no exception leaves the play
+//   birth-unsupported  a voice that cannot keep its pitch (a source that
+//             writes into the mix, 4 kHz) is made, without a stretch
+//             (NOT_IMPLEMENTED)
+//   birth-changed  (music only) a sound whose format changes while the play
+//             makes the stretch: the voice is made without it
+//             (NOT_IMPLEMENTED), and nothing is left behind
+//   birth-killed  a 3D voice stopped as it is made, inaudible, leaves
+//             nothing behind
+//   birth-invalid  a mode the stretch has not makes no voice
+//             (INVALID_PARAMETER), and stops no other; it is refused before
+//             a repetition the sound refuses
+//   birth-pending  a source that takes its format from its data, before
+//             its data (with no format, or one its data does not have): it
+//             keeps its pitch once its data comes
+//   birth-repeat  a voice that repeats keeps its pitch from its first pass,
+//             and its passes start on time, with the ring and without
+//   birth-bus  the plays of a bus pass the request on
 //
 // The first output frame of a voice is always silent: the resampler starts
 // from the block before the first one, which is empty.
@@ -105,6 +153,7 @@
 #include "soloud_bus.h"
 #include "soloud_echofilter.h"
 #include "soloud_musicstretch.h"
+#include "soloud_repeat.h"
 #include "soloud_timestretch.h"
 
 #include <algorithm>
@@ -138,17 +187,77 @@ void (*gOnLargeAllocation)(void *) = nullptr;
 void *gOnLargeAllocationArg = nullptr;
 constexpr std::size_t kHookSize = 4096;
 
-void onAllocation(std::size_t aSize)
+// While an engine is watched (watchLargeAllocations()), the allocations of
+// kHookSize bytes or more of the thread that watches it are counted, and
+// those of them made while the engine holds its audio mutex
+// (Soloud::mInsideAudioThreadMutex, set in every build): a play makes the
+// time stretch of a voice born with its pitch kept, and the snapshots of
+// its MusicStretch, with the mutex released. With the null driver no other
+// thread takes it.
+std::atomic<SoLoud::Soloud *> gWatched(nullptr);
+std::atomic<std::thread::id> gWatchThread;
+std::atomic<long> gLargeAllocations(0);
+std::atomic<long> gLargeUnderMutex(0);
+
+// While armed (failLargeAllocation()), the allocation of kHookSize bytes or
+// more number gFailAt of the thread that armed it fails, counted from 0:
+// operator new throws std::bad_alloc, its nothrow form returns nullptr.
+std::atomic<long> gFailAt(-1);
+std::atomic<std::thread::id> gFailThread;
+std::atomic<long> gLargeSeen(0);
+std::atomic<std::size_t> gFailedSize(0);
+
+// Whether the allocation is to fail.
+bool onAllocation(std::size_t aSize)
 {
     if (gCountAllocations.load(std::memory_order_relaxed) &&
         gCountThread.load(std::memory_order_relaxed) == std::this_thread::get_id())
         gAllocations.fetch_add(1, std::memory_order_relaxed);
-    if (aSize >= kHookSize && gOnLargeAllocation != nullptr)
+    if (aSize < kHookSize)
+        return false;
+    if (gOnLargeAllocation != nullptr)
     {
         void (*hook)(void *) = gOnLargeAllocation;
         gOnLargeAllocation = nullptr;
         hook(gOnLargeAllocationArg);
     }
+    SoLoud::Soloud *watched = gWatched.load(std::memory_order_relaxed);
+    if (watched != nullptr && gWatchThread.load(std::memory_order_relaxed) == std::this_thread::get_id())
+    {
+        gLargeAllocations.fetch_add(1, std::memory_order_relaxed);
+        if (watched->mInsideAudioThreadMutex)
+            gLargeUnderMutex.fetch_add(1, std::memory_order_relaxed);
+    }
+    const long failAt = gFailAt.load(std::memory_order_relaxed);
+    if (failAt >= 0 && gFailThread.load(std::memory_order_relaxed) == std::this_thread::get_id() &&
+        gLargeSeen.fetch_add(1, std::memory_order_relaxed) == failAt)
+    {
+        gFailedSize.store(aSize, std::memory_order_relaxed);
+        return true;
+    }
+    return false;
+}
+
+// Starts counting the large allocations of the calling thread, and those
+// made while aSoloud holds its audio mutex, none so far; nullptr stops.
+void watchLargeAllocations(SoLoud::Soloud *aSoloud)
+{
+    gWatched.store(nullptr, std::memory_order_relaxed);
+    gWatchThread.store(std::this_thread::get_id(), std::memory_order_relaxed);
+    gLargeAllocations.store(0, std::memory_order_relaxed);
+    gLargeUnderMutex.store(0, std::memory_order_relaxed);
+    gWatched.store(aSoloud, std::memory_order_relaxed);
+}
+
+// Makes the large allocation number aAt of the calling thread fail,
+// counted from now; -1 makes none fail.
+void failLargeAllocation(long aAt)
+{
+    gFailAt.store(-1, std::memory_order_relaxed);
+    gFailThread.store(std::this_thread::get_id(), std::memory_order_relaxed);
+    gLargeSeen.store(0, std::memory_order_relaxed);
+    gFailedSize.store(0, std::memory_order_relaxed);
+    gFailAt.store(aAt, std::memory_order_relaxed);
 }
 
 void countAllocations(bool aOn)
@@ -157,29 +266,91 @@ void countAllocations(bool aOn)
         gCountThread.store(std::this_thread::get_id(), std::memory_order_relaxed);
     gCountAllocations.store(aOn, std::memory_order_relaxed);
 }
+
+// While set, the blocks of kHookSize bytes or more that any thread allocates
+// are kept until they are deleted (trackLargeBlocks()): what an operation
+// leaves behind, a time stretch or the snapshots of a MusicStretch.
+std::atomic<bool> gTrackLarge(false);
+std::mutex gLargeMutex;
+constexpr std::size_t kMaxLarge = 4096;
+void *gLarge[kMaxLarge];
+std::size_t gLargeCount = 0;
+bool gLargeOverflow = false;
+
+void trackLarge(void *p, std::size_t aSize)
+{
+    if (p == nullptr || aSize < kHookSize || !gTrackLarge.load(std::memory_order_relaxed))
+        return;
+    std::lock_guard<std::mutex> lock(gLargeMutex);
+    if (gLargeCount < kMaxLarge)
+        gLarge[gLargeCount++] = p;
+    else
+        gLargeOverflow = true;
+}
+
+void untrackLarge(void *p)
+{
+    if (p == nullptr || !gTrackLarge.load(std::memory_order_relaxed))
+        return;
+    std::lock_guard<std::mutex> lock(gLargeMutex);
+    for (std::size_t i = 0; i < gLargeCount; i++)
+        if (gLarge[i] == p)
+        {
+            gLarge[i] = gLarge[--gLargeCount];
+            return;
+        }
+}
+
+// Starts keeping them, none so far, or stops.
+void trackLargeBlocks(bool aOn)
+{
+    std::lock_guard<std::mutex> lock(gLargeMutex);
+    if (aOn)
+    {
+        gLargeCount = 0;
+        gLargeOverflow = false;
+    }
+    gTrackLarge.store(aOn, std::memory_order_relaxed);
+}
+
+// Those allocated since trackLargeBlocks(true) and not deleted.
+std::size_t liveLargeBlocks()
+{
+    std::lock_guard<std::mutex> lock(gLargeMutex);
+    return gLargeOverflow ? ~(std::size_t)0 : gLargeCount;
+}
 }
 
 void *operator new(std::size_t aSize)
 {
-    onAllocation(aSize);
+    if (onAllocation(aSize))
+        throw std::bad_alloc();
     void *p = std::malloc(aSize ? aSize : 1);
     if (p == nullptr)
         throw std::bad_alloc();
+    trackLarge(p, aSize);
     return p;
 }
 void *operator new[](std::size_t aSize) { return operator new(aSize); }
 void *operator new(std::size_t aSize, const std::nothrow_t &) noexcept
 {
-    onAllocation(aSize);
-    return std::malloc(aSize ? aSize : 1);
+    if (onAllocation(aSize))
+        return nullptr;
+    void *p = std::malloc(aSize ? aSize : 1);
+    trackLarge(p, aSize);
+    return p;
 }
 void *operator new[](std::size_t aSize, const std::nothrow_t &t) noexcept { return operator new(aSize, t); }
-void operator delete(void *p) noexcept { std::free(p); }
-void operator delete[](void *p) noexcept { std::free(p); }
-void operator delete(void *p, std::size_t) noexcept { std::free(p); }
-void operator delete[](void *p, std::size_t) noexcept { std::free(p); }
-void operator delete(void *p, const std::nothrow_t &) noexcept { std::free(p); }
-void operator delete[](void *p, const std::nothrow_t &) noexcept { std::free(p); }
+void operator delete(void *p) noexcept
+{
+    untrackLarge(p);
+    std::free(p);
+}
+void operator delete[](void *p) noexcept { operator delete(p); }
+void operator delete(void *p, std::size_t) noexcept { operator delete(p); }
+void operator delete[](void *p, std::size_t) noexcept { operator delete(p); }
+void operator delete(void *p, const std::nothrow_t &) noexcept { operator delete(p); }
+void operator delete[](void *p, const std::nothrow_t &) noexcept { operator delete(p); }
 
 namespace {
 
@@ -294,13 +465,21 @@ struct OffsetSnapshot : SoLoud::SourceStateSnapshot
     unsigned int mOffset = 0;
 };
 
+// The instances of every Sound not deleted yet: a play that makes no voice
+// deletes the one it made.
+std::atomic<int> gSoundInstances(0);
+
 struct SoundInstance : SoLoud::AudioSourceInstance
 {
     explicit SoundInstance(const Sound &aSound);
+    ~SoundInstance() override;
     unsigned int getAudio(float *aBuffer, unsigned int aSamples, unsigned int aStride) override;
     bool hasEnded() override;
+    // Every aEvery seconds at the speed it has, as a Wav
+    // (WavInstance::setRepeat()).
+    SoLoud::result setRepeat(SoLoud::time aEvery) override;
     // Restorable when the sound says so, as a Wav: the render-ahead ring can
-    // then roll the voice back.
+    // then roll the voice back. Not while it repeats.
     SoLoud::SourceStateSnapshot *captureSourceState() override;
     bool captureSourceStateInto(SoLoud::SourceStateSnapshot *aState) override;
     void restoreSourceState(SoLoud::SourceStateSnapshot *aState) override
@@ -319,6 +498,7 @@ struct SoundInstance : SoLoud::AudioSourceInstance
     SoLoud::result seek(double aSeconds, float *aScratch, unsigned int aScratchSize) override;
     const Sound &mSound;
     unsigned int mOffset = 0;
+    SoLoud::RepeatTimeline mRepeat;
 };
 
 struct Sound : SoLoud::AudioSource
@@ -333,7 +513,19 @@ struct Sound : SoLoud::AudioSource
         mMark = mFrames / 2;
     }
     ~Sound() override { stop(); }
-    SoLoud::AudioSourceInstance *createInstance() override { return new SoundInstance(*this); }
+    SoLoud::AudioSourceInstance *createInstance() override
+    {
+        mInstances++;
+        return new SoundInstance(*this);
+    }
+    // A repetition every aEvery seconds at aSpeed, as a Wav
+    // (Wav::checkRepeat()).
+    SoLoud::result checkRepeat(SoLoud::time aEvery, float aSpeed) override
+    {
+        return SoLoud::RepeatTimeline::periodFrames(aEvery, mBaseSamplerate, aSpeed, mFrames) > 0
+            ? SoLoud::SO_NO_ERROR
+            : SoLoud::INVALID_PARAMETER;
+    }
     float sample(unsigned int aFrame, unsigned int aChannel) const
     {
         const double t = aFrame / (double)mBaseSamplerate;
@@ -370,13 +562,28 @@ struct Sound : SoLoud::AudioSource
     // keep its data (BufferingType.released), and counts those reads.
     bool mSetsPosition = false;
     mutable unsigned int mSets = 0;
+    // The instances made.
+    int mInstances = 0;
 };
 
-SoundInstance::SoundInstance(const Sound &aSound) : mSound(aSound) {}
+SoundInstance::SoundInstance(const Sound &aSound) : mSound(aSound) { gSoundInstances++; }
+
+SoundInstance::~SoundInstance() { gSoundInstances--; }
+
+SoLoud::result SoundInstance::setRepeat(SoLoud::time aEvery)
+{
+    const double period = SoLoud::RepeatTimeline::periodFrames(
+        aEvery, mBaseSamplerate, mSetRelativePlaySpeed > 0 ? mSetRelativePlaySpeed : 1.0f, mSound.mFrames);
+    if (!(period > 0))
+        return SoLoud::INVALID_PARAMETER;
+    mRepeat.mPeriod = period;
+    mRepeat.mPos = mOffset;
+    return SoLoud::SO_NO_ERROR;
+}
 
 SoLoud::SourceStateSnapshot *SoundInstance::captureSourceState()
 {
-    if (!mSound.mRestorable)
+    if (!mSound.mRestorable || mRepeat.isRepeating())
         return nullptr;
     OffsetSnapshot *s = new OffsetSnapshot;
     s->mOffset = mOffset;
@@ -385,7 +592,8 @@ SoLoud::SourceStateSnapshot *SoundInstance::captureSourceState()
 
 bool SoundInstance::captureSourceStateInto(SoLoud::SourceStateSnapshot *aState)
 {
-    if (!mSound.mRestorable || aState == nullptr || aState->mKind != &kOffsetSnapshotKind)
+    if (!mSound.mRestorable || mRepeat.isRepeating() || aState == nullptr ||
+        aState->mKind != &kOffsetSnapshotKind)
         return false;
     static_cast<OffsetSnapshot *>(aState)->mOffset = mOffset;
     return true;
@@ -393,6 +601,18 @@ bool SoundInstance::captureSourceStateInto(SoLoud::SourceStateSnapshot *aState)
 
 unsigned int SoundInstance::getAudio(float *aBuffer, unsigned int aSamples, unsigned int aStride)
 {
+    if (mRepeat.isRepeating())
+    {
+        // The passes that sound in these frames, added up.
+        for (unsigned int c = 0; c < mChannels; c++)
+            std::memset(aBuffer + c * aStride, 0, sizeof(float) * aSamples);
+        mRepeat.read(aSamples, mSound.mFrames, [&](unsigned int aTo, unsigned long long aFrom, unsigned int aCount) {
+            for (unsigned int c = 0; c < mChannels; c++)
+                for (unsigned int i = 0; i < aCount; i++)
+                    aBuffer[c * aStride + aTo + i] += mSound.sample((unsigned int)(aFrom + i), c);
+        });
+        return aSamples;
+    }
     const unsigned int n = std::min(aSamples, mSound.mFrames - std::min(mOffset, mSound.mFrames));
     for (unsigned int c = 0; c < mChannels; c++)
         for (unsigned int i = 0; i < n; i++)
@@ -406,7 +626,10 @@ unsigned int SoundInstance::getAudio(float *aBuffer, unsigned int aSamples, unsi
     return n;
 }
 
-bool SoundInstance::hasEnded() { return mOffset >= mSound.mFrames; }
+bool SoundInstance::hasEnded()
+{
+    return mRepeat.isRepeating() ? mRepeat.hasEnded() : mOffset >= mSound.mFrames;
+}
 
 SoLoud::result SoundInstance::seek(double aSeconds, float *, unsigned int)
 {
@@ -2853,6 +3076,23 @@ long mixCounted(Ring &aRing, int aRounds)
     return gAllocations.load();
 }
 
+// A voice of a restorable source makes the snapshots of its source in the
+// mix, one for each checkpoint it is written in (captureSourceState()),
+// unless the spares have some: the checkpoints give them back once the
+// voice has ended, for the next voices. Plays aVoices voices of aSound,
+// stops them, and mixes until their snapshots are spares: that many voices
+// of aSound playing together next allocate nothing in the mix.
+void warmUp(Ring &aRing, SoLoud::AudioSource &aSound, int aVoices = 1)
+{
+    std::vector<SoLoud::handle> v;
+    for (int i = 0; i < aVoices; i++)
+        v.push_back(aRing.s.play(aSound));
+    mixCounted(aRing, 20);
+    for (const SoLoud::handle h : v)
+        aRing.s.stop(h);
+    mixCounted(aRing, 20);
+}
+
 // The snapshots of MusicStretches of a format: in the spares, those the
 // checkpoints and the journal hold for voices that play, and for voices that
 // have ended.
@@ -3265,6 +3505,1054 @@ void testGroup()
     e.s.destroyVoiceGroup(g);
 }
 
+// ---- A voice born with its pitch kept -------------------------------------
+
+// The plays of the engine that take a PreservePitchRequest.
+enum class Play { PLAY, CLOCKED, SCHEDULED, PLAY3D, CLOCKED3D, SCHEDULED3D };
+const Play kPlays[] = {Play::PLAY,   Play::CLOCKED,   Play::SCHEDULED,
+                       Play::PLAY3D, Play::CLOCKED3D, Play::SCHEDULED3D};
+
+const char *playName(Play aPlay)
+{
+    switch (aPlay)
+    {
+    case Play::PLAY: return "play";
+    case Play::CLOCKED: return "playClocked";
+    case Play::SCHEDULED: return "playScheduled";
+    case Play::PLAY3D: return "play3d";
+    case Play::CLOCKED3D: return "play3dClocked";
+    case Play::SCHEDULED3D: return "play3dScheduled";
+    }
+    return "?";
+}
+
+// Plays aSound with aPlay, through aBus when there is one, now: the scheduled
+// plays at the playhead, the clocked ones at the time of the clocked anchor.
+// At aScale: play() has none, and gets it right after, as an app sets the
+// speed of a voice it has just played. The 3D voices straight ahead of the
+// listener, heard at full volume.
+SoLoud::handle playWith(SoLoud::Soloud &s, Play aPlay, SoLoud::AudioSource &aSound, float aScale,
+                        SoLoud::PreservePitchRequest *aRequest, SoLoud::Bus *aBus = nullptr,
+                        double aRepeatEvery = 0)
+{
+    const SoLoud::time at = s.getPlayheadTime();
+    SoLoud::handle h = 0;
+    switch (aPlay)
+    {
+    case Play::PLAY:
+        h = aBus != nullptr ? aBus->play(aSound, 1, 0, false, aRequest) : s.play(aSound, 1, 0, false, 0, aRequest);
+        if (h != 0 && aScale != 1)
+            s.setRelativePlaySpeed(h, aScale);
+        break;
+    case Play::CLOCKED:
+        h = aBus != nullptr
+            ? aBus->playClocked(at, aSound, 1, 0, aScale, false, 0, 0, -1, -1, aRepeatEvery, aRequest)
+            : s.playClocked(at, aSound, 1, 0, 0, aScale, false, 0, 0, -1, -1, aRepeatEvery, aRequest);
+        break;
+    case Play::SCHEDULED:
+        h = aBus != nullptr
+            ? aBus->playScheduled(at, aSound, 1, 0, aScale, false, 0, 0, -1, -1, aRepeatEvery, 0, aRequest)
+            : s.playScheduled(at, aSound, 1, 0, 0, aScale, false, 0, 0, -1, -1, aRepeatEvery, 0, aRequest);
+        break;
+    case Play::PLAY3D:
+        h = aBus != nullptr
+            ? aBus->play3d(aSound, 0, 0, -1, 0, 0, 0, 1, false, aScale, false, 0, 0, -1, -1, aRequest)
+            : s.play3d(aSound, 0, 0, -1, 0, 0, 0, 1, false, 0, aScale, false, 0, 0, -1, -1, aRequest);
+        break;
+    case Play::CLOCKED3D:
+        h = aBus != nullptr
+            ? aBus->play3dClocked(at, aSound, 0, 0, -1, 0, 0, 0, 1, aScale, false, 0, 0, -1, -1, aRepeatEvery,
+                                  aRequest)
+            : s.play3dClocked(at, aSound, 0, 0, -1, 0, 0, 0, 1, 0, aScale, false, 0, 0, -1, -1, aRepeatEvery,
+                              aRequest);
+        break;
+    case Play::SCHEDULED3D:
+        h = aBus != nullptr
+            ? aBus->play3dScheduled(at, aSound, 0, 0, -1, 0, 0, 0, 1, aScale, false, 0, 0, -1, -1, aRepeatEvery, 0,
+                                    aRequest)
+            : s.play3dScheduled(at, aSound, 0, 0, -1, 0, 0, 0, 1, 0, aScale, false, 0, 0, -1, -1, aRepeatEvery, 0,
+                                aRequest);
+        break;
+    }
+    return h;
+}
+
+// The left channel of what the device reads next from the ring, aFrames
+// frames, the ring topped up before each quantum.
+std::vector<float> leftOf(Ring &aRing, unsigned int aFrames)
+{
+    std::vector<float> left;
+    while (left.size() < aFrames)
+    {
+        aRing.topUp();
+        const unsigned int n = std::min(aRing.available(), 1024u);
+        const std::vector<float> out = aRing.read(n);
+        for (unsigned int i = 0; i < n; i++)
+            left.push_back(out[2 * i]);
+    }
+    return left;
+}
+
+// The first frame from aFrom on that is heard, or -1.
+int firstHeard(const std::vector<float> &aOut, size_t aFrom = 0)
+{
+    for (size_t i = aFrom; i < aOut.size(); i++)
+        if (std::fabs(aOut[i]) > 1e-3f)
+            return (int)i;
+    return -1;
+}
+
+// The frequency of the tone in the 30 ms after the first 5 ms from aOnset.
+double firstFrequency(const std::vector<float> &aOut, int aOnset)
+{
+    return aOnset >= 0 ? frequency(aOut, (size_t)aOnset + 240, (size_t)aOnset + 240 + 1440) : 0;
+}
+
+// Whether the voice has a time stretch.
+bool hasStretch(SoLoud::Soloud &s, SoLoud::handle h)
+{
+    s.lockAudioMutex_internal();
+    const int slot = s.getVoiceFromHandle_internal(h);
+    const bool has = slot >= 0 && s.mVoice[slot]->mTimeStretch != nullptr;
+    s.unlockAudioMutex_internal();
+    return has;
+}
+
+// The record of the birth of a voice in the journal of the render-ahead
+// ring, which a rollback replays: whether there is one, whether it can be
+// replayed, and whether it has the voice with its pitch kept and its time
+// stretch.
+struct BirthRecord
+{
+    bool mFound;
+    bool mRestorable;
+    bool mPreservePitch;
+    bool mStretchLive;
+};
+
+BirthRecord birthRecord(SoLoud::Soloud &s, SoLoud::handle h)
+{
+    BirthRecord r = {false, false, false, false};
+    s.lockAudioMutex_internal();
+    const int slot = s.getVoiceFromHandle_internal(h);
+    if (slot >= 0)
+        for (const SoLoud::RetroJournalEntry &e : s.mRetroJournal)
+            if (e.mType == SoLoud::RetroJournalEntry::BIRTH && e.mSlot == (unsigned int)slot &&
+                e.mPlayIndex == s.mVoice[slot]->mPlayIndex)
+                r = {true, e.mRestorable, e.mBirth.mPreservePitch, e.mBirth.mStretchLive};
+    s.unlockAudioMutex_internal();
+    return r;
+}
+
+// Whether a play() placed at the playhead now rolls the mix back to it: an
+// inaudible voice of aSilent (restorable) that has played what the ring
+// holds after the playhead by the time play() returns, unless the rollback
+// was refused, as in testRing(). The voice is stopped.
+bool rollsBack(SoLoud::Soloud &s, SoLoud::AudioSource &aSilent)
+{
+    const SoLoud::handle h = s.play(aSilent, 0.0f);
+    const bool rolled = s.getStreamTime(h) > 0;
+    s.stop(h);
+    return rolled;
+}
+
+// A play with a request makes a voice that keeps its pitch from its first
+// frame: each play of the engine, without the render-ahead ring and with it,
+// a tone of 440 Hz at twice the speed. With the ring, a switch turned on
+// after the play (not placed at the playhead) would leave what the ring
+// holds an octave up. The record of its birth has the voice with its
+// stretch, and can be replayed: a play placed at the playhead after it rolls
+// the mix back there. A stretch installed once the play has placed the
+// voice at the playhead leaves the record without it, and a rollback cannot
+// replay the voice any more: changes placed at the playhead then wait for
+// the end of the ring. A voice played paused (play(), play3d()) has its
+// stretch before it is unpaused, and once it is keeps its pitch from its
+// first frame.
+void testBirth()
+{
+    for (const Play play : kPlays)
+        for (int withRing = 0; withRing < 2; withRing++)
+        {
+            const char *how = withRing ? "with the ring" : "without the ring";
+            SoLoud::PreservePitchRequest request = {gMode, SoLoud::SO_NO_ERROR};
+            std::vector<float> left;
+            bool preserves = false;
+            if (withRing)
+            {
+                Ring ring;
+                Sound sound(TONE, 44100, 1, 3.0, 440), silent(NOISE, 48000, 1, 2.0);
+                sound.mRestorable = true;
+                silent.mRestorable = true;
+                ring.topUp();
+                ring.read(1024);
+                const SoLoud::handle h = playWith(ring.s, play, sound, 2.0f, &request);
+                preserves = ring.s.getPreservePitch(h);
+                const BirthRecord birth = birthRecord(ring.s, h);
+                EXPECT(birth.mFound && birth.mRestorable && birth.mPreservePitch && birth.mStretchLive,
+                       "%s %s: the record of the birth: found %d, can be replayed %d, pitch kept %d, stretch %d",
+                       playName(play), how, birth.mFound, birth.mRestorable, birth.mPreservePitch,
+                       birth.mStretchLive);
+                EXPECT(rollsBack(ring.s, silent), "%s %s: a play at the playhead after it does not roll back",
+                       playName(play), how);
+                left = leftOf(ring, 16384);
+            }
+            else
+            {
+                Engine e;
+                Sound sound(TONE, 44100, 1, 3.0, 440);
+                const SoLoud::handle h = playWith(e.s, play, sound, 2.0f, &request);
+                preserves = e.s.getPreservePitch(h);
+                left = e.render(16384);
+            }
+            EXPECT(request.mResult == SoLoud::SO_NO_ERROR, "%s %s: result %d", playName(play), how,
+                   (int)request.mResult);
+            EXPECT(preserves, "%s %s: the switch is off right after the play", playName(play), how);
+            const int onset = firstHeard(left);
+            const double f = firstFrequency(left, onset);
+            EXPECT(std::fabs(f / 440 - 1) <= 0.02, "%s %s: %.1f Hz in the first 30 ms of the voice (from frame %d), "
+                   "440 expected", playName(play), how, f, onset);
+        }
+    // Played paused, the voice has its stretch already: play() and play3d()
+    // paused, then the speed set and the voice unpaused.
+    for (const Play play : {Play::PLAY, Play::PLAY3D})
+        for (int withRing = 0; withRing < 2; withRing++)
+        {
+            const char *how = withRing ? "with the ring" : "without the ring";
+            SoLoud::PreservePitchRequest request = {gMode, SoLoud::SO_NO_ERROR};
+            bool preserves = false;
+            auto playPaused = [&](SoLoud::Soloud &s, SoLoud::AudioSource &aSound) {
+                const SoLoud::handle h = play == Play::PLAY
+                    ? s.play(aSound, 1, 0, true, 0, &request)
+                    : s.play3d(aSound, 0, 0, -1, 0, 0, 0, 1, true, 0, 1, false, 0, 0, -1, -1, &request);
+                preserves = s.getPreservePitch(h) && hasStretch(s, h);
+                s.setRelativePlaySpeed(h, 2.0f);
+                s.setPause(h, false);
+            };
+            std::vector<float> left;
+            if (withRing)
+            {
+                Ring ring;
+                Sound sound(TONE, 44100, 1, 3.0, 440);
+                sound.mRestorable = true;
+                ring.topUp();
+                ring.read(1024);
+                playPaused(ring.s, sound);
+                left = leftOf(ring, 16384);
+            }
+            else
+            {
+                Engine e;
+                Sound sound(TONE, 44100, 1, 3.0, 440);
+                playPaused(e.s, sound);
+                left = e.render(16384);
+            }
+            EXPECT(request.mResult == SoLoud::SO_NO_ERROR && preserves,
+                   "%s paused %s: result %d, the switch and the stretch %d while paused", playName(play), how,
+                   (int)request.mResult, preserves);
+            const int onset = firstHeard(left);
+            const double f = firstFrequency(left, onset);
+            EXPECT(std::fabs(f / 440 - 1) <= 0.02, "%s paused %s: %.1f Hz in the first 30 ms of the voice (from "
+                   "frame %d), 440 expected", playName(play), how, f, onset);
+        }
+}
+
+// With the render-ahead ring, play(), playScheduled() and play3dScheduled()
+// at the playhead place the voice there, mixing again what the ring holds:
+// with a request at the same frame as without, its pitch kept from there.
+// The record of its birth, which the placement writes, has the voice with
+// its stretch, and can be replayed: a play placed at the playhead after it
+// rolls the mix back there, with the request as without it.
+void testBirthRetro()
+{
+    for (const Play play : {Play::PLAY, Play::SCHEDULED, Play::SCHEDULED3D})
+    {
+        int onsets[2] = {-1, -1};
+        bool rolled[2] = {false, false};
+        double f = 0;
+        BirthRecord birth = {false, false, false, false};
+        for (int asked = 0; asked < 2; asked++)
+        {
+            Ring ring;
+            Sound sound(TONE, 44100, 1, 3.0, 440), silent(NOISE, 48000, 1, 2.0);
+            sound.mRestorable = true;
+            silent.mRestorable = true;
+            ring.topUp();
+            ring.read(1024);
+            SoLoud::PreservePitchRequest request = {gMode, SoLoud::SO_NO_ERROR};
+            const SoLoud::handle h = playWith(ring.s, play, sound, 2.0f, asked ? &request : nullptr);
+            if (asked)
+                birth = birthRecord(ring.s, h);
+            rolled[asked] = rollsBack(ring.s, silent);
+            const std::vector<float> left = leftOf(ring, 8192);
+            onsets[asked] = firstHeard(left);
+            if (asked)
+                f = firstFrequency(left, onsets[1]);
+        }
+        EXPECT(onsets[0] >= 0 && onsets[0] < 256 && std::abs(onsets[1] - onsets[0]) <= 1,
+               "%s: the voice starts %d frames after the playhead with a request, %d without", playName(play),
+               onsets[1], onsets[0]);
+        EXPECT(std::fabs(f / 440 - 1) <= 0.02, "%s: %.1f Hz in the first 30 ms of the voice, 440 expected",
+               playName(play), f);
+        EXPECT(birth.mFound && birth.mRestorable && birth.mPreservePitch && birth.mStretchLive,
+               "%s: the record of the birth: found %d, can be replayed %d, pitch kept %d, stretch %d",
+               playName(play), birth.mFound, birth.mRestorable, birth.mPreservePitch, birth.mStretchLive);
+        EXPECT(rolled[0] && rolled[1], "%s: a play at the playhead after it rolls back: with the request %d, "
+               "without %d", playName(play), rolled[1], rolled[0]);
+    }
+}
+
+// The large allocations of a call (kHookSize bytes or more), and those of
+// them made while the engine held its audio mutex.
+struct Large
+{
+    long mAll;
+    long mUnderMutex;
+};
+
+// A play asked for a voice that keeps its pitch makes its time stretch, and
+// with the render-ahead ring the snapshots of its MusicStretch, with the
+// audio mutex released, as setPreservePitch() does: the audio thread does
+// not wait for them. Each play, without the ring and with it, against the
+// same play without a request in the same state: it makes more large
+// allocations, none more of them under the mutex.
+void testBirthUnlocked()
+{
+    for (const Play play : kPlays)
+        for (int withRing = 0; withRing < 2; withRing++)
+        {
+            const char *how = withRing ? "with the ring" : "without the ring";
+            Large seen[2] = {{0, 0}, {0, 0}};
+            SoLoud::result result = SoLoud::UNKNOWN_ERROR;
+            for (int asked = 0; asked < 2; asked++)
+            {
+                std::unique_ptr<Ring> ring;
+                std::unique_ptr<Engine> plain;
+                if (withRing)
+                    ring.reset(new Ring);
+                else
+                    plain.reset(new Engine);
+                SoLoud::Soloud &s = withRing ? ring->s : plain->s;
+                Sound sound(TONE, 44100, 1, 3.0, 440);
+                sound.mRestorable = true;
+                if (withRing)
+                {
+                    // The checkpoints keep a snapshot of the stretch, which
+                    // they allocate when the spares have none: for the
+                    // speech algorithm as the play records the birth and
+                    // mixes the window again, with the mutex held, as the
+                    // mix does for a voice switched on. A voice that has
+                    // stretched with it before leaves them in the spares.
+                    SoLoud::PreservePitchRequest speech = {SoLoud::TimeStretch::SPEECH, SoLoud::SO_NO_ERROR};
+                    const SoLoud::handle warm = playWith(s, Play::PLAY, sound, 1.0f, &speech);
+                    mixCounted(*ring, 20);
+                    s.stop(warm);
+                    mixCounted(*ring, 20);
+                }
+                SoLoud::PreservePitchRequest request = {gMode, SoLoud::SO_NO_ERROR};
+                watchLargeAllocations(&s);
+                playWith(s, play, sound, 1.0f, asked ? &request : nullptr);
+                seen[asked] = {gLargeAllocations.load(), gLargeUnderMutex.load()};
+                watchLargeAllocations(nullptr);
+                if (asked)
+                    result = request.mResult;
+            }
+            EXPECT(result == SoLoud::SO_NO_ERROR, "%s %s: result %d", playName(play), how, (int)result);
+            EXPECT(seen[1].mAll > seen[0].mAll, "%s %s: %ld large allocations with a request, %ld without",
+                   playName(play), how, seen[1].mAll, seen[0].mAll);
+            EXPECT(seen[1].mUnderMutex <= seen[0].mUnderMutex,
+                   "%s %s: %ld large allocations under the audio mutex with a request, %ld without",
+                   playName(play), how, seen[1].mUnderMutex, seen[0].mUnderMutex);
+        }
+}
+
+// With the render-ahead ring, a voice born with the music algorithm brings
+// the snapshots of its MusicStretch the checkpoints need: the spares lack
+// none for its format right after the play, its birth can be replayed, and
+// the mix allocates nothing (once a voice of the sound has played before,
+// see warmUp()).
+void testBirthSpares()
+{
+    if (!music())
+        return;
+    Ring ring;
+    Sound sound(TONE, 48000, 2, 30.0, 220);
+    sound.mRestorable = true;
+    SoLoud::Soloud &s = ring.s;
+    warmUp(ring, sound);
+    SoLoud::PreservePitchRequest request = {SoLoud::TimeStretch::MUSIC, SoLoud::SO_NO_ERROR};
+    const SoLoud::handle h = playWith(s, Play::SCHEDULED, sound, 1.5f, &request);
+    EXPECT(h != 0 && request.mResult == SoLoud::SO_NO_ERROR, "no voice (%d)", (int)request.mResult);
+    unsigned int missing = ~0u;
+    bool restorable = false;
+    s.lockAudioMutex_internal();
+    const int slot = s.getVoiceFromHandle_internal(h);
+    if (slot >= 0 && s.mVoice[slot]->mTimeStretch != nullptr && s.mVoice[slot]->mTimeStretch->getMusic() != nullptr)
+    {
+        missing = s.missingMusicSnapshots_internal(*s.mVoice[slot]->mTimeStretch->getMusic(), 48000, 2, 0);
+        for (const SoLoud::RetroJournalEntry &e : s.mRetroJournal)
+            if (e.mType == SoLoud::RetroJournalEntry::BIRTH && e.mSlot == (unsigned int)slot &&
+                e.mPlayIndex == s.mVoice[slot]->mPlayIndex)
+                restorable = e.mRestorable;
+    }
+    s.unlockAudioMutex_internal();
+    EXPECT(missing == 0, "%u snapshots missing for the format right after the play", missing);
+    EXPECT(restorable, "the birth of the voice cannot be replayed");
+    const long allocations = mixCounted(ring, 40);
+    EXPECT(allocations == 0, "%ld allocations", allocations);
+    EXPECT(usesMusic(s, h), "not the music algorithm");
+}
+
+// A play asked for the music algorithm counts the snapshots the spares lack
+// for its voice, makes them with the audio mutex released, and counts again
+// as it inserts the voice (test barrier birthMusicSparesMade): a
+// setPreservePitch() for another voice of the format made meanwhile changes
+// what they lack. The spares then hold what both voices need, and the mix
+// allocates nothing (see warmUp()).
+void testBirthSparesRace()
+{
+    if (!music())
+        return;
+    const unsigned int kMusic = SoLoud::TimeStretch::MUSIC;
+    Ring ring;
+    Sound a(TONE, 48000, 2, 30.0, 220);
+    a.mRestorable = true;
+    SoLoud::Soloud &s = ring.s;
+    const unsigned int perVoice = (unsigned int)s.mCheckpointPool.size() + 2;
+    warmUp(ring, a, 2);
+    const SoLoud::handle h2 = s.play(a);
+    s.setRelativePlaySpeed(h2, 1.5f);
+    mixCounted(ring, 20);
+    {
+        SoLoud::MusicStretch maker;
+        maker.init(48000, 2, true);
+        s.lockAudioMutex_internal();
+        s.mFilterSnapshotSpares.clear();
+        for (int i = 0; i < 3; i++)
+            s.mFilterSnapshotSpares.give(maker.newSnapshot());
+        s.unlockAudioMutex_internal();
+    }
+    using soloud_test::DeviceBarrier;
+    soloud_test::armBarrier(DeviceBarrier::birthMusicSparesMade);
+    SoLoud::PreservePitchRequest request = {kMusic, SoLoud::SO_NO_ERROR};
+    SoLoud::handle h1 = 0;
+    std::thread first([&] { h1 = playWith(s, Play::SCHEDULED, a, 1.5f, &request); });
+    waitBarrierReachedOrEnd(DeviceBarrier::birthMusicSparesMade, "the play never made snapshots for its voice");
+    const SoLoud::result r2 = s.setPreservePitch(h2, true, kMusic);
+    soloud_test::releaseBarrier(DeviceBarrier::birthMusicSparesMade);
+    first.join();
+    EXPECT(h1 != 0 && request.mResult == SoLoud::SO_NO_ERROR && r2 == SoLoud::SO_NO_ERROR,
+           "play: handle %u, result %d; setPreservePitch: %d", h1, (int)request.mResult, (int)r2);
+    const MusicSnapshots n = musicSnapshots(s, 48000, 2);
+    EXPECT(n.mSpares + n.mHeld + n.mEnded == 2 * perVoice, "%u snapshots for two voices, %u wanted",
+           n.mSpares + n.mHeld + n.mEnded, 2 * perVoice);
+    const long allocations = mixCounted(ring, 30);
+    EXPECT(allocations == 0, "%ld allocations", allocations);
+    EXPECT(usesMusic(s, h1) && usesMusic(s, h2), "not the music algorithm");
+}
+
+// With the render-ahead ring, a play asked for the music algorithm makes no
+// voice when the spares have no room for the snapshots of its MusicStretch
+// (OUT_OF_MEMORY), rather than one whose checkpoints the audio thread would
+// allocate for; and leaves nothing behind. The room made smaller here, as in
+// testSparesFree: two voices and a half. Once a voice of the format has
+// stopped and its snapshots are back in the spares, the same request, which
+// still says OUT_OF_MEMORY, makes a voice: each play sets the result anew.
+// Room for the snapshots of the voice and no more is room enough: the voice
+// is made, and the mix allocates nothing (see warmUp()).
+void testBirthRoom()
+{
+    if (!music())
+        return;
+    const unsigned int kMusic = SoLoud::TimeStretch::MUSIC;
+    Ring ring;
+    Sound a(TONE, 48000, 2, 30.0, 220), b(TONE, 44100, 2, 30.0, 250);
+    a.mRestorable = true;
+    b.mRestorable = true;
+    SoLoud::Soloud &s = ring.s;
+    const unsigned int perVoice = (unsigned int)s.mCheckpointPool.size() + 2;
+    s.lockAudioMutex_internal();
+    s.mFilterSnapshotSpares.reserve(2 * perVoice + perVoice / 2);
+    s.unlockAudioMutex_internal();
+    SoLoud::PreservePitchRequest music = {kMusic, SoLoud::SO_NO_ERROR};
+    const SoLoud::handle hb = playWith(s, Play::SCHEDULED, b, 1.5f, &music);
+    const SoLoud::handle h1 = playWith(s, Play::SCHEDULED, a, 1.5f, &music);
+    EXPECT(hb != 0 && h1 != 0 && music.mResult == SoLoud::SO_NO_ERROR, "the voices that fill the room: %d",
+           (int)music.mResult);
+    mixCounted(ring, 20);
+    const unsigned int voices = s.getVoiceCount();
+    trackLargeBlocks(true);
+    SoLoud::PreservePitchRequest request = {kMusic, SoLoud::SO_NO_ERROR};
+    const SoLoud::handle h = playWith(s, Play::SCHEDULED, a, 1.5f, &request);
+    const std::size_t left = liveLargeBlocks();
+    trackLargeBlocks(false);
+    EXPECT(h == 0 && request.mResult == SoLoud::OUT_OF_MEMORY, "handle %u, result %d", h, (int)request.mResult);
+    EXPECT(s.getVoiceCount() == voices, "%u voices, %u before", s.getVoiceCount(), voices);
+    EXPECT(left == 0, "%zu blocks of %zu bytes or more left behind", left, kHookSize);
+    const long allocations = mixCounted(ring, 30);
+    EXPECT(allocations == 0, "%ld allocations", allocations);
+    EXPECT(usesMusic(s, h1) && usesMusic(s, hb), "the voices do not use the music algorithm");
+    s.stop(h1);
+    mixCounted(ring, 20);
+    const MusicSnapshots back = musicSnapshots(s, 48000, 2);
+    EXPECT(back.mHeld == 0 && back.mSpares + back.mEnded == perVoice,
+           "the voice that stopped: %u spares, %u held for voices that have ended, %u for voices that play, "
+           "%u wanted", back.mSpares, back.mEnded, back.mHeld, perVoice);
+    const SoLoud::handle again = playWith(s, Play::SCHEDULED, a, 1.5f, &request);
+    EXPECT(again != 0 && request.mResult == SoLoud::SO_NO_ERROR, "the same request again: handle %u, result %d",
+           again, (int)request.mResult);
+    EXPECT(usesMusic(s, again), "the same request again: not the music algorithm");
+    Ring exact;
+    Sound c(TONE, 48000, 2, 30.0, 220);
+    c.mRestorable = true;
+    warmUp(exact, c);
+    exact.s.lockAudioMutex_internal();
+    exact.s.mFilterSnapshotSpares.reserve((unsigned int)exact.s.mCheckpointPool.size() + 2);
+    exact.s.unlockAudioMutex_internal();
+    SoLoud::PreservePitchRequest fits = {kMusic, SoLoud::SO_NO_ERROR};
+    const SoLoud::handle hf = playWith(exact.s, Play::SCHEDULED, c, 1.5f, &fits);
+    EXPECT(hf != 0 && fits.mResult == SoLoud::SO_NO_ERROR, "room for the voice and no more: handle %u, result %d",
+           hf, (int)fits.mResult);
+    const long exactAllocations = mixCounted(exact, 30);
+    EXPECT(exactAllocations == 0 && usesMusic(exact.s, hf),
+           "room for the voice and no more: %ld allocations, the music algorithm %d", exactAllocations,
+           usesMusic(exact.s, hf));
+}
+
+// The room of the spares is counted again as the play inserts its voice: a
+// setPreservePitch() for a voice of a third format, made while the play
+// makes the snapshots of its MusicStretch with the audio mutex released
+// (test barrier birthMusicSparesMade), takes the room the play counted on.
+// The play then makes no voice (OUT_OF_MEMORY), and the snapshots it made
+// go. The room made smaller here, as in testBirthRoom: two voices and a
+// half, a voice of another format taking one. There is room for the voice
+// of the play as it first counts, and none once the voice of the third
+// format has its snapshots. The mix allocates nothing (see warmUp()).
+void testBirthRoomRace()
+{
+    if (!music())
+        return;
+    const unsigned int kMusic = SoLoud::TimeStretch::MUSIC;
+    Ring ring;
+    Sound a(TONE, 48000, 2, 30.0, 220), b(TONE, 44100, 2, 30.0, 250), c(TONE, 32000, 2, 30.0, 300);
+    a.mRestorable = true;
+    b.mRestorable = true;
+    c.mRestorable = true;
+    SoLoud::Soloud &s = ring.s;
+    const unsigned int perVoice = (unsigned int)s.mCheckpointPool.size() + 2;
+    warmUp(ring, a, 2);
+    s.lockAudioMutex_internal();
+    s.mFilterSnapshotSpares.reserve(2 * perVoice + perVoice / 2);
+    s.unlockAudioMutex_internal();
+    SoLoud::PreservePitchRequest other = {kMusic, SoLoud::SO_NO_ERROR};
+    const SoLoud::handle hb = playWith(s, Play::SCHEDULED, b, 1.5f, &other);
+    EXPECT(hb != 0 && other.mResult == SoLoud::SO_NO_ERROR, "the voice of another format: result %d",
+           (int)other.mResult);
+    const SoLoud::handle hc = s.play(c);
+    s.setRelativePlaySpeed(hc, 1.5f);
+    mixCounted(ring, 20);
+    const unsigned int voices = s.getVoiceCount();
+    using soloud_test::DeviceBarrier;
+    soloud_test::armBarrier(DeviceBarrier::birthMusicSparesMade);
+    SoLoud::PreservePitchRequest request = {kMusic, SoLoud::SO_NO_ERROR};
+    SoLoud::handle h = 0;
+    std::thread first([&] { h = playWith(s, Play::SCHEDULED, a, 1.5f, &request); });
+    waitBarrierReachedOrEnd(DeviceBarrier::birthMusicSparesMade, "the play never made snapshots for its voice");
+    const SoLoud::result rc = s.setPreservePitch(hc, true, kMusic);
+    soloud_test::releaseBarrier(DeviceBarrier::birthMusicSparesMade);
+    first.join();
+    EXPECT(rc == SoLoud::SO_NO_ERROR, "the voice of the third format: result %d", (int)rc);
+    EXPECT(h == 0 && request.mResult == SoLoud::OUT_OF_MEMORY, "handle %u, result %d", h, (int)request.mResult);
+    EXPECT(s.getVoiceCount() == voices, "%u voices, %u before", s.getVoiceCount(), voices);
+    const MusicSnapshots n = musicSnapshots(s, 48000, 2);
+    EXPECT(n.mSpares + n.mHeld + n.mEnded == 0, "%u snapshots of the format of the play in the spares, %u held",
+           n.mSpares, n.mHeld + n.mEnded);
+    const long allocations = mixCounted(ring, 30);
+    EXPECT(allocations == 0, "%ld allocations", allocations);
+    EXPECT(usesMusic(s, hb) && usesMusic(s, hc), "the voices do not use the music algorithm");
+}
+
+// A play asked for the music algorithm frees the snapshots of MusicStretches
+// that no voice needs before it counts the room of the spares, as
+// setPreservePitch() does: here those of a format whose only voice has
+// ended. The room made smaller here: a voice and a half. A short voice of a
+// format ends, and its snapshots come back to the spares; a voice of another
+// format fits only once they are freed. It counts its own voice, as
+// setPreservePitch() does, and keeps those its voice needs: once that voice
+// has stopped too and its snapshots are back in the spares, a voice of its
+// format takes them, and none is made. A clocked play there, which places
+// its voice at the write head: the window is not mixed again, and the
+// spares keep their marks.
+void testBirthFree()
+{
+    if (!music())
+        return;
+    const unsigned int kMusic = SoLoud::TimeStretch::MUSIC;
+    Ring ring;
+    Sound shortA(TONE, 48000, 2, 0.05, 220), b(TONE, 44100, 2, 30.0, 250), silent(NOISE, 48000, 1, 2.0);
+    shortA.mRestorable = true;
+    b.mRestorable = true;
+    silent.mRestorable = true;
+    SoLoud::Soloud &s = ring.s;
+    const unsigned int perVoice = (unsigned int)s.mCheckpointPool.size() + 2;
+    s.lockAudioMutex_internal();
+    s.mFilterSnapshotSpares.reserve(perVoice + perVoice / 2);
+    s.unlockAudioMutex_internal();
+    mixCounted(ring, 4);
+    const SoLoud::handle ha = s.play(shortA, 1, 0, true);
+    s.setRelativePlaySpeed(ha, 1.5f);
+    EXPECT(s.setPreservePitch(ha, true, kMusic) == SoLoud::SO_NO_ERROR, "the short voice: turned on");
+    s.setPause(ha, false);
+    mixCounted(ring, 60);
+    EXPECT(!s.isValidVoiceHandle(ha), "the short voice has not ended");
+    // A change the journal records drops the record of its birth, and the
+    // snapshot that holds comes back to the spares too.
+    s.stop(s.play(silent, 0.0f));
+    const MusicSnapshots before = musicSnapshots(s, 48000, 2);
+    EXPECT(before.mSpares == perVoice && before.mHeld + before.mEnded == 0,
+           "the voice that ended: %u spares, %u held for voices that have ended, %u for voices that play, "
+           "%u spares wanted", before.mSpares, before.mEnded, before.mHeld, perVoice);
+    SoLoud::PreservePitchRequest request = {kMusic, SoLoud::SO_NO_ERROR};
+    const SoLoud::handle h = playWith(s, Play::SCHEDULED, b, 1.5f, &request);
+    EXPECT(h != 0 && request.mResult == SoLoud::SO_NO_ERROR, "handle %u, result %d", h, (int)request.mResult);
+    EXPECT(musicSnapshots(s, 48000, 2).mSpares == 0, "%u spares of the format whose voice has ended are left",
+           musicSnapshots(s, 48000, 2).mSpares);
+    EXPECT(usesMusic(s, h), "not the music algorithm");
+    s.stop(h);
+    mixCounted(ring, 20);
+    s.stop(s.play(silent, 0.0f));
+    const int kMark = 0x5a17ed;
+    const unsigned int marked = markMusicSpares(s, 44100, 2, kMark, true);
+    EXPECT(marked == perVoice, "the voice that stopped left %u spares, %u wanted", marked, perVoice);
+    SoLoud::PreservePitchRequest again = {kMusic, SoLoud::SO_NO_ERROR};
+    const SoLoud::handle h2 = playWith(s, Play::CLOCKED, b, 1.5f, &again);
+    const unsigned int kept = markMusicSpares(s, 44100, 2, kMark, false);
+    const MusicSnapshots after = musicSnapshots(s, 44100, 2);
+    markMusicSpares(s, 44100, 2, 0, true);
+    EXPECT(h2 != 0 && again.mResult == SoLoud::SO_NO_ERROR && usesMusic(s, h2),
+           "a voice of the format that stopped: handle %u, result %d, the music algorithm %d", h2,
+           (int)again.mResult, usesMusic(s, h2));
+    EXPECT(after.mSpares + after.mHeld == perVoice && kept == after.mSpares,
+           "a voice of the format that stopped has %u snapshots, %u wanted, %u of them made again",
+           after.mSpares + after.mHeld, perVoice, after.mSpares - kept);
+}
+
+// A play whose allocations fail, one at a time: the allocation of kHookSize
+// bytes or more number N, from the first until the play makes none that
+// fails. It makes a voice that keeps its pitch, with the algorithm asked
+// for, or none (OUT_OF_MEMORY), leaving nothing behind (not its instance
+// either) and the other voices as they were; and no exception leaves it.
+// Each play, without the render-ahead ring and with it (where a play asked
+// for the music algorithm makes the snapshots of its MusicStretch: a voice
+// made lacks none of them, which the mix would allocate).
+void testBirthOom()
+{
+    const long kMost = 400;
+    for (const Play play : kPlays)
+        for (int withRing = 0; withRing < 2; withRing++)
+        {
+            const char *how = withRing ? "with the ring" : "without the ring";
+            long n = 0;
+            bool done = false, threw = false;
+            for (; n < kMost && !done && !threw; n++)
+            {
+                std::unique_ptr<Ring> ring;
+                std::unique_ptr<Engine> plain;
+                if (withRing)
+                    ring.reset(new Ring);
+                else
+                    plain.reset(new Engine);
+                SoLoud::Soloud &s = withRing ? ring->s : plain->s;
+                Sound sound(TONE, 44100, 1, 3.0, 440);
+                sound.mRestorable = true;
+                if (withRing)
+                {
+                    ring->topUp();
+                    ring->read(1024);
+                }
+                const unsigned int voices = s.getVoiceCount();
+                const int instances = gSoundInstances.load();
+                SoLoud::PreservePitchRequest request = {gMode, SoLoud::SO_NO_ERROR};
+                SoLoud::handle h = 0;
+                const char *thrown = nullptr;
+                trackLargeBlocks(true);
+                failLargeAllocation(n);
+                try
+                {
+                    h = playWith(s, play, sound, 2.0f, &request);
+                }
+                catch (const std::exception &x)
+                {
+                    thrown = x.what();
+                }
+                catch (...)
+                {
+                    thrown = "?";
+                }
+                const bool failed = gLargeSeen.load() > n;
+                const std::size_t size = gFailedSize.load();
+                failLargeAllocation(-1);
+                const std::size_t left = liveLargeBlocks();
+                trackLargeBlocks(false);
+                done = !failed;
+                EXPECT(thrown == nullptr, "%s %s, allocation %ld (%zu bytes) failing: %s thrown out of the play",
+                       playName(play), how, n, size, thrown);
+                if (thrown != nullptr)
+                {
+                    // The engine is left as the exception left it, the audio
+                    // mutex maybe held: the next call would wait for it.
+                    if (s.mInsideAudioThreadMutex)
+                        s.unlockAudioMutex_internal();
+                    threw = true;
+                    continue;
+                }
+                if (h != 0)
+                {
+                    unsigned int missing = 0;
+                    if (withRing && music())
+                    {
+                        s.lockAudioMutex_internal();
+                        const int slot = s.getVoiceFromHandle_internal(h);
+                        const SoLoud::MusicStretch *m = slot >= 0 && s.mVoice[slot]->mTimeStretch != nullptr
+                            ? s.mVoice[slot]->mTimeStretch->getMusic()
+                            : nullptr;
+                        missing = m != nullptr ? s.missingMusicSnapshots_internal(*m, 44100, 1, 0) : ~0u;
+                        s.unlockAudioMutex_internal();
+                    }
+                    const bool musicUsed = usesMusic(s, h);
+                    EXPECT(request.mResult == SoLoud::SO_NO_ERROR && s.getPreservePitch(h) && hasStretch(s, h) &&
+                               musicUsed == music() && missing == 0,
+                           "%s %s, allocation %ld (%zu bytes) failing: a voice with result %d, switch %d, the %s "
+                           "algorithm, %u snapshots of its MusicStretch missing",
+                           playName(play), how, n, size, (int)request.mResult, s.getPreservePitch(h),
+                           musicUsed ? "music" : "speech", missing);
+                }
+                else
+                {
+                    const int kept = gSoundInstances.load() - instances;
+                    EXPECT(request.mResult == SoLoud::OUT_OF_MEMORY && s.getVoiceCount() == voices && left == 0 &&
+                               kept == 0,
+                           "%s %s, allocation %ld (%zu bytes) failing: no voice, result %d, %u voices (%u before), "
+                           "%zu blocks of %zu bytes or more and %d instances left behind", playName(play), how, n,
+                           size, (int)request.mResult, s.getVoiceCount(), voices, left, kHookSize, kept);
+                }
+            }
+            EXPECT(done || threw, "%s %s: the play still has an allocation to fail after %ld", playName(play), how,
+                   n);
+        }
+}
+
+// A play asked for a voice that keeps its pitch makes the voice anyway when
+// it cannot: a source that writes into the mix directly, or a format the
+// stretch has not (4 kHz). The request says so (NOT_IMPLEMENTED), the voice
+// has no stretch, and its speed changes its pitch.
+void testBirthUnsupported()
+{
+    {
+        Engine e;
+        Direct direct;
+        SoLoud::PreservePitchRequest request = {gMode, SoLoud::SO_NO_ERROR};
+        const SoLoud::handle h = e.s.play(direct, 1, 0, false, 0, &request);
+        EXPECT(h != 0 && e.s.isValidVoiceHandle(h), "direct: no voice");
+        EXPECT(request.mResult == SoLoud::NOT_IMPLEMENTED, "direct: result %d", (int)request.mResult);
+        EXPECT(!e.s.getPreservePitch(h) && !hasStretch(e.s, h), "direct: the voice has a stretch");
+    }
+    for (const Play play : kPlays)
+    {
+        Engine e;
+        Sound low(TONE, 4000, 1, 3.0, 440);
+        SoLoud::PreservePitchRequest request = {gMode, SoLoud::SO_NO_ERROR};
+        const SoLoud::handle h = playWith(e.s, play, low, 2.0f, &request);
+        EXPECT(h != 0, "%s at 4 kHz: no voice", playName(play));
+        EXPECT(request.mResult == SoLoud::NOT_IMPLEMENTED, "%s at 4 kHz: result %d", playName(play),
+               (int)request.mResult);
+        EXPECT(!e.s.getPreservePitch(h) && !hasStretch(e.s, h), "%s at 4 kHz: the voice has a stretch",
+               playName(play));
+        const std::vector<float> left = e.render(16384);
+        const double f = firstFrequency(left, firstHeard(left));
+        EXPECT(std::fabs(f / 880 - 1) <= 0.02, "%s at 4 kHz: %.1f Hz, 880 expected", playName(play), f);
+    }
+}
+
+// The sound changes its format while a play makes the time stretch of its
+// voice for the format it had (test barrier birthMusicSparesMade): the voice
+// takes the format the sound has as it is inserted, 96 kHz, which the
+// stretch made for 48 kHz cannot take. The voice is made, without a stretch,
+// as one that cannot keep its pitch (NOT_IMPLEMENTED); what the play made
+// for it goes, the stretch, its MusicStretch and the snapshots made for the
+// checkpoints, and the spares get none of them. Nothing is left behind that
+// the same play without a request would not leave. Each play, with the
+// render-ahead ring and the music algorithm, which make the snapshots.
+void testBirthChanged()
+{
+    if (!music())
+        return;
+    for (const Play play : kPlays)
+    {
+        Ring ring;
+        SoLoud::Soloud &s = ring.s;
+        Sound sound(TONE, 48000, 2, 3.0, 440), fast(TONE, 96000, 2, 3.0, 440);
+        sound.mRestorable = true;
+        fast.mRestorable = true;
+        // What a voice of the format leaves for good, and what the same play
+        // of it without a request leaves.
+        warmUp(ring, fast, 2);
+        trackLargeBlocks(true);
+        const SoLoud::handle plain = playWith(s, play, fast, 1.5f, nullptr);
+        const std::size_t without = liveLargeBlocks();
+        trackLargeBlocks(false);
+        s.stop(plain);
+        mixCounted(ring, 20);
+        const unsigned int spares = musicSnapshots(s, 48000, 2).mSpares;
+        using soloud_test::DeviceBarrier;
+        soloud_test::armBarrier(DeviceBarrier::birthMusicSparesMade);
+        SoLoud::PreservePitchRequest request = {SoLoud::TimeStretch::MUSIC, SoLoud::SO_NO_ERROR};
+        SoLoud::handle h = 0;
+        trackLargeBlocks(true);
+        std::thread first([&] { h = playWith(s, play, sound, 1.5f, &request); });
+        waitBarrierReachedOrEnd(DeviceBarrier::birthMusicSparesMade, "the play never made snapshots for its voice");
+        sound.mBaseSamplerate = 96000;
+        soloud_test::releaseBarrier(DeviceBarrier::birthMusicSparesMade);
+        first.join();
+        const std::size_t with = liveLargeBlocks();
+        trackLargeBlocks(false);
+        EXPECT(h != 0 && request.mResult == SoLoud::NOT_IMPLEMENTED, "%s: handle %u, result %d", playName(play), h,
+               (int)request.mResult);
+        EXPECT(!s.getPreservePitch(h) && !hasStretch(s, h), "%s: the voice keeps its pitch %d, has a stretch %d",
+               playName(play), s.getPreservePitch(h), hasStretch(s, h));
+        EXPECT(musicSnapshots(s, 48000, 2).mSpares == spares, "%s: %u spares of 48 kHz stereo, %u before",
+               playName(play), musicSnapshots(s, 48000, 2).mSpares, spares);
+        EXPECT(with == without, "%s: %zu blocks of %zu bytes or more left behind, %zu without a request",
+               playName(play), with, kHookSize, without);
+    }
+}
+
+// A 3D voice too far to be heard is stopped as it is made, when its sound
+// says so (setInaudibleBehavior(false, true)): the stretch made for it goes,
+// and with the render-ahead ring the snapshots made for it too. Nothing is
+// left behind that the same play without a request would not leave.
+void testBirthKilled()
+{
+    for (const Play play : {Play::PLAY3D, Play::CLOCKED3D, Play::SCHEDULED3D})
+        for (int withRing = 0; withRing < 2; withRing++)
+        {
+            const char *how = withRing ? "with the ring" : "without the ring";
+            Ring ring;
+            Engine plain;
+            SoLoud::Soloud &s = withRing ? ring.s : plain.s;
+            Sound far(TONE, 48000, 2, 3.0, 440);
+            far.mRestorable = true;
+            far.setInaudibleBehavior(false, true);
+            far.set3dAttenuation(SoLoud::AudioSource::LINEAR_DISTANCE, 1);
+            far.set3dMinMaxDistance(1, 10);
+            auto playFar = [&](SoLoud::PreservePitchRequest *aRequest) {
+                const SoLoud::time at = s.getPlayheadTime();
+                switch (play)
+                {
+                case Play::PLAY3D:
+                    return s.play3d(far, 1000, 0, 0, 0, 0, 0, 1, false, 0, 1.5f, false, 0, 0, -1, -1, aRequest);
+                case Play::CLOCKED3D:
+                    return s.play3dClocked(at, far, 1000, 0, 0, 0, 0, 0, 1, 0, 1.5f, false, 0, 0, -1, -1, 0,
+                                           aRequest);
+                default:
+                    return s.play3dScheduled(at, far, 1000, 0, 0, 0, 0, 0, 1, 0, 1.5f, false, 0, 0, -1, -1, 0, 0,
+                                             aRequest);
+                }
+            };
+            // Once first: what the first voice of a sound leaves for good.
+            playFar(nullptr);
+            trackLargeBlocks(true);
+            playFar(nullptr);
+            const std::size_t without = liveLargeBlocks();
+            trackLargeBlocks(false);
+            const unsigned int spares = musicSnapshots(s, 48000, 2).mSpares;
+            trackLargeBlocks(true);
+            SoLoud::PreservePitchRequest request = {gMode, SoLoud::SO_NO_ERROR};
+            const SoLoud::handle h = playFar(&request);
+            const std::size_t with = liveLargeBlocks();
+            trackLargeBlocks(false);
+            EXPECT(!s.isValidVoiceHandle(h), "%s %s: the voice was not stopped", playName(play), how);
+            EXPECT(request.mResult == SoLoud::SO_NO_ERROR, "%s %s: result %d", playName(play), how,
+                   (int)request.mResult);
+            EXPECT(with == without, "%s %s: %zu blocks of %zu bytes or more left behind, %zu without a request",
+                   playName(play), how, with, kHookSize, without);
+            EXPECT(musicSnapshots(s, 48000, 2).mSpares == spares, "%s %s: the spares got snapshots",
+                   playName(play), how);
+        }
+}
+
+// A request with a mode the stretch has not makes no voice
+// (INVALID_PARAMETER), and does nothing else: no instance of the sound, and
+// a sound that plays once at a time (SINGLE_INSTANCE) keeps its voice. The
+// mode is refused first: a timed play that also asks for a repetition the
+// sound refuses (a period under one frame of the source) says so of the
+// mode.
+void testBirthInvalid()
+{
+    for (const Play play : kPlays)
+    {
+        Engine e;
+        Sound sound(TONE, 44100, 1, 3.0, 440);
+        sound.mFlags |= SoLoud::AudioSource::SINGLE_INSTANCE;
+        const SoLoud::handle playing = e.s.play(sound);
+        const int instances = sound.mInstances;
+        SoLoud::PreservePitchRequest request = {2, SoLoud::SO_NO_ERROR};
+        const SoLoud::handle h = playWith(e.s, play, sound, 2.0f, &request);
+        EXPECT(h == 0 && request.mResult == SoLoud::INVALID_PARAMETER, "%s: handle %u, result %d", playName(play),
+               h, (int)request.mResult);
+        EXPECT(sound.mInstances == instances, "%s: %d instances made", playName(play), sound.mInstances - instances);
+        EXPECT(e.s.isValidVoiceHandle(playing), "%s: the voice that plays was stopped", playName(play));
+        if (play == Play::PLAY || play == Play::PLAY3D)
+            continue;
+        SoLoud::PreservePitchRequest repeating = {2, SoLoud::SO_NO_ERROR};
+        const SoLoud::handle hr = playWith(e.s, play, sound, 2.0f, &repeating, nullptr, 1e-6);
+        EXPECT(hr == 0 && repeating.mResult == SoLoud::INVALID_PARAMETER,
+               "%s with a repetition the sound refuses: handle %u, result %d", playName(play), hr,
+               (int)repeating.mResult);
+        EXPECT(sound.mInstances == instances, "%s with a repetition the sound refuses: %d instances made",
+               playName(play), sound.mInstances - instances);
+    }
+}
+
+// A source that takes its format from its data, and has none yet, keeps its
+// pitch once its data comes (SO_NO_ERROR): with the speech algorithm, also
+// when the music one is asked for, as a MusicStretch needs the format (as
+// with setPreservePitch()). With its data there before the play, the music
+// algorithm from its first frame. Before its data, what the source declares
+// is not its format: no format at all (no channels), and the stretch waits
+// for one, or a format its data does not have (22050 Hz mono, the data
+// 44.1 kHz stereo). The tone of 300 Hz keeps its pitch at 1.5x from the
+// first frame the source gives.
+void testBirthPending()
+{
+    struct Source
+    {
+        const char *mHow;
+        float mRate;
+        unsigned int mChannels;
+        bool mPublished;
+    };
+    const Source sources[] = {{"with its data", 48000, 2, true},
+                              {"before its data, with no format", 44100, 0, false},
+                              {"before its data, with a format it does not have", 22050, 1, false}};
+    for (const Source &x : sources)
+    {
+        Engine e;
+        Auto source(x.mRate, x.mChannels, {{x.mPublished ? 0u : 4u, 44100, 2}});
+        source.mPublished = x.mPublished;
+        SoLoud::PreservePitchRequest request = {gMode, SoLoud::SO_NO_ERROR};
+        const SoLoud::handle h = playWith(e.s, Play::SCHEDULED, source, 1.5f, &request);
+        EXPECT(h != 0 && request.mResult == SoLoud::SO_NO_ERROR, "%s: handle %u, result %d", x.mHow, h,
+               (int)request.mResult);
+        EXPECT(e.s.getPreservePitch(h), "%s: the switch is off right after the play", x.mHow);
+        if (!x.mPublished)
+            EXPECT(!usesMusic(e.s, h), "%s: the music algorithm before the data", x.mHow);
+        const std::vector<float> out = e.render(8192);
+        EXPECT(e.s.getPreservePitch(h), "%s: the switch is off once the data has come", x.mHow);
+        EXPECT(usesMusic(e.s, h) == (music() && x.mPublished), "%s: %s algorithm", x.mHow,
+               usesMusic(e.s, h) ? "the music" : "the speech");
+        size_t first = 0;
+        while (first < out.size() && std::fabs(out[first]) < 1e-6f)
+            first++;
+        const double measured = frequency(out, first, first + 1000);
+        EXPECT(std::fabs(measured / 300 - 1) < 0.03, "%s: %.1f Hz from the first frame, want 300", x.mHow,
+               measured);
+    }
+}
+
+// A voice that repeats (repeatEvery) keeps its pitch from its first pass,
+// and its passes start every 0.25 s: 22050 frames of the source at twice the
+// speed, which with the music algorithm play its first output latency at
+// speed 1 (pieceFrames()). With the speech algorithm a pass starts up to
+// 15 ms off, without adding up (the precision the docs give). Each timed
+// play, without the render-ahead ring and with it, where the play gives the
+// voice its stretch itself, once it repeats.
+void testBirthRepeat()
+{
+    for (const Play play : {Play::CLOCKED, Play::SCHEDULED, Play::CLOCKED3D, Play::SCHEDULED3D})
+        for (int withRing = 0; withRing < 2; withRing++)
+        {
+            const char *how = withRing ? "with the ring" : "without the ring";
+            SoLoud::PreservePitchRequest request = {gMode, SoLoud::SO_NO_ERROR};
+            SoLoud::handle h = 0;
+            // The fourth pass, not the fifth.
+            std::vector<float> left;
+            if (withRing)
+            {
+                Ring ring;
+                Sound sound(TONE, 44100, 1, 0.1, 440);
+                sound.mRestorable = true;
+                ring.topUp();
+                ring.read(1024);
+                h = playWith(ring.s, play, sound, 2.0f, &request, nullptr, 0.25);
+                left = leftOf(ring, 46000);
+            }
+            else
+            {
+                Engine e;
+                Sound sound(TONE, 44100, 1, 0.1, 440);
+                h = playWith(e.s, play, sound, 2.0f, &request, nullptr, 0.25);
+                left = e.render(46000);
+            }
+            EXPECT(h != 0 && request.mResult == SoLoud::SO_NO_ERROR, "%s %s: handle %u, result %d", playName(play), how,
+                   h, (int)request.mResult);
+            // A pass starts where the output first reaches half its peak:
+            // the music algorithm spreads it, faintly, over some 30 ms before
+            // (and more after). The next one after 2000 frames of silence.
+            float peak = 0;
+            for (const float x : left)
+                peak = std::max(peak, std::fabs(x));
+            std::vector<int> onsets;
+            for (size_t from = 0; from < left.size();)
+            {
+                while (from < left.size() && std::fabs(left[from]) < peak / 2)
+                    from++;
+                if (from == left.size())
+                    break;
+                onsets.push_back((int)from);
+                int quiet = 0;
+                while (from < left.size() && quiet < 2000)
+                    quiet = std::fabs(left[from++]) > 1e-3f ? 0 : quiet + 1;
+            }
+            EXPECT(onsets.size() == 4, "%s %s: %zu passes, 4 expected", playName(play), how, onsets.size());
+            // The music algorithm within 2.5 ms: where a pass falls on the
+            // hops of its window moves where it reaches half its peak.
+            const double tolerance = (music() ? 0.0025 : 0.015) * kRate;
+            for (size_t k = 0; k < onsets.size(); k++)
+            {
+                const double f = firstFrequency(left, onsets[k]);
+                EXPECT(std::fabs(f / 440 - 1) <= 0.02, "%s %s: pass %zu at %.1f Hz, 440 expected", playName(play),
+                       how, k, f);
+                const double want = pieceFrames(22050.0 * k, 2.0, 44100) * kRate / 44100;
+                EXPECT(std::fabs(onsets[k] - onsets[0] - want) <= tolerance,
+                       "%s %s: pass %zu starts %d frames after the first, %.0f expected", playName(play), how, k,
+                       onsets[k] - onsets[0], want);
+            }
+        }
+}
+
+// The plays of a bus pass the request on, and a bus that is not playing
+// makes no voice and leaves it as it is.
+void testBirthBus()
+{
+    for (const Play play : kPlays)
+    {
+        Engine e;
+        Sound sound(TONE, 44100, 1, 3.0, 440);
+        SoLoud::Bus bus, idle;
+        e.s.play(bus);
+        SoLoud::PreservePitchRequest request = {gMode, SoLoud::SO_NO_ERROR};
+        const SoLoud::handle h = playWith(e.s, play, sound, 2.0f, &request, &bus);
+        EXPECT(h != 0 && request.mResult == SoLoud::SO_NO_ERROR && e.s.getPreservePitch(h),
+               "%s of a bus: handle %u, result %d, switch %d", playName(play), h, (int)request.mResult,
+               e.s.getPreservePitch(h));
+        SoLoud::PreservePitchRequest untouched = {gMode, SoLoud::UNKNOWN_ERROR};
+        const SoLoud::handle none = playWith(e.s, play, sound, 2.0f, &untouched, &idle);
+        EXPECT(none == 0 && untouched.mResult == SoLoud::UNKNOWN_ERROR,
+               "%s of a bus that is not playing: handle %u, result %d", playName(play), none,
+               (int)untouched.mResult);
+    }
+}
+
 struct Case { const char *mName; void (*mRun)(); };
 const Case kCases[] = {
     {"api", testApi}, {"group", testGroup}, {"same", testSame}, {"duration", testDuration},
@@ -3277,6 +4565,13 @@ const Case kCases[] = {
     {"spares", testSpares},
     {"spares-many", testSparesMany}, {"install", testInstall},
     {"spares-race", testSparesRace}, {"spares-free", testSparesFree},
+    {"birth", testBirth}, {"birth-retro", testBirthRetro}, {"birth-unlocked", testBirthUnlocked},
+    {"birth-spares", testBirthSpares}, {"birth-spares-race", testBirthSparesRace}, {"birth-room", testBirthRoom},
+    {"birth-room-race", testBirthRoomRace}, {"birth-free", testBirthFree}, {"birth-oom", testBirthOom},
+    {"birth-unsupported", testBirthUnsupported}, {"birth-changed", testBirthChanged},
+    {"birth-killed", testBirthKilled},
+    {"birth-invalid", testBirthInvalid}, {"birth-pending", testBirthPending},
+    {"birth-repeat", testBirthRepeat}, {"birth-bus", testBirthBus},
 };
 
 }  // namespace

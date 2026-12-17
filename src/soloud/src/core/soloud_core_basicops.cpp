@@ -154,8 +154,12 @@ namespace SoLoud
 		return ch;
 	}
 
-	handle Soloud::play(AudioSource &aSound, float aVolume, float aPan, bool aPaused, unsigned int aBus)
+	handle Soloud::play(AudioSource &aSound, float aVolume, float aPan, bool aPaused, unsigned int aBus, PreservePitchRequest *aPreservePitch)
 	{
+		// ###### flutter_soloud local patch (birth stretch) ######
+		if (!BirthStretch::accepts(aPreservePitch))
+			return 0;
+
 		if (aSound.mFlags & AudioSource::SINGLE_INSTANCE)
 		{
 			// Only one instance allowed, stop others
@@ -168,7 +172,17 @@ namespace SoLoud
 		bindSourceEngine_internal(*this, aSound);
 		SoLoud::AudioSourceInstance *instance = aSound.createInstance();
 
-		lockAudioMutex_internal();
+		// ###### flutter_soloud local patch (birth stretch) ######
+		// The stretch of a voice born with its pitch kept is made first,
+		// with the mutex released (BirthStretch). What the voice does not
+		// take goes once the mutex is released again.
+		BirthStretch birth(aPreservePitch);
+		if (!lockAudioMutexForBirth_internal(birth, aSound, instance))
+		{
+			delete instance;
+			unlockAudioMutex_internal();
+			return 0;
+		}
 		int ch = insertVoice_internal(aSound, instance, aVolume, aPan, aPaused, aBus);
 		if (ch < 0)
 		{
@@ -189,6 +203,10 @@ namespace SoLoud
 			return 0;
 		}
 		handle h = getHandleFromVoice_internal(ch);
+		// ###### flutter_soloud local patch (birth stretch) ######
+		// Before the voice is placed and its birth recorded: a rollback of
+		// the ring plays it with its stretch from its first sample.
+		installBirthStretch_internal(birth, ch);
 
 		// ###### flutter_soloud local patch (retroactive re-mix) ######
 		// With the render-ahead ring enabled, try to move the voice's start
@@ -317,8 +335,11 @@ namespace SoLoud
 		return false;
 	}
 
-	handle Soloud::playClocked(time aSoundTime, AudioSource &aSound, float aVolume, float aPan, unsigned int aBus, float aScale, bool aLooping, time aLoopPoint, time aLoopEndPoint, long long aLoopStartOffset, long long aLoopEndOffset, time aRepeatEvery)
+	handle Soloud::playClocked(time aSoundTime, AudioSource &aSound, float aVolume, float aPan, unsigned int aBus, float aScale, bool aLooping, time aLoopPoint, time aLoopEndPoint, long long aLoopStartOffset, long long aLoopEndOffset, time aRepeatEvery, PreservePitchRequest *aPreservePitch)
 	{
+		// ###### flutter_soloud local patch (birth stretch) ######
+		if (!BirthStretch::accepts(aPreservePitch))
+			return 0;
 		// ###### flutter_soloud local patch (repeating voice) ######
 		if (!checkRepeat_internal(aSound, aRepeatEvery, aScale, aLooping))
 			return 0;
@@ -338,7 +359,17 @@ namespace SoLoud
 			// ###### flutter_soloud local patch (source engine pointer) ######
 			bindSourceEngine_internal(*this, aSound);
 			SoLoud::AudioSourceInstance *instance = aSound.createInstance();
-			lockAudioMutex_internal();
+			// ###### flutter_soloud local patch (birth stretch) ######
+			// The stretch of a voice born with its pitch kept is made first,
+			// with the mutex released (BirthStretch). What the voice does not
+			// take goes once the mutex is released again.
+			BirthStretch birth(aPreservePitch);
+			if (!lockAudioMutexForBirth_internal(birth, aSound, instance))
+			{
+				delete instance;
+				unlockAudioMutex_internal();
+				return 0;
+			}
 			int ch = insertVoice_internal(aSound, instance, aVolume, aPan, 1, aBus);
 			if (ch < 0)
 			{
@@ -377,6 +408,10 @@ namespace SoLoud
 					mVoice[ch]->mLoopEndFrame = aLoopEndOffset;
 				}
 			}
+			// ###### flutter_soloud local patch (birth stretch) ######
+			// Once it has its speed and its repetition (a voice that may not
+			// repeat is not made), before its birth is recorded.
+			installBirthStretch_internal(birth, ch);
 			unsigned int delay = getClockedDelaySamplesLocked_internal(aSoundTime);
 			mVoice[ch]->mDelaySamples = delay;
 			setVoicePause_internal(ch, 0);
@@ -385,7 +420,7 @@ namespace SoLoud
 			return h;
 		}
 
-		handle h = play(aSound, aVolume, aPan, 1, aBus);
+		handle h = play(aSound, aVolume, aPan, 1, aBus, aPreservePitch);
 		// No voice was allocated: don't delay/unpause anything.
 		if (h == 0)
 			return 0;
@@ -478,8 +513,11 @@ namespace SoLoud
 		return (unsigned int)delay;
 	}
 
-	handle Soloud::playScheduled(time aEngineTime, AudioSource &aSound, float aVolume, float aPan, unsigned int aBus, float aScale, bool aLooping, time aLoopPoint, time aLoopEndPoint, long long aLoopStartOffset, long long aLoopEndOffset, time aRepeatEvery, time aFadeIn)
+	handle Soloud::playScheduled(time aEngineTime, AudioSource &aSound, float aVolume, float aPan, unsigned int aBus, float aScale, bool aLooping, time aLoopPoint, time aLoopEndPoint, long long aLoopStartOffset, long long aLoopEndOffset, time aRepeatEvery, time aFadeIn, PreservePitchRequest *aPreservePitch)
 	{
+		// ###### flutter_soloud local patch (birth stretch) ######
+		if (!BirthStretch::accepts(aPreservePitch))
+			return 0;
 		// ###### flutter_soloud local patch (repeating voice) ######
 		if (!checkRepeat_internal(aSound, aRepeatEvery, aScale, aLooping))
 			return 0;
@@ -498,7 +536,17 @@ namespace SoLoud
 			// ###### flutter_soloud local patch (source engine pointer) ######
 			bindSourceEngine_internal(*this, aSound);
 			SoLoud::AudioSourceInstance *instance = aSound.createInstance();
-			lockAudioMutex_internal();
+			// ###### flutter_soloud local patch (birth stretch) ######
+			// The stretch of a voice born with its pitch kept is made first,
+			// with the mutex released (BirthStretch). What the voice does not
+			// take goes once the mutex is released again.
+			BirthStretch birth(aPreservePitch);
+			if (!lockAudioMutexForBirth_internal(birth, aSound, instance))
+			{
+				delete instance;
+				unlockAudioMutex_internal();
+				return 0;
+			}
 			int ch = insertVoice_internal(aSound, instance, aVolume, aPan, 1, aBus);
 			if (ch < 0)
 			{
@@ -537,6 +585,9 @@ namespace SoLoud
 					mVoice[ch]->mLoopEndFrame = aLoopEndOffset;
 				}
 			}
+			// ###### flutter_soloud local patch (birth stretch) ######
+			// As in playClocked(): before the start is placed.
+			installBirthStretch_internal(birth, ch);
 			// ###### flutter_soloud local patch (fade in) ######
 			armFadeIn_internal(ch, aFadeIn);
 			if (!retroactiveVoiceStart_internal(ch, aEngineTime, aSound))
@@ -550,7 +601,7 @@ namespace SoLoud
 			return h;
 		}
 
-		handle h = play(aSound, aVolume, aPan, 1, aBus);
+		handle h = play(aSound, aVolume, aPan, 1, aBus, aPreservePitch);
 		// No voice was allocated: don't delay/unpause anything.
 		if (h == 0)
 			return 0;
