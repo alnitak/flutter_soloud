@@ -84,6 +84,52 @@ void main() {
     );
   });
 
+  test(
+    'every play gives a scale below 0.05 the speed that '
+    'setRelativePlaySpeed gives it',
+    () async {
+      final sound = await loadSine(duration: const Duration(seconds: 2));
+      final reference = SoLoud.instance.play(sound, paused: true);
+      SoLoud.instance.setRelativePlaySpeed(reference, 0.01);
+      final want = SoLoud.instance.getRelativePlaySpeed(reference);
+      final now = SoLoud.instance.getEngineTime();
+      final speeds = {
+        'play': SoLoud.instance.play(sound, scale: 0.01),
+        'playClocked': SoLoud.instance.playClocked(
+          sound,
+          Duration.zero,
+          scale: 0.01,
+        ),
+        'playScheduled': SoLoud.instance.playScheduled(sound, now, scale: 0.01),
+        'play3d': SoLoud.instance.play3d(sound, 1, 0, 0, scale: 0.01),
+        'play3dClocked': SoLoud.instance.play3dClocked(
+          sound,
+          Duration.zero,
+          1,
+          0,
+          0,
+          scale: 0.01,
+        ),
+        'play3dScheduled': SoLoud.instance.play3dScheduled(
+          sound,
+          now,
+          1,
+          0,
+          0,
+          scale: 0.01,
+        ),
+      }.map((k, h) => MapEntry(k, SoLoud.instance.getRelativePlaySpeed(h)));
+      expect(
+        speeds.values,
+        everyElement(closeTo(want, 1e-3)),
+        reason: 'setRelativePlaySpeed: $want, the plays: $speeds',
+      );
+    },
+    skip:
+        'bug P19: only play and play3d that do not go through the render-ahead '
+        'ring (paused, or without it) raise a scale below 0.05 to 0.05',
+  );
+
   group('setPreservePitch', () {
     for (final mode in PreservePitchMode.values) {
       test('turns on and off with the ${mode.name} mode, and '
