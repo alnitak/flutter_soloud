@@ -241,6 +241,23 @@ bool endsWithin(unsigned int handle, double seconds)
     return true;
 }
 
+/// Whether the file at [path] can no longer be opened within [seconds].
+bool goneWithin(const std::string &path, double seconds)
+{
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::duration<double>(seconds);
+    for (;;)
+    {
+        std::FILE *file = std::fopen(path.c_str(), "rb");
+        if (!file)
+            return true;
+        std::fclose(file);
+        if (std::chrono::steady_clock::now() > deadline)
+            return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Scenarios
 // ---------------------------------------------------------------------------
@@ -274,6 +291,11 @@ void testFormat(const std::string &asset, const std::string &workDir,
 
     EXPECT(std::remove(path.c_str()) == 0, "%s: the copy should be deleted",
            what);
+    // Windows opens a deleted file no more, but Wine (9.0) opens it until
+    // its last handle closes, and the reader that read ahead for the stopped
+    // voice closes its own just after the stop: the file is gone once it has.
+    EXPECT(goneWithin(path, 5.0),
+           "%s: the copy should be gone once its voice let go of it", what);
     const unsigned int voicesBefore = getVoiceCount();
     for (Start how : kStarts)
     {
