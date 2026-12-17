@@ -84,14 +84,24 @@ void main() {
     );
   });
 
-  test(
-    'every play gives a scale below 0.05 the speed that '
-    'setRelativePlaySpeed gives it',
-    () async {
+  // Each play of SoLoud and of a Bus, without the render-ahead ring and with
+  // it, where a play that starts now goes through playScheduled.
+  for (final ring in [false, true]) {
+    test('every play gives a scale below 0.05 the speed that '
+        'setRelativePlaySpeed gives it'
+        '${ring ? ', with the render-ahead ring' : ''}', () async {
+      if (ring) {
+        SoLoud.instance.deinit();
+        await SoLoud.instance.init(renderAheadFrames: 4096);
+        SoLoud.instance.setGlobalVolume(0.1);
+      }
       final sound = await loadSine(duration: const Duration(seconds: 2));
       final reference = SoLoud.instance.play(sound, paused: true);
       SoLoud.instance.setRelativePlaySpeed(reference, 0.01);
       final want = SoLoud.instance.getRelativePlaySpeed(reference);
+      final bus = SoLoud.instance.createMixingBus(name: 'scale');
+      addTearDown(bus.dispose);
+      bus.playOnEngine();
       final now = SoLoud.instance.getEngineTime();
       final speeds = {
         'play': SoLoud.instance.play(sound, scale: 0.01),
@@ -118,17 +128,35 @@ void main() {
           0,
           scale: 0.01,
         ),
+        'Bus.play': bus.play(sound, scale: 0.01),
+        'Bus.playClocked': bus.playClocked(sound, Duration.zero, scale: 0.01),
+        'Bus.playScheduled': bus.playScheduled(sound, now, scale: 0.01),
+        'Bus.play3d': bus.play3d(sound, 1, 0, 0, scale: 0.01),
+        'Bus.play3dClocked': bus.play3dClocked(
+          sound,
+          Duration.zero,
+          1,
+          0,
+          0,
+          scale: 0.01,
+        ),
+        'Bus.play3dScheduled': bus.play3dScheduled(
+          sound,
+          now,
+          1,
+          0,
+          0,
+          scale: 0.01,
+        ),
       }.map((k, h) => MapEntry(k, SoLoud.instance.getRelativePlaySpeed(h)));
+      expect(want, closeTo(0.05, 1e-3));
       expect(
         speeds.values,
         everyElement(closeTo(want, 1e-3)),
         reason: 'setRelativePlaySpeed: $want, the plays: $speeds',
       );
-    },
-    skip:
-        'bug P19: only play and play3d that do not go through the render-ahead '
-        'ring (paused, or without it) raise a scale below 0.05 to 0.05',
-  );
+    });
+  }
 
   group('setPreservePitch', () {
     for (final mode in PreservePitchMode.values) {
