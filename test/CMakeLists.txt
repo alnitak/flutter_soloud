@@ -1523,6 +1523,14 @@ target_link_libraries(device_resampler_test PRIVATE ${CMAKE_DL_LIBS} ${SOLOUD_M_
 add_test(NAME device_resampler_test COMMAND device_resampler_test WORKING_DIRECTORY ${REPO_ROOT})
 set_tests_properties(device_resampler_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
 
+# ---- test/common/device_stop_test.sh
+add_executable(device_stop_test
+  ${REPO_ROOT}/test/common/device_stop_test.cpp
+)
+target_link_libraries(device_stop_test PRIVATE ${CMAKE_DL_LIBS} ${SOLOUD_M_LIB} Threads::Threads ${SOLOUD_PLATFORM_LIBS})
+add_test(NAME device_stop_test COMMAND device_stop_test WORKING_DIRECTORY ${REPO_ROOT})
+set_tests_properties(device_stop_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
+
 # ---- test/common/engine_lifecycle_test.sh
 add_executable(engine_lifecycle_test
   ${REPO_ROOT}/test/common/engine_lifecycle_test.cpp
