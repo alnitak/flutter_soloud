@@ -11,6 +11,7 @@
 - **Streams with `BufferType.auto`**: a stream that turns out to have more channels than it was set up with (a mono stream that receives stereo data) no longer plays a short burst of another sound in its new channels, when it plays at a speed other than 1 or at a sample rate other than the engine's.
 - **`Bus.annexSound`** with the render-ahead ring: a sound moved to another bus no longer goes back to the bus it left when another sound is played or changed right after.
 - **A `scale` below 0.05**, 0 and negative values included, now plays at 0.05 with every play, as with `setRelativePlaySpeed`. A `scale` of 0 or below played at normal speed; `playClocked`, `playScheduled`, their 3D versions, and `play` and `play3d` with the render-ahead ring played one between 0 and 0.05 as it was, also on a bus.
+- **Speed fades stop at 0.05**: `fadeRelativePlaySpeed` and `oscillateRelativePlaySpeed` raise a speed below 0.05, 0 and negative values included, to 0.05, as `setRelativePlaySpeed` does. A fade to 0 or below used to leave the sound at the last speed it had reached, and a fade or an oscillation could play it slower than 0.05.
 
 ## 5.6.0 (14 Dec 2026)
 

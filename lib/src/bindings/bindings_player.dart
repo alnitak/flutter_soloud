@@ -1300,6 +1300,7 @@ abstract class FlutterSoLoud {
   PlayerErrors fadePan(SoundHandle handle, double to, Duration duration);
 
   /// Smoothly change a channel's relative play speed over specified time.
+  /// A [to] below 0.05, 0 and negative values included, is raised to 0.05.
   @mustBeOverridden
   PlayerErrors fadeRelativePlaySpeed(
     SoundHandle handle,
@@ -1341,6 +1342,8 @@ abstract class FlutterSoLoud {
   );
 
   /// Set fader to oscillate the relative play speed at specified frequency.
+  /// A [from] or [to] below 0.05, 0 and negative values included, is raised
+  /// to 0.05.
   @mustBeOverridden
   PlayerErrors oscillateRelativePlaySpeed(
     SoundHandle handle,

@@ -177,6 +177,103 @@ void main() {
         }
       }
     });
+
+    test('fadeRelativePlaySpeed and oscillateRelativePlaySpeed raise a speed '
+        'below 0.05, 0 and negative ones included, to 0.05'
+        '${ring ? ', with the render-ahead ring' : ''}', () async {
+      if (ring) {
+        SoLoud.instance.deinit();
+        await SoLoud.instance.init(renderAheadFrames: 4096);
+        SoLoud.instance.setGlobalVolume(0.1);
+      }
+      final sound = await loadSine(duration: const Duration(seconds: 2));
+      SoundHandle play() => SoLoud.instance.play(sound, looping: true);
+      double speedOf(SoundHandle h) => SoLoud.instance.getRelativePlaySpeed(h);
+      const speeds = [0.01, 0.0, -1.0];
+
+      // At once: a fade of no time, and an oscillation whose ends are both
+      // below 0.05.
+      for (final speed in speeds) {
+        final faded = play();
+        SoLoud.instance.fadeRelativePlaySpeed(faded, speed, Duration.zero);
+        final oscillating = play();
+        SoLoud.instance.oscillateRelativePlaySpeed(
+          oscillating,
+          speed,
+          0.04,
+          const Duration(milliseconds: 200),
+        );
+        expect(
+          speedOf(faded),
+          closeTo(0.05, 1e-3),
+          reason: 'fadeRelativePlaySpeed($speed, Duration.zero)',
+        );
+        expect(
+          speedOf(oscillating),
+          closeTo(0.05, 1e-3),
+          reason: 'oscillateRelativePlaySpeed($speed, 0.04)',
+        );
+      }
+
+      // Over time: a fade of 100 ms, and an oscillation up to 0.5 with a
+      // period of 200 ms, sampled for 600 ms once it has started (on the
+      // engine's next mix, until which the voice keeps its speed of 1).
+      final faded = {for (final speed in speeds) speed: play()};
+      final oscillating = {for (final speed in speeds) speed: play()};
+      for (final speed in speeds) {
+        SoLoud.instance
+          ..fadeRelativePlaySpeed(
+            faded[speed]!,
+            speed,
+            const Duration(milliseconds: 100),
+          )
+          ..oscillateRelativePlaySpeed(
+            oscillating[speed]!,
+            speed,
+            0.5,
+            const Duration(milliseconds: 200),
+          );
+      }
+      await waitUntil(
+        () => oscillating.values.every((h) => speedOf(h) < 1 - 1e-3),
+      );
+      final fadedSpeeds = {for (final speed in speeds) speed: <double>[]};
+      final oscillatingSpeeds = {for (final speed in speeds) speed: <double>[]};
+      for (var i = 0; i < 30; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        for (final speed in speeds) {
+          fadedSpeeds[speed]!.add(speedOf(faded[speed]!));
+          oscillatingSpeeds[speed]!.add(speedOf(oscillating[speed]!));
+        }
+      }
+      for (final speed in speeds) {
+        final fade = fadedSpeeds[speed]!;
+        expect(
+          fade,
+          everyElement(greaterThanOrEqualTo(0.05 - 1e-3)),
+          reason: 'fadeRelativePlaySpeed($speed) over 100 ms: $fade',
+        );
+        expect(
+          fade.last,
+          closeTo(0.05, 1e-3),
+          reason: 'fadeRelativePlaySpeed($speed) over 100 ms: $fade',
+        );
+        final oscillation = oscillatingSpeeds[speed]!;
+        expect(
+          oscillation,
+          everyElement(inInclusiveRange(0.05 - 1e-3, 0.5 + 1e-3)),
+          reason: 'oscillateRelativePlaySpeed($speed, 0.5): $oscillation',
+        );
+        expect(
+          oscillation.reduce((a, b) => a > b ? a : b) -
+              oscillation.reduce((a, b) => a < b ? a : b),
+          greaterThan(0.1),
+          reason:
+              'oscillateRelativePlaySpeed($speed, 0.5) does not oscillate: '
+              '$oscillation',
+        );
+      }
+    });
   }
 
   group('setPreservePitch', () {

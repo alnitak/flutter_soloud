@@ -1380,6 +1380,7 @@ extern "C"
                                               float time);
 
   /// Smoothly change a channel's relative play speed over specified time.
+  /// A [to] below 0.05, 0 and negative values included, is raised to 0.05.
   FFI_PLUGIN_EXPORT enum PlayerErrors
   fadeRelativePlaySpeed(unsigned int handle, float to, float time);
 
@@ -1412,6 +1413,8 @@ extern "C"
   oscillatePan(unsigned int handle, float from, float to, float time);
 
   /// Set fader to oscillate the relative play speed at specified frequency.
+  /// A [from] or [to] below 0.05, 0 and negative values included, is raised
+  /// to 0.05.
   FFI_PLUGIN_EXPORT enum PlayerErrors
   oscillateRelativePlaySpeed(unsigned int handle, float from, float to,
                              float time);

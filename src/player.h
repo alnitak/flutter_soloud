@@ -1209,6 +1209,7 @@ public:
 
   /// @brief Smoothly change a channel's relative play speed over specified
   /// time.
+  /// A [to] below 0.05, 0 and negative values included, is raised to 0.05.
   /// @param handle the sound handle.
   /// @param to the speed value to fade to.
   /// @param time the time in seconds to change the speed.
@@ -1244,6 +1245,8 @@ public:
 
   /// @brief Set fader to oscillate the relative play speed at specified
   /// frequency.
+  /// A [from] or [to] below 0.05, 0 and negative values included, is raised
+  /// to 0.05.
   /// @param handle the sound handle.
   /// @param from the lowest value for the oscillation.
   /// @param to the highest value for the oscillation.

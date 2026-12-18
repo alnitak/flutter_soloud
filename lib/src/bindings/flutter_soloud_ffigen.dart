@@ -617,6 +617,7 @@ PlayerErrors fadePan(int handle, double to, double time) {
 }
 
 /// Smoothly change a channel's relative play speed over specified time.
+/// A [to] below 0.05, 0 and negative values included, is raised to 0.05.
 @ffi.Native<ffi.UnsignedInt Function(ffi.UnsignedInt, ffi.Float, ffi.Float)>(
   symbol: 'fadeRelativePlaySpeed',
 )
@@ -1631,6 +1632,8 @@ PlayerErrors oscillatePan(int handle, double from, double to, double time) {
 }
 
 /// Set fader to oscillate the relative play speed at specified frequency.
+/// A [from] or [to] below 0.05, 0 and negative values included, is raised
+/// to 0.05.
 @ffi.Native<
   ffi.UnsignedInt Function(ffi.UnsignedInt, ffi.Float, ffi.Float, ffi.Float)
 >(symbol: 'oscillateRelativePlaySpeed')

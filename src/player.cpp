@@ -2746,15 +2746,24 @@ bool Player::getPauseLocked(unsigned int handle)
     return soloud.getPauseLocked(handle);
 }
 
-// The lowest relative play speed: setRelativePlaySpeed() raises a lower one
-// to it, and every play its scale (playScale()).
+// The lowest relative play speed: setRelativePlaySpeed(), the speed fades and
+// oscillations, and every play for its scale raise a lower one, 0 and negative
+// ones included, to it (playSpeed()).
 static constexpr float kMinPlaySpeed = 0.05f;
+
+// A relative play speed raised to kMinPlaySpeed when it is lower. A play
+// raises its scale before it repeats the sound with it (repeatEvery) or gives
+// it to the engine. A fade raises its end and an oscillation both its ends: a
+// fade goes from the voice's speed to its end, and the lowest speed of an
+// oscillation is its from, so neither goes below kMinPlaySpeed.
+static float playSpeed(float speed)
+{
+    return speed >= kMinPlaySpeed ? speed : kMinPlaySpeed;
+}
 
 void Player::setRelativePlaySpeed(unsigned int handle, float speed)
 {
-    if (speed < kMinPlaySpeed)
-        speed = kMinPlaySpeed;
-    soloud.setRelativePlaySpeed(handle, speed);
+    soloud.setRelativePlaySpeed(handle, playSpeed(speed));
 }
 
 float Player::getRelativePlaySpeed(unsigned int handle)
@@ -2783,15 +2792,6 @@ PlayerErrors Player::setPreservePitch(unsigned int handle, bool preserve, int mo
 bool Player::getPreservePitch(unsigned int handle)
 {
     return soloud.getPreservePitch(handle);
-}
-
-// The speed a play gives its voice for its scale: one below kMinPlaySpeed, 0
-// and negative ones included, is raised to it, as setRelativePlaySpeed() does,
-// before the play repeats the sound with it (repeatEvery) or gives it to the
-// engine.
-static float playScale(float scale)
-{
-    return scale >= kMinPlaySpeed ? scale : kMinPlaySpeed;
 }
 
 // Whether a preservePitch argument of the plays is valid: PRESERVE_PITCH_OFF
@@ -2971,7 +2971,7 @@ PlayerErrors Player::play(
         *preservesPitch = false;
     if (!validPreservePitch(preservePitch))
         return PlayerErrors::invalidParameter;
-    scale = playScale(scale);
+    scale = playSpeed(scale);
 
     // With the render-ahead ring, a voice that starts now goes through
     // playScheduled() at time 0, which clamps to the playhead: it inserts,
@@ -3151,7 +3151,7 @@ PlayerErrors Player::playClocked(
         *preservesPitch = false;
     if (!validPreservePitch(preservePitch))
         return PlayerErrors::invalidParameter;
-    scale = playScale(scale);
+    scale = playSpeed(scale);
 
     // Pinned: a disposal on another thread waits for this play to be done
     // with the sound (see registerVoice()).
@@ -3303,7 +3303,7 @@ PlayerErrors Player::playScheduled(
         *preservesPitch = false;
     if (!validPreservePitch(preservePitch))
         return PlayerErrors::invalidParameter;
-    scale = playScale(scale);
+    scale = playSpeed(scale);
 
     // Pinned: a disposal on another thread waits for this play to be done
     // with the sound (see registerVoice()).
@@ -4250,7 +4250,7 @@ void Player::fadePan(SoLoud::handle handle, float to, float time)
 
 void Player::fadeRelativePlaySpeed(SoLoud::handle handle, float to, float time)
 {
-    soloud.fadeRelativePlaySpeed(handle, to, time);
+    soloud.fadeRelativePlaySpeed(handle, playSpeed(to), time);
 }
 
 void Player::schedulePause(SoLoud::handle handle, float time)
@@ -4275,7 +4275,7 @@ void Player::oscillatePan(SoLoud::handle handle, float from, float to, float tim
 
 void Player::oscillateRelativePlaySpeed(SoLoud::handle handle, float from, float to, float time)
 {
-    soloud.oscillateRelativePlaySpeed(handle, from, to, time);
+    soloud.oscillateRelativePlaySpeed(handle, playSpeed(from), playSpeed(to), time);
 }
 
 void Player::oscillateGlobalVolume(float from, float to, float time)
@@ -4340,7 +4340,7 @@ PlayerErrors Player::play3d(
         *preservesPitch = false;
     if (!validPreservePitch(preservePitch))
         return PlayerErrors::invalidParameter;
-    scale = playScale(scale);
+    scale = playSpeed(scale);
 
     // As in play(): with the render-ahead ring, a voice that starts now goes
     // through play3dScheduled() at time 0, so it is placed at the playhead.
@@ -4512,7 +4512,7 @@ PlayerErrors Player::play3dClocked(
         *preservesPitch = false;
     if (!validPreservePitch(preservePitch))
         return PlayerErrors::invalidParameter;
-    scale = playScale(scale);
+    scale = playSpeed(scale);
 
     // Pinned: a disposal on another thread waits for this play to be done
     // with the sound (see registerVoice()).
@@ -4647,7 +4647,7 @@ PlayerErrors Player::play3dScheduled(
         *preservesPitch = false;
     if (!validPreservePitch(preservePitch))
         return PlayerErrors::invalidParameter;
-    scale = playScale(scale);
+    scale = playSpeed(scale);
 
     // Pinned: a disposal on another thread waits for this play to be done
     // with the sound (see registerVoice()).

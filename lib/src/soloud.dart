@@ -3881,8 +3881,8 @@ interface class SoLoud {
   ///   starts within the first 60 ms of the sound (possible when
   ///   `repeatEvery` × speed is under 60 ms). Below 0.5x tones blur a
   ///   little, as in a chorus, and above 4x short sounds such as drum hits
-  ///   can be lost. Above 64x it plays at 64x, and below 1/64x at 1/64x,
-  ///   while [getPosition] goes on at the speed set.
+  ///   can be lost. Above 64x it plays at 64x, while [getPosition] goes on
+  ///   at the speed set.
   ///
   /// To have it from the first sample of a sound, give the mode to the play
   /// (`preservePitch` of [play], [playClocked], [playScheduled], their 3D
@@ -5669,6 +5669,10 @@ interface class SoLoud {
   ///
   /// The sound instance is provided via its [handle].
   ///
+  /// A [to] below 0.05, 0 and negative values included, is raised to 0.05,
+  /// as with [setRelativePlaySpeed]: a fade to 0 slows the sound down to
+  /// 0.05 and leaves it playing.
+  ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
   ///
   /// Does nothing if [handle] is not a playing voice (for example a voice
@@ -5812,6 +5816,9 @@ interface class SoLoud {
   /// The value of [from] is the lowest value for the oscillation.
   ///
   /// The value of [to] is the highest value for the oscillation.
+  ///
+  /// A [from] or [to] below 0.05, 0 and negative values included, is raised
+  /// to 0.05, as with [setRelativePlaySpeed].
   ///
   /// The specified [time] is the period of oscillation.
   ///
