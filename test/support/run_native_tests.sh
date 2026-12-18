@@ -23,6 +23,15 @@ done
 [ "${1:-}" == "--" ] && shift
 EXTRA=("$@")
 
+# A script argument given without the `--` would be taken for a folder with
+# no tests, and the scripts would run without it.
+for dir in "${DIRS[@]}"; do
+    if [ ! -d "$dir" ]; then
+        echo "no such test folder: $dir (pass the scripts' arguments after --)" >&2
+        exit 2
+    fi
+done
+
 LOG_DIR="${NATIVE_TEST_LOG_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/soloud_native_tests_XXXXXX")}"
 mkdir -p "$LOG_DIR"
 

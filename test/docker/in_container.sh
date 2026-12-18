@@ -39,7 +39,9 @@ KNOWN_FAILING="${KNOWN_FAILING_NATIVE:-}"
 exclude_args() { [ -n "$KNOWN_FAILING" ] && echo "-E" "($(echo "$KNOWN_FAILING" | tr ' ' '|'))"; }
 
 linux_scripts() {
-    NATIVE_TEST_LOG_DIR=/out/native_logs ./test/linux/all.sh "$@"
+    # all.sh takes the scripts' arguments after a `--`, and run.sh has
+    # already consumed the one typed after the suite name.
+    NATIVE_TEST_LOG_DIR=/out/native_logs ./test/linux/all.sh ${1+--} "$@"
 }
 linux_ctest() {
     local sanitize="${1:-}"
