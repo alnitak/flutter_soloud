@@ -16,8 +16,16 @@
 // worker, writes a mark in the length and waits there while the stop runs.
 // ma_device__on_data() sets the length again when the callback returns, so
 // the mark is gone only if the stop emptied the buffer while the worker was
-// still in the callback. A last case runs many stops after stops the device
+// still in the callback. Another case runs many stops after stops the device
 // made by itself and checks the length after each, as the report of #663 did.
+//
+// The last case is about a second bug of ma_device_stop(): a device that
+// stops by itself after ma_device_stop() has checked that it is started, and
+// before it sets the state to stopping, loses the worker's "stopped" and stays
+// at stopping for good. Nothing outside miniaudio.h can make that order
+// certain, so the case lets a write that waits fail right before each of many
+// stops, a little earlier or later each time: without the fix some hit the
+// window, and with it every stop must leave the device stopped.
 //
 // Needs no audio hardware. Build and run from the flutter_soloud repository
 // root with:
@@ -65,6 +73,17 @@ namespace
     // The backend's next write fails, once.
     std::atomic<bool> gFailNextWrite{false};
 
+    // A write that fails when the test says so: armed, the next write waits
+    // (waiting) until the test lets it go, then fails.
+    enum FailOnCue : int
+    {
+        cueOff,
+        cueArmed,
+        cueWaiting,
+        cueGo,
+    };
+    std::atomic<int> gFailOnCue{cueOff};
+
     ma_result onDeviceInit(ma_device *, const ma_device_config *, ma_device_descriptor *playback, ma_device_descriptor *)
     {
         playback->format = ma_format_f32;
@@ -79,6 +98,15 @@ namespace
     {
         if (gFailNextWrite.exchange(false))
             return MA_ERROR;
+        int armed = cueArmed;
+        if (gFailOnCue.compare_exchange_strong(armed, cueWaiting))
+        {
+            while (gFailOnCue.load() == cueWaiting)
+            {
+            }
+            gFailOnCue = cueOff;
+            return MA_ERROR;
+        }
         std::this_thread::sleep_for(20us);
         if (framesWritten != nullptr)
             *framesWritten = frameCount;
@@ -334,6 +362,48 @@ namespace
         check(wrong == 0, "the intermediary buffer's length stays within the buffer");
         check(notStopped == 0, "every stopDevice() returns with the device stopped");
     }
+
+    // Stops, each with the device failing right before it: some fail while
+    // ma_device_stop() sets the state to stopping, over the worker's
+    // "stopped". stopDevice() must still leave the device stopped.
+    void testStopAsTheDeviceStopsByItself()
+    {
+        constexpr int kStops = 2000;
+        std::printf("%d stops as the device stops by itself\n", kStops);
+        Device d;
+        check(d.ok, "the device opened");
+        if (!d.ok)
+            return;
+        for (int i = 0; i < kStops; ++i)
+        {
+            if (ma_device_get_state(&d.device) == ma_device_state_stopped &&
+                soloud_device_stop::startDevice(&d.device) != MA_SUCCESS)
+            {
+                check(false, "the device started again");
+                return;
+            }
+            gFailOnCue = cueArmed;
+            if (!waitFor([] { return gFailOnCue.load() == cueWaiting; }, 2000ms))
+            {
+                gFailOnCue = cueOff;
+                check(false, "the worker wrote");
+                return;
+            }
+            gFailOnCue = cueGo;
+            // Moves the stop a little against the worker's stop.
+            for (int k = 0; k < i % 200; ++k)
+                (void)ma_device_get_state(&d.device);
+            bool stillStopping = false;
+            soloud_device_stop::stopDevice(&d.device, &stillStopping);
+            if (stillStopping || ma_device_get_state(&d.device) != ma_device_state_stopped)
+            {
+                std::printf("  stop %d left the device in state %d\n", i + 1,
+                            (int)ma_device_get_state(&d.device));
+                check(false, "every stopDevice() leaves the device stopped");
+                return;
+            }
+        }
+    }
 } // namespace
 
 int main()
@@ -343,6 +413,7 @@ int main()
     testStopAfterStopByItself();
     testStartAfterStopByItself();
     testManyStops();
+    testStopAsTheDeviceStopsByItself();
     if (gFailures != 0)
     {
         std::printf("FAILED: %d check(s)\n", gFailures);

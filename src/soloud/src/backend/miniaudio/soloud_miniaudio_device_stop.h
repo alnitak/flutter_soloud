@@ -21,6 +21,15 @@
 //   miniaudio's assert that it is started (a build without NDEBUG aborts),
 //   and a start leaves it stopped.
 //
+// A second bug of ma_device_stop(), in the same issue: if the device stops by
+// itself after ma_device_stop() has checked that it is started and before it
+// sets the state to stopping, the worker's "stopped" is overwritten. The
+// worker then waits for the next start, and the state stays at stopping for
+// good: a start finds the device neither started nor stopped, and leaves it
+// silent. The window is a few instructions wide, but a device that keeps
+// failing hits it (on a Mac, one stop in about 36000 when one write in eight
+// fails).
+//
 // So:
 // - drainStaleStopSignal() takes the signal nobody waited for off stopEvent,
 //   so that ma_device_stop() waits for the worker again. startDevice() calls
@@ -30,18 +39,28 @@
 // - stopDevice() does not stop a device that is stopping, and it, like the
 //   other callers of waitWhileStopping() in soloud_miniaudio.cpp, waits until
 //   the worker has stopped it.
+// - stopDevice() puts the state back to stopped when its ma_device_stop()
+//   returns with the device still stopping: after the drain, the signal that
+//   ma_device_stop() took is the one the worker posted once it had stopped.
+//   The stops miniaudio makes itself can still leave the state at stopping:
+//   soloud_miniaudio.cpp then reports a start as failed, and the Player opens
+//   the device again.
 //
 // Asynchronous backends (AAudio, Core Audio, Web Audio) are stopped when
 // ma_device_stop() returns: there these add nothing.
 //
-// TODO(miniaudio#1223): the drain and the wait while the device is stopping
-// (the other workaround for the same bug, from flutter_soloud 5.6.0) exist
-// only because ma_device_stop() trusts a single signal on stopEvent. Once the
-// vendored miniaudio.h has a ma_device_stop() that waits until the worker has
-// really stopped the device (the issue proposes to loop on ma_event_wait()
-// until the state is stopped), remove both: delete this header and
-// wait_while_device_stopping(), and start and stop gDevice in
-// soloud_miniaudio.cpp with ma_device_start() and ma_device_stop() alone.
+// TODO(miniaudio#1223): the drain, the state put back to stopped and the wait
+// while the device is stopping (the other workaround for the same bug, from
+// flutter_soloud 5.6.0) exist only because of these two bugs of
+// ma_device_stop(). Remove them once the vendored miniaudio.h fixes both:
+// ma_device_stop() must wait until the worker has really stopped the device
+// (the issue proposes to loop on ma_event_wait() until the state is stopped),
+// and must move the state from started to stopping with a compare-and-swap,
+// returning at once if it fails (the device stopped by itself). The loop alone
+// is not enough: in the second bug it waits forever. Then delete this header,
+// wait_while_device_stopping() and the failed starts of a device left at
+// stopping, and start and stop gDevice in soloud_miniaudio.cpp with
+// ma_device_start() and ma_device_stop() alone.
 // Together with https://github.com/mackron/miniaudio/issues/1210 (see
 // TODO(miniaudio#1210) in soloud_miniaudio.cpp: the iOS route change handler
 // that reads the audio session), these are the open miniaudio bugs that the
@@ -130,6 +149,16 @@ namespace soloud_device_stop
         {
             drainStaleStopSignal(device);
             result = ma_device_stop(device);
+            // The second bug at the top of this file: the device stopped by
+            // itself while ma_device_stop() set the state to stopping, over
+            // the worker's "stopped". After the drain, the signal
+            // ma_device_stop() waited for is the one the worker posted once
+            // it had stopped, so the worker is waiting for the next start:
+            // write the "stopped" it lost. An asynchronous backend's
+            // ma_device_stop() sets it itself.
+            if (device->pContext != NULL && !ma_context_is_backend_asynchronous(device->pContext))
+                ma_atomic_device_state_compare_and_swap(&device->state, ma_device_state_stopping,
+                                                        ma_device_state_stopped);
         }
         const bool stopped = waitWhileStopping(device);
         if (stillStopping != nullptr)

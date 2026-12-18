@@ -4,7 +4,8 @@
 # (src/soloud/src/backend/miniaudio/soloud_miniaudio_device_stop.h,
 # test/common/device_stop_test.cpp, #663): a stop must not return, and empty
 # the device's intermediary buffer, while miniaudio's worker thread still
-# runs. A custom backend driven by that worker, as ALSA, PulseAudio and
+# runs, and a device that stops by itself during a stop must not be left at
+# stopping. A custom backend driven by that worker, as ALSA, PulseAudio and
 # WASAPI are, fails a write on request.
 #
 #   ./test/common/device_stop_test.sh [--asan|--tsan]
