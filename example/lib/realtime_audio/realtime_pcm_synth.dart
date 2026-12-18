@@ -19,8 +19,8 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   // Initialized with Option B low-latency lookahead configuration:
-  // - `bufferSize: 4096` ensures plenty of mixer headroom and CPU stability.
-  // - `renderAheadFrames: 4096` enables the native render-ahead ring
+  // - `bufferSize: 2048` ensures plenty of mixer headroom and CPU stability.
+  // - `renderAheadFrames: 2048` enables the native render-ahead ring
   //   (`mRenderRing`) and mix checkpoints for retroactive re-mixing.
   // - `devicePeriodFrames: 256` requests small ~5.33 ms hardware callbacks from
   //   the OS audio driver.
@@ -30,8 +30,8 @@ void main() async {
   // the playhead for immediate ~5-10 ms touch response.
   await SoLoud.instance.init(
     sampleRate: 48000,
-    bufferSize: kIsWeb ? 512 : 4096,
-    renderAheadFrames: kIsWeb ? 0 : 4096,
+    bufferSize: kIsWeb ? 512 : 2048,
+    renderAheadFrames: kIsWeb ? 0 : 2048,
     devicePeriodFrames: kIsWeb ? 0 : 256,
   );
   runApp(const MaterialApp(home: RealtimePcmSynthExample()));
