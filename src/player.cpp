@@ -2785,13 +2785,13 @@ bool Player::getPreservePitch(unsigned int handle)
     return soloud.getPreservePitch(handle);
 }
 
-// The speed a play gives its voice for its scale: one below kMinPlaySpeed is
-// raised to it, as setRelativePlaySpeed() does, before the play repeats the
-// sound with it (repeatEvery) or gives it to the engine. A scale of 0 or less
-// leaves the voice at speed 1.
+// The speed a play gives its voice for its scale: one below kMinPlaySpeed, 0
+// and negative ones included, is raised to it, as setRelativePlaySpeed() does,
+// before the play repeats the sound with it (repeatEvery) or gives it to the
+// engine.
 static float playScale(float scale)
 {
-    return scale > 0.0f && scale < kMinPlaySpeed ? kMinPlaySpeed : scale;
+    return scale >= kMinPlaySpeed ? scale : kMinPlaySpeed;
 }
 
 // Whether a preservePitch argument of the plays is valid: PRESERVE_PITCH_OFF
@@ -3055,7 +3055,7 @@ PlayerErrors Player::play(
     if (!registerVoice(*sound, newHandle, paused))
         return soundHashNotFound;
 
-    if (scale != 1.0f && scale > 0.0f)
+    if (scale != 1.0f)
     {
         setRelativePlaySpeed(newHandle, scale);
     }
@@ -3118,7 +3118,7 @@ PlayerErrors Player::checkRepeat(ActiveSound &sound, double repeatEvery,
 {
     if (!(repeatEvery > 0))
         return PlayerErrors::invalidParameter;
-    switch (sound.sound->checkRepeat(repeatEvery, scale > 0.0f ? scale : 1.0f))
+    switch (sound.sound->checkRepeat(repeatEvery, scale))
     {
     case SoLoud::SO_NO_ERROR:
         return PlayerErrors::noError;
@@ -4427,7 +4427,7 @@ PlayerErrors Player::play3d(
     if (!registerVoice(*sound, newHandle, paused))
         return soundHashNotFound;
 
-    if (scale != 1.0f && scale > 0.0f)
+    if (scale != 1.0f)
     {
         setRelativePlaySpeed(newHandle, scale);
     }

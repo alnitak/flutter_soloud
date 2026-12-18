@@ -842,7 +842,7 @@ CASE("playValidHashBadArgs") {
                                        &handle, &preserves));
     }
     // Odd but valid: a looping region beyond the sound, a speed of 0 or
-    // below (left as it is), a period with a loop (the loop is not used).
+    // below (raised to 0.05), a period with a loop (the loop is not used).
     CALL(playWithPreservePitch(s, 0, 1, 0, true, true, 1e30, 1e-30,
                                0x7FFFFFFF, 0x7FFFFFFF, -1.0f, 1e300,
                                PRESERVE_PITCH_MUSIC, &handle, &preserves));

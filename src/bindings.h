@@ -690,7 +690,7 @@ extern "C"
   FFI_PLUGIN_EXPORT int getPause(unsigned int handle);
 
   /// Set a sound's relative play speed.
-  /// Setting the value to 0 will cause undefined behavior, likely a crash.
+  /// A speed below 0.05, 0 and negative values included, is raised to 0.05.
   /// Change the relative play speed of a sample. This changes the effective
   /// sample rate while leaving the base sample rate alone.
   ///

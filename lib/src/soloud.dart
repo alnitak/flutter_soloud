@@ -2771,7 +2771,9 @@ interface class SoLoud {
   /// Note: frame offset looping and Duration-based looping are
   /// mutually exclusive.
   ///
-  /// [scale] relative playback speed multiplier (1.0 = normal speed).
+  /// [scale] relative playback speed multiplier (1.0 = normal speed). Below
+  /// 0.05, 0 and negative values included, it is 0.05, as with
+  /// [setRelativePlaySpeed].
   ///
   /// The sound starts at its [volume] from its first sample. When it does
   /// not start from silence (a loop region set with [loopingStartAt], a
@@ -2979,7 +2981,9 @@ interface class SoLoud {
   /// device runs. Device startup is therefore queued rather than performed
   /// inline, and this method does not report output-device failures — listen to
   /// [audioDeviceStartFailures] for those.
-  /// [scale] relative playback speed multiplier (1.0 = normal speed).
+  /// [scale] relative playback speed multiplier (1.0 = normal speed). Below
+  /// 0.05, 0 and negative values included, it is 0.05, as with
+  /// [setRelativePlaySpeed].
   ///
   /// [looping] whether the sound should loop when reaching the end.
   ///
@@ -3321,7 +3325,8 @@ interface class SoLoud {
   ///
   /// [scale] relative playback speed multiplier (1.0 = normal speed). Applied
   /// atomically at sound birth so render-ahead and retroactive buffers are
-  /// pitched accurately from sample 0 without pitch glitches.
+  /// pitched accurately from sample 0 without pitch glitches. Below 0.05, 0
+  /// and negative values included, it is 0.05, as with [setRelativePlaySpeed].
   ///
   /// [looping] whether the voice should loop when reaching the end.
   ///
@@ -3806,8 +3811,8 @@ interface class SoLoud {
   /// Provide the currently playing sound instance via its [handle],
   /// and the new [speed].
   ///
-  /// Setting the speed value to `0` will cause undefined behavior,
-  /// likely a crash. The lower limit is clamped to 0.05 silently.
+  /// A [speed] below 0.05, 0 and negative values included, is raised to
+  /// 0.05.
   ///
   /// This changes the effective sample rate
   /// while leaving the base sample rate alone.
@@ -5997,7 +6002,9 @@ interface class SoLoud {
   /// `true` no device is requested at all. Use [startAudioDevice] when you need
   /// to observe a device-start failure.
   ///
-  /// [scale] relative playback speed multiplier (1.0 = normal speed).
+  /// [scale] relative playback speed multiplier (1.0 = normal speed). Below
+  /// 0.05, 0 and negative values included, it is 0.05, as with
+  /// [setRelativePlaySpeed].
   ///
   /// [loopingStartOffsetAt] optional exact frame offset to restart
   /// looping from.
@@ -6139,7 +6146,9 @@ interface class SoLoud {
   /// device runs. Device startup is therefore queued rather than performed
   /// inline, and this method does not report output-device failures — listen to
   /// [audioDeviceStartFailures] for those.
-  /// [scale] relative playback speed multiplier (1.0 = normal speed).
+  /// [scale] relative playback speed multiplier (1.0 = normal speed). Below
+  /// 0.05, 0 and negative values included, it is 0.05, as with
+  /// [setRelativePlaySpeed].
   ///
   /// [looping] whether the sound should loop when reaching the end.
   ///
@@ -6304,7 +6313,9 @@ interface class SoLoud {
   ///
   /// [volume] 1.0 full volume.
   ///
-  /// [scale] relative playback speed multiplier (1.0 = normal speed).
+  /// [scale] relative playback speed multiplier (1.0 = normal speed). Below
+  /// 0.05, 0 and negative values included, it is 0.05, as with
+  /// [setRelativePlaySpeed].
   ///
   /// [looping] whether the sound should loop when reaching the end.
   ///
