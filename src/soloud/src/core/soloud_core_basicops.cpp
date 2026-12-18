@@ -606,8 +606,21 @@ namespace SoLoud
 	{
 		result res = SO_NO_ERROR;
 		result singleres = SO_NO_ERROR;
+		const bool group = (aVoiceHandle & 0xfffff000) == 0xfffff000;
+		bool found = false;
 		FOR_ALL_VOICES_PRE
-			singleres = mVoice[ch]->seek(aSeconds, mScratch.mData, mScratchSize);
+			found = true;
+			// ###### flutter_soloud local patch (filter tail) ######
+			// In the fade that ends it once its source has (see
+			// endVoice_internal()), a voice has ended: moved, it would play
+			// the new position for the rest of that fade and stop there. One
+			// that a caller is stopping with more than that left is moved. In
+			// a group it is one voice less to move, as once it is gone.
+			const bool ended = mVoice[ch]->mDeclickAction == AudioSourceInstance::DECLICK_STOP &&
+				(time)mVoice[ch]->mDeclickSamplesLeft <= floor(AudioSourceInstance::GAP_FADE_TIME * (time)mSamplerate + 0.5) &&
+				mVoice[ch]->hasEnded();
+			singleres = ended ? (result)INVALID_PARAMETER :
+				mVoice[ch]->seek(aSeconds, mScratch.mData, mScratchSize);
 		if (singleres == SO_NO_ERROR)
 		{
 			// flutter_soloud: clamped before the conversion, which is
@@ -630,10 +643,16 @@ namespace SoLoud
 		}
 		// ###### flutter_soloud local patch (retroactive re-mix) ######
 		// A rollback restores the source position from before the seek.
-		voiceStateChanged_internal(ch);
-		if (singleres != SO_NO_ERROR)
+		if (!ended)
+			voiceStateChanged_internal(ch);
+		if (singleres != SO_NO_ERROR && !(ended && group))
 			res = singleres;
 		FOR_ALL_VOICES_POST
+		// ###### flutter_soloud local patch (seek of an ended voice) ######
+		// A voice can end in the very block this has waited for, after its
+		// caller found it alive. The voices of a group may all have ended.
+		if (!found && !group)
+			res = INVALID_PARAMETER;
 		return res;
 	}
 
