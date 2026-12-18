@@ -694,6 +694,33 @@ void pauseWithFade() {
     CHECK(maxStep(out, L) <= 1e-6, "resumed, it is off the level by %g",
           maxStep(out, L));
   }
+  // Paused so, or in the middle of the fade out of a seek, it has nothing
+  // left to fade from the call on, not from the next mix: with the device
+  // stopped no mix comes, and a seek would wait for the fade. The fade in of
+  // that seek is heard when the voice is resumed.
+  for (int seeking = 0; seeking < 2; seeking++) {
+    Engine e;
+    DcSource src;
+    SoLoud::handle h;
+    const float L = start(e, src, h);
+    if (seeking)
+      e.s.fadeOutAndHold(h, longFade);
+    else
+      e.s.setPauseWithFade(h, true, longFade);
+    e.mix(2);
+    CHECK(e.s.getFadeOutTimeLeft(h) > 0, "no fade out is running (%d)",
+          seeking);
+    e.s.setPause(h, true);
+    CHECK(e.s.getFadeOutTimeLeft(h) == 0,
+          "paused at once, it still has %g s to fade (%d)",
+          e.s.getFadeOutTimeLeft(h), seeking);
+    e.s.fadeIn(h, fade);
+    e.s.setPause(h, false);
+    const std::vector<float> out = e.mix(fadeSamples / 512 + 2);
+    CHECK(fadeInError(out, L, fadeSamples) <= 1e-5,
+          "moved and resumed, its fade in is off its line by %g (%d)",
+          fadeInError(out, L, fadeSamples), seeking);
+  }
   // A second pause keeps the nearest end.
   {
     Engine e;
@@ -1059,6 +1086,25 @@ void hold() {
     e.mix(2);
     CHECK(!e.s.isValidVoiceHandle(h),
           "the halves of a seek kept a voice that was stopping");
+  }
+  // The seek itself says when the voice has ended: the mix can end it after
+  // the caller has last looked. A voice group without voices has none to move,
+  // which is not an error.
+  {
+    Engine e;
+    DcSource src;
+    SoLoud::handle h;
+    start(e, src, h);
+    const SoLoud::handle group = e.s.createVoiceGroup();
+    e.s.addVoiceToGroup(group, h);
+    CHECK(e.s.seek(h, 1) == SoLoud::SO_NO_ERROR, "a voice was not moved");
+    CHECK(e.s.seek(group, 2) == SoLoud::SO_NO_ERROR, "a group was not moved");
+    e.s.stop(h);
+    CHECK(e.s.seek(h, 3) == SoLoud::INVALID_PARAMETER,
+          "a voice that has ended reads as moved");
+    CHECK(e.s.seek(group, 3) == SoLoud::SO_NO_ERROR,
+          "a group whose voices have ended cannot be moved");
+    e.s.destroyVoiceGroup(group);
   }
   // A voice that is not heard is left alone, and plays on at its gain.
   for (int setLater = 0; setLater < 2; setLater++) {

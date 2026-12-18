@@ -31,6 +31,9 @@
 //             filter still holds, with no click, and end right after that. Its
 //             position must not run past its end, and a pause and a seek must
 //             work until then.
+//   last_fade A seek during the fade of 5 ms that ends such a sound: it fails,
+//             as once the sound has ended, and the fade goes on uncut. A seek
+//             of a group still moves the other sounds.
 //
 // Each scenario starts its own engine and mixes it by hand, with the device
 // kept off and render-ahead off. Needs no audio device and no assets.
@@ -682,6 +685,106 @@ void end() {
                getPosition(s.voice));
     }
 }
+
+/// Mixes until the fade of 5 ms that ends the voice has started.
+void mixToTheLastFade(Session &s, const char *name) {
+    Heard heard;
+    const auto fading = [&] {
+        const SoLoud::AudioSourceInstance *inst = s.instance();
+        return inst != nullptr && inst->mDeclickSamplesLeft > 0 &&
+               inst->mDeclickSamplesLeft <= 0.005 * kRate + 1 &&
+               inst->mDeclickAction ==
+                   SoLoud::AudioSourceInstance::DECLICK_STOP;
+    };
+    for (int i = 0; i < 20000 && s.instance() != nullptr && !fading(); ++i)
+        s.mix(heard);
+    EXPECT(fading(), "%s: the sound should end with a fade", name);
+}
+
+/// A seek of [s], as seek() does or as seek(fade:) does, during its last fade.
+void seekInTheLastFade(Session &s, const char *name, bool faded) {
+    s.mixFor(0.3);
+    const Heard steady = s.mixFor(0.4);
+    mixToTheLastFade(s, name);
+    const double position = getPosition(s.voice);
+    if (faded) player->soloud.fadeOutAndHold(s.voice, 0.01);
+    EXPECT(getFadeOutTimeLeft(s.voice) == 0, "%s: the seek should not wait",
+           name);
+    EXPECT(seek(s.voice, 0.3f) == PlayerErrors::invalidParameter,
+           "%s: the seek should fail", name);
+    if (faded) player->soloud.fadeIn(s.voice, 0.01);
+    EXPECT(getPosition(s.voice) == position,
+           "%s: the voice should not move, from %.3f to %.3f s", name, position,
+           getPosition(s.voice));
+    Heard rest;
+    int blocks = 0;
+    for (; blocks < 100 && s.instance() != nullptr; ++blocks) s.mix(rest);
+    s.mix(rest); // a cut shows in the silence after it
+    EXPECT(blocks * s.block <= 0.005 * kRate + 2 * s.block,
+           "%s: the voice should end, after %d blocks", name, blocks);
+    EXPECT(rest.step < steady.step * 1.5, "%s: the seek cuts the sound, by %.4f",
+           name, rest.step);
+}
+
+/// A sound that a stop is still fading out when its source has ended, with its
+/// last block not played yet or its filter holding the rest of it, is moved, and
+/// ends with its stop.
+void stoppedNearTheEnd(const Case &filter, double more) {
+    Faded s(filter, 64);
+    Heard heard;
+    for (int i = 0; i < 2000 && !s.instance()->hasEnded(); ++i) s.mix(heard);
+    s.mixFor(more);
+    player->soloud.stopWithFade(s.voice, 0.1);
+    EXPECT(s.instance() != nullptr && s.instance()->hasEnded(),
+           "%s, stopped near the end: its source should have ended",
+           filter.name);
+    EXPECT(seek(s.voice, 0.3f) == PlayerErrors::noError,
+           "%s, stopped near the end: the seek should move it", filter.name);
+    s.mixFor(0.05);
+    EXPECT(s.instance() != nullptr,
+           "%s, stopped near the end: it should play on", filter.name);
+    s.mixFor(0.06);
+    EXPECT(s.instance() == nullptr, "%s, stopped near the end: it should end",
+           filter.name);
+}
+
+void lastFade() {
+    std::printf("last_fade: a seek during the fade that ends the voice\n");
+    // Short blocks: the fade lasts 220 frames.
+    constexpr unsigned int block = 64;
+    for (const bool faded : {false, true}) {
+        for (const Case &filter : cases()) {
+            if (filter.type < 0) continue; // it ends without a fade
+            Faded s(filter, block);
+            seekInTheLastFade(s, filter.name, faded);
+        }
+        for (const Kind kind : {Kind::Pull, Kind::Preserved}) {
+            Session s(kPitchShift, kind, block);
+            s.give(kGap, kSeconds);
+            if (kind == Kind::Preserved) setDataIsEnded(s.hash);
+            seekInTheLastFade(s, nameOf(kind), faded);
+        }
+    }
+    stoppedNearTheEnd(kNone, 0);
+    stoppedNearTheEnd(kPitchShift, 0.05);
+    Faded s(kPitchShift, block);
+    s.mixFor(0.5);
+    unsigned int other = 0;
+    EXPECT(::play(s.hash, 0, 1.0f, 0, false, false, 0, 0, -1, -1, 1, &other) ==
+               PlayerErrors::noError,
+           "play");
+    mixToTheLastFade(s, "group");
+    const SoLoud::handle group = player->soloud.createVoiceGroup();
+    player->soloud.addVoiceToGroup(group, s.voice);
+    player->soloud.addVoiceToGroup(group, other);
+    EXPECT(seek(group, 0.3f) == PlayerErrors::noError,
+           "group: the seek should move the other sound");
+    EXPECT(std::fabs(getPosition(other) - 0.3) < 1.0 / kRate,
+           "group: the other sound should be at 0.3 s, is at %.3f s",
+           getPosition(other));
+    s.mixFor(0.02);
+    EXPECT(s.instance() == nullptr, "group: the first sound should end");
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -698,6 +801,7 @@ int main(int argc, char **argv) {
     if (want("seek")) seeks();
     if (want("stop")) stops();
     if (want("end")) end();
+    if (want("last_fade")) lastFade();
 
     std::printf("\n%d assertions, %d failures\n", gAssertions, gFailures);
     return gFailures ? 1 : 0;

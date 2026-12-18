@@ -789,16 +789,19 @@ namespace SoLoud
 	// to full gain from where its gain is. A paused one (by the user, or to
 	// buffer after the seek) is set to start from silence: the ramp waits
 	// for the voice to be mixed again, so the resume does not click either.
-	// A voice fading out to be stopped or paused is left to it.
+	// A voice fading out to be stopped or paused is left to it, unless a
+	// pause without a fade has cut its fade: it is paused already.
 	void Soloud::fadeIn(handle aVoiceHandle, time aFadeTime)
 	{
 		FOR_ALL_VOICES_PRE
 			AudioSourceInstance *voice = mVoice[ch];
-			if (voice->mDeclickAction == AudioSourceInstance::DECLICK_STOP || voice->goesToPause())
+			const bool paused = (voice->mFlags & AudioSourceInstance::PAUSED) != 0;
+			if (voice->mDeclickAction == AudioSourceInstance::DECLICK_STOP ||
+				(voice->goesToPause() && !paused))
 			{
 				// Ending, or pausing: resuming takes care of the gain.
 			}
-			else if (voice->mFlags & AudioSourceInstance::PAUSED)
+			else if (paused)
 			{
 				if (aFadeTime > 0)
 				{

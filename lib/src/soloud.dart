@@ -4777,7 +4777,8 @@ interface class SoLoud {
   ///
   /// The returned future completes when the sound has been moved. Without
   /// [fade] that is before this method returns, as it was when it returned
-  /// nothing: there is no need to await it.
+  /// nothing: there is no need to await it. A sound that is fading out
+  /// to a pause is moved when it has been paused (see below).
   ///
   /// A pull stream ([setPullBufferStream]) can be moved to a part it has no
   /// data for yet, also right after [play]. [getPosition] returns the new
@@ -4800,7 +4801,8 @@ interface class SoLoud {
   ///   not started yet (see [playScheduled]), one at volume 0, and every
   ///   sound while the audio device is not running.
   /// - if the sound ends or is stopped during the fade out it is not moved,
-  ///   and the future completes normally.
+  ///   and the future completes with a [SoLoudInvalidParameterException], as
+  ///   a seek of a sound that has ended throws one.
   /// - the fade is not the volume of the sound: [getVolume] and [setVolume]
   ///   are not affected.
   /// - with the render-ahead ring (`renderAheadFrames` of [init]) the fades
@@ -4820,15 +4822,19 @@ interface class SoLoud {
   /// [SoLoudOutOfMemoryException] instead.
   ///
   /// Throws [SoLoudInvalidParameterException] if [handle] does not belong to
-  /// a seekable sound.
+  /// a seekable sound, or if the sound has ended. One with filters has ended
+  /// when they have given what they hold and its last fade, of 5 ms at most,
+  /// has begun: its handle is still valid then.
   ///
   /// Throws
   /// [SoLoudBufferStreamWithReleasedBufferTypeCannotBeSeekedCppException]
   /// when the sound is a buffer stream using [BufferingType.released].
   ///
   /// When the sound is moved after a fade out, an error of the seek itself
-  /// (the first of the exceptions above) completes the returned future
-  /// instead of being thrown here, and the sound fades back in where it is.
+  /// (a source that cannot rewind, or a sound that has ended meanwhile)
+  /// completes the returned future instead of being thrown here, and a sound
+  /// that still plays fades back in where it is. A future that nobody awaits
+  /// reports no error.
   ///
   /// An MP3 file loaded with [LoadMode.disk] gets a seek table, built from
   /// its frame headers when it is loaded, so that a seek does not decode the
@@ -4918,11 +4924,14 @@ interface class SoLoud {
         if (wait > remaining) wait = remaining;
         await Future<void>.delayed(wait);
       }
-      // A sound that ended or was stopped meanwhile is not moved.
-      if (current() && ffi.getIsValidVoiceHandle(handle)) {
+      // A sound that ended or was stopped meanwhile is not moved: this is
+      // then the error of a seek of a sound that has ended.
+      if (current()) {
         final error = PlayerErrors.values[ffi.seek(handle, seek.time)];
         if (error != PlayerErrors.noError) {
-          _log.severe(() => 'seek(): $error');
+          // The end of a sound is no fault: only the future tells of it.
+          final ended = !ffi.getIsValidVoiceHandle(handle);
+          _log.log(ended ? Level.FINE : Level.SEVERE, () => 'seek(): $error');
           failure = SoLoudCppException.fromPlayerError(error);
         }
       }

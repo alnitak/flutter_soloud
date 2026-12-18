@@ -389,11 +389,14 @@ namespace SoLoud
 		// Output samples before a fade that a seek waits for is over (see
 		// Soloud::getFadeOutTimeLeft()), 0 with none. At least one while the
 		// mixer has not seen the end of the fade yet. A starved voice that
-		// still plays what its filters hold is not fading.
+		// still plays what its filters hold is not fading. Nor is a paused
+		// voice, which is silent: a pause without a fade cuts the one that
+		// runs, and its ramp stands only until the next mix takes it away.
 		time fadeOutSamplesLeft() const
 		{
-			if (mDeclickAction != DECLICK_HOLD && mDeclickAction != DECLICK_PAUSE &&
-				(mDeclickAction != DECLICK_STARVED || mDeclickDelaySamples != 0))
+			if ((mFlags & PAUSED) ||
+				(mDeclickAction != DECLICK_HOLD && mDeclickAction != DECLICK_PAUSE &&
+				(mDeclickAction != DECLICK_STARVED || mDeclickDelaySamples != 0)))
 				return 0;
 			const time samples = (time)mDeclickDelaySamples + (time)mDeclickSamplesLeft;
 			return samples < 1 ? 1 : samples;
