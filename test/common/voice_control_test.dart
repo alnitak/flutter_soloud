@@ -127,10 +127,18 @@ void main() {
       expect(soloud.getRelativePlaySpeed(h), closeTo(1.5, 1e-6));
     });
 
-    test('a speed of 0 is rejected and the voice keeps its speed', () {
+    test('a speed of 0 or below is raised to 0.05', () {
       final h = soloud.play(tone);
-      soloud.setRelativePlaySpeed(h, 0);
-      expect(soloud.getRelativePlaySpeed(h), greaterThan(0));
+      for (final speed in [0.0, -1.0]) {
+        soloud
+          ..setRelativePlaySpeed(h, 1)
+          ..setRelativePlaySpeed(h, speed);
+        expect(
+          soloud.getRelativePlaySpeed(h),
+          closeTo(0.05, 1e-6),
+          reason: 'setRelativePlaySpeed($speed)',
+        );
+      }
     });
 
     test('fadeRelativePlaySpeed reaches the target', () async {
