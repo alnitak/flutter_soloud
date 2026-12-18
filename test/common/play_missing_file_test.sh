@@ -26,7 +26,8 @@ cd "$REPO_ROOT"
 SANITIZER=(-O2)
 OUT="${TMPDIR:-/tmp}/play_missing_file_test"
 if [ "$1" == "--asan" ]; then
-    SANITIZER=(-fsanitize=address,undefined -fno-omit-frame-pointer -g -O1)
+    . test/support/asan_flags.sh
+    SANITIZER=("${ASAN_UBSAN_FLAGS[@]}")
     OUT="${OUT}_asan"
     shift
 elif [ "$1" == "--tsan" ]; then

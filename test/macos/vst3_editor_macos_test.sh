@@ -38,7 +38,8 @@ fi
 OUT="${TMPDIR:-/tmp}/vst3_editor_macos_test"
 SANITIZER=(-O1 -g)
 if [ "${1:-}" == "--asan" ]; then
-    SANITIZER=(-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    . test/support/asan_flags.sh
+    SANITIZER=("${ASAN_UBSAN_FLAGS[@]}")
     OUT="${OUT}_asan"
 fi
 

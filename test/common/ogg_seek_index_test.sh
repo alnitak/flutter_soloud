@@ -26,7 +26,8 @@ NAME=ogg_seek_index_test
 SANITIZER=(-O2)
 OUT="${TMPDIR:-/tmp}/$NAME"
 if [ "${1:-}" == "--asan" ]; then
-    SANITIZER=(-fsanitize=address,undefined -fno-omit-frame-pointer -g -O1)
+    . test/support/asan_flags.sh
+    SANITIZER=("${ASAN_UBSAN_FLAGS[@]}")
     OUT="${OUT}_asan"
     shift
 fi

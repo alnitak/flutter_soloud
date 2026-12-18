@@ -39,7 +39,7 @@ STRICT=0
 SECONDS_BOX="${FUZZ_SECONDS:-60}"
 while [ $# -gt 0 ]; do
     case "$1" in
-        --asan) SANITIZER=(-fsanitize=address,undefined -fno-omit-frame-pointer -g -O1); OUT="${OUT}_asan" ;;
+        --asan) . test/support/asan_flags.sh; SANITIZER=("${ASAN_UBSAN_FLAGS[@]}"); OUT="${OUT}_asan" ;;
         --strict) STRICT=1 ;;
         --seconds) SECONDS_BOX="$2"; shift ;;
         *) echo "unknown option $1" >&2; exit 2 ;;

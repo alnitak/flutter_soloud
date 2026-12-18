@@ -31,7 +31,7 @@ OUT="${TMPDIR:-/tmp}/linux_backend_switch_test"
 ARGS=()
 for arg in "$@"; do
     case "$arg" in
-        --asan) SANITIZER=(-fsanitize=address,undefined -fno-omit-frame-pointer -g -O1); OUT="${OUT}_asan" ;;
+        --asan) . test/support/asan_flags.sh; SANITIZER=("${ASAN_UBSAN_FLAGS[@]}"); OUT="${OUT}_asan" ;;
         --tsan) SANITIZER=(-fsanitize=thread -g -O1); OUT="${OUT}_tsan" ;;
         --strict|--verbose) ARGS+=("$arg") ;;
         *) echo "unknown argument: $arg"; exit 2 ;;

@@ -29,7 +29,8 @@ NAME=bindings_null_args_test
 SANITIZER=(-O1 -g)
 OUT="${TMPDIR:-/tmp}/$NAME"
 if [ "${1:-}" == "--asan" ]; then
-    SANITIZER=(-fsanitize=address,undefined -fno-omit-frame-pointer -g -O1)
+    . test/support/asan_flags.sh
+    SANITIZER=("${ASAN_UBSAN_FLAGS[@]}")
     OUT="${OUT}_asan"
     shift
 fi

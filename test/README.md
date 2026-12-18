@@ -112,6 +112,12 @@ NATIVE_TEST_FILTER='audio_session|background' ./test/ios/all.sh -- --device   # 
 NATIVE_TEST_FILTER='decoder' ./test/macos/all.sh -- --asan
 ```
 
+`--asan` builds with the flags of `test/support/asan_flags.sh`:
+AddressSanitizer at `-O2`, as in the CMake suite, with UBSan except in four
+lifecycle and race tests that use ASan alone (`ASAN_FLAGS`). With GCC, UBSan
+leaves out its object-size check, which made the audio code many times
+slower. A new script takes its `--asan` flags from there.
+
 ### Native: CMake / ctest (macOS, Linux, Windows)
 
 `test/CMakeLists.txt` builds every `common/` test as a CMake target, so the

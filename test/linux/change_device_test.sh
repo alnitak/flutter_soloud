@@ -29,7 +29,8 @@ fi
 OUT="${TMPDIR:-/tmp}/change_device_test_linux"
 SANITIZER=()
 if [ "${1:-}" == "--asan" ]; then
-    SANITIZER=(-fsanitize=address,undefined -fno-omit-frame-pointer -g)
+    . test/support/asan_flags.sh
+    SANITIZER=("${ASAN_UBSAN_FLAGS[@]}")
     OUT="${OUT}_asan"
 fi
 
