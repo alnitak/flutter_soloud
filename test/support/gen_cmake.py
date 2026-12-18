@@ -491,6 +491,12 @@ if(SOLOUD_TEST_ENV)
   get_property(_soloud_tests DIRECTORY PROPERTY TESTS)
   set_tests_properties(${_soloud_tests} PROPERTIES ENVIRONMENT "${SOLOUD_TEST_ENV}")
 endif()
+
+# The time limit of every test with a sanitizer (see the header).
+if(SOLOUD_TEST_TIMEOUT)
+  get_property(_soloud_tests DIRECTORY PROPERTY TESTS)
+  set_tests_properties(${_soloud_tests} PROPERTIES TIMEOUT "${SOLOUD_TEST_TIMEOUT}")
+endif()
 """
     with open(os.path.join(REPO, "test", "CMakeLists.txt"), "w") as f:
         f.write(header)

@@ -119,6 +119,11 @@ Tempo-without-pitch-change:
 - Global: do both steps manually
   (`SoLoud.instance.setRelativePlaySpeed(handle, speed)` then
   `filters.pitchShiftFilter.shift.value = 1 / speed`).
+- Without a filter, the `preservePitch` of the plays
+  (`play(sound, scale: 1.25, preservePitch: PreservePitchMode.speech)`) and
+  `SoLoud.instance.setPreservePitch(handle, PreservePitchMode.speech)` on a
+  voice that plays keep the pitch at any speed: for speech at less CPU and
+  with no delay, and for music with `PreservePitchMode.music`.
 
 See `example/lib/filters/pitchshift.dart`.
 

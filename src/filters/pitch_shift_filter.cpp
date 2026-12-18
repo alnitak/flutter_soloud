@@ -41,12 +41,14 @@ void PitchShiftInstance::filter(float *aBuffer, unsigned int aSamples,
   const unsigned int channels =
       aChannels > MAX_CHANNELS ? MAX_CHANNELS : aChannels;
 
-  // Reconfigure the stretcher if sample rate or channel count changes
-  if (mChannelCount != channels || mSampleRate != aSamplerate) {
+  // The window is 120 ms of the source, and a speed change keeps it: the rate
+  // is the source's own, not the one the voice plays at.
+  const float rate = mSourceSamplerate > 0.0f ? mSourceSamplerate : aSamplerate;
+  if (mChannelCount != channels || mSampleRate != rate) {
     mChannelCount = channels;
-    mSampleRate = aSamplerate;
+    mSampleRate = rate;
     mLastShift = -1.0f;
-    mStretch.presetDefault(static_cast<int>(channels), aSamplerate);
+    mStretch.presetDefault(static_cast<int>(channels), rate);
   }
 
   // Set the pitch shift factor only when it changes

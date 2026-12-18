@@ -1,11 +1,22 @@
 ## 5.6.1 (unreleased)
 
+### Added
+- **Speed without a change of pitch**: after `setPreservePitch(handle, PreservePitchMode.speech)`, `setRelativePlaySpeed`, `fadeRelativePlaySpeed` and `oscillateRelativePlaySpeed` change how fast a sound plays but not its pitch, like `playbackRate` with `preservesPitch` in a browser. The speech mode is made for podcasts, audiobooks and voice messages: clearer than the pitch shift filter's `timeStretch`, with much less CPU and no delay. For music, `PreservePitchMode.music` keeps chords, instruments and high notes clean, with more CPU and memory. `setPreservePitch(handle, null)` turns it off #649
+- **Keep the pitch from the first sample**: `play`, `playClocked`, `playScheduled`, their 3D versions and the plays of a bus take `preservePitch`, as in `play(podcast, scale: 1.5, preservePitch: PreservePitchMode.speech)`. The sound keeps its pitch from its very start, also when it is scheduled or the render-ahead ring is on. Without `preservePitch` nothing changes #649
+- **License page**: the licenses of the libraries inside the plugin (SoLoud, miniaudio, dr_libs, Signalsmith, pffft, Ogg, Vorbis, Opus, FLAC, Sonic, and the VST3 SDK when enabled) now appear on your app's license page, next to the plugin's own.
+
 ### Behaviour changes
-- **`seek`**: when a sound ends or is stopped before a seek that waits for a fade out has moved it, the future completes with a `SoLoudInvalidParameterException`, as a seek of a sound that has ended throws one. Before, it completed as if the sound had been moved. Code that awaits such a seek can catch it; a future that is not awaited reports no error.
+- **`seek`**: when a sound ends or is stopped before a seek that waits for a fade out has moved it, the future completes with a `SoLoudInvalidParameterException`, as a seek of a sound that has ended throws one. Before, it completed as if the sound had been moved. Code that awaits such a seek can catch it; a future that is not awaited reports no error. Thanks to @Colton127 #661
 
 ### Fixes
-- **`seek`** of a sound paused without a `fade` while it was still fading out to a pause: the sound is moved at once, and a `fade` of the seek is heard when the sound resumes. Before, the seek waited for the rest of the fade that the pause had cut, plus 300 ms with the output device stopped.
-- **`seek`** of a sound with a filter in its last 5 ms at most, when it has ended and fades out: it throws a `SoLoudInvalidParameterException`, as for any sound that has ended. Before, the seek was accepted and the sound stopped all the same, after the start of the new position was heard for what was left of the fade. A seek of a voice group still moves its other sounds.
+- **Web**: `SoLoudFilterForSingleSoundOnWebDartException` is deprecated and no longer thrown, because filters on a single sound now work on the web. Code that caught it to fall back to a global or bus filter no longer reaches the fallback.
+- **Pitch shift filter on a single sound**: changing the speed no longer silences the sound for about 110 ms, and a speed fade or a moving 3D sound (Doppler effect) no longer silences it for as long as the speed changes. Fast speech with `timeStretch` is clearer; chords at 1.5x and above are slightly less clean.
+- **Streams with `BufferType.auto`**: a stream that turns out to have more channels than it was set up with (a mono stream that receives stereo data) no longer plays a short burst of another sound in its new channels, when it plays at a speed other than 1 or at a sample rate other than the engine's.
+- **`Bus.annexSound`** with the render-ahead ring: a sound moved to another bus no longer goes back to the bus it left when another sound is played or changed right after.
+- **A `scale` below 0.05**, 0 and negative values included, now plays at 0.05 with every play, as with `setRelativePlaySpeed`. A `scale` of 0 or below played at normal speed; `playClocked`, `playScheduled`, their 3D versions, and `play` and `play3d` with the render-ahead ring played one between 0 and 0.05 as it was, also on a bus.
+- **Speed fades stop at 0.05**: `fadeRelativePlaySpeed` and `oscillateRelativePlaySpeed` raise a speed below 0.05, 0 and negative values included, to 0.05, as `setRelativePlaySpeed` does. A fade to 0 or below used to leave the sound at the last speed it had reached, and a fade or an oscillation could play it slower than 0.05.
+- **`seek`** of a sound paused without a `fade` while it was still fading out to a pause: the sound is moved at once, and a `fade` of the seek is heard when the sound resumes. Before, the seek waited for the rest of the fade that the pause had cut, plus 300 ms with the output device stopped. Thanks to @Colton127 #661
+- **`seek`** of a sound with a filter in its last 5 ms at most, when it has ended and fades out: it throws a `SoLoudInvalidParameterException`, as for any sound that has ended. Before, the seek was accepted and the sound stopped all the same, after the start of the new position was heard for what was left of the fade. A seek of a voice group still moves its other sounds. Thanks to @Colton127 #661
 
 ## 5.6.0 (14 Dec 2026)
 

@@ -79,6 +79,7 @@ namespace SoLoud
 		mFadeGain = 1.0f;
 		mFadeTarget = 1.0f;
 		mFadeTime = 0;
+		mSourceSamplerate = 0;
 	}
 
 	// ###### flutter_soloud local patch (filter fade) ######

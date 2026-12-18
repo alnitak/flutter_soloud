@@ -595,7 +595,8 @@ struct Faded : Session {
     }
 };
 
-/// [late]: the seconds of the sound the filter holds at most.
+/// [late]: the seconds of the sound the filter holds at most. The filter works
+/// at the rate of the source, so at [speed] they take late / speed to play.
 void endOf(const Case &filter, double late, unsigned int block = 512,
            float speed = 1) {
     Faded s(filter, block, speed);
@@ -620,8 +621,8 @@ void endOf(const Case &filter, double late, unsigned int block = 512,
     // After what the filter holds, up to two blocks of the source and of the
     // mixer, and the fade.
     const double margin = (2 * 512 / speed + 2 * block) / kRate + 0.005;
-    const double least = 1 / speed + late * 0.9;
-    const double most = 1 / speed + late + margin;
+    const double least = (1 + late * 0.9) / speed;
+    const double most = (1 + late) / speed + margin;
     EXPECT(time > least && time < most,
            "%s: the voice should end between %.3f and %.3f s, not at %.3f",
            filter.name, least, most, time);

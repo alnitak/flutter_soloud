@@ -93,6 +93,76 @@ namespace SoLoud
 			return 0;
 		}
 
+		// As take(), for a kind whose spares differ in size (a MusicStretch
+		// makes them as large as its format needs): the spares aFits(spare)
+		// rejects, without copying anything, are not counted as tries, so a
+		// spare that fits is found however many others lie above it.
+		template <class M, class F>
+		T *take(M aFits, F aRefill)
+		{
+			unsigned int i;
+			for (i = 0; i < GROUPS; i++)
+			{
+				std::vector<T *> &items = mItems[i];
+				size_t tries = 0;
+				size_t j = items.size();
+				while (j > 0 && tries < MAX_TRIES)
+				{
+					j--;
+					T *s = items[j];
+					if (!aFits(s))
+						continue;
+					tries++;
+					if (aRefill(s))
+					{
+						items[j] = items.back();
+						items.pop_back();
+						return s;
+					}
+				}
+			}
+			return 0;
+		}
+
+		// How many spares a group keeps: give() deletes what a full one is
+		// given.
+		unsigned int room() const { return mPerGroup; }
+
+		// The first spare aFound(spare) accepts, in their order, or NULL.
+		template <class F>
+		T *find(F aFound) const
+		{
+			unsigned int i;
+			size_t j;
+			for (i = 0; i < GROUPS; i++)
+			{
+				for (j = 0; j < mItems[i].size(); j++)
+				{
+					if (aFound(mItems[i][j]))
+						return mItems[i][j];
+				}
+			}
+			return 0;
+		}
+
+		// How many spares aMatch(spare) accepts.
+		template <class F>
+		unsigned int count(F aMatch) const
+		{
+			unsigned int n = 0;
+			unsigned int i;
+			size_t j;
+			for (i = 0; i < GROUPS; i++)
+			{
+				for (j = 0; j < mItems[i].size(); j++)
+				{
+					if (aMatch(mItems[i][j]))
+						n++;
+				}
+			}
+			return n;
+		}
+
 		void give(T *aSnapshot)
 		{
 			if (aSnapshot == 0)
@@ -162,6 +232,19 @@ namespace SoLoud
 		unsigned int mChannels;
 		float mSetRelativePlaySpeed;
 		float mOverallRelativePlaySpeed;
+		// ###### flutter_soloud local patch (time stretch) ######
+		float mResampleSpeed;
+		bool mPreservePitch;
+		bool mStretches;
+		// Whether the voice had a time stretch at capture time. A voice keeps
+		// the one it is given until it ends.
+		bool mStretchLive;
+		double mHeardShift;
+		double mHeardCarry;
+		unsigned int mBlocksRead;
+		unsigned long long mBusRunStart;
+		unsigned long long mBusRunEnd;
+		unsigned int mBusRunOf;
 		time mStreamTime;
 		time mStreamPosition;
 		// Faders are POD and must be copied by value, never re-created:
@@ -236,6 +319,11 @@ namespace SoLoud
 		// Owned heap snapshot of the source-consumption state; nullptr when
 		// the source is not restorable (live streams, synths).
 		SourceStateSnapshot *mSourceState;
+		// ###### flutter_soloud local patch (time stretch) ######
+		// Owned heap snapshot of the voice's time stretch (a
+		// TimeStretchSnapshot, recycled with the filter snapshots); nullptr
+		// without a stretch, or when the capture failed.
+		FilterStateSnapshot *mStretchState;
 	};
 
 	// One resample pool block that had an owner at capture time. Only the
@@ -314,6 +402,75 @@ namespace SoLoud
 	// entry is dropped and the next rollback that needed it degrades to
 	// legacy behavior.
 	#define RETRO_JOURNAL_CAPACITY 128
+
+	// ###### flutter_soloud local patch (time stretch) ######
+	// How many snapshots of MusicStretches, of all formats, the spares can
+	// keep (see Soloud::musicSnapshotRoom_internal()).
+	#define MUSIC_SNAPSHOT_ROOM 1024
+
+	class MusicStretch;
+	class TimeStretch;
+
+	// ###### flutter_soloud local patch (time stretch) ######
+	// Snapshots of a MusicStretch made for the spares with the audio mutex
+	// released. Those not given to them are deleted.
+	class MusicSnapshotBatch
+	{
+	public:
+		MusicSnapshotBatch() : mItems(NULL), mCount(0), mGiven(0) {}
+		~MusicSnapshotBatch();
+		unsigned int count() const { return mCount; }
+		// Makes snapshots with aMusic until there are aCount. False when
+		// out of memory.
+		bool fill(const MusicStretch &aMusic, unsigned int aCount);
+		// Gives aSpares up to aCount of them. Under the audio mutex.
+		void give(SnapshotFreeList<FilterStateSnapshot> &aSpares, unsigned int aCount)
+		{
+			while (mGiven < mCount && mGiven < aCount)
+				aSpares.give(mItems[mGiven++]);
+		}
+
+	private:
+		MusicSnapshotBatch(const MusicSnapshotBatch &);
+		MusicSnapshotBatch &operator=(const MusicSnapshotBatch &);
+		FilterStateSnapshot **mItems;
+		unsigned int mCount;
+		unsigned int mGiven;
+	};
+
+	// ###### flutter_soloud local patch (birth stretch) ######
+	// What a play makes, with the audio mutex released, for a voice born with
+	// its pitch kept (PreservePitchRequest; see
+	// Soloud::lockAudioMutexForBirth_internal()). A local of the play: what
+	// the voice does not take is deleted with it, once the play has released
+	// the mutex.
+	class BirthStretch
+	{
+	public:
+		explicit BirthStretch(PreservePitchRequest *aRequest);
+		~BirthStretch();
+		// Whether a play can go on with aRequest (NULL, or a mode the
+		// stretch has). Sets its result: SO_NO_ERROR, or INVALID_PARAMETER
+		// when not.
+		static bool accepts(PreservePitchRequest *aRequest);
+		PreservePitchRequest *mRequest;
+		// The stretch is made: the voice is to take it.
+		bool mInstall;
+		// The format it is made for: the sound's, or, for a source that
+		// takes its format from its data, the one its data has.
+		float mSamplerate;
+		unsigned int mChannels;
+		// The checkpoints of the render-ahead ring then.
+		unsigned int mCheckpoints;
+		TimeStretch *mStretch;
+		// For the music algorithm, when the format is known.
+		MusicStretch *mMusic;
+		MusicSnapshotBatch mSpares;
+
+	private:
+		BirthStretch(const BirthStretch &);
+		BirthStretch &operator=(const BirthStretch &);
+	};
 
 	// ###### flutter_soloud local patch (retroactive re-mix) ######
 	// A rewrite of the ring that starts inside a mix quantum crossfades from

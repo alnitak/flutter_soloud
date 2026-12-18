@@ -58,12 +58,14 @@ SoundHandle play(AudioSource sound, {
   Duration? loopingEndAt, int? loopingStartOffsetAt,
   int? loopingEndOffsetAt, double scale = 1,
   Duration fadeIn = Duration.zero, // fade in from silence
+  PreservePitchMode? preservePitch, // the speed keeps the pitch
 });
 
 SoundHandle playClocked(AudioSource sound, Duration soundTime, {
   double volume = 1, double pan = 0, double scale = 1,
   bool looping = false, ... // same looping params
   Duration? repeatEvery, // one voice repeating the sound at this period
+  PreservePitchMode? preservePitch,
 });
 
 SoundHandle playScheduled(AudioSource sound, Duration atTime, {
@@ -72,21 +74,24 @@ SoundHandle playScheduled(AudioSource sound, Duration atTime, {
   double volume = 1, double pan = 0, double scale = 1,
   bool looping = false, ... // absolute engine time, sample-accurate
   Duration? repeatEvery,
+  PreservePitchMode? preservePitch,
 });
 
 SoundHandle play3d(AudioSource sound, double posX, double posY, double posZ, {
   double velX = 0, double velY = 0, double velZ = 0,
   double volume = 1, bool paused = false, bool looping = false, ...,
   double scale = 1, Duration fadeIn = Duration.zero,
+  PreservePitchMode? preservePitch,
 });
 
 SoundHandle play3dClocked(AudioSource sound, Duration soundTime,
-    double posX, double posY, double posZ, {..., Duration? repeatEvery});
+    double posX, double posY, double posZ,
+    {..., Duration? repeatEvery, PreservePitchMode? preservePitch});
 
 SoundHandle play3dScheduled(AudioSource sound, Duration atTime,
     double posX, double posY, double posZ,
     {Duration? duration, Duration fadeOut = Duration.zero, ...,
-    Duration? repeatEvery});
+    Duration? repeatEvery, PreservePitchMode? preservePitch});
 ```
 
 A voice started with `repeatEvery` is ended with
@@ -100,7 +105,10 @@ name with `busId: busId`. Equivalent direct form:
 SoLoud.instance.play(sound, busId: sfxBus.busId); // busId defaults to 0 = engine
 ```
 
-`scale` is the relative playback speed multiplier (1.0 = normal).
+`scale` is the relative playback speed multiplier (1.0 = normal). With
+`preservePitch` (`PreservePitchMode.speech` or `.music`) the voice keeps its
+pitch from its first sample and the speed changes only how fast it plays; see
+**flutter-soloud-playback**.
 
 ## Routing a live voice
 

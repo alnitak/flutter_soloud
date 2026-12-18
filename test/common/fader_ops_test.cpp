@@ -275,8 +275,9 @@ void speed() {
   const double p1 = e.s.getStreamPosition(h);
   // Integral of 1 + t over [0, t] (t ~ 1 s): t + t^2/2.
   const double expected = t + t * t / 2;
-  // The position advances with the previous block's speed: <= one block of
-  // the speed change (block/rate * 1/1 s), plus the end-of-fade block.
+  // The position advances each block at the speed the fader sets for it:
+  // within one block of the speed change (block/rate * 1/1 s), plus the
+  // end-of-fade block.
   CHECK(std::fabs((p1 - p0) - expected) <= 2.0 * kBlock / kRate,
         "stream advanced %g s, expected %g", p1 - p0, expected);
   e.mix(frames(0.2));

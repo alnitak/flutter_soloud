@@ -3,14 +3,16 @@
 # (test/common/pitch_shift_filter_test.cpp, src/filters/pitch_shift_filter.cpp,
 # signalsmith-stretch): a sine's frequency moves by SHIFT / 2^(SEMITONES/12),
 # length is preserved, wet mix, large/odd block sizes, 1..8 channels, live
-# parameter changes. The filter instance is driven directly on synthetic
-# buffers.
+# parameter changes, speed changes of a voice. The filter instance is driven
+# directly on synthetic buffers, except for the speed changes, which go through
+# the mixer.
 #
 #   ./test/common/pitch_shift_filter_test.sh [--asan] [case]
 #
 # Device: none. Assets: none.
 # --asan builds with AddressSanitizer and UndefinedBehaviorSanitizer. A case
-# name (ratio, semitones, wet, blocks, params, probes) runs only that case.
+# name (ratio, semitones, wet, blocks, params, probes, speed) runs only that
+# case.
 # Works on macOS and Linux.
 
 set -e
@@ -21,7 +23,8 @@ cd "$REPO_ROOT"
 SANITIZER=()
 OUT="${TMPDIR:-/tmp}/pitch_shift_filter_test"
 if [ "${1:-}" == "--asan" ]; then
-    SANITIZER=(-fsanitize=address,undefined -fno-omit-frame-pointer -g -O1)
+    . test/support/asan_flags.sh
+    SANITIZER=("${ASAN_UBSAN_FLAGS[@]}")
     OUT="${OUT}_asan"
     shift
 fi

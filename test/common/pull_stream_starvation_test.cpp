@@ -50,6 +50,14 @@
 //
 // The position is checked to the frame: it must stop where the audio did.
 //
+// Each scenario runs again as preserve-<scenario>, with its voices keeping
+// their pitch (setPreservePitch) at speed 1: the time stretch then gives the
+// samples as they are, so everything must happen at the same frame. starve,
+// short-starve, starve-end, user-pause and loop-starve run once more as
+// preserve-1.5x-<scenario> and preserve-0.8x-<scenario>, where the stretch
+// changes the speed: once what it holds has been heard, the voice must hold
+// its position at the end of the buffered audio all the same.
+//
 // Each scenario starts its own engine and mixes it by hand, with the device
 // stopped and kept from mixing, and render-ahead off, so the test is the only
 // mixer. The data is a mono WAV of a 1 kHz tone made in memory, fed in 16 KB
@@ -78,6 +86,10 @@ extern "C" std::unique_ptr<Player> &player;
 namespace {
 // setPullBufferStream() takes the format as a plain int.
 constexpr int kAuto = 4;
+
+// Whether the voices keep their pitch (setPreservePitch), and their speed.
+bool gPreserve = false;
+float gSpeed = 1;
 constexpr int kF32 = 0;
 constexpr size_t kChunk = 16 * 1024;
 constexpr unsigned int kRate = 44100;
@@ -218,6 +230,11 @@ struct Stream {
                       &voice) == PlayerErrors::noError &&
                    voice != 0,
                "play");
+        if (gPreserve) {
+            EXPECT(setPreservePitch(voice, true, PRESERVE_PITCH_SPEECH) == PlayerErrors::noError,
+                   "setPreservePitch");
+            if (gSpeed != 1) setRelativePlaySpeed(voice, gSpeed);
+        }
     }
 
     /// The end of the decoded audio, in seconds.
@@ -335,9 +352,10 @@ void starve() {
 void shortStarve() {
     std::printf("short-starve: the data stops for a little longer than "
                 "the buffer lasts\n");
-    // The buffer holds 0.37-0.46 s when the feed stops: 0.6 s of blocks run
-    // it dry for 0.15-0.25 s.
-    starveFor(static_cast<int>(0.6 / kBlockTime));
+    // The buffer holds 0.37-0.46 s when the feed stops, which lasts that
+    // divided by the speed: 0.6 s of blocks, divided by the speed below 1,
+    // run it dry for 0.15-0.25 s at speed 1.
+    starveFor(static_cast<int>(0.6 / std::min(1.0f, gSpeed) / kBlockTime));
 }
 
 void starveAtTheEnd() {
@@ -844,22 +862,38 @@ void stopPlay() {
 int main(int argc, char **argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     const std::string only = argc > 1 ? argv[1] : "";
-    const auto want = [&](const char *name) { return only.empty() || only == name; };
 
-    if (want("starve")) withEngine(starve);
-    if (want("short-starve")) withEngine(shortStarve);
-    if (want("starve-end")) withEngine(starveAtTheEnd);
-    if (want("user-pause")) withEngine(userPause);
-    if (want("fade-pause")) withEngine(fadePause);
-    if (want("fade-stop")) withEngine(fadeStop);
-    if (want("seek-starve")) withEngine([] { seekStarve(false); });
-    if (want("stale-chunk")) withEngine(staleChunk);
-    if (want("stale-zero")) withEngine(staleZero);
-    if (want("rewind-seek")) withEngine(rewindSeek);
-    if (want("loop-starve")) withEngine(loopStarve);
-    if (want("loop-seek")) withEngine([] { seekStarve(true); });
-    if (want("replay")) withEngine(replay);
-    if (want("stop-play")) withEngine(stopPlay);
+    const char *const prefixes[] = {"", "preserve-", "preserve-1.5x-",
+                                    "preserve-0.8x-"};
+    const float speeds[] = {1, 1, 1.5f, 0.8f};
+    for (int pass = 0; pass < 4; ++pass) {
+        gPreserve = pass > 0;
+        gSpeed = speeds[pass];
+        const std::string prefix = prefixes[pass];
+        // The passes at another speed run the scenarios whose waits hold at
+        // any speed (short-starve waits longer below speed 1).
+        const bool all = pass < 2;
+        const auto want = [&](const char *name) {
+            return only.empty() || only == prefix + name;
+        };
+        if (gPreserve && (only.empty() || only.rfind(prefix, 0) == 0))
+            std::printf("-- the same, keeping the pitch at %.1fx --\n",
+                        gSpeed);
+        if (want("starve")) withEngine(starve);
+        if (want("short-starve")) withEngine(shortStarve);
+        if (want("starve-end")) withEngine(starveAtTheEnd);
+        if (want("user-pause")) withEngine(userPause);
+        if (all && want("fade-pause")) withEngine(fadePause);
+        if (all && want("fade-stop")) withEngine(fadeStop);
+        if (all && want("seek-starve")) withEngine([] { seekStarve(false); });
+        if (all && want("stale-chunk")) withEngine(staleChunk);
+        if (all && want("stale-zero")) withEngine(staleZero);
+        if (all && want("rewind-seek")) withEngine(rewindSeek);
+        if (want("loop-starve")) withEngine(loopStarve);
+        if (all && want("loop-seek")) withEngine([] { seekStarve(true); });
+        if (all && want("replay")) withEngine(replay);
+        if (all && want("stop-play")) withEngine(stopPlay);
+    }
 
     std::printf("\n%d assertions, %d failures\n", gAssertions, gFailures);
     return gFailures ? 1 : 0;

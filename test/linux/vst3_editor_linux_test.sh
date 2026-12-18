@@ -39,7 +39,7 @@ OUT="${TMPDIR:-/tmp}/vst3_editor_linux_test"
 ARGS=()
 for arg in "$@"; do
     case "$arg" in
-        --asan) SANITIZER=(-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer); OUT="${OUT}_asan" ;;
+        --asan) . test/support/asan_flags.sh; SANITIZER=("${ASAN_UBSAN_FLAGS[@]}"); OUT="${OUT}_asan" ;;
         --tsan) echo "--tsan: not supported by this test (single-threaded GUI code)" ;;
         --strict) ARGS+=("$arg") ;;
         *) echo "unknown argument: $arg"; exit 2 ;;

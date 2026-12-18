@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-scheduling
-version: 6
+version: 7
 description: Teaches sample-accurate audio scheduling and ultra-low-latency playback in flutter_soloud with playScheduled (absolute engine-time scheduling, sample-accurate auto-stop, and retroactive render-ahead remixing for lowest possible latency) and playClocked (sounds anchored to a running "physics time" clock without buffer-clumping), their repeatEvery argument (one voice that repeats a sound at a fixed period, placed by the engine on the exact sample, ended with stop or stopRepeating), plus clock helpers getEngineTime/getPlayheadTime/getOutputLatency/getHardwareOutputLatency/resetStreamTime and stopScheduled/fadeScheduled. Use when the user asks for the same sound repeated on a cadence in a game (automatic gunfire, gunshots, footsteps, engine ticks) or plays sounds from Timer.periodic or the game loop, for lowest possible latency on click/tap/button press, a metronome, step sequencer, rhythm game, pre-computed music timeline/score, visuals synced to audio, or complains that sounds have latency or periodic play() calls clump or drift.
 ---
 
@@ -176,6 +176,7 @@ SoundHandle playClocked(
   int? loopingStartOffsetAt,
   int? loopingEndOffsetAt,
   Duration? repeatEvery,
+  PreservePitchMode? preservePitch,
 });
 ```
 
@@ -185,6 +186,7 @@ SoundHandle playClocked(
 - All clocked calls share one anchor — they must all use the same time base.
 - Divergence from other packages: no `paused` parameter (unlike `play()`), and you schedule by passing a time, not by pre-creating a paused player and calling `resume` later.
 - `volume`, `pan` or `scale` that is NaN or infinite throws `ArgumentError` (all `play*` variants).
+- `preservePitch` (all `play*` variants): the voice keeps its pitch from its first sample, and the speed (`scale`) changes only how fast it plays, also for a voice that waits for its time or starts in audio the render-ahead ring has already mixed. `PreservePitchMode.speech` for speech, `.music` for music; `null` (the default) leaves the pitch moving with the speed. See **flutter-soloud-playback**. With `repeatEvery` a pass can start up to 15 ms off with the speech mode, without adding up, and with the music mode every pass after the first comes 60 ms × (1 − 1 / speed) later (earlier below 1x), by less if it starts within the first 60 ms of the sound (`repeatEvery` × speed under 60 ms): leave it off for a metronome.
 
 ```dart
 SoundHandle playScheduled(
@@ -202,6 +204,7 @@ SoundHandle playScheduled(
   int? loopingStartOffsetAt,
   int? loopingEndOffsetAt,
   Duration? repeatEvery,
+  PreservePitchMode? preservePitch,
 });
 ```
 
@@ -228,7 +231,7 @@ void stopRepeating(SoundHandle handle);
 - A pass does not cut the ones that still sound: a sound longer than the period overlaps itself, up to 256 passes at once.
 - **It is one voice.** One `SoundHandle`, one active voice of the voice limit, one entry in `sound.handles`. `setPause`, `setVolume`, `setPan`, the faders and the 3D setters act on the whole repetition; there is no per-pass volume, pitch or position.
 - **It does not end by itself.** `stop(handle)` cuts every pass at once. `stopRepeating(handle)` starts no further pass and lets the ones that sound play to their end; the voice then ends by itself. A pass already mixed (one buffer ahead, or the render-ahead ring) still plays. With `playScheduled`, `duration` stops the whole repetition at `atTime + duration`.
-- The period is measured at the speed the voice starts with (`scale`). A later `setRelativePlaySpeed`, or the Doppler shift of a 3D voice, changes the cadence together with the pitch. To change the cadence, call `stopRepeating` and start a new repetition.
+- The period is measured at the speed the voice starts with (`scale`). A later `setRelativePlaySpeed`, or the Doppler shift of a 3D voice, changes the cadence together with the pitch; on a voice that keeps its pitch (`preservePitch`), `setRelativePlaySpeed` changes the cadence and how long each pass lasts, but not the pitch. To change the cadence, call `stopRepeating` and start a new repetition.
 - Only a sound held decoded in memory repeats: one loaded with `LoadMode.memory` (the default, on the web too), or a buffer stream with `BufferingType.preserved` after `setDataIsEnded`. A `LoadMode.disk` stream, a buffer stream that is `released` or still receives data, or a waveform throws `SoLoudNotImplementedException`.
 - `repeatEvery` zero or negative, or together with `looping: true`, throws `ArgumentError`. A period shorter than one frame of the sound, or so short that more than 256 passes would sound at once (the length of the sound divided by the period), throws `SoLoudInvalidParameterException`.
 - `stopRepeating` does nothing on a voice that does not repeat or has ended.
@@ -281,7 +284,7 @@ SoundHandle play3dClocked(
   double volume = 1,
   double scale = 1,
   bool looping = false,
-  ... // same looping params and repeatEvery as playClocked
+  ... // same looping params, repeatEvery and preservePitch as playClocked
 });
 ```
 

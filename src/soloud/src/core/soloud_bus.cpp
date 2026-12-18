@@ -261,7 +261,7 @@ namespace SoLoud
 		return h;
 	}
 
-	handle Bus::play(AudioSource &aSound, float aVolume, float aPan, bool aPaused)
+	handle Bus::play(AudioSource &aSound, float aVolume, float aPan, bool aPaused, PreservePitchRequest *aPreservePitch)
 	{
 		// ###### flutter_soloud local patch (per-bus visualization) ######
 		handle bus = getPlayHandle_internal();
@@ -269,11 +269,11 @@ namespace SoLoud
 		{
 			return 0;
 		}
-		return mSoloud->play(aSound, aVolume, aPan, aPaused, bus);
+		return mSoloud->play(aSound, aVolume, aPan, aPaused, bus, aPreservePitch);
 	}	
 
 
-	handle Bus::playClocked(time aSoundTime, AudioSource &aSound, float aVolume, float aPan, float aScale, bool aLooping, time aLoopPoint, time aLoopEndPoint, long long aLoopStartOffset, long long aLoopEndOffset, time aRepeatEvery)
+	handle Bus::playClocked(time aSoundTime, AudioSource &aSound, float aVolume, float aPan, float aScale, bool aLooping, time aLoopPoint, time aLoopEndPoint, long long aLoopStartOffset, long long aLoopEndOffset, time aRepeatEvery, PreservePitchRequest *aPreservePitch)
 	{
 		// ###### flutter_soloud local patch (per-bus visualization) ######
 		handle bus = getPlayHandle_internal();
@@ -281,10 +281,10 @@ namespace SoLoud
 		{
 			return 0;
 		}
-		return mSoloud->playClocked(aSoundTime, aSound, aVolume, aPan, bus, aScale, aLooping, aLoopPoint, aLoopEndPoint, aLoopStartOffset, aLoopEndOffset, aRepeatEvery);
+		return mSoloud->playClocked(aSoundTime, aSound, aVolume, aPan, bus, aScale, aLooping, aLoopPoint, aLoopEndPoint, aLoopStartOffset, aLoopEndOffset, aRepeatEvery, aPreservePitch);
 	}	
 
-	handle Bus::playScheduled(time aEngineTime, AudioSource &aSound, float aVolume, float aPan, float aScale, bool aLooping, time aLoopPoint, time aLoopEndPoint, long long aLoopStartOffset, long long aLoopEndOffset, time aRepeatEvery, time aFadeIn)
+	handle Bus::playScheduled(time aEngineTime, AudioSource &aSound, float aVolume, float aPan, float aScale, bool aLooping, time aLoopPoint, time aLoopEndPoint, long long aLoopStartOffset, long long aLoopEndOffset, time aRepeatEvery, time aFadeIn, PreservePitchRequest *aPreservePitch)
 	{
 		// ###### flutter_soloud local patch (per-bus visualization) ######
 		handle bus = getPlayHandle_internal();
@@ -292,10 +292,10 @@ namespace SoLoud
 		{
 			return 0;
 		}
-		return mSoloud->playScheduled(aEngineTime, aSound, aVolume, aPan, bus, aScale, aLooping, aLoopPoint, aLoopEndPoint, aLoopStartOffset, aLoopEndOffset, aRepeatEvery, aFadeIn);
+		return mSoloud->playScheduled(aEngineTime, aSound, aVolume, aPan, bus, aScale, aLooping, aLoopPoint, aLoopEndPoint, aLoopStartOffset, aLoopEndOffset, aRepeatEvery, aFadeIn, aPreservePitch);
 	}	
 
-	handle Bus::play3d(AudioSource &aSound, float aPosX, float aPosY, float aPosZ, float aVelX, float aVelY, float aVelZ, float aVolume, bool aPaused, float aScale, bool aLooping, time aLoopPoint, time aLoopEndPoint, long long aLoopStartOffset, long long aLoopEndOffset)
+	handle Bus::play3d(AudioSource &aSound, float aPosX, float aPosY, float aPosZ, float aVelX, float aVelY, float aVelZ, float aVolume, bool aPaused, float aScale, bool aLooping, time aLoopPoint, time aLoopEndPoint, long long aLoopStartOffset, long long aLoopEndOffset, PreservePitchRequest *aPreservePitch)
 	{
 		// ###### flutter_soloud local patch (per-bus visualization) ######
 		handle bus = getPlayHandle_internal();
@@ -303,10 +303,10 @@ namespace SoLoud
 		{
 			return 0;
 		}
-		return mSoloud->play3d(aSound, aPosX, aPosY, aPosZ, aVelX, aVelY, aVelZ, aVolume, aPaused, bus, aScale, aLooping, aLoopPoint, aLoopEndPoint, aLoopStartOffset, aLoopEndOffset);
+		return mSoloud->play3d(aSound, aPosX, aPosY, aPosZ, aVelX, aVelY, aVelZ, aVolume, aPaused, bus, aScale, aLooping, aLoopPoint, aLoopEndPoint, aLoopStartOffset, aLoopEndOffset, aPreservePitch);
 	}
 
-	handle Bus::play3dClocked(time aSoundTime, AudioSource &aSound, float aPosX, float aPosY, float aPosZ, float aVelX, float aVelY, float aVelZ, float aVolume, float aScale, bool aLooping, time aLoopPoint, time aLoopEndPoint, long long aLoopStartOffset, long long aLoopEndOffset, time aRepeatEvery)
+	handle Bus::play3dClocked(time aSoundTime, AudioSource &aSound, float aPosX, float aPosY, float aPosZ, float aVelX, float aVelY, float aVelZ, float aVolume, float aScale, bool aLooping, time aLoopPoint, time aLoopEndPoint, long long aLoopStartOffset, long long aLoopEndOffset, time aRepeatEvery, PreservePitchRequest *aPreservePitch)
 	{
 		// ###### flutter_soloud local patch (per-bus visualization) ######
 		handle bus = getPlayHandle_internal();
@@ -314,10 +314,10 @@ namespace SoLoud
 		{
 			return 0;
 		}
-		return mSoloud->play3dClocked(aSoundTime, aSound, aPosX, aPosY, aPosZ, aVelX, aVelY, aVelZ, aVolume, bus, aScale, aLooping, aLoopPoint, aLoopEndPoint, aLoopStartOffset, aLoopEndOffset, aRepeatEvery);
+		return mSoloud->play3dClocked(aSoundTime, aSound, aPosX, aPosY, aPosZ, aVelX, aVelY, aVelZ, aVolume, bus, aScale, aLooping, aLoopPoint, aLoopEndPoint, aLoopStartOffset, aLoopEndOffset, aRepeatEvery, aPreservePitch);
 	}
 
-	handle Bus::play3dScheduled(time aEngineTime, AudioSource &aSound, float aPosX, float aPosY, float aPosZ, float aVelX, float aVelY, float aVelZ, float aVolume, float aScale, bool aLooping, time aLoopPoint, time aLoopEndPoint, long long aLoopStartOffset, long long aLoopEndOffset, time aRepeatEvery, time aFadeIn)
+	handle Bus::play3dScheduled(time aEngineTime, AudioSource &aSound, float aPosX, float aPosY, float aPosZ, float aVelX, float aVelY, float aVelZ, float aVolume, float aScale, bool aLooping, time aLoopPoint, time aLoopEndPoint, long long aLoopStartOffset, long long aLoopEndOffset, time aRepeatEvery, time aFadeIn, PreservePitchRequest *aPreservePitch)
 	{
 		// ###### flutter_soloud local patch (per-bus visualization) ######
 		handle bus = getPlayHandle_internal();
@@ -325,7 +325,7 @@ namespace SoLoud
 		{
 			return 0;
 		}
-		return mSoloud->play3dScheduled(aEngineTime, aSound, aPosX, aPosY, aPosZ, aVelX, aVelY, aVelZ, aVolume, bus, aScale, aLooping, aLoopPoint, aLoopEndPoint, aLoopStartOffset, aLoopEndOffset, aRepeatEvery, aFadeIn);
+		return mSoloud->play3dScheduled(aEngineTime, aSound, aPosX, aPosY, aPosZ, aVelX, aVelY, aVelZ, aVolume, bus, aScale, aLooping, aLoopPoint, aLoopEndPoint, aLoopStartOffset, aLoopEndOffset, aRepeatEvery, aFadeIn, aPreservePitch);
 	}
 
 	void Bus::annexSound(handle aVoiceHandle)
@@ -340,8 +340,14 @@ namespace SoLoud
 		FOR_ALL_VOICES_PRE_EXT
 			// mInstance is cleared under the audio mutex when the engine
 			// deletes the bus voice, and a handle of 0 is the main bus.
-			if (mInstance && mChannelHandle != 0)
+			if (mInstance && mChannelHandle != 0 && mSoloud->mVoice[ch]->mBusHandle != mChannelHandle)
+			{
 				mSoloud->mVoice[ch]->mBusHandle = mChannelHandle;
+				// ###### flutter_soloud local patch (retroactive re-mix) ######
+				// A change no rollback can replay: the checkpoints from before
+				// it would put the voice back in the bus it left.
+				mSoloud->voiceStateChanged_internal(ch);
+			}
 		FOR_ALL_VOICES_POST_EXT
 	}
 

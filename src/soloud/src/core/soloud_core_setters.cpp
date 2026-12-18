@@ -23,6 +23,11 @@ freely, subject to the following restrictions:
 */
 
 #include "soloud_internal.h"
+// ###### flutter_soloud local patch (time stretch) ######
+#include "soloud_timestretch.h"
+#include "soloud_musicstretch.h"
+#include "../../../device_lifecycle_test_hooks.h"
+#include <new>
 // ###### flutter_soloud local patch (voice limit allocation) ######
 #include <memory>
 #include <utility>
@@ -69,6 +74,570 @@ namespace SoLoud
 			}
 			FOR_ALL_VOICES_POST
 		return retVal;
+	}
+
+	// ###### flutter_soloud local patch (time stretch) ######
+	// A bus mixes other voices, and a source that writes into the mix
+	// directly places its audio from the voice's rate: neither can be
+	// stretched.
+	static bool canStretch(const AudioSourceInstance *aVoice)
+	{
+		return !aVoice->mIsBus &&
+			!(aVoice->mFlags & AudioSourceInstance::REALTIME_DIRECT);
+	}
+
+	// ###### flutter_soloud local patch (time stretch) ######
+	result Soloud::setPreservePitch(handle aVoiceHandle, bool aPreserve, unsigned int aMode)
+	{
+		if (aVoiceHandle == 0 || (aMode != TimeStretch::SPEECH && aMode != TimeStretch::MUSIC))
+			return INVALID_PARAMETER;
+		// One voice at a time, as a time stretch is allocated with the audio
+		// mutex released. Meanwhile the group may change (a voice that has
+		// ended leaves it): its members are copied first.
+		handle members[VOICE_COUNT];
+		unsigned int count = 0;
+		lockAudioMutex_internal();
+		const handle *group = voiceGroupHandleToArray_internal(aVoiceHandle);
+		const bool inGroup = group != NULL;
+		while (inGroup && count < VOICE_COUNT && group[count] != 0)
+		{
+			members[count] = group[count];
+			count++;
+		}
+		unlockAudioMutex_internal();
+		if (!inGroup)
+			return setVoicePreservePitch_internal(aVoiceHandle, aPreserve, aMode);
+		result res = SO_NO_ERROR;
+		unsigned int i;
+		for (i = 0; i < count; i++)
+		{
+			const result r = setVoicePreservePitch_internal(members[i], aPreserve, aMode);
+			// A voice of the group that has ended meanwhile is no error.
+			if (r != SO_NO_ERROR && r != INVALID_PARAMETER)
+				res = r;
+		}
+		return res;
+	}
+
+	// ###### flutter_soloud local patch (time stretch) ######
+	result Soloud::enableTimeStretch_internal(unsigned int aVoice)
+	{
+		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+		AudioSourceInstance *voice = mVoice[aVoice];
+		TimeStretch *stretch = voice->mTimeStretch;
+		if (stretch == NULL || !canStretch(voice))
+			return NOT_IMPLEMENTED;
+		// The format the voice has, or the one the data of a source that
+		// takes its format from its data has: the voice takes it with its
+		// next read. Its data may have come since the stretch was made.
+		const bool fromData = voice->takesFormatFromData();
+		float samplerate = voice->mBaseSamplerate;
+		unsigned int channels = voice->mChannels;
+		if ((!fromData || voice->dataFormat(samplerate, channels)) &&
+			!TimeStretch::supports(samplerate, channels))
+			return NOT_IMPLEMENTED;
+		// A stretch still giving what it held since it was turned off goes
+		// on from there. An empty one starts again with the voice's format.
+		const bool stretches = stretch->isEmpty()
+			? stretch->configure(voice->mBaseSamplerate, voice->mChannels)
+			: stretch->isConfigured();
+		if (!stretches && !fromData)
+			return NOT_IMPLEMENTED;
+		voice->mPreservePitch = true;
+		voice->mStretches = stretches;
+		// What the resampler has not played yet was counted one source
+		// frame each, as it applied the speed: the mixer counts it at the
+		// speed now (TimeStretch::recountShift()).
+		if (stretches && voice->mDeclickAction != AudioSourceInstance::DECLICK_STARVED)
+			voice->mHeardShift += stretch->recountShift(1, voice->mSetRelativePlaySpeed,
+				unplayedFrames_internal(voice, false));
+		updateVoiceRelativePlaySpeed_internal(aVoice);
+		// ###### flutter_soloud local patch (retroactive re-mix) ######
+		voiceStateChanged_internal(aVoice);
+		return SO_NO_ERROR;
+	}
+
+	// ###### flutter_soloud local patch (time stretch) ######
+	result Soloud::setTimeStretchMode_internal(unsigned int aVoice, unsigned int aMode, bool aMusicChanged)
+	{
+		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+		AudioSourceInstance *voice = mVoice[aVoice];
+		TimeStretch *stretch = voice->mTimeStretch;
+		const bool changed = stretch->getMode() != aMode || aMusicChanged;
+		stretch->setMode(aMode);
+		if (!voice->mPreservePitch)
+			return enableTimeStretch_internal(aVoice);
+		// ###### flutter_soloud local patch (retroactive re-mix) ######
+		if (changed)
+			voiceStateChanged_internal(aVoice);
+		return keepsPitch_internal(aVoice) ? SO_NO_ERROR : NOT_IMPLEMENTED;
+	}
+
+	// ###### flutter_soloud local patch (time stretch) ######
+	bool Soloud::keepsPitch_internal(unsigned int aVoice)
+	{
+		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+		AudioSourceInstance *voice = mVoice[aVoice];
+		if (!voice->mPreservePitch)
+			return false;
+		if (!voice->takesFormatFromData())
+			return voice->mStretches;
+		// A source that takes its format from its data: the format its data
+		// has, which the voice takes with its next read, and its stretch,
+		// made for every format it supports, with it. Without data yet, as
+		// after a reset of a stream, the voice keeps its pitch once data
+		// comes in such a format.
+		float samplerate = voice->mBaseSamplerate;
+		unsigned int channels = voice->mChannels;
+		return !voice->dataFormat(samplerate, channels) || TimeStretch::supports(samplerate, channels);
+	}
+
+	// ###### flutter_soloud local patch (time stretch) ######
+	void Soloud::freeUnneededMusicSnapshots_internal(float aSamplerate, unsigned int aChannels, unsigned int aMore)
+	{
+		// A batch at a time, of one format: the audio mutex is held
+		// briefly, and released while they are deleted.
+		enum { BATCH = 64 };
+		FilterStateSnapshot *batch[BATCH];
+		unsigned int n = BATCH;
+		while (n > 0)
+		{
+			lockAudioMutex_internal();
+			n = takeUnneededMusicSnapshots_internal(aSamplerate, aChannels, aMore, batch, BATCH);
+			unlockAudioMutex_internal();
+			unsigned int i;
+			for (i = 0; i < n; i++)
+				delete batch[i];
+		}
+	}
+
+	// ###### flutter_soloud local patch (time stretch) ######
+	MusicSnapshotBatch::~MusicSnapshotBatch()
+	{
+		unsigned int i;
+		for (i = mGiven; i < mCount; i++)
+			delete mItems[i];
+		delete[] mItems;
+	}
+
+	bool MusicSnapshotBatch::fill(const MusicStretch &aMusic, unsigned int aCount)
+	{
+		if (aCount <= mCount)
+			return true;
+		FilterStateSnapshot **items = new (std::nothrow) FilterStateSnapshot *[aCount];
+		if (items == NULL)
+			return false;
+		unsigned int i;
+		for (i = 0; i < mCount; i++)
+			items[i] = mItems[i];
+		delete[] mItems;
+		mItems = items;
+		while (mCount < aCount)
+		{
+			FilterStateSnapshot *s = aMusic.newSnapshot();
+			if (s == NULL)
+				return false;
+			mItems[mCount++] = s;
+		}
+		return true;
+	}
+
+	// ###### flutter_soloud local patch (time stretch) ######
+	// A TimeStretch for a voice of this format, or for any supported format
+	// when its source takes its format from its data. NULL, with aResult
+	// set, when it cannot be made.
+	static TimeStretch *makeTimeStretch(bool aFromData, float aSamplerate, unsigned int aChannels,
+		result &aResult)
+	{
+		TimeStretch *stretch = new (std::nothrow) TimeStretch();
+		if (stretch == NULL)
+		{
+			aResult = OUT_OF_MEMORY;
+			return NULL;
+		}
+		aResult = aFromData
+			? stretch->init((float)TimeStretch::MAX_SAMPLERATE, MAX_CHANNELS)
+			: stretch->init(aSamplerate, aChannels);
+		if (aResult != SO_NO_ERROR)
+		{
+			delete stretch;
+			return NULL;
+		}
+		return stretch;
+	}
+
+	// A MusicStretch for this format; aSnapshots: with the render-ahead ring.
+	// NULL, with aResult set, when it cannot be made.
+	static MusicStretch *makeMusicStretch(float aSamplerate, unsigned int aChannels, bool aSnapshots,
+		result &aResult)
+	{
+		MusicStretch *music = new (std::nothrow) MusicStretch();
+		aResult = music != NULL ? music->init(aSamplerate, aChannels, aSnapshots) : OUT_OF_MEMORY;
+		if (aResult != SO_NO_ERROR)
+		{
+			delete music;
+			return NULL;
+		}
+		return music;
+	}
+
+	// ###### flutter_soloud local patch (time stretch) ######
+	result Soloud::setVoicePreservePitch_internal(handle aVoiceHandle, bool aPreserve, unsigned int aMode)
+	{
+		lockAudioMutex_internal();
+		int ch = getVoiceFromHandle_internal(aVoiceHandle);
+		if (ch < 0)
+		{
+			unlockAudioMutex_internal();
+			return INVALID_PARAMETER;
+		}
+		AudioSourceInstance *voice = mVoice[ch];
+		if (!aPreserve)
+		{
+			// The resampler applies the speed again at once. The stretch
+			// gives what it holds, as it is, and is kept for the voice.
+			if (voice->mPreservePitch)
+			{
+				// What the stretch has given and the resampler has not
+				// played yet was counted at the speed: the mixer counts it
+				// one source frame each now (TimeStretch::recountShift()).
+				if (voice->mStretches && voice->mTimeStretch != NULL &&
+					voice->mDeclickAction != AudioSourceInstance::DECLICK_STARVED)
+					voice->mHeardShift += voice->mTimeStretch->recountShift(
+						voice->mSetRelativePlaySpeed, 1, unplayedFrames_internal(voice, false));
+				voice->mPreservePitch = false;
+				voice->mStretches = false;
+				updateVoiceRelativePlaySpeed_internal(ch);
+				// ###### flutter_soloud local patch (retroactive re-mix) ######
+				voiceStateChanged_internal(ch);
+			}
+			unlockAudioMutex_internal();
+			return SO_NO_ERROR;
+		}
+		if (!canStretch(voice))
+		{
+			unlockAudioMutex_internal();
+			return NOT_IMPLEMENTED;
+		}
+		// A source that takes its format from its data can change it while
+		// it plays: its stretch fits any supported format. A MusicStretch is
+		// made for one format: the one the voice has, or for such a source
+		// the one its data has, which the voice takes with its next read.
+		// Until data has given it there is none: the speech algorithm
+		// stretches.
+		const bool fromData = voice->takesFormatFromData();
+		float samplerate = voice->mBaseSamplerate;
+		unsigned int channels = voice->mChannels;
+		const bool formatKnown = !fromData || voice->dataFormat(samplerate, channels);
+		// A format the stretch does not support, the voice's or the one its
+		// data has: the resampler applies the speed, and the voice is left
+		// as it is (getPreservePitch() reads false). A source that does not
+		// know its format yet takes the switch, and finds out with the data.
+		if (formatKnown && !TimeStretch::supports(samplerate, channels))
+		{
+			unlockAudioMutex_internal();
+			return NOT_IMPLEMENTED;
+		}
+		const bool needsStretch = voice->mTimeStretch == NULL;
+		const bool wantsMusic = aMode == TimeStretch::MUSIC && formatKnown &&
+			MusicStretch::supports(samplerate, channels);
+		const bool needsMusic = wantsMusic &&
+			(needsStretch || !voice->mTimeStretch->hasMusicFor(samplerate, channels));
+		// With the render-ahead ring each checkpoint keeps a snapshot of the
+		// stretch, captured on the audio thread. A voice that has its
+		// MusicStretch may still find the spares short of snapshots for it:
+		// they are made for all the voices of a format together, and the
+		// other voices may have taken them meanwhile.
+		const unsigned int checkpoints = (unsigned int)mCheckpointPool.size();
+		const bool topUp = wantsMusic && !needsMusic && checkpoints > 0 &&
+			missingMusicSnapshots_internal(*voice->mTimeStretch->getMusic(), samplerate, channels, 0) > 0;
+		if (!needsStretch && !needsMusic && !topUp)
+		{
+			const result r = setTimeStretchMode_internal(ch, aMode, false);
+			unlockAudioMutex_internal();
+			if (checkpoints > 0)
+				freeUnneededMusicSnapshots_internal(samplerate, channels, 0);
+			return r;
+		}
+		unlockAudioMutex_internal();
+		// The snapshots of MusicStretches in the spares that no voice needs
+		// go first: those of formats no voice has any more, and those beyond
+		// what the voices of a format need, this one counted.
+		if (checkpoints > 0)
+			freeUnneededMusicSnapshots_internal(samplerate, channels, needsMusic ? 1 : 0);
+
+		TimeStretch *stretch = NULL;
+		if (needsStretch)
+		{
+			result allocated;
+			stretch = makeTimeStretch(fromData, samplerate, channels, allocated);
+			if (stretch == NULL)
+				return allocated;
+		}
+		// The MusicStretch the voice lacks; or, when it has one, one that
+		// only makes the snapshots the spares lack.
+		MusicStretch *music = NULL;
+		if (needsMusic || topUp)
+		{
+			result allocated;
+			music = makeMusicStretch(samplerate, channels, checkpoints > 0, allocated);
+			if (music == NULL)
+			{
+				delete stretch;
+				return allocated;
+			}
+		}
+
+		// A snapshot of a MusicStretch is large (about 500 KB in stereo at
+		// 48 kHz): rather than allocate them on the audio thread, the spares
+		// get those the voices of the format lack, this one counted, made
+		// with the audio mutex released. What the spares lack is counted
+		// again as the voice gets its MusicStretch, with the mutex held
+		// throughout: another call may have changed it meanwhile.
+		enum { MAX_ROUNDS = 4 };
+		MusicSnapshotBatch spares;
+		result res = SO_NO_ERROR;
+		MusicStretch *unused = music;
+		unsigned int round;
+		for (round = 0;; round++)
+		{
+			lockAudioMutex_internal();
+			ch = getVoiceFromHandle_internal(aVoiceHandle);
+			if (ch < 0 || !canStretch(mVoice[ch]))
+			{
+				res = ch < 0 ? INVALID_PARAMETER : NOT_IMPLEMENTED;
+				unlockAudioMutex_internal();
+				break;
+			}
+			voice = mVoice[ch];
+			// Another call may have given the voice a stretch, or a
+			// MusicStretch, meanwhile.
+			const bool installs = needsMusic &&
+				(voice->mTimeStretch == NULL || !voice->mTimeStretch->hasMusicFor(samplerate, channels));
+			unsigned int wanted = 0;
+			if (music != NULL && checkpoints > 0)
+			{
+				const unsigned int missing =
+					missingMusicSnapshots_internal(*music, samplerate, channels, installs ? 1 : 0);
+				// The spares delete what they have no room for, and the
+				// audio thread would then allocate: a voice that needs more
+				// snapshots than that gets no MusicStretch.
+				const unsigned int room = musicSnapshotRoom_internal();
+				if (installs && missing > room)
+				{
+					res = OUT_OF_MEMORY;
+					unlockAudioMutex_internal();
+					break;
+				}
+				wanted = missing < room ? missing : room;
+			}
+			if (spares.count() < wanted && round < MAX_ROUNDS)
+			{
+				unlockAudioMutex_internal();
+				if (!spares.fill(*music, wanted))
+				{
+					res = OUT_OF_MEMORY;
+					break;
+				}
+				SOLOUD_TEST_BARRIER(musicSparesMade);
+				continue;
+			}
+			if (voice->mTimeStretch == NULL)
+			{
+				voice->mTimeStretch = stretch;
+				stretch = NULL;
+			}
+			bool musicChanged = false;
+			if (installs)
+			{
+				// The one it had, or music when the one it has holds audio.
+				unused = voice->mTimeStretch->setMusic(music);
+				musicChanged = unused != music;
+				// Without it the voice needs no snapshots of the format.
+				if (!musicChanged && wanted > 0)
+				{
+					const unsigned int missing = missingMusicSnapshots_internal(*music, samplerate, channels, 0);
+					if (missing < wanted)
+						wanted = missing;
+				}
+			}
+			spares.give(mFilterSnapshotSpares, wanted);
+			res = setTimeStretchMode_internal(ch, aMode, musicChanged);
+			unlockAudioMutex_internal();
+			break;
+		}
+		delete unused;
+		delete stretch;
+		return res;
+	}
+
+	// ###### flutter_soloud local patch (birth stretch) ######
+	BirthStretch::BirthStretch(PreservePitchRequest *aRequest)
+		: mRequest(aRequest), mInstall(false), mSamplerate(0), mChannels(0), mCheckpoints(0),
+		  mStretch(NULL), mMusic(NULL)
+	{
+	}
+
+	BirthStretch::~BirthStretch()
+	{
+		delete mMusic;
+		delete mStretch;
+	}
+
+	bool BirthStretch::accepts(PreservePitchRequest *aRequest)
+	{
+		if (aRequest == NULL)
+			return true;
+		// The result of this play: the play reads it as it goes.
+		const bool valid = aRequest->mMode == TimeStretch::SPEECH || aRequest->mMode == TimeStretch::MUSIC;
+		aRequest->mResult = valid ? SO_NO_ERROR : INVALID_PARAMETER;
+		return valid;
+	}
+
+	// ###### flutter_soloud local patch (birth stretch) ######
+	void Soloud::prepareBirthStretch_internal(BirthStretch &aBirth, AudioSource &aSound,
+		AudioSourceInstance *aInstance)
+	{
+		PreservePitchRequest *request = aBirth.mRequest;
+		// What setVoicePreservePitch_internal() decides, from the instance:
+		// its constructor sets what canStretch() and takesFormatFromData()
+		// read, and it takes the format of the sound as it is inserted.
+		if (!canStretch(aInstance))
+		{
+			request->mResult = NOT_IMPLEMENTED;
+			return;
+		}
+		const bool fromData = aInstance->takesFormatFromData();
+		lockAudioMutex_internal();
+		float samplerate = aSound.mBaseSamplerate;
+		unsigned int channels = aSound.mChannels;
+		const bool formatKnown = !fromData || aInstance->dataFormat(samplerate, channels);
+		const unsigned int checkpoints = (unsigned int)mCheckpointPool.size();
+		unlockAudioMutex_internal();
+		if (formatKnown && !TimeStretch::supports(samplerate, channels))
+		{
+			request->mResult = NOT_IMPLEMENTED;
+			return;
+		}
+		const bool wantsMusic = request->mMode == TimeStretch::MUSIC && formatKnown &&
+			MusicStretch::supports(samplerate, channels);
+		// The snapshots of MusicStretches in the spares that no voice needs
+		// go first, this one counted.
+		if (checkpoints > 0)
+			freeUnneededMusicSnapshots_internal(samplerate, channels, wantsMusic ? 1 : 0);
+		result made;
+		TimeStretch *stretch = makeTimeStretch(fromData, samplerate, channels, made);
+		MusicStretch *music = NULL;
+		if (stretch != NULL && wantsMusic)
+		{
+			music = makeMusicStretch(samplerate, channels, checkpoints > 0, made);
+			if (music == NULL)
+			{
+				delete stretch;
+				stretch = NULL;
+			}
+		}
+		if (stretch == NULL)
+		{
+			// Only memory stops the play: the voice plays without a stretch
+			// for a format it refuses.
+			request->mResult = made == OUT_OF_MEMORY ? OUT_OF_MEMORY : NOT_IMPLEMENTED;
+			return;
+		}
+		aBirth.mInstall = true;
+		aBirth.mStretch = stretch;
+		aBirth.mMusic = music;
+		aBirth.mSamplerate = samplerate;
+		aBirth.mChannels = channels;
+		aBirth.mCheckpoints = checkpoints;
+	}
+
+	// ###### flutter_soloud local patch (birth stretch) ######
+	bool Soloud::lockAudioMutexForBirth_internal(BirthStretch &aBirth, AudioSource &aSound,
+		AudioSourceInstance *aInstance)
+	{
+		if (aBirth.mRequest == NULL)
+		{
+			lockAudioMutex_internal();
+			return true;
+		}
+		prepareBirthStretch_internal(aBirth, aSound, aInstance);
+		// With the render-ahead ring, as for setPreservePitch(): the spares
+		// get the snapshots of MusicStretches the voices of the format lack,
+		// this one counted, made with the mutex released, and counted again
+		// with it held, until the batch has them all.
+		enum { MAX_ROUNDS = 4 };
+		unsigned int round;
+		for (round = 0;; round++)
+		{
+			lockAudioMutex_internal();
+			if (aBirth.mRequest->mResult == OUT_OF_MEMORY)
+				return false;
+			if (aBirth.mMusic == NULL || aBirth.mCheckpoints == 0)
+				return true;
+			const unsigned int missing =
+				missingMusicSnapshots_internal(*aBirth.mMusic, aBirth.mSamplerate, aBirth.mChannels, 1);
+			// The spares delete what they have no room for, and the audio
+			// thread would then allocate: a voice that needs more snapshots
+			// than that is not made.
+			if (missing > musicSnapshotRoom_internal())
+			{
+				aBirth.mRequest->mResult = OUT_OF_MEMORY;
+				return false;
+			}
+			if (aBirth.mSpares.count() >= missing || round >= MAX_ROUNDS)
+				return true;
+			unlockAudioMutex_internal();
+			if (!aBirth.mSpares.fill(*aBirth.mMusic, missing))
+			{
+				aBirth.mRequest->mResult = OUT_OF_MEMORY;
+			}
+			else
+			{
+				SOLOUD_TEST_BARRIER(birthMusicSparesMade);
+			}
+		}
+	}
+
+	// ###### flutter_soloud local patch (birth stretch) ######
+	void Soloud::installBirthStretch_internal(BirthStretch &aBirth, unsigned int aVoice)
+	{
+		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+		if (!aBirth.mInstall || aVoice >= VOICE_COUNT || mVoice[aVoice] == NULL)
+			return;
+		aBirth.mInstall = false;
+		AudioSourceInstance *voice = mVoice[aVoice];
+		voice->mTimeStretch = aBirth.mStretch;
+		aBirth.mStretch = NULL;
+		bool musicChanged = false;
+		if (aBirth.mMusic != NULL)
+		{
+			// The new stretch had none: what comes back is for the birth to
+			// delete.
+			MusicStretch *unused = voice->mTimeStretch->setMusic(aBirth.mMusic);
+			musicChanged = unused != aBirth.mMusic;
+			aBirth.mMusic = unused;
+		}
+		const result r = setTimeStretchMode_internal(aVoice, aBirth.mRequest->mMode, musicChanged);
+		if (r != SO_NO_ERROR)
+		{
+			// The voice does not have the format the stretch was made for
+			// (the sound changed meanwhile): it plays without it.
+			aBirth.mStretch = voice->mTimeStretch;
+			voice->mTimeStretch = NULL;
+			aBirth.mRequest->mResult = r;
+			return;
+		}
+		// The spares get the snapshots made for the voice, counted again now
+		// that it counts itself: its insertion may have stopped a voice of
+		// the format (findFreeVoice_internal()).
+		if (musicChanged && aBirth.mCheckpoints > 0)
+		{
+			const unsigned int missing = missingMusicSnapshots_internal(
+				*voice->mTimeStretch->getMusic(), aBirth.mSamplerate, aBirth.mChannels, 0);
+			const unsigned int room = musicSnapshotRoom_internal();
+			aBirth.mSpares.give(mFilterSnapshotSpares, missing < room ? missing : room);
+		}
 	}
 
 	void Soloud::setSamplerate(handle aVoiceHandle, float aSamplerate)
@@ -170,6 +739,10 @@ namespace SoLoud
 			{
 				voice->mResampleData[0] = voice->mResampleData[1] = NULL;
 				voice->mLeftoverSamples = voice->mSrcOffset = 0;
+				// ###### flutter_soloud local patch (time stretch) ######
+				// The rest of the block is never played: what the stretch
+				// moves the position by for it does not apply.
+				voice->mHeardShift = 0;
 				return;
 			}
 			for (unsigned int k = 0; k < 2; ++k)

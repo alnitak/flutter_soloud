@@ -36,6 +36,9 @@ namespace SoLoud
 	class AudioSource;	
 	class AudioSourceInstance;
 	class AudioSourceInstance3dData;
+	// ###### flutter_soloud local patch (time stretch) ######
+	class TimeStretch;
+	class MusicStretch;
 
 	class AudioCollider
 	{
@@ -175,6 +178,70 @@ namespace SoLoud
 		float mSetRelativePlaySpeed;
 		// Overall relative plays peed; overall = set * 3d
 		float mOverallRelativePlaySpeed;
+		// ###### flutter_soloud local patch (time stretch) ######
+		// The speed the mixer resamples the voice at: mOverallRelativePlaySpeed,
+		// or only the Doppler effect while mTimeStretch gives the speed (see
+		// mStretches). mSamplerate = mBaseSamplerate * mResampleSpeed.
+		float mResampleSpeed;
+		// Sets mSamplerate from mBaseSamplerate and mResampleSpeed: the one
+		// place that computes the rate the mixer reads the voice at.
+		void updateSamplerate_internal() { mSamplerate = mBaseSamplerate * mResampleSpeed; }
+		// Whether the speed is to keep the pitch, as set with
+		// Soloud::setPreservePitch().
+		bool mPreservePitch;
+		// The time stretch that gives the speed while mPreservePitch is set,
+		// or NULL. Made by Soloud::setPreservePitch(), deleted with the voice:
+		// once the switch is off it gives what it still holds, then nothing.
+		TimeStretch *mTimeStretch;
+		// Whether mTimeStretch gives the speed now: mPreservePitch is set and
+		// the stretch has a format (the source's fits it). Kept by the mixer,
+		// which may see the source change format.
+		bool mStretches;
+		// While the mixer reads the source directly after the switch was
+		// turned off: the frames of the block the stretch gave first, from
+		// what it still held. Soloud::pauseStarvedVoice_internal() counts
+		// them, as they play after the start of the block.
+		unsigned int mStretchDrained;
+		// The seconds the music algorithm's stretch moves the position by
+		// for the block in the resampler, not added yet
+		// (TimeStretch::takePositionShift()): the mixer adds them to
+		// mStreamPosition as the resampler plays the block, so that the
+		// position moves by what each frame played makes heard. 0 without
+		// the music algorithm.
+		double mHeardShift;
+		// Whether the source has set mStreamPosition in a read of this pass
+		// of the mixer (Soloud::readVoiceSamples_internal()): a later read
+		// in the pass that leaves it as it is may have set it to the same
+		// value, as a buffer stream that does not keep its data sets 0.
+		// Cleared as each pass starts.
+		bool mPositionSet;
+		// The position before the mixer moved it on for this pass: the
+		// shift does not take it back below that (the shift of a voice
+		// played through a bus comes with the whole block the bus reads,
+		// before the bus plays it). Set as each pass starts.
+		time mPositionFloor;
+		// What of mHeardShift would have taken the position back in a
+		// pass: it comes off what the stretch moves the position by next,
+		// and off the next passes, by no more than the mixer moves the
+		// position on in each. 0 for a voice mixed directly.
+		double mHeardCarry;
+		// The blocks of its resampler the mixer has read: the stream of a
+		// bus (the blocks it mixes its voices into, of SAMPLE_GRANULARITY
+		// frames) is that many blocks long.
+		unsigned int mBlocksRead;
+		// The frames of the stream of the bus that mixed this voice last
+		// that hold its output: from mBusRunStart, where the bus started
+		// to mix it without a break (where its delay ended, or where it
+		// was resumed), to mBusRunEnd, the end of the last block of the
+		// bus it was mixed into. mBusRunOf is the handle of that bus: 0
+		// while there is none (not mixed yet, or mixed by the main mix).
+		// A voice moved to another bus (Bus::annexSound()) keeps it until
+		// that one mixes it. Those the bus has not played yet, or has
+		// played into a bus that has not played them, have not been heard
+		// (Soloud::unplayedFrames_internal()).
+		unsigned long long mBusRunStart;
+		unsigned long long mBusRunEnd;
+		unsigned int mBusRunOf;
 		// How long this stream has played, in seconds.
 		time mStreamTime;
 		// Position of this stream, in seconds.
@@ -407,6 +474,22 @@ namespace SoLoud
 
 		// Get N samples from the stream to the buffer. Report samples written.
 		virtual unsigned int getAudio(float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize) = 0;
+		// ###### flutter_soloud local patch (time stretch) ######
+		// Whether the source takes its format (rate and channels) from its
+		// data, inside getAudio(): it may not know it when it starts, and may
+		// change it while it plays. A time stretch for it is made large
+		// enough for any supported format.
+		virtual bool takesFormatFromData() { return false; }
+		// For such a source, the format its data has, which the voice takes
+		// with its next read: the voice may not have read since the data came
+		// (paused, or waiting for more data). False while no data has given
+		// it. Called under the audio mutex.
+		virtual bool dataFormat(float &aSamplerate, unsigned int &aChannels)
+		{
+			(void)aSamplerate;
+			(void)aChannels;
+			return false;
+		}
 		// ###### flutter_soloud local patch (mix checkpoints) ######
 		// Returns a heap snapshot of the subclass-specific source-consumption
 		// state (everything getAudio() mutates beyond the POD base-class

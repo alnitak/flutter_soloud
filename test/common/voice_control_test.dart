@@ -1,6 +1,7 @@
 // Per-voice controls with the real engine: volume, pan, relative speed,
-// pause, stop, faders, oscillators, scheduled pause/stop, and what happens
-// with handles that are invalid or whose sound has already ended.
+// pause, stop, faders, oscillators, scheduled pause/stop, the same controls
+// on a voice whose speed keeps its pitch, and what happens with handles that
+// are invalid or whose sound has already ended.
 @Tags(['device'])
 library;
 
@@ -126,10 +127,18 @@ void main() {
       expect(soloud.getRelativePlaySpeed(h), closeTo(1.5, 1e-6));
     });
 
-    test('a speed of 0 is rejected and the voice keeps its speed', () {
+    test('a speed of 0 or below is raised to 0.05', () {
       final h = soloud.play(tone);
-      soloud.setRelativePlaySpeed(h, 0);
-      expect(soloud.getRelativePlaySpeed(h), greaterThan(0));
+      for (final speed in [0.0, -1.0]) {
+        soloud
+          ..setRelativePlaySpeed(h, 1)
+          ..setRelativePlaySpeed(h, speed);
+        expect(
+          soloud.getRelativePlaySpeed(h),
+          closeTo(0.05, 1e-6),
+          reason: 'setRelativePlaySpeed($speed)',
+        );
+      }
     });
 
     test('fadeRelativePlaySpeed reaches the target', () async {
@@ -268,6 +277,112 @@ void main() {
       expect(soloud.getVoiceCount(), 0);
       expect(soloud.isValidAudioSource(tone), isTrue);
       expect(soloud.getIsValidVoiceHandle(soloud.play(tone)), isTrue);
+    });
+  });
+
+  // The same controls on a voice whose speed keeps its pitch
+  // (setPreservePitch): the speed goes through a time stretch that holds some
+  // audio, which the controls must not show.
+  group('a voice that keeps its pitch', () {
+    late AudioSource sound;
+    setUp(
+      () async =>
+          sound = await loadTestSound(duration: const Duration(seconds: 4)),
+    );
+
+    SoundHandle playKeeping(double speed, {bool looping = false}) {
+      final h = soloud.play(sound, paused: true, looping: looping);
+      soloud
+        ..setPreservePitch(h, PreservePitchMode.speech)
+        ..setRelativePlaySpeed(h, speed)
+        ..setPause(h, false);
+      expect(soloud.getPreservePitch(h), isTrue);
+      return h;
+    }
+
+    test('a paused voice keeps its position', () async {
+      final h = playKeeping(1.5);
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      soloud.setPause(h, true);
+      final at = soloud.getPosition(h);
+      expect(at, greaterThan(Duration.zero));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(soloud.getPosition(h), at);
+      soloud.setPause(h, false);
+      expect(
+        await waitUntil(() => soloud.getPosition(h) > at),
+        isTrue,
+        reason: 'the voice goes on after the pause',
+      );
+    });
+
+    test('seek moves the voice', () async {
+      final h = playKeeping(0.7);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await soloud.seek(h, const Duration(seconds: 2));
+      final at = soloud.getPosition(h);
+      expect(
+        at.inMilliseconds,
+        inInclusiveRange(2000, 2100),
+        reason: 'position after the seek: $at',
+      );
+      expect(soloud.getPreservePitch(h), isTrue);
+    });
+
+    test('fadeRelativePlaySpeed reaches the target', () async {
+      final h = playKeeping(1);
+      soloud.fadeRelativePlaySpeed(h, 2, const Duration(milliseconds: 100));
+      expect(
+        await waitUntil(
+          () => (soloud.getRelativePlaySpeed(h) - 2).abs() < 1e-3,
+        ),
+        isTrue,
+      );
+      expect(soloud.getPreservePitch(h), isTrue);
+    });
+
+    test('stop() ends the voice and emits handleIsNoMoreValid', () async {
+      final h = playKeeping(0.5);
+      final event = sound.soundEvents.firstWhere(
+        (e) => e.event == SoundEventType.handleIsNoMoreValid,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await soloud.stop(h);
+      expect(soloud.getIsValidVoiceHandle(h), isFalse);
+      final e = await event.timeout(const Duration(seconds: 2));
+      expect(e.handle, h);
+    });
+
+    test('scheduleStop stops the voice later', () async {
+      // Looping: at 2x the sound would end by itself in 2 s, within the wait.
+      final h = playKeeping(2, looping: true);
+      soloud.scheduleStop(h, const Duration(milliseconds: 100));
+      expect(soloud.getIsValidVoiceHandle(h), isTrue);
+      expect(await waitUntil(() => !soloud.getIsValidVoiceHandle(h)), isTrue);
+    });
+
+    test('a voice that ends plays to its end and goes', () async {
+      final short = await loadTestSound(
+        duration: const Duration(milliseconds: 500),
+      );
+      final h = soloud.play(short, paused: true);
+      soloud
+        ..setPreservePitch(h, PreservePitchMode.speech)
+        ..setRelativePlaySpeed(h, 0.5);
+      final heard = Stopwatch()..start();
+      soloud.setPause(h, false);
+      expect(
+        await waitUntil(() => !soloud.getIsValidVoiceHandle(h)),
+        isTrue,
+        reason: 'a 500 ms sound at 0.5x lasts 1 s',
+      );
+      // The device mixes some ahead of what is heard, never 300 ms; ending
+      // at the length of the sound (500 ms) would be the speed lost.
+      expect(
+        heard.elapsedMilliseconds,
+        greaterThanOrEqualTo(700),
+        reason: 'a 500 ms sound at 0.5x lasts 1 s',
+      );
     });
   });
 

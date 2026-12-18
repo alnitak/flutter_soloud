@@ -48,7 +48,8 @@ SANITIZER=(-O1 -g)
 WORK="${TMPDIR:-/tmp}/vst3_host_test_linux"
 case "${1:-}" in
     --asan)
-        SANITIZER=(-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+        . test/support/asan_flags.sh
+        SANITIZER=("${ASAN_UBSAN_FLAGS[@]}" -fno-sanitize-recover=all)
         WORK="${WORK}_asan"
         shift
         ;;

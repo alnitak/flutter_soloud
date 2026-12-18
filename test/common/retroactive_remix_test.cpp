@@ -16,6 +16,8 @@
 
 #include "soloud.h"
 #include "soloud_audiosource.h"
+#include "soloud_bus.h"
+#include "soloud_timestretch.h"
 #include "soloud_wav.h"
 
 #include <algorithm>
@@ -2360,6 +2362,35 @@ void testVoiceFlagsSurviveARollback()
     }
 }
 
+// A voice moved to another bus (Bus::annexSound()) stays there: a rollback
+// to a checkpoint from before the move does not put it back in the bus it
+// left.
+void testAVoiceMovedToABusStaysThere()
+{
+    Rig rig;
+    PulseSource a(1 << 20, 0.5f, false, true);
+    PulseSource b(64, 0.5f, true, true);
+    SoLoud::Bus from, to;
+    rig.engine.play(from);
+    const SoLoud::handle toHandle = rig.engine.play(to);
+    const SoLoud::handle h = from.play(a);
+
+    rig.topUp();
+    rig.discard(1024);
+    rig.topUp();
+    to.annexSound(h);
+    rig.discard(300);
+    rig.engine.play(b);  // at the playhead, before the move
+
+    const int slot = (int)(h & 0xfff) - 1;
+    const SoLoud::AudioSourceInstance* voice = rig.engine.mVoice[slot];
+    EXPECT(voice != nullptr && rig.engine.isValidVoiceHandle(h), "A is gone");
+    if (voice != nullptr)
+        EXPECT(voice->mBusHandle == toHandle,
+               "A is back in the bus it left after a rollback (bus %u, %u expected)",
+               voice->mBusHandle, toHandle);
+}
+
 // A stop() cuts the voice at the playhead, inside a quantum. A play() right
 // after starts at the playhead, and the re-mix cuts the stopped voice at the
 // same frame again instead of playing it to the end of the quantum.
@@ -2847,6 +2878,141 @@ void testLongSoundKeepsItsAttackAfterADeviceRead()
            "the beginning of the sound was lost",
            frame, -kFadeFrames);
 }
+
+// The frequency of the tone in the left channel of `buf` from frame `from`
+// to frame `to`, from its rising zero crossings; 0 without two of them.
+double toneFrequency(const std::vector<float>& buf, long long from,
+                     long long to)
+{
+    double first = -1, last = -1;
+    int crossings = 0;
+    for (long long i = from + 1; i < to && (size_t)(2 * i) < buf.size(); ++i) {
+        const float a = buf[2 * (i - 1)], b = buf[2 * i];
+        if (a < 0 && b >= 0) {
+            const double t = (double)(i - 1) + a / (a - b);
+            if (first < 0)
+                first = t;
+            last = t;
+            ++crossings;
+        }
+    }
+    return crossings < 2 ? 0.0
+                         : (crossings - 1) * (double)kSampleRate / (last - first);
+}
+
+// A voice born with its pitch kept (PreservePitchRequest) whose start is
+// placed again because the device read during the re-mix: the new placement
+// replays its birth from the journal, which has the voice with its time
+// stretch, so the voice keeps its pitch from the frame it is heard at. A
+// sine of 440 Hz at twice the speed, with the speech algorithm and with the
+// music one: 440 Hz, 880 Hz from a birth replayed without the stretch.
+// play() gets the speed right after, as an app sets the speed of a voice it
+// has just played; playScheduled() at the playhead has it. The voice placed
+// again starts after the crossfade, where it plays what the same start with
+// the device not reading plays from the playhead. Before the crossfade ends,
+// the ring still fades out the voice as the first re-mix placed it. The
+// speed set after play() replays the birth again, from the playhead, so from
+// the start placed again to its end the voice of play() plays what the voice
+// of playScheduled() plays. A birth that cannot be replayed gets the speed
+// at the end of the ring instead: the voice plays the ring at speed 1, at
+// 440 Hz all the same, and falls behind.
+void testAStartPlacedAgainKeepsItsPitch()
+{
+    const unsigned int frames = 2 * kSampleRate;
+    std::vector<float> sine(frames);
+    for (unsigned int i = 0; i < frames; ++i)
+        sine[i] = 0.5f * (float)std::sin(2.0 * M_PI * 440.0 * i / kSampleRate);
+
+    for (const unsigned int mode : {(unsigned int)SoLoud::TimeStretch::SPEECH,
+                                    (unsigned int)SoLoud::TimeStretch::MUSIC}) {
+        // The whole voice placed again, of play() and of playScheduled().
+        std::vector<float> placedAgain[2];
+        for (int scheduled = 0; scheduled < 2; ++scheduled) {
+            const char* how = scheduled
+                ? (mode == SoLoud::TimeStretch::MUSIC ? "playScheduled, music"
+                                                      : "playScheduled, speech")
+                : (mode == SoLoud::TimeStretch::MUSIC ? "play, music"
+                                                      : "play, speech");
+            // Without a device read, then with one during the first re-mix.
+            std::vector<float> bufs[2];
+            int remixes[2] = {0, 0};
+            for (int reads = 0; reads < 2; ++reads) {
+                Rig rig;
+                // Made after the engine, so it goes first: a sound stops its
+                // voices in the engine as it goes.
+                SoLoud::Wav wav;
+                wav.loadRawWave(sine.data(), frames, (float)kSampleRate, 1, true, false);
+                rig.topUp();
+                rig.discard(2048);
+                SoLoud::PreservePitchRequest request = {mode, SoLoud::SO_NO_ERROR};
+                resetRemixHook(reads);
+                rig.engine.mRemixTestHook = deviceReadsDuringRemix;
+                const SoLoud::handle h = scheduled
+                    ? rig.engine.playScheduled(rig.engine.getPlayheadTime(), wav,
+                                               1.0f, 0.0f, 0, 2.0f, false, 0, 0,
+                                               -1, -1, 0, 0, &request)
+                    : rig.engine.play(wav, 1.0f, 0.0f, false, 0, &request);
+                rig.engine.mRemixTestHook = nullptr;
+                remixes[reads] = gRemixCount;
+                if (!scheduled)
+                    rig.engine.setRelativePlaySpeed(h, 2.0f);
+                EXPECT(h != 0 && request.mResult == SoLoud::SO_NO_ERROR &&
+                           rig.engine.getPreservePitch(h),
+                       "%s, %d device reads: handle %u, result %d, pitch kept %d",
+                       how, reads, h, (int)request.mResult,
+                       rig.engine.getPreservePitch(h));
+                bufs[reads] = rig.readAll();
+                if (reads == 1) {
+                    // 1.5 s: the voice lasts 1 s at twice the speed.
+                    std::vector<float>& voice = placedAgain[scheduled];
+                    voice = bufs[reads];
+                    for (int i = 0; i < 64 && voice.size() < 3 * (size_t)kSampleRate; ++i) {
+                        rig.topUp();
+                        const std::vector<float> more = rig.readAll();
+                        voice.insert(voice.end(), more.begin(), more.end());
+                    }
+                }
+            }
+            EXPECT(remixes[0] == 1 && remixes[1] == 2,
+                   "%s: %d re-mixes without a device read, %d with one, expected "
+                   "1 and 2: the start was not placed again",
+                   how, remixes[0], remixes[1]);
+            const std::vector<float>& whole = bufs[0];
+            const std::vector<float>& again = bufs[1];
+            float worst = 0.0f;
+            for (size_t k = 0; k < 4096 && 2 * (kFadeFrames + k) < again.size() &&
+                               2 * k < whole.size();
+                 ++k)
+                worst = std::max(worst,
+                                 std::fabs(again[2 * (kFadeFrames + k)] - whole[2 * k]));
+            EXPECT(worst < 1e-5f,
+                   "%s: placed again after the crossfade, the voice differs by up "
+                   "to %f from its start without the device read",
+                   how, worst);
+            // 30 ms of the tone, after its first 5 ms.
+            const double f = toneFrequency(again, kFadeFrames + 220,
+                                           kFadeFrames + 220 + 1323);
+            EXPECT(std::fabs(f / 440.0 - 1.0) <= 0.02,
+                   "%s: %.1f Hz from the start placed again, 440 expected", how, f);
+        }
+        const std::vector<float>& ofPlay = placedAgain[0];
+        const std::vector<float>& ofScheduled = placedAgain[1];
+        float worst = 0.0f;
+        long long at = -1;
+        for (size_t k = kFadeFrames; 2 * k < ofPlay.size() && 2 * k < ofScheduled.size(); ++k) {
+            const float d = std::fabs(ofPlay[2 * k] - ofScheduled[2 * k]);
+            if (d > worst) {
+                worst = d;
+                at = (long long)k - kFadeFrames;
+            }
+        }
+        EXPECT(worst < 1e-5f,
+               "%s: from the start placed again, the voice of play() with the "
+               "speed set right after differs by up to %f (frame %lld) from the "
+               "voice of playScheduled() with the speed",
+               mode == SoLoud::TimeStretch::MUSIC ? "music" : "speech", worst, at);
+    }
+}
 #endif
 
 // Every test. The pulse sources of the tests that do not say so are kept
@@ -2901,12 +3067,14 @@ void runAll()
     testAStartThatKeepsMissingEndsTheVoiceOnce();
     testShortFiniteSoundEndsOnce();
     testLongSoundKeepsItsAttackAfterADeviceRead();
+    testAStartPlacedAgainKeepsItsPitch();
 #endif
     testThePositionOfAVoiceEndedInTheWindow();
     testAStartAfterAVoiceEndedInTheWindow();
     testSoundsPlayedInARowKeepTheirSpacing();
     testSettingUpAVoiceAfterItsPlayKeepsTheSpacing();
     testVoiceFlagsSurviveARollback();
+    testAVoiceMovedToABusStaysThere();
     testAStartAfterAStop();
     testAStartAfterAStopAtTheWriteHead();
     testASourceDestroyedWithAKeptVoice();

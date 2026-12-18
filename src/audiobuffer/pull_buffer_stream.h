@@ -49,6 +49,11 @@ public:
   bool hasEnded() override;
   ~PullBufferStreamInstance() override;
 
+  /// A stream of BufferType::AUTO takes its format from the decoder.
+  bool takesFormatFromData() override;
+  /// The format the decoder found, which getAudio() takes.
+  bool dataFormat(float &aSamplerate, unsigned int &aChannels) override;
+
 private:
   /// The bodies of seek() and rewind(), with mParent->mDecodeMutex held.
   void seekLocked(double aSeconds);

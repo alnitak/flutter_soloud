@@ -42,7 +42,8 @@ done
 SANITIZER=()
 SUFFIX=""
 if [ "${1:-}" == "--asan" ]; then
-    SANITIZER=(-fsanitize=address,undefined -fno-omit-frame-pointer -g)
+    . test/support/asan_flags.sh
+    SANITIZER=("${ASAN_UBSAN_FLAGS[@]}")
     SUFFIX="_asan"
     # libvorbisenc's own leak with > 2 channels, see test/support/lsan.supp.
     export LSAN_OPTIONS="suppressions=$REPO_ROOT/test/support/lsan.supp${LSAN_OPTIONS:+:$LSAN_OPTIONS}"

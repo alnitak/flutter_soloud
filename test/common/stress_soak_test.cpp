@@ -4,9 +4,9 @@
 // (device-free) and, for a fixed time, applies random operations from a
 // seeded generator through the same C entry points Dart uses: load (WAV
 // bytes generated here, memory and stream mode; waveforms), play (also
-// paused, looping, on a bus), stop, seek, pause, speed, volume fades, filters
-// on sounds / buses / the global chain, bus create/destroy, dispose while
-// playing, stopAll.
+// paused, looping, on a bus), stop, seek, pause, speed (also keeping the
+// pitch), volume fades, filters on sounds / buses / the global chain, bus
+// create/destroy, dispose while playing, stopAll.
 //
 // Every few seconds the engine is brought back to a clean state (everything
 // stopped and disposed) and measured:
@@ -281,7 +281,14 @@ struct Soak
         case 5: if (h && on('v')) stop(h); break;
         case 6: if (h && on('v')) seek(h, uni(0.0f, 1.0f)); break;
         case 7: if (h && on('v')) setPause(h, pick(2) == 0); break;
-        case 8: if (h && on('v')) setRelativePlaySpeed(h, uni(0.25f, 3.0f)); break;
+        case 8:
+            if (h && on('v'))
+            {
+                // Now and then the speed starts or stops keeping the pitch.
+                if (pick(4) == 0) setPreservePitch(h, pick(2) == 0, pick(2) == 0 ? PRESERVE_PITCH_SPEECH : PRESERVE_PITCH_MUSIC);
+                setRelativePlaySpeed(h, uni(0.25f, 3.0f));
+            }
+            break;
         case 9: if (h && on('v')) fadeVolume(h, uni(0, 0.5f), uni(0.0f, 0.3f)); break;
         case 10: if (h && on('v')) setVolume(h, uni(0, 0.5f)); break;
         case 11: if (on('f')) filterOp(); break;

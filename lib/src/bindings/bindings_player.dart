@@ -651,7 +651,7 @@ abstract class FlutterSoLoud {
   bool getPause(SoundHandle handle);
 
   /// Set a sound's relative play speed.
-  /// Setting the value to 0 will cause undefined behavior, likely a crash.
+  /// A speed below 0.05, 0 and negative values included, is raised to 0.05.
   /// Change the relative play speed of a sample. This changes the effective
   /// sample rate while leaving the base sample rate alone.
   ///
@@ -694,8 +694,14 @@ abstract class FlutterSoLoud {
   /// [fadeIn] if greater than zero, the sound goes from silence to its
   /// volume over that time, counted from its first sample.
   /// Return the error if any and a new `newHandle` of this sound.
+  /// [preservePitch] if given, the voice keeps its pitch when its speed
+  /// changes, from its first sample, with that algorithm (see
+  /// [setPreservePitch]). `preservesPitch` in the result says whether it
+  /// does: false where [setPreservePitch] has no effect, which is not an
+  /// error. The error is [PlayerErrors.outOfMemory], with no voice, when the
+  /// time stretch cannot be allocated.
   @mustBeOverridden
-  ({PlayerErrors error, SoundHandle newHandle}) play(
+  ({PlayerErrors error, SoundHandle newHandle, bool preservesPitch}) play(
     SoundHash soundHash, {
     int busId = 0,
     double volume = 1,
@@ -706,6 +712,7 @@ abstract class FlutterSoLoud {
     Duration? loopingEndAt,
     double scale = 1,
     Duration fadeIn = Duration.zero,
+    PreservePitchMode? preservePitch,
   });
 
   /// Variant of [play] that takes an additional parameter, the time offset
@@ -732,8 +739,15 @@ abstract class FlutterSoLoud {
   /// [PlayerErrors.notImplemented] for a sound that is not held in memory
   /// and [PlayerErrors.invalidParameter] for a period the sound cannot keep.
   /// Return the error if any and a new `newHandle` of this sound.
+  /// [preservePitch] if given, the voice keeps its pitch when its speed
+  /// changes, from its first sample, with that algorithm (see
+  /// [setPreservePitch]). `preservesPitch` in the result says whether it
+  /// does: false where [setPreservePitch] has no effect, which is not an
+  /// error. The error is [PlayerErrors.outOfMemory], with no voice, when the
+  /// time stretch cannot be allocated.
   @mustBeOverridden
-  ({PlayerErrors error, SoundHandle newHandle}) playClocked(
+  ({PlayerErrors error, SoundHandle newHandle, bool preservesPitch})
+  playClocked(
     SoundHash soundHash,
     Duration soundTime, {
     int busId = 0,
@@ -744,6 +758,7 @@ abstract class FlutterSoLoud {
     Duration loopingStartAt = Duration.zero,
     Duration? loopingEndAt,
     Duration? repeatEvery,
+    PreservePitchMode? preservePitch,
   });
 
   /// Set the number of samples to delay before starting to play a sound.
@@ -832,8 +847,15 @@ abstract class FlutterSoLoud {
   /// [PlayerErrors.notImplemented] for a sound that is not held in memory
   /// and [PlayerErrors.invalidParameter] for a period the sound cannot keep.
   /// Return the error if any and a new `newHandle` of this sound.
+  /// [preservePitch] if given, the voice keeps its pitch when its speed
+  /// changes, from its first sample, with that algorithm (see
+  /// [setPreservePitch]). `preservesPitch` in the result says whether it
+  /// does: false where [setPreservePitch] has no effect, which is not an
+  /// error. The error is [PlayerErrors.outOfMemory], with no voice, when the
+  /// time stretch cannot be allocated.
   @mustBeOverridden
-  ({PlayerErrors error, SoundHandle newHandle}) playScheduled(
+  ({PlayerErrors error, SoundHandle newHandle, bool preservesPitch})
+  playScheduled(
     SoundHash soundHash,
     Duration atTime, {
     Duration duration = Duration.zero,
@@ -845,6 +867,7 @@ abstract class FlutterSoLoud {
     Duration loopingStartAt = Duration.zero,
     Duration? loopingEndAt,
     Duration? repeatEvery,
+    PreservePitchMode? preservePitch,
   });
 
   /// Stop a sound at an absolute engine time (see [getEngineTime]).
@@ -1159,6 +1182,25 @@ abstract class FlutterSoLoud {
   @mustBeOverridden
   bool getProtectVoice(SoundHandle handle);
 
+  /// Makes the speed of the voice keep its pitch ([preserve] true), with
+  /// the algorithm of [mode], or change it as by default.
+  ///
+  /// Returns [PlayerErrors.noError], [PlayerErrors.backendNotInited],
+  /// [PlayerErrors.soundHandleNotFound], [PlayerErrors.notImplemented] for a
+  /// voice it has no effect on (a bus, a realtime stream, a sample rate
+  /// below 8 kHz or above 192 kHz) or [PlayerErrors.outOfMemory].
+  @mustBeOverridden
+  PlayerErrors setPreservePitch(
+    SoundHandle handle,
+    bool preserve,
+    PreservePitchMode mode,
+  );
+
+  /// Whether the speed of the voice keeps its pitch. False for a handle that
+  /// is not valid.
+  @mustBeOverridden
+  bool getPreservePitch(SoundHandle handle);
+
   /// Set the inaudible behavior of a live sound. By default,
   /// if a sound is inaudible, it's paused, and will resume when it
   /// becomes audible again. With this function you can tell SoLoud
@@ -1258,6 +1300,7 @@ abstract class FlutterSoLoud {
   PlayerErrors fadePan(SoundHandle handle, double to, Duration duration);
 
   /// Smoothly change a channel's relative play speed over specified time.
+  /// A [to] below 0.05, 0 and negative values included, is raised to 0.05.
   @mustBeOverridden
   PlayerErrors fadeRelativePlaySpeed(
     SoundHandle handle,
@@ -1299,6 +1342,8 @@ abstract class FlutterSoLoud {
   );
 
   /// Set fader to oscillate the relative play speed at specified frequency.
+  /// A [from] or [to] below 0.05, 0 and negative values included, is raised
+  /// to 0.05.
   @mustBeOverridden
   PlayerErrors oscillateRelativePlaySpeed(
     SoundHandle handle,
@@ -1505,8 +1550,14 @@ abstract class FlutterSoLoud {
   /// [fadeIn] if greater than zero, the sound goes from silence to its
   /// volume over that time, counted from its first sample.
   /// Returns the handle of the sound, 0 if error.
+  /// [preservePitch] if given, the voice keeps its pitch when its speed
+  /// changes, from its first sample, with that algorithm (see
+  /// [setPreservePitch]). `preservesPitch` in the result says whether it
+  /// does: false where [setPreservePitch] has no effect, which is not an
+  /// error. The error is [PlayerErrors.outOfMemory], with no voice, when the
+  /// time stretch cannot be allocated.
   @mustBeOverridden
-  ({PlayerErrors error, SoundHandle newHandle}) play3d(
+  ({PlayerErrors error, SoundHandle newHandle, bool preservesPitch}) play3d(
     SoundHash soundHash,
     double posX,
     double posY,
@@ -1524,6 +1575,7 @@ abstract class FlutterSoLoud {
     int? loopingEndOffsetAt,
     double scale = 1,
     Duration fadeIn = Duration.zero,
+    PreservePitchMode? preservePitch,
   });
 
   /// play3dClocked() is the 3d version of the [playClocked] call.
@@ -1546,8 +1598,15 @@ abstract class FlutterSoLoud {
   /// [PlayerErrors.notImplemented] for a sound that is not held in memory
   /// and [PlayerErrors.invalidParameter] for a period the sound cannot keep.
   /// Return the error if any and a new `newHandle` of this sound.
+  /// [preservePitch] if given, the voice keeps its pitch when its speed
+  /// changes, from its first sample, with that algorithm (see
+  /// [setPreservePitch]). `preservesPitch` in the result says whether it
+  /// does: false where [setPreservePitch] has no effect, which is not an
+  /// error. The error is [PlayerErrors.outOfMemory], with no voice, when the
+  /// time stretch cannot be allocated.
   @mustBeOverridden
-  ({PlayerErrors error, SoundHandle newHandle}) play3dClocked(
+  ({PlayerErrors error, SoundHandle newHandle, bool preservesPitch})
+  play3dClocked(
     SoundHash soundHash,
     Duration soundTime,
     double posX,
@@ -1565,6 +1624,7 @@ abstract class FlutterSoLoud {
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
     Duration? repeatEvery,
+    PreservePitchMode? preservePitch,
   });
 
   /// play3dScheduled() is the 3d version of the [playScheduled] call.
@@ -1591,8 +1651,15 @@ abstract class FlutterSoLoud {
   /// [PlayerErrors.notImplemented] for a sound that is not held in memory
   /// and [PlayerErrors.invalidParameter] for a period the sound cannot keep.
   /// Return the error if any and a new `newHandle` of this sound.
+  /// [preservePitch] if given, the voice keeps its pitch when its speed
+  /// changes, from its first sample, with that algorithm (see
+  /// [setPreservePitch]). `preservesPitch` in the result says whether it
+  /// does: false where [setPreservePitch] has no effect, which is not an
+  /// error. The error is [PlayerErrors.outOfMemory], with no voice, when the
+  /// time stretch cannot be allocated.
   @mustBeOverridden
-  ({PlayerErrors error, SoundHandle newHandle}) play3dScheduled(
+  ({PlayerErrors error, SoundHandle newHandle, bool preservesPitch})
+  play3dScheduled(
     SoundHash soundHash,
     Duration atTime,
     double posX,
@@ -1611,6 +1678,7 @@ abstract class FlutterSoLoud {
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
     Duration? repeatEvery,
+    PreservePitchMode? preservePitch,
   });
 
   /// Since SoLoud has no knowledge of the scale of your coordinates,

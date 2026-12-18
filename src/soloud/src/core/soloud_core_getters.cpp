@@ -353,6 +353,18 @@ namespace SoLoud
 		return v;
 	}
 
+	// ###### flutter_soloud local patch (time stretch) ######
+	bool Soloud::getPreservePitch(handle aVoiceHandle)
+	{
+		lockAudioMutex_internal();
+		const int ch = getVoiceFromHandle_internal(aVoiceHandle);
+		bool v = false;
+		if (ch != -1)
+			v = keepsPitch_internal((unsigned int)ch);
+		unlockAudioMutex_internal();
+		return v;
+	}
+
 	float Soloud::getSamplerate(handle aVoiceHandle)
 	{
 		lockAudioMutex_internal();

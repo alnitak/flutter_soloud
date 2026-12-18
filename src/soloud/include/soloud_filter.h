@@ -74,6 +74,12 @@ namespace SoLoud
 		float mFadeGain;
 		float mFadeTarget;
 		time mFadeTime;
+		// ###### flutter_soloud local patch (source rate in the filters) ######
+		// The rate of the voice's audio at speed 1 (its mBaseSamplerate),
+		// written by the mixer before it runs the filter. 0 for a global
+		// filter. aSamplerate is this times the speed and the Doppler
+		// effect: what must not change with them takes this one.
+		float mSourceSamplerate;
 
 
 		FilterInstance();

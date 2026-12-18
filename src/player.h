@@ -26,6 +26,11 @@
 #include <unordered_map>
 #include <vector>
 
+/// The `preservePitch` argument of the plays for a voice that does not keep
+/// its pitch when its speed changes, as before (see Player::play). Otherwise
+/// it is a PreservePitchMode.
+constexpr int PRESERVE_PITCH_OFF = -1;
+
 namespace SoLoud {
 class BufferStream;
 class PullBufferStream;
@@ -535,7 +540,7 @@ public:
   bool getPauseLocked(unsigned int handle);
 
   /// @brief Set a sound's relative play speed.
-  /// Setting the value to 0 will cause undefined behavior, likely a crash.
+  /// A speed below 0.05, 0 and negative values included, is raised to 0.05.
   /// Change the relative play speed of a sample. This changes the effective
   /// sample rate while leaving the base sample rate alone.
   ///
@@ -552,6 +557,26 @@ public:
   /// @param handle the sound handle.
   /// @return the current play speed.
   float getRelativePlaySpeed(unsigned int handle);
+
+  /// @brief Makes the relative play speed of a sound change only its
+  /// duration, and keep its pitch, or, with [preserve] false, change both
+  /// again. Not retroactive.
+  /// @param handle the sound handle; a voice group applies it to each sound.
+  /// @param preserve whether the speed keeps the pitch.
+  /// @param mode the algorithm, from the PreservePitchMode enum: made for
+  /// speech or for music.
+  /// @return noError; invalidParameter for a mode not in the enum;
+  /// soundHandleNotFound for an invalid handle; notImplemented, leaving the
+  /// sound as it is, for a sound it has no effect on (a bus, a realtime
+  /// stream, a custom audio source, a format under 8 kHz or over 192 kHz);
+  /// outOfMemory.
+  PlayerErrors setPreservePitch(unsigned int handle, bool preserve, int mode);
+
+  /// @brief Whether the relative play speed of a sound keeps its pitch.
+  /// False for an invalid handle, and for a sound the switch has no effect
+  /// on.
+  /// @param handle the sound handle.
+  bool getPreservePitch(unsigned int handle);
 
   /// @brief Gets the approximate volume for output per output channel (i.e, per speaker).
   /// It is the peak of the latest window analyzed by the engine output's
@@ -595,6 +620,13 @@ public:
   /// this parameter.
   /// @param loopingEndAt If greater than zero, loop before this time. Zero
   /// uses the natural end of the stream.
+  /// @param preservePitch [PRESERVE_PITCH_OFF], or the PreservePitchMode of
+  /// a voice that keeps its pitch when its speed changes, from its first
+  /// sample, as with [setPreservePitch] right before it.
+  /// @param preservesPitch when not null, set to whether the voice keeps its
+  /// pitch: false where [setPreservePitch] has no effect, which is not an
+  /// error. Without memory for the time stretch the play makes no voice and
+  /// returns [outOfMemory].
   /// @return the handle of the sound, 0 if error.
   PlayerErrors play(unsigned int soundHash, unsigned int &handle,
                     unsigned int busId = 0,
@@ -602,7 +634,8 @@ public:
                     bool looping = false, double loopingStartAt = 0.0,
                     double loopingEndAt = 0.0, long long loopingStartOffsetAt = -1,
                     long long loopingEndOffsetAt = -1, float scale = 1.0f,
-                    double fadeIn = 0.0);
+                    double fadeIn = 0.0, int preservePitch = PRESERVE_PITCH_OFF,
+                    bool *preservesPitch = nullptr);
 
   /// @brief Whether [sound] can repeat every [repeatEvery] seconds when
   /// played at speed [scale]: the check behind the `repeatEvery` argument of
@@ -637,6 +670,13 @@ public:
   /// again every that many seconds, without cutting the passes that still
   /// sound, until it is stopped; it then does not loop. Only a sound held
   /// decoded in memory repeats (see [checkRepeat]).
+  /// @param preservePitch [PRESERVE_PITCH_OFF], or the PreservePitchMode of
+  /// a voice that keeps its pitch when its speed changes, from its first
+  /// sample, as with [setPreservePitch] right before it.
+  /// @param preservesPitch when not null, set to whether the voice keeps its
+  /// pitch: false where [setPreservePitch] has no effect, which is not an
+  /// error. Without memory for the time stretch the play makes no voice and
+  /// returns [outOfMemory].
   /// @return the error if any and the [handle] of this new sound.
   PlayerErrors playClocked(unsigned int soundHash, unsigned int &handle,
                            double soundTime, unsigned int busId = 0,
@@ -646,7 +686,9 @@ public:
                            double loopingEndAt = 0.0,
                            long long loopingStartOffsetAt = -1,
                            long long loopingEndOffsetAt = -1,
-                           double repeatEvery = 0.0);
+                           double repeatEvery = 0.0,
+                           int preservePitch = PRESERVE_PITCH_OFF,
+                           bool *preservesPitch = nullptr);
 
   /// @brief Set the number of samples to delay before starting to play
   /// a sound.
@@ -719,6 +761,13 @@ public:
   /// again every that many seconds, without cutting the passes that still
   /// sound, until it is stopped; it then does not loop. Only a sound held
   /// decoded in memory repeats (see [checkRepeat]).
+  /// @param preservePitch [PRESERVE_PITCH_OFF], or the PreservePitchMode of
+  /// a voice that keeps its pitch when its speed changes, from its first
+  /// sample, as with [setPreservePitch] right before it.
+  /// @param preservesPitch when not null, set to whether the voice keeps its
+  /// pitch: false where [setPreservePitch] has no effect, which is not an
+  /// error. Without memory for the time stretch the play makes no voice and
+  /// returns [outOfMemory].
   /// @return the error if any and the [handle] of this new sound.
   PlayerErrors playScheduled(unsigned int soundHash, unsigned int &handle,
                              double atTime, double duration = 0.0,
@@ -729,7 +778,9 @@ public:
                              double loopingEndAt = 0.0,
                              long long loopingStartOffsetAt = -1,
                              long long loopingEndOffsetAt = -1,
-                             double repeatEvery = 0.0, double fadeIn = 0.0);
+                             double repeatEvery = 0.0, double fadeIn = 0.0,
+                             int preservePitch = PRESERVE_PITCH_OFF,
+                             bool *preservesPitch = nullptr);
 
   /// @brief Make a repeating voice (see the `repeatEvery` argument of
   /// [playClocked]) start no further pass: the passes that sound play to
@@ -1158,6 +1209,7 @@ public:
 
   /// @brief Smoothly change a channel's relative play speed over specified
   /// time.
+  /// A [to] below 0.05, 0 and negative values included, is raised to 0.05.
   /// @param handle the sound handle.
   /// @param to the speed value to fade to.
   /// @param time the time in seconds to change the speed.
@@ -1193,6 +1245,8 @@ public:
 
   /// @brief Set fader to oscillate the relative play speed at specified
   /// frequency.
+  /// A [from] or [to] below 0.05, 0 and negative values included, is raised
+  /// to 0.05.
   /// @param handle the sound handle.
   /// @param from the lowest value for the oscillation.
   /// @param to the highest value for the oscillation.
@@ -1233,6 +1287,13 @@ public:
   /// this parameter.
   /// @param loopingEndAt If greater than zero, loop before this time. Zero
   /// uses the natural end of the stream.
+  /// @param preservePitch [PRESERVE_PITCH_OFF], or the PreservePitchMode of
+  /// a voice that keeps its pitch when its speed changes, from its first
+  /// sample, as with [setPreservePitch] right before it.
+  /// @param preservesPitch when not null, set to whether the voice keeps its
+  /// pitch: false where [setPreservePitch] has no effect, which is not an
+  /// error. Without memory for the time stretch the play makes no voice and
+  /// returns [outOfMemory].
   /// @return the handle of the sound, 0 if error.
   PlayerErrors play3d(unsigned int soundHash, unsigned int &handle,
                       unsigned int busId = 0,
@@ -1242,7 +1303,8 @@ public:
                       bool looping = false, double loopingStartAt = 0.0,
                       double loopingEndAt = 0.0, long long loopingStartOffsetAt = -1,
                       long long loopingEndOffsetAt = -1, float scale = 1.0f,
-                      double fadeIn = 0.0);
+                      double fadeIn = 0.0, int preservePitch = PRESERVE_PITCH_OFF,
+                      bool *preservesPitch = nullptr);
 
   /// @brief play3dClocked() is the 3d version of the playClocked() call.
   ///
@@ -1263,6 +1325,13 @@ public:
   /// again every that many seconds, without cutting the passes that still
   /// sound, until it is stopped; it then does not loop. Only a sound held
   /// decoded in memory repeats (see [checkRepeat]).
+  /// @param preservePitch [PRESERVE_PITCH_OFF], or the PreservePitchMode of
+  /// a voice that keeps its pitch when its speed changes, from its first
+  /// sample, as with [setPreservePitch] right before it.
+  /// @param preservesPitch when not null, set to whether the voice keeps its
+  /// pitch: false where [setPreservePitch] has no effect, which is not an
+  /// error. Without memory for the time stretch the play makes no voice and
+  /// returns [outOfMemory].
   /// @return the error if any and the [handle] of this new sound.
   PlayerErrors play3dClocked(unsigned int soundHash, unsigned int &handle,
                              double soundTime, unsigned int busId = 0,
@@ -1274,7 +1343,9 @@ public:
                              double loopingEndAt = 0.0,
                              long long loopingStartOffsetAt = -1,
                              long long loopingEndOffsetAt = -1,
-                             double repeatEvery = 0.0);
+                             double repeatEvery = 0.0,
+                             int preservePitch = PRESERVE_PITCH_OFF,
+                             bool *preservesPitch = nullptr);
 
   /// @brief play3dScheduled() is the 3d version of the playScheduled() call.
   ///
@@ -1302,6 +1373,13 @@ public:
   /// again every that many seconds, without cutting the passes that still
   /// sound, until it is stopped; it then does not loop. Only a sound held
   /// decoded in memory repeats (see [checkRepeat]).
+  /// @param preservePitch [PRESERVE_PITCH_OFF], or the PreservePitchMode of
+  /// a voice that keeps its pitch when its speed changes, from its first
+  /// sample, as with [setPreservePitch] right before it.
+  /// @param preservesPitch when not null, set to whether the voice keeps its
+  /// pitch: false where [setPreservePitch] has no effect, which is not an
+  /// error. Without memory for the time stretch the play makes no voice and
+  /// returns [outOfMemory].
   /// @return the error if any and the [handle] of this new sound.
   PlayerErrors play3dScheduled(unsigned int soundHash, unsigned int &handle,
                                double atTime, double duration = 0.0,
@@ -1314,7 +1392,9 @@ public:
                                double loopingEndAt = 0.0,
                                long long loopingStartOffsetAt = -1,
                                long long loopingEndOffsetAt = -1,
-                               double repeatEvery = 0.0, double fadeIn = 0.0);
+                               double repeatEvery = 0.0, double fadeIn = 0.0,
+                               int preservePitch = PRESERVE_PITCH_OFF,
+                               bool *preservesPitch = nullptr);
 
   /// You can set and get the current value of the speed of
   /// sound width the get3dSoundSpeed() and set3dSoundSpeed() functions.

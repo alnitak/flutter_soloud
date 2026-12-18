@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_soloud/flutter_soloud.dart';
 
 import 'common.dart';
@@ -122,12 +121,6 @@ Future<OutputBuffer> testAmplitudeModulatorFilterGlobal() async {
 /// Test the amplitude modulator as a per-sound and as a mixing-bus filter.
 Future<OutputBuffer> testAmplitudeModulatorFilterSingle() async {
   final strBuf = OutputBuffer();
-
-  if (kIsWeb || kIsWasm) {
-    return strBuf
-      ..write('WARNING: Web does not support single sound filters.')
-      ..writeln();
-  }
 
   await initialize();
 

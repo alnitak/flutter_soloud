@@ -108,8 +108,6 @@ class _Soak {
     int? busId;
     switch (rng.nextInt(3)) {
       case 0:
-        // Filters on single sounds do not exist on the web.
-        if (kIsWeb) return;
         hash = _any(sounds)?.soundHash;
         if (hash == null) return;
       case 1:

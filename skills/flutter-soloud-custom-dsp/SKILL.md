@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-custom-dsp
-version: 4
+version: 5
 description: Teaches how to build, compile, and bind custom synchronous C/C++/Rust audio generators (SoLoudSourceDspCallback_t) and real-time DSP filter effects (SoLoudFilterDspCallback_t) in flutter_soloud using Dart Native Assets (hook/build.dart), manual CMake/Cargo compilation, package:ffigen, and Web dart:js_interop. Use when the user asks to write custom DSP algorithms or effects the built-in filters do not provide (custom distortion, bit crusher, ring modulator, physical-model or chiptune synth, engine/weapon sound generator), custom synthesizers/oscillators in C or Rust, compile native audio callbacks with build hooks, generate FFI bindings with ffigen, or create custom audio sources or custom filter slots (createCustomAudioSource, filters.customFilter).
 ---
 
@@ -552,7 +552,7 @@ rewrite working code, and do not propose it when the simpler call is enough.
 ## Traps
 
 - **Web: the filter callback has 11 arguments**, `(bufferPtr, samples, bufferStride, channels, sampleRate, time, paramsPtr, maskLo, maskHi, numParams, userData)`. With the shorter 8-argument form the 8th argument is `maskLo`, not `numParams`.
-- **Web: `webJsFunctionName` needs the single-threaded WASM build** (see Option C). Per-sound slots (`sound.filters.customFilter(i)`) are not available on Web: they throw `SoLoudFilterForSingleSoundOnWebDartException`; use a global or bus slot.
+- **Web: `webJsFunctionName` needs the single-threaded WASM build** (see Option C).
 - **`activate()` before `setNativeCallback`.** `deactivate()` keeps the parameter definitions but clears the callback: bind it again after the next `activate()`.
 - **15 user parameters at most.** `configureParameters` with more than 15 specs throws `ArgumentError`; index 0 is always `Wet`.
 - **Parameter values must be finite.** `fadeFilterParameter`/`oscillateFilterParameter` throw `ArgumentError` for NaN or infinite values; a NaN or out-of-range `.value` is ignored with a logged warning. Pass `min:`/`max:` to `param()` to get the range check.

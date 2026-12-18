@@ -308,6 +308,16 @@ typedef enum LinuxAudioBackend {
   linuxBackendJack = 3,
 } LinuxAudioBackend_t;
 
+/// The algorithm setPreservePitch uses to keep the pitch.
+///
+/// WARNING: Keep these in sync with `lib/src/enums.dart`.
+typedef enum PreservePitchMode {
+  /// Made for speech.
+  PRESERVE_PITCH_SPEECH = 0,
+  /// Made for music.
+  PRESERVE_PITCH_MUSIC = 1,
+} PreservePitchMode_t;
+
 /// Callback invoked when the user turns a knob inside the native VST3 GUI
 /// editor window (`IComponentHandler::performEdit`).
 typedef void (*dartVst3ParameterEditCallback_t)(

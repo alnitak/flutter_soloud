@@ -26,7 +26,7 @@ OUT="${TMPDIR:-/tmp}/stress_soak_test"
 ARGS=()
 while [ $# -gt 0 ]; do
     case "$1" in
-        --asan) SANITIZER=(-fsanitize=address,undefined -fno-omit-frame-pointer -g -O1); OUT="${OUT}_asan" ;;
+        --asan) . test/support/asan_flags.sh; SANITIZER=("${ASAN_UBSAN_FLAGS[@]}"); OUT="${OUT}_asan" ;;
         --tsan) SANITIZER=(-fsanitize=thread -g -O1); OUT="${OUT}_tsan" ;;
         --seconds|--seed|--only) ARGS+=("$1" "$2"); shift ;;
         --verbose) ARGS+=("$1") ;;

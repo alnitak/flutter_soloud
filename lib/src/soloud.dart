@@ -2771,7 +2771,9 @@ interface class SoLoud {
   /// Note: frame offset looping and Duration-based looping are
   /// mutually exclusive.
   ///
-  /// [scale] relative playback speed multiplier (1.0 = normal speed).
+  /// [scale] relative playback speed multiplier (1.0 = normal speed). Below
+  /// 0.05, 0 and negative values included, it is 0.05, as with
+  /// [setRelativePlaySpeed].
   ///
   /// The sound starts at its [volume] from its first sample. When it does
   /// not start from silence (a loop region set with [loopingStartAt], a
@@ -2795,6 +2797,24 @@ interface class SoLoud {
   /// [volume] all along, and [fadeVolume] can run at the same time. It is
   /// made once, when the sound starts and not when it loops. A sound started
   /// with [paused] fades in when it is resumed.
+  ///
+  /// [preservePitch] if not `null`, the sound keeps its pitch from its first
+  /// sample: its speed ([scale], [setRelativePlaySpeed]) changes how long it
+  /// lasts and not its pitch, with this mode (see [setPreservePitch] for the
+  /// modes, their limits and the memory they take):
+  ///
+  /// ```dart
+  /// final handle = SoLoud.instance.play(
+  ///   podcast,
+  ///   scale: 1.5,
+  ///   preservePitch: PreservePitchMode.speech,
+  /// );
+  /// ```
+  ///
+  /// Where it has no effect (see [setPreservePitch]) the speed changes the
+  /// pitch as without it, and a warning goes to the log, except for a
+  /// stream with `BufferType.auto` that has no audio data yet (see
+  /// [setPreservePitch]).
   ///
   /// **When to use [play] vs [playClocked | playScheduled]:** [play] starts
   /// the sound at the next output buffer boundary, so it has the lowest
@@ -2843,6 +2863,10 @@ interface class SoLoud {
   ///
   /// Throws [SoLoudFileNotFoundException] if [sound] streams from a file
   /// ([LoadMode.disk]) that has been deleted or moved since it was loaded.
+  ///
+  /// Throws [SoLoudOutOfMemoryException] if the buffers for [preservePitch]
+  /// could not be allocated, or the copies of the music mode would not fit
+  /// in their room (see [setPreservePitch]): the sound does not play.
   SoundHandle play(
     AudioSource sound, {
     int busId = 0,
@@ -2856,6 +2880,7 @@ interface class SoLoud {
     int? loopingEndOffsetAt,
     double scale = 1,
     Duration fadeIn = Duration.zero,
+    PreservePitchMode? preservePitch,
   }) {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
@@ -2886,8 +2911,13 @@ interface class SoLoud {
       loopingEndOffsetAt: loopingEndOffsetAt,
       scale: scale,
       fadeIn: fadeIn,
+      preservePitch: preservePitch,
     );
-    if (!_checkPlaybackResult(ret, from: 'play()')) {
+    if (!_checkPlaybackResult(
+      ret,
+      from: 'play()',
+      preservePitch: preservePitch,
+    )) {
       // Non-blocking failure: nothing is playing, so don't register
       // the zeroed handle against the audio source.
       return ret.newHandle;
@@ -2951,7 +2981,9 @@ interface class SoLoud {
   /// device runs. Device startup is therefore queued rather than performed
   /// inline, and this method does not report output-device failures — listen to
   /// [audioDeviceStartFailures] for those.
-  /// [scale] relative playback speed multiplier (1.0 = normal speed).
+  /// [scale] relative playback speed multiplier (1.0 = normal speed). Below
+  /// 0.05, 0 and negative values included, it is 0.05, as with
+  /// [setRelativePlaySpeed].
   ///
   /// [looping] whether the sound should loop when reaching the end.
   ///
@@ -2968,6 +3000,10 @@ interface class SoLoud {
   /// exclusive.
   ///
   /// The rest of the parameters are equivalent to [play].
+  ///
+  /// [preservePitch] if not `null`, the sound keeps its pitch from its first
+  /// sample: its speed changes how long it lasts and not its pitch, with
+  /// this mode (see [play]).
   ///
   /// [repeatEvery] if given, the sound starts again every that long until
   /// the returned handle is stopped, with [soundTime] as the time of the first
@@ -2986,7 +3022,9 @@ interface class SoLoud {
   /// The period is measured at the speed the voice starts with ([scale]).
   /// Changing the speed afterwards, with [setRelativePlaySpeed] or by the
   /// Doppler shift of a 3D voice, changes the cadence together with the
-  /// pitch.
+  /// pitch; on a voice that keeps its pitch ([preservePitch]),
+  /// [setRelativePlaySpeed] changes the cadence and how long each pass
+  /// lasts, but not the pitch.
   ///
   /// Only a sound held decoded in memory can repeat: one loaded with
   /// [LoadMode.memory], or a buffer stream with [BufferingType.preserved]
@@ -3009,6 +3047,10 @@ interface class SoLoud {
   ///
   /// Throws [SoLoudFileNotFoundException] if [sound] streams from a file
   /// ([LoadMode.disk]) that has been deleted or moved since it was loaded.
+  ///
+  /// Throws [SoLoudOutOfMemoryException] if the buffers for [preservePitch]
+  /// could not be allocated, or the copies of the music mode would not fit
+  /// in their room (see [setPreservePitch]): the sound does not play.
   ///
   /// Throws [ArgumentError] if [repeatEvery] is zero or negative, or is given
   /// together with [looping].
@@ -3034,6 +3076,7 @@ interface class SoLoud {
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
     Duration? repeatEvery,
+    PreservePitchMode? preservePitch,
   }) {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
@@ -3062,11 +3105,16 @@ interface class SoLoud {
       loopingStartOffsetAt: loopingStartOffsetAt,
       loopingEndOffsetAt: loopingEndOffsetAt,
       repeatEvery: repeatEvery,
+      preservePitch: preservePitch,
     );
     if (repeatEvery != null) {
       _throwRepeatError(ret.error, repeatEvery, from: 'playClocked()');
     }
-    if (!_checkPlaybackResult(ret, from: 'playClocked()')) {
+    if (!_checkPlaybackResult(
+      ret,
+      from: 'playClocked()',
+      preservePitch: preservePitch,
+    )) {
       // Non-blocking failure: nothing is playing, so don't register
       // the zeroed handle against the audio source.
       return ret.newHandle;
@@ -3277,7 +3325,8 @@ interface class SoLoud {
   ///
   /// [scale] relative playback speed multiplier (1.0 = normal speed). Applied
   /// atomically at sound birth so render-ahead and retroactive buffers are
-  /// pitched accurately from sample 0 without pitch glitches.
+  /// pitched accurately from sample 0 without pitch glitches. Below 0.05, 0
+  /// and negative values included, it is 0.05, as with [setRelativePlaySpeed].
   ///
   /// [looping] whether the voice should loop when reaching the end.
   ///
@@ -3301,6 +3350,10 @@ interface class SoLoud {
   /// Note: frame offset looping and Duration-based looping are mutually
   /// exclusive.
   ///
+  /// [preservePitch] if not `null`, the sound keeps its pitch from its first
+  /// sample: its speed changes how long it lasts and not its pitch, with
+  /// this mode (see [play]).
+  ///
   /// [repeatEvery] if given, the sound starts again every that long until
   /// the returned handle is stopped, with [atTime] as the time of the first
   /// pass: a burst of gunfire, a metronome, footsteps. The engine starts
@@ -3319,7 +3372,9 @@ interface class SoLoud {
   /// The period is measured at the speed the voice starts with ([scale]).
   /// Changing the speed afterwards, with [setRelativePlaySpeed] or by the
   /// Doppler shift of a 3D voice, changes the cadence together with the
-  /// pitch.
+  /// pitch; on a voice that keeps its pitch ([preservePitch]),
+  /// [setRelativePlaySpeed] changes the cadence and how long each pass
+  /// lasts, but not the pitch.
   ///
   /// Only a sound held decoded in memory can repeat: one loaded with
   /// [LoadMode.memory], or a buffer stream with [BufferingType.preserved]
@@ -3343,6 +3398,10 @@ interface class SoLoud {
   ///
   /// Throws [SoLoudFileNotFoundException] if [sound] streams from a file
   /// ([LoadMode.disk]) that has been deleted or moved since it was loaded.
+  ///
+  /// Throws [SoLoudOutOfMemoryException] if the buffers for [preservePitch]
+  /// could not be allocated, or the copies of the music mode would not fit
+  /// in their room (see [setPreservePitch]): the sound does not play.
   ///
   /// Throws [ArgumentError] if [repeatEvery] is zero or negative, or is given
   /// together with [looping].
@@ -3372,6 +3431,7 @@ interface class SoLoud {
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
     Duration? repeatEvery,
+    PreservePitchMode? preservePitch,
   }) {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
@@ -3406,11 +3466,16 @@ interface class SoLoud {
       loopingStartOffsetAt: loopingStartOffsetAt,
       loopingEndOffsetAt: loopingEndOffsetAt,
       repeatEvery: repeatEvery,
+      preservePitch: preservePitch,
     );
     if (repeatEvery != null) {
       _throwRepeatError(ret.error, repeatEvery, from: 'playScheduled()');
     }
-    if (!_checkPlaybackResult(ret, from: 'playScheduled()')) {
+    if (!_checkPlaybackResult(
+      ret,
+      from: 'playScheduled()',
+      preservePitch: preservePitch,
+    )) {
       // Non-blocking failure: nothing is playing, so don't register
       // the zeroed handle against the audio source.
       return ret.newHandle;
@@ -3746,8 +3811,8 @@ interface class SoLoud {
   /// Provide the currently playing sound instance via its [handle],
   /// and the new [speed].
   ///
-  /// Setting the speed value to `0` will cause undefined behavior,
-  /// likely a crash. The lower limit is clamped to 0.05 silently.
+  /// A [speed] below 0.05, 0 and negative values included, is raised to
+  /// 0.05.
   ///
   /// This changes the effective sample rate
   /// while leaving the base sample rate alone.
@@ -3776,6 +3841,164 @@ interface class SoLoud {
       throw const SoLoudNotInitializedException();
     }
     return _controller.soLoudFFI.getRelativePlaySpeed(handle);
+  }
+
+  /// Makes the speed of the sound with [handle] keep its pitch with [mode],
+  /// or, with `null`, change it again as it does by default.
+  ///
+  /// With a [mode], [setRelativePlaySpeed], [fadeRelativePlaySpeed],
+  /// [oscillateRelativePlaySpeed] and the `scale` of [play] change how long
+  /// the sound lasts and not its pitch: at 2 it plays twice as fast, at the
+  /// same pitch.
+  ///
+  /// ```dart
+  /// SoLoud.instance.setPreservePitch(handle, PreservePitchMode.speech);
+  /// SoLoud.instance.setRelativePlaySpeed(handle, 1.5);
+  /// // The speed changes the pitch again.
+  /// SoLoud.instance.setPreservePitch(handle, null);
+  /// ```
+  ///
+  /// The speed still means seconds of the sound for every second heard, so
+  /// [getPosition], scheduled stops and loops work as without it, within the
+  /// precision below. The Doppler effect of 3D sounds still changes the
+  /// pitch. At speed 1 the sound plays as it is (with the music mode within
+  /// rounding, and its end fades out over 5 ms).
+  ///
+  /// [mode] chooses how:
+  /// - [PreservePitchMode.speech] is made for speech:
+  ///   podcasts, audiobooks, lessons, voice messages. It costs little CPU.
+  ///   With music, above about 2x short sounds such as clicks and drum hits
+  ///   can be skipped, and chords are less clean.
+  /// - [PreservePitchMode.music] is made for music: chords, instruments and
+  ///   high notes stay clean. It costs more CPU and memory (see below).
+  ///   Each time it starts (when the sound starts, after a seek, when it is
+  ///   turned on or comes from the speech mode, after a stream has run out
+  ///   of data) the next 60 ms of the sound play at speed 1, and a change of
+  ///   speed is heard 60 to 85 ms later (more below 44.1 kHz): [getPosition]
+  ///   follows what is heard. A sound ends 60 ms × (1 − 1 / speed) later
+  ///   (30 ms later at 2x, 60 ms earlier at 0.5x), and with `repeatEvery`
+  ///   every pass after the first comes as much later, or by less if it
+  ///   starts within the first 60 ms of the sound (possible when
+  ///   `repeatEvery` × speed is under 60 ms). Below 0.5x tones blur a
+  ///   little, as in a chorus, and above 4x short sounds such as drum hits
+  ///   can be lost. Above 64x it plays at 64x, while [getPosition] goes on
+  ///   at the speed set.
+  ///
+  /// To have it from the first sample of a sound, give the mode to the play
+  /// (`preservePitch` of [play], [playClocked], [playScheduled], their 3D
+  /// versions and those of [Bus]):
+  ///
+  /// ```dart
+  /// final handle = SoLoud.instance.play(
+  ///   podcast,
+  ///   scale: 1.5,
+  ///   preservePitch: PreservePitchMode.speech,
+  /// );
+  /// ```
+  ///
+  /// For a song, the same with `preservePitch: PreservePitchMode.music`.
+  ///
+  /// It can also be turned on and off while the sound plays, without a gap,
+  /// and [mode] can change: from speech to music without a gap, from music to
+  /// speech with a dip of about 10 ms, once what the music mode holds has
+  /// been heard.
+  ///
+  /// Limits:
+  /// - **No effect** on the handle of a [Bus], on the sources that write to
+  ///   the mix directly ([setRealtimeStream], [createCustomAudioSource]), and
+  ///   on a sound below 8 kHz or above 192 kHz: there the speed changes the
+  ///   pitch as before, a warning goes to the log and [getPreservePitch]
+  ///   returns false. A stream with `BufferType.auto` that has no audio data
+  ///   yet finds out when its data comes, without a warning (see below).
+  /// - **Streams** need about 31 ms more data ahead; with the music mode
+  ///   about 140 ms, 170 ms at 4x and above (at 44.1 or 48 kHz; more at
+  ///   lower rates, up to 380 ms at 8 kHz). With `BufferType.auto` the rate
+  ///   that counts is the one of the data. A stream that has no audio data
+  ///   yet, also after [resetBufferStream] or [resetPullBufferStream], takes
+  ///   the switch, which takes effect once its data comes: while its data is
+  ///   below 8 kHz or above 192 kHz, the speed changes the pitch, without a
+  ///   warning, and [getPreservePitch] returns false. The
+  ///   music mode needs that format when it is turned on: turned on before
+  ///   the stream has decoded its first data, it stretches with the speech
+  ///   mode until it is turned on again.
+  /// - **Precision**: with the speech mode the end of the sound can come up
+  ///   to 15 ms early or late, and the passes of a sound played with
+  ///   `repeatEvery` can start up to 15 ms off, without adding up; with the
+  ///   music mode they come later by the amount above: leave it off for a
+  ///   metronome. After a loop restarts, and in a buffer stream that keeps
+  ///   its data (`BufferingType.preserved`) or repeats, [getPosition] can be
+  ///   up to about 31 ms of the sound further ahead of what is heard than
+  ///   without it; with the music mode up to about 160 ms at 1x, 240 ms at
+  ///   2x, 0.4 s at 4x and 0.75 s at 8x (at 44.1 or 48 kHz).
+  /// - **Pitch shift filter**: do not use its `timeStretch` on a sound that
+  ///   keeps its pitch
+  ///   (`sound.filters.pitchShiftFilter.timeStretch(handle, speed)`): it
+  ///   moves the pitch, an octave down at 2x.
+  /// - **Render-ahead ring** (`renderAheadFrames` of [init]): the switch and
+  ///   a change of [mode] take effect after the audio that is already mixed.
+  ///   The `preservePitch` of a play takes effect from the first sample.
+  ///
+  /// The sound gets its own buffers: about 60 KB for a stereo sound at
+  /// 48 kHz, 450 KB for a stream with `BufferType.auto` (on the web also a
+  /// sound loaded with [LoadMode.memory], except M4A, MP4 and AAC), and
+  /// 1.2 MB more with the music mode (1.5 MB with the render-ahead ring).
+  /// They are freed when the sound ends. With the render-ahead ring the
+  /// music mode also needs copies of its state for the points the ring can
+  /// go back to:
+  /// `renderAheadFrames / bufferSize` (rounded up) + 6 of them for each sound
+  /// that has it, at least 10, of about 520 KB each for a stereo sound at
+  /// 48 kHz. They are made when it is turned on, and kept after the sound
+  /// ends for the next sounds of the same format. A later call with a [mode]
+  /// frees those no sound needs any more, and [deinit] frees them all. There
+  /// is room for 1024 of them, all sounds together.
+  /// Does nothing if [handle] is not valid, as [setRelativePlaySpeed].
+  ///
+  /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
+  ///
+  /// Throws [SoLoudOutOfMemoryException] if the buffers could not be
+  /// allocated, or the copies of the music mode would not fit in their room.
+  void setPreservePitch(SoundHandle handle, PreservePitchMode? mode) {
+    if (!isInitialized) {
+      throw const SoLoudNotInitializedException();
+    }
+    final error = _controller.soLoudFFI.setPreservePitch(
+      handle,
+      mode != null,
+      mode ?? PreservePitchMode.speech,
+    );
+    switch (error) {
+      case PlayerErrors.noError:
+      case PlayerErrors.soundHandleNotFound:
+        return;
+      case PlayerErrors.notImplemented:
+        _log.warning(
+          'setPreservePitch(): no effect on this sound (a bus, a realtime '
+          'stream, a custom audio source, or a sample rate below 8 kHz or '
+          'above 192 kHz): its speed changes its pitch',
+        );
+        return;
+      // ignore: no_default_cases
+      default:
+        _logPlayerError(error, from: 'setPreservePitch()');
+        throw SoLoudCppException.fromPlayerError(error);
+    }
+  }
+
+  /// Whether the speed of the sound with [handle] keeps its pitch (see
+  /// [setPreservePitch]).
+  ///
+  /// False where [setPreservePitch] has no effect, and for a handle that is
+  /// not valid. A stream with `BufferType.auto` that has no audio data yet,
+  /// also after [resetBufferStream] or [resetPullBufferStream], returns true,
+  /// and false while its data is below 8 kHz or above 192 kHz (see
+  /// [setPreservePitch]).
+  ///
+  /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
+  bool getPreservePitch(SoundHandle handle) {
+    if (!isInitialized) {
+      throw const SoLoudNotInitializedException();
+    }
+    return _controller.soLoudFFI.getPreservePitch(handle);
   }
 
   /// Gets the approximate volume for output per output
@@ -5455,6 +5678,10 @@ interface class SoLoud {
   ///
   /// The sound instance is provided via its [handle].
   ///
+  /// A [to] below 0.05, 0 and negative values included, is raised to 0.05,
+  /// as with [setRelativePlaySpeed]: a fade to 0 slows the sound down to
+  /// 0.05 and leaves it playing.
+  ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
   ///
   /// Does nothing if [handle] is not a playing voice (for example a voice
@@ -5598,6 +5825,9 @@ interface class SoLoud {
   /// The value of [from] is the lowest value for the oscillation.
   ///
   /// The value of [to] is the highest value for the oscillation.
+  ///
+  /// A [from] or [to] below 0.05, 0 and negative values included, is raised
+  /// to 0.05, as with [setRelativePlaySpeed].
   ///
   /// The specified [time] is the period of oscillation.
   ///
@@ -5788,7 +6018,9 @@ interface class SoLoud {
   /// `true` no device is requested at all. Use [startAudioDevice] when you need
   /// to observe a device-start failure.
   ///
-  /// [scale] relative playback speed multiplier (1.0 = normal speed).
+  /// [scale] relative playback speed multiplier (1.0 = normal speed). Below
+  /// 0.05, 0 and negative values included, it is 0.05, as with
+  /// [setRelativePlaySpeed].
   ///
   /// [loopingStartOffsetAt] optional exact frame offset to restart
   /// looping from.
@@ -5801,6 +6033,10 @@ interface class SoLoud {
   /// that time instead of starting at its [volume] from the first sample,
   /// so that a sound which does not start from silence does not click: 10
   /// to 20 milliseconds are enough (see [play]).
+  ///
+  /// [preservePitch] if not `null`, the sound keeps its pitch from its first
+  /// sample: its speed changes how long it lasts and not its pitch, with
+  /// this mode (see [play]). The Doppler effect still changes the pitch.
   ///
   /// Returns the [SoundHandle] of this new sound.
   ///
@@ -5817,6 +6053,10 @@ interface class SoLoud {
   ///
   /// Throws [SoLoudFileNotFoundException] if [sound] streams from a file
   /// ([LoadMode.disk]) that has been deleted or moved since it was loaded.
+  ///
+  /// Throws [SoLoudOutOfMemoryException] if the buffers for [preservePitch]
+  /// could not be allocated, or the copies of the music mode would not fit
+  /// in their room (see [setPreservePitch]): the sound does not play.
   SoundHandle play3d(
     AudioSource sound,
     double posX,
@@ -5835,6 +6075,7 @@ interface class SoLoud {
     int? loopingEndOffsetAt,
     double scale = 1,
     Duration fadeIn = Duration.zero,
+    PreservePitchMode? preservePitch,
   }) {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
@@ -5876,9 +6117,14 @@ interface class SoLoud {
       loopingEndOffsetAt: loopingEndOffsetAt,
       scale: scale,
       fadeIn: fadeIn,
+      preservePitch: preservePitch,
     );
 
-    if (!_checkPlaybackResult(ret, from: 'play3d()')) {
+    if (!_checkPlaybackResult(
+      ret,
+      from: 'play3d()',
+      preservePitch: preservePitch,
+    )) {
       // Non-blocking failure: nothing is playing, so don't register
       // the zeroed handle against the audio source.
       return ret.newHandle;
@@ -5916,7 +6162,9 @@ interface class SoLoud {
   /// device runs. Device startup is therefore queued rather than performed
   /// inline, and this method does not report output-device failures — listen to
   /// [audioDeviceStartFailures] for those.
-  /// [scale] relative playback speed multiplier (1.0 = normal speed).
+  /// [scale] relative playback speed multiplier (1.0 = normal speed). Below
+  /// 0.05, 0 and negative values included, it is 0.05, as with
+  /// [setRelativePlaySpeed].
   ///
   /// [looping] whether the sound should loop when reaching the end.
   ///
@@ -5930,6 +6178,10 @@ interface class SoLoud {
   /// [loopingEndOffsetAt] optional exact frame offset to loop before.
   /// Note: frame offset looping and Duration-based looping are mutually
   /// exclusive.
+  ///
+  /// [preservePitch] if not `null`, the sound keeps its pitch from its first
+  /// sample: its speed changes how long it lasts and not its pitch, with
+  /// this mode (see [play]). The Doppler effect still changes the pitch.
   ///
   /// [repeatEvery] if given, the sound starts again every that long until
   /// the returned handle is stopped, as in [playClocked] (see its
@@ -5954,6 +6206,10 @@ interface class SoLoud {
   ///
   /// Throws [SoLoudFileNotFoundException] if [sound] streams from a file
   /// ([LoadMode.disk]) that has been deleted or moved since it was loaded.
+  ///
+  /// Throws [SoLoudOutOfMemoryException] if the buffers for [preservePitch]
+  /// could not be allocated, or the copies of the music mode would not fit
+  /// in their room (see [setPreservePitch]): the sound does not play.
   ///
   /// Throws [ArgumentError] if [repeatEvery] is zero or negative, or is given
   /// together with [looping].
@@ -5984,6 +6240,7 @@ interface class SoLoud {
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
     Duration? repeatEvery,
+    PreservePitchMode? preservePitch,
   }) {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
@@ -6023,12 +6280,17 @@ interface class SoLoud {
       loopingStartOffsetAt: loopingStartOffsetAt,
       loopingEndOffsetAt: loopingEndOffsetAt,
       repeatEvery: repeatEvery,
+      preservePitch: preservePitch,
     );
 
     if (repeatEvery != null) {
       _throwRepeatError(ret.error, repeatEvery, from: 'play3dClocked()');
     }
-    if (!_checkPlaybackResult(ret, from: 'play3dClocked()')) {
+    if (!_checkPlaybackResult(
+      ret,
+      from: 'play3dClocked()',
+      preservePitch: preservePitch,
+    )) {
       // Non-blocking failure: nothing is playing, so don't register
       // the zeroed handle against the audio source.
       return ret.newHandle;
@@ -6067,7 +6329,9 @@ interface class SoLoud {
   ///
   /// [volume] 1.0 full volume.
   ///
-  /// [scale] relative playback speed multiplier (1.0 = normal speed).
+  /// [scale] relative playback speed multiplier (1.0 = normal speed). Below
+  /// 0.05, 0 and negative values included, it is 0.05, as with
+  /// [setRelativePlaySpeed].
   ///
   /// [looping] whether the sound should loop when reaching the end.
   ///
@@ -6081,6 +6345,10 @@ interface class SoLoud {
   /// [loopingEndOffsetAt] optional exact frame offset to loop before.
   /// Note: frame offset looping and Duration-based looping are mutually
   /// exclusive.
+  ///
+  /// [preservePitch] if not `null`, the sound keeps its pitch from its first
+  /// sample: its speed changes how long it lasts and not its pitch, with
+  /// this mode (see [play]). The Doppler effect still changes the pitch.
   ///
   /// [repeatEvery] if given, the sound starts again every that long until
   /// the returned handle is stopped, as in [playScheduled] (see its
@@ -6105,6 +6373,10 @@ interface class SoLoud {
   ///
   /// Throws [SoLoudFileNotFoundException] if [sound] streams from a file
   /// ([LoadMode.disk]) that has been deleted or moved since it was loaded.
+  ///
+  /// Throws [SoLoudOutOfMemoryException] if the buffers for [preservePitch]
+  /// could not be allocated, or the copies of the music mode would not fit
+  /// in their room (see [setPreservePitch]): the sound does not play.
   ///
   /// Throws [ArgumentError] if [repeatEvery] is zero or negative, or is given
   /// together with [looping].
@@ -6144,6 +6416,7 @@ interface class SoLoud {
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
     Duration? repeatEvery,
+    PreservePitchMode? preservePitch,
   }) {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
@@ -6189,12 +6462,17 @@ interface class SoLoud {
       loopingStartOffsetAt: loopingStartOffsetAt,
       loopingEndOffsetAt: loopingEndOffsetAt,
       repeatEvery: repeatEvery,
+      preservePitch: preservePitch,
     );
 
     if (repeatEvery != null) {
       _throwRepeatError(ret.error, repeatEvery, from: 'play3dScheduled()');
     }
-    if (!_checkPlaybackResult(ret, from: 'play3dScheduled()')) {
+    if (!_checkPlaybackResult(
+      ret,
+      from: 'play3dScheduled()',
+      preservePitch: preservePitch,
+    )) {
       // Non-blocking failure: nothing is playing, so don't register
       // the zeroed handle against the audio source.
       return ret.newHandle;
@@ -7060,9 +7338,13 @@ interface class SoLoud {
   /// [PlayerErrors.maxActiveVoiceCountReached] is non-blocking by design: it
   /// is logged and reported as "not started", but it is never thrown. Every
   /// other error is thrown.
+  ///
+  /// A voice played with [preservePitch] that does not keep its pitch is not
+  /// an error: a warning goes to the log.
   bool _checkPlaybackResult(
-    ({PlayerErrors error, SoundHandle newHandle}) ret, {
+    ({PlayerErrors error, SoundHandle newHandle, bool preservesPitch}) ret, {
     required String from,
+    PreservePitchMode? preservePitch,
   }) {
     _logPlayerError(ret.error, from: from);
     if (ret.error == PlayerErrors.maxActiveVoiceCountReached) {
@@ -7079,6 +7361,13 @@ interface class SoLoud {
       // address a voice.
       _log.severe(() => '$from: no valid handle was returned');
       throw const SoLoudFailedToStartPlaybackCppException();
+    }
+    if (preservePitch != null && !ret.preservesPitch) {
+      _log.warning(
+        '$from: preservePitch has no effect on this sound (a realtime '
+        'stream, a custom audio source, or a sample rate below 8 kHz or '
+        'above 192 kHz): its speed changes its pitch',
+      );
     }
     return true;
   }

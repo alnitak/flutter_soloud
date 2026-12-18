@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-volume-pan
-version: 7
+version: 10
 description: Teaches volume, pan, fade, oscillator, and scheduled-stop control in the flutter_soloud package, including the handle-based model, setPanAbsolute, getApproximateVolume for VU meters, and the limiter filter as the anti-clipping tool. Use when the user asks to change a sound's volume, pan a sound left/right, fade music in or out, crossfade two tracks, duck music under dialogue, stop a sound without a click, add tremolo/auto-pan/siren effects, build a VU meter, or stop clipping when many sounds play at once, or when code changes volume from a Timer or animation ticks.
 ---
 
@@ -76,7 +76,9 @@ longer playing the per-handle calls do nothing:
   `to` is), so a fade-out needs no separate `scheduleStop`.
 - `void fadePan(SoundHandle handle, double to, Duration time)`
 - `void fadeRelativePlaySpeed(SoundHandle handle, double to, Duration time)` —
-  ramps playback speed (and pitch, since SoLoud resamples).
+  ramps playback speed (and pitch, since SoLoud resamples, unless the voice
+  keeps its pitch: `preservePitch` on its play or `setPreservePitch`, see
+  **flutter-soloud-playback**).
 - `void fadeGlobalVolume(double to, Duration time)`
 
 Oscillators (signature: `(handle, from, to, Duration time)` — `time` is the
@@ -139,7 +141,7 @@ rewrite working code, and do not propose it when the simpler call is enough.
 | `stop()` on a sound that is still loud (click/pop), or `Future.delayed` + `stop` | `stop(handle, fadeOut: const Duration(milliseconds: 20))`; for a fade-out that is heard, `fadeVolume(handle, 0, d, thenStop: true)`; when the end must fall on an exact time, `fadeScheduled(handle, atTime, 0, d, thenStop: true)` from **flutter-soloud-scheduling** | The level reaches zero before the voice stops, so there is no click, and the stop is timed by the engine, not by a Dart timer. |
 | Switching music tracks (menu to level, calm to combat) with `stop` + `play` | Crossfade: `play(next, volume: 0, looping: true)`, `fadeVolume(next, 1, d)`, then `fadeVolume(current, 0, d, thenStop: true)` | A smooth transition with two engine-side ramps; both tracks play during `d`, so it takes two voices for that time. |
 | Tremolo, auto-pan, a siren or alarm wobble, vibrato written as a Dart loop | `oscillateVolume`, `oscillatePan`, `oscillateRelativePlaySpeed` (`from`, `to`, period) | The oscillation runs in the engine with no per-frame Dart calls; it keeps going until a new set/fade call on that parameter. |
-| Slow-motion, power-down or "tape stop" effects stepping `setRelativePlaySpeed` from a timer | `fadeRelativePlaySpeed(handle, to, time)` | A smooth pitch/speed glide; speed and pitch change together (for pitch alone see `pitchShiftFilter` in **flutter-soloud-filters**). |
+| Slow-motion, power-down or "tape stop" effects stepping `setRelativePlaySpeed` from a timer | `fadeRelativePlaySpeed(handle, to, time)` | A smooth pitch/speed glide; speed and pitch change together (for pitch alone see `pitchShiftFilter` in **flutter-soloud-filters**; for the speed alone, `preservePitch` on the play, **flutter-soloud-playback**). |
 | Every `play()` volume lowered by hand because many simultaneous sounds distort | `SoLoud.instance.filters.limiterFilter.activate()`. **flutter-soloud-filters** | Caps the mixed output so it does not clip; single sounds keep their level. |
 | Separate music / SFX / voice sliders done by looping over handles or scaling each `play()` volume | A mixing bus per category and one `setVolume` / `fadeVolume` on the bus handle. **flutter-soloud-mixing-bus**. `setGlobalVolume` for the master slider | One fader per category, also for sounds started later. |
 | Pan and volume computed by hand every frame from an object's world position | `play3d` with attenuation and a listener. **flutter-soloud-3d-audio** | The engine computes panning, distance falloff and Doppler from positions. For a simple left/right placement `pan:` at play time is enough. |
@@ -172,9 +174,11 @@ rewrite working code, and do not propose it when the simpler call is enough.
   `stop()`/`scheduleStop()`.
 - **`getApproximateVolume` returns 0 forever** if visualization was never
   enabled — it reads the same analysis buffers as the waveform/FFT feature.
-- **`setRelativePlaySpeed(handle, 0)`** is undefined behavior (likely crash);
-  the lower bound is silently clamped to `0.05`. Same applies to
-  `fadeRelativePlaySpeed` / `oscillateRelativePlaySpeed` targets.
+- **The speed stops at `0.05`.** `setRelativePlaySpeed`,
+  `fadeRelativePlaySpeed`, `oscillateRelativePlaySpeed` and the `scale` of
+  the `play*` methods silently raise a lower value, `0` and negative ones
+  included, to `0.05`. A fade to `0` (a "tape stop") ends with the voice
+  still playing at `0.05`: stop it (`scheduleStop`) when the fade ends.
 - **Max voice count is 16 by default.** Extra `play()` calls steal the oldest
   unprotected voice of the same sound (or are dropped with a log warning — no
   exception),

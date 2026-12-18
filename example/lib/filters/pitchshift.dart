@@ -30,8 +30,7 @@ import 'package:material_ui/material_ui.dart';
 
 // ```
 
-/// Use the filter globally or attached to the sound. Filters for single sounds
-/// are not supported in the Web platform.
+/// Use the filter globally or attached to the sound.
 const bool useGlobalFilter = true;
 
 void main() async {
@@ -71,37 +70,97 @@ class PitchShift extends StatefulWidget {
 }
 
 class _PitchShiftState extends State<PitchShift> {
-  final timeStretching = ValueNotifier<double>(1);
   final playSpeed = ValueNotifier<double>(1);
+  final preservePitch = ValueNotifier<bool>(false);
+  final preservePitchMode = ValueNotifier<PreservePitchMode>(
+    PreservePitchMode.speech,
+  );
   final wet = ValueNotifier<double>(1);
   final shift = ValueNotifier<double>(1);
   final semitones = ValueNotifier<int>(0);
 
+  /// The sounds of the play voice and play music buttons.
+  AudioSource? voice;
+  AudioSource? music;
+
+  /// The sound playing, the voice or the music.
   AudioSource? sound;
   SoundHandle? soundHandle;
 
   @override
   void initState() {
     super.initState();
+    unawaited(loadSounds());
+  }
+
+  Future<void> loadSounds() async {
     try {
-      SoLoud.instance
-          // .loadAsset('assets/audio/8_bit_mentality.mp3')
-          .loadAsset('assets/audio/IveSeenThings.mp3')
-          .then((value) async {
-        sound = value;
-
-        /// Add the filter to this sound handle before playing it.
-        if (useGlobalFilter) {
-          SoLoud.instance.filters.pitchShiftFilter.activate();
-        } else {
-          sound!.filters.pitchShiftFilter.activate();
-        }
-
-        /// start playing.
-        soundHandle = SoLoud.instance.play(sound!, looping: true);
-      });
-    } catch (e) {
+      voice = await SoLoud.instance.loadAsset(
+        'assets/audio/IveSeenThings.mp3',
+      );
+      music = await SoLoud.instance.loadAsset(
+        'assets/audio/8_bit_mentality.mp3',
+      );
+    } on Exception catch (e) {
       debugPrint(e.toString());
+      return;
+    }
+    if (!mounted) return;
+
+    /// Add the filter before playing the sound (the filter of a single
+    /// sound is added by playSound()).
+    if (useGlobalFilter) {
+      SoLoud.instance.filters.pitchShiftFilter.activate();
+    }
+
+    /// start playing.
+    playSound(voice);
+  }
+
+  /// Plays [next] from its start in place of the sound playing, at the same
+  /// speed, keeping the pitch with the mode chosen while the switch is on,
+  /// and with the same filter settings.
+  void playSound(AudioSource? next) {
+    /// Not loaded yet.
+    if (next == null) return;
+    final previous = sound;
+    sound = next;
+    double? previousShift;
+    double? previousWet;
+    if (useGlobalFilter) {
+      if (soundHandle != null) {
+        unawaited(
+          SoLoud.instance.stop(
+            soundHandle!,
+            fadeOut: const Duration(milliseconds: 20),
+          ),
+        );
+      }
+    } else {
+      /// The filter of a single sound is added before it plays: move it,
+      /// with its settings, to the next sound. After Deactivate nothing
+      /// plays until Activate.
+      if (previous != null) {
+        final ps = previous.filters.pitchShiftFilter;
+        if (!ps.isActive) return;
+        previousShift = ps.shift(soundHandle: soundHandle).value;
+        previousWet = ps.wet(soundHandle: soundHandle).value;
+        unawaited(SoLoud.instance.stop(soundHandle!));
+        ps.deactivate();
+      }
+      next.filters.pitchShiftFilter.activate();
+    }
+
+    soundHandle = SoLoud.instance.play(
+      next,
+      looping: true,
+      scale: playSpeed.value,
+      preservePitch: preservePitch.value ? preservePitchMode.value : null,
+    );
+    if (previousShift != null && previousWet != null) {
+      final ps = next.filters.pitchShiftFilter;
+      ps.shift(soundHandle: soundHandle).value = previousShift;
+      ps.wet(soundHandle: soundHandle).value = previousWet;
     }
   }
 
@@ -109,6 +168,29 @@ class _PitchShiftState extends State<PitchShift> {
   void dispose() {
     SoLoud.instance.deinit();
     super.dispose();
+  }
+
+  /// Sets the shift slider, and the shift of the filter and the semitones
+  /// slider while the filter is active (after Deactivate there is no filter
+  /// to set).
+  void setShift(double value) {
+    shift.value = value;
+    final double semis;
+    if (useGlobalFilter) {
+      final ps = SoLoud.instance.filters.pitchShiftFilter;
+      if (!ps.isActive) return;
+      ps.shift.value = value;
+      semis = ps.semitones.value;
+    } else {
+      final ps = sound!.filters.pitchShiftFilter;
+      if (!ps.isActive) return;
+      ps.shift(soundHandle: soundHandle).value = value;
+      semis = ps.semitones(soundHandle: soundHandle).value;
+    }
+
+    /// Changing the shift value also changes the semitones.
+    final range = SoLoud.instance.filters.pitchShiftFilter.querySemitones;
+    semitones.value = semis.toInt().clamp(range.min.toInt(), range.max.toInt());
   }
 
   @override
@@ -128,56 +210,21 @@ class _PitchShiftState extends State<PitchShift> {
                   ),
                   const SizedBox(height: 32),
 
-                  /// Play Speed without changing the pitch.
-                  ValueListenableBuilder<double>(
-                    valueListenable: timeStretching,
-                    builder: (_, ts, __) {
-                      return Row(
-                        children: [
-                          Text('time stretching: ${ts.toStringAsFixed(2)}'),
-                          Expanded(
-                            child: Slider.adaptive(
-                              min: 0.35,
-                              max: 5,
-                              value: ts,
-                              onChanged: (value) {
-                                if (soundHandle == null) return;
-                                timeStretching.value = value;
-                                playSpeed.value = value;
-                                if (useGlobalFilter) {
-                                  /// Using the filter for global, its possible
-                                  /// to set manually the relative play speed
-                                  /// and then set the shift relatively to
-                                  /// the speed. The relation between speed and
-                                  /// shift is shift = 1 / speed.
-                                  /// But this implies that the shift is
-                                  /// applied to all the sounds playing.
-
-                                  // Adjust the play speed
-                                  SoLoud.instance.setRelativePlaySpeed(
-                                    soundHandle!,
-                                    value,
-                                  );
-
-                                  // Adjust the pitchShift relatively to the
-                                  // speed. The relation between speed and shift
-                                  // is shift = 1 / speed.
-                                  shift.value = 1 / value;
-                                  SoLoud.instance.filters.pitchShiftFilter.shift
-                                      .value = shift.value;
-                                } else {
-                                  /// Using the filter for a single sound, its
-                                  /// possible to use the provided `timeStretch`
-                                  /// method.
-                                  sound!.filters.pitchShiftFilter
-                                      .timeStretch(soundHandle!, value);
-                                }
-                              },
-                            ),
-                          ),
-                        ],
-                      );
-                    },
+                  /// The sound to play: a voice, for the speech mode, or
+                  /// music, for the music mode.
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    spacing: 24,
+                    children: [
+                      OutlinedButton(
+                        onPressed: () => playSound(voice),
+                        child: const Text('play voice'),
+                      ),
+                      OutlinedButton(
+                        onPressed: () => playSound(music),
+                        child: const Text('play music'),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 32),
 
@@ -199,6 +246,73 @@ class _PitchShiftState extends State<PitchShift> {
                                     .setRelativePlaySpeed(soundHandle!, value);
                               },
                             ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+
+                  /// The speed keeps the pitch, with no filter: the speech
+                  /// mode is made for speech, the music mode for music.
+                  ValueListenableBuilder<bool>(
+                    valueListenable: preservePitch,
+                    builder: (_, preserve, __) {
+                      return Row(
+                        children: [
+                          const Text('speed keeps the pitch'),
+                          Switch.adaptive(
+                            value: preserve,
+                            onChanged: (value) {
+                              if (soundHandle == null) return;
+                              preservePitch.value = value;
+                              SoLoud.instance.setPreservePitch(
+                                soundHandle!,
+                                value ? preservePitchMode.value : null,
+                              );
+                            },
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+
+                  /// The mode, and the algorithm that keeps the pitch with it.
+                  ValueListenableBuilder<PreservePitchMode>(
+                    valueListenable: preservePitchMode,
+                    builder: (_, mode, __) {
+                      return Column(
+                        spacing: 8,
+                        children: [
+                          SegmentedButton<PreservePitchMode>(
+                            segments: const [
+                              ButtonSegment(
+                                value: PreservePitchMode.speech,
+                                label: Text('speech'),
+                              ),
+                              ButtonSegment(
+                                value: PreservePitchMode.music,
+                                label: Text('music'),
+                              ),
+                            ],
+                            selected: {mode},
+                            onSelectionChanged: (selected) {
+                              preservePitchMode.value = selected.first;
+                              if (soundHandle == null || !preservePitch.value) {
+                                return;
+                              }
+                              SoLoud.instance.setPreservePitch(
+                                soundHandle!,
+                                selected.first,
+                              );
+                            },
+                          ),
+                          Text(
+                            switch (mode) {
+                              PreservePitchMode.speech =>
+                                'speech mode uses Sonic',
+                              PreservePitchMode.music =>
+                                'music mode uses Signalsmith Stretch',
+                            },
                           ),
                         ],
                       );
@@ -255,45 +369,7 @@ class _PitchShiftState extends State<PitchShift> {
                                 if (soundHandle == null || sound == null) {
                                   return;
                                 }
-                                shift.value = value;
-                                if (useGlobalFilter) {
-                                  SoLoud.instance.filters.pitchShiftFilter.shift
-                                      .value = value;
-                                } else {
-                                  sound!.filters.pitchShiftFilter
-                                      .shift(soundHandle: soundHandle)
-                                      .value = value;
-                                }
-
-                                /// Changing the shift value also changes the
-                                /// semitones. Update the semitones slider.
-                                if (useGlobalFilter) {
-                                  semitones.value = SoLoud.instance.filters
-                                      .pitchShiftFilter.semitones.value
-                                      .toInt()
-                                      .clamp(
-                                        SoLoud.instance.filters.pitchShiftFilter
-                                            .querySemitones.min
-                                            .toInt(),
-                                        SoLoud.instance.filters.pitchShiftFilter
-                                            .querySemitones.max
-                                            .toInt(),
-                                      );
-                                } else {
-                                  semitones.value = sound!
-                                      .filters.pitchShiftFilter
-                                      .semitones(soundHandle: soundHandle)
-                                      .value
-                                      .toInt()
-                                      .clamp(
-                                        SoLoud.instance.filters.pitchShiftFilter
-                                            .querySemitones.min
-                                            .toInt(),
-                                        SoLoud.instance.filters.pitchShiftFilter
-                                            .querySemitones.max
-                                            .toInt(),
-                                      );
-                                }
+                                setShift(value);
                               },
                             ),
                           ),
@@ -421,12 +497,12 @@ class _PitchShiftState extends State<PitchShift> {
                                 );
                           }
 
-                          /// Restore shift
+                          /// Restore shift, on the filter that faded it
+                          /// (global or of the sound) if it is still active.
                           Future.delayed(const Duration(milliseconds: 1500),
                               () {
-                            sound!.filters.pitchShiftFilter
-                                .shift(soundHandle: soundHandle)
-                                .value = 1;
+                            if (!mounted) return;
+                            setShift(1);
                           });
                         },
                         child: const Text('Fade shift'),
@@ -457,10 +533,14 @@ class _PitchShiftState extends State<PitchShift> {
                             /// playing it.
                             sound!.filters.pitchShiftFilter.activate();
 
-                            /// start playing.
+                            /// start playing, keeping the pitch from the first
+                            /// sample when it is asked.
                             soundHandle = SoLoud.instance.play(
                               sound!,
                               looping: true,
+                              preservePitch: preservePitch.value
+                                  ? preservePitchMode.value
+                                  : null,
                             );
                           }
                         },

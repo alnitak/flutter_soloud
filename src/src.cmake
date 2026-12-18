@@ -40,6 +40,7 @@ set (TARGET_HEADERS
 	${HEADER_PATH}/soloud_lofifilter.h
 	${HEADER_PATH}/soloud_misc.h
 	${HEADER_PATH}/soloud_monotone.h
+	${HEADER_PATH}/soloud_musicstretch.h
 	${HEADER_PATH}/soloud_noise.h
 	${HEADER_PATH}/soloud_openmpt.h
 	${HEADER_PATH}/soloud_queue.h
@@ -48,6 +49,7 @@ set (TARGET_HEADERS
 	${HEADER_PATH}/soloud_speech.h
 	${HEADER_PATH}/soloud_tedsid.h
 	${HEADER_PATH}/soloud_thread.h
+	${HEADER_PATH}/soloud_timestretch.h
 	${HEADER_PATH}/soloud_vic.h
 	${HEADER_PATH}/soloud_vizsn.h
 	${HEADER_PATH}/soloud_wav.h
@@ -78,8 +80,10 @@ set (CORE_SOURCES
 	${CORE_PATH}/soloud_file.cpp
 	${CORE_PATH}/soloud_filter.cpp
 	${CORE_PATH}/soloud_misc.cpp
+	${CORE_PATH}/soloud_musicstretch.cpp
 	${CORE_PATH}/soloud_queue.cpp
 	${CORE_PATH}/soloud_thread.cpp
+	${CORE_PATH}/soloud_timestretch.cpp
 )
 
 

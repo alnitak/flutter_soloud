@@ -41,6 +41,11 @@ public:
   virtual result rewind();
   virtual bool hasEnded();
   virtual ~BufferStreamInstance();
+  // A stream of BufferType::AUTO takes its format from the decoded data,
+  // again after every reset.
+  virtual bool takesFormatFromData();
+  // The format the first decode found, which getAudio() takes.
+  virtual bool dataFormat(float &aSamplerate, unsigned int &aChannels);
   // ###### flutter_soloud local patch (retroactive re-mix) ######
   // PRESERVED streams keep the whole decoded buffer, so the consumption state
   // is exactly mOffset and the voice can be re-mixed. RELEASED streams discard

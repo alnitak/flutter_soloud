@@ -30,7 +30,8 @@ cd "$REPO_ROOT"
 SANITIZER=()
 OUT="${TMPDIR:-/tmp}/play_filter_race_test"
 if [ "$1" == "--asan" ]; then
-    SANITIZER=(-fsanitize=address -fno-omit-frame-pointer -g -O1)
+    . test/support/asan_flags.sh
+    SANITIZER=("${ASAN_FLAGS[@]}")
     OUT="${OUT}_asan"
     shift
 elif [ "$1" == "--tsan" ]; then

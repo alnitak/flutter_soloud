@@ -116,6 +116,23 @@ namespace SoLoud
 	typedef result (*soloudResultFunction)(Soloud *aSoloud);
 	typedef unsigned int handle;
 	typedef double time;
+
+	// ###### flutter_soloud local patch (birth stretch) ######
+	// Asks a play for a voice born with its pitch kept: its time stretch is
+	// on from its first sample, as if setPreservePitch(handle, true, mMode)
+	// had run before it. The play sets mResult: SO_NO_ERROR, NOT_IMPLEMENTED
+	// when the voice cannot keep its pitch (it plays, and its speed changes
+	// its pitch), OUT_OF_MEMORY or INVALID_PARAMETER when it makes no voice
+	// because of the request. A source that takes its format from its data
+	// counts the one its data has; without data yet, it keeps its pitch
+	// once its data has a format the stretch supports (SO_NO_ERROR). A play
+	// of a bus that is not playing leaves it as it is.
+	struct PreservePitchRequest
+	{
+		// TimeStretch::SPEECH or TimeStretch::MUSIC.
+		unsigned int mMode;
+		result mResult;
+	};
 };
 
 namespace SoLoud
@@ -466,14 +483,16 @@ namespace SoLoud
 
 		// Start playing a sound. Returns voice handle, which can be ignored or used to alter the playing sound's parameters. Negative volume means to use default.
 		// aLoopStartOffset / aLoopEndOffset: optional exact frame offsets (-1 = inactive / use aLoopPoint/aLoopEndPoint).
-		handle play(AudioSource &aSound, float aVolume = -1.0f, float aPan = 0.0f, bool aPaused = 0, unsigned int aBus = 0);
+		// ###### flutter_soloud local patch (birth stretch) ######
+		// aPreservePitch (here, in the other plays and in those of Bus): when not NULL, the voice is born with its pitch kept (see PreservePitchRequest).
+		handle play(AudioSource &aSound, float aVolume = -1.0f, float aPan = 0.0f, bool aPaused = 0, unsigned int aBus = 0, PreservePitchRequest *aPreservePitch = NULL);
 		// Start playing a sound delayed in relation to other sounds called via this function. Negative volume means to use default.
 		// aRepeatEvery (here, in playScheduled and in their 3d versions): if greater than zero, the voice starts the sound again every that many seconds, without cutting the passes that still sound, until it is stopped, and does not loop. Only a source that holds its decoded data repeats (a Wav, a preserved BufferStream with all its data; see AudioSource::checkRepeat): the call returns 0 for another source, or for a period the sound cannot keep.
-		handle playClocked(time aSoundTime, AudioSource &aSound, float aVolume = -1.0f, float aPan = 0.0f, unsigned int aBus = 0, float aScale = 1.0f, bool aLooping = false, time aLoopPoint = 0.0, time aLoopEndPoint = 0.0, long long aLoopStartOffset = -1, long long aLoopEndOffset = -1, time aRepeatEvery = 0.0);
+		handle playClocked(time aSoundTime, AudioSource &aSound, float aVolume = -1.0f, float aPan = 0.0f, unsigned int aBus = 0, float aScale = 1.0f, bool aLooping = false, time aLoopPoint = 0.0, time aLoopEndPoint = 0.0, long long aLoopStartOffset = -1, long long aLoopEndOffset = -1, time aRepeatEvery = 0.0, PreservePitchRequest *aPreservePitch = NULL);
 		// Start playing a 3d audio source
-		handle play3d(AudioSource &aSound, float aPosX, float aPosY, float aPosZ, float aVelX = 0.0f, float aVelY = 0.0f, float aVelZ = 0.0f, float aVolume = 1.0f, bool aPaused = 0, unsigned int aBus = 0, float aScale = 1.0f, bool aLooping = false, time aLoopPoint = 0.0, time aLoopEndPoint = 0.0, long long aLoopStartOffset = -1, long long aLoopEndOffset = -1);
+		handle play3d(AudioSource &aSound, float aPosX, float aPosY, float aPosZ, float aVelX = 0.0f, float aVelY = 0.0f, float aVelZ = 0.0f, float aVolume = 1.0f, bool aPaused = 0, unsigned int aBus = 0, float aScale = 1.0f, bool aLooping = false, time aLoopPoint = 0.0, time aLoopEndPoint = 0.0, long long aLoopStartOffset = -1, long long aLoopEndOffset = -1, PreservePitchRequest *aPreservePitch = NULL);
 		// Start playing a 3d audio source, delayed in relation to other sounds called via this function.
-		handle play3dClocked(time aSoundTime, AudioSource &aSound, float aPosX, float aPosY, float aPosZ, float aVelX = 0.0f, float aVelY = 0.0f, float aVelZ = 0.0f, float aVolume = 1.0f, unsigned int aBus = 0, float aScale = 1.0f, bool aLooping = false, time aLoopPoint = 0.0, time aLoopEndPoint = 0.0, long long aLoopStartOffset = -1, long long aLoopEndOffset = -1, time aRepeatEvery = 0.0);
+		handle play3dClocked(time aSoundTime, AudioSource &aSound, float aPosX, float aPosY, float aPosZ, float aVelX = 0.0f, float aVelY = 0.0f, float aVelZ = 0.0f, float aVolume = 1.0f, unsigned int aBus = 0, float aScale = 1.0f, bool aLooping = false, time aLoopPoint = 0.0, time aLoopEndPoint = 0.0, long long aLoopStartOffset = -1, long long aLoopEndOffset = -1, time aRepeatEvery = 0.0, PreservePitchRequest *aPreservePitch = NULL);
 		// Calculate the delay in samples for a clocked play call. Maps the caller's "physics time" to the output sample timeline using a persistent anchor, so sounds can be scheduled with sample accuracy across output buffers. Used internally by playClocked and play3dClocked.
 		unsigned int getClockedDelaySamples(time aSoundTime);
 		// Reset the clocked play anchor to the state as if no playClocked/play3dClocked call was ever made. The next clocked play will anchor the caller's clock to the audio clock again.
@@ -509,9 +528,9 @@ namespace SoLoud
 		// aLoopStartOffset / aLoopEndOffset: optional exact frame offsets (-1 = inactive / use aLoopPoint/aLoopEndPoint).
 		// ###### flutter_soloud local patch (fade in) ######
 		// aFadeIn (here and in play3dScheduled): if greater than zero, the voice starts from silence and reaches its gain over that many seconds, counted from its first sample. The ramp is the declick gain of the voice, not its volume.
-		handle playScheduled(time aEngineTime, AudioSource &aSound, float aVolume = -1.0f, float aPan = 0.0f, unsigned int aBus = 0, float aScale = 1.0f, bool aLooping = false, time aLoopPoint = 0.0, time aLoopEndPoint = 0.0, long long aLoopStartOffset = -1, long long aLoopEndOffset = -1, time aRepeatEvery = 0.0, time aFadeIn = 0.0);
+		handle playScheduled(time aEngineTime, AudioSource &aSound, float aVolume = -1.0f, float aPan = 0.0f, unsigned int aBus = 0, float aScale = 1.0f, bool aLooping = false, time aLoopPoint = 0.0, time aLoopEndPoint = 0.0, long long aLoopStartOffset = -1, long long aLoopEndOffset = -1, time aRepeatEvery = 0.0, time aFadeIn = 0.0, PreservePitchRequest *aPreservePitch = NULL);
 		// Start playing a 3d audio source at an absolute engine time (see getEngineTime), with sample accuracy.
-		handle play3dScheduled(time aEngineTime, AudioSource &aSound, float aPosX, float aPosY, float aPosZ, float aVelX = 0.0f, float aVelY = 0.0f, float aVelZ = 0.0f, float aVolume = 1.0f, unsigned int aBus = 0, float aScale = 1.0f, bool aLooping = false, time aLoopPoint = 0.0, time aLoopEndPoint = 0.0, long long aLoopStartOffset = -1, long long aLoopEndOffset = -1, time aRepeatEvery = 0.0, time aFadeIn = 0.0);
+		handle play3dScheduled(time aEngineTime, AudioSource &aSound, float aPosX, float aPosY, float aPosZ, float aVelX = 0.0f, float aVelY = 0.0f, float aVelZ = 0.0f, float aVolume = 1.0f, unsigned int aBus = 0, float aScale = 1.0f, bool aLooping = false, time aLoopPoint = 0.0, time aLoopEndPoint = 0.0, long long aLoopStartOffset = -1, long long aLoopEndOffset = -1, time aRepeatEvery = 0.0, time aFadeIn = 0.0, PreservePitchRequest *aPreservePitch = NULL);
 		// Calculate the delay in samples for a scheduled play call. Maps an absolute engine time to the output sample timeline. Used internally by playScheduled and play3dScheduled.
 		unsigned int getScheduledDelaySamples(time aEngineTime);
 		// Start playing a sound without any panning. It will be played at full volume.
@@ -633,6 +652,10 @@ namespace SoLoud
 		bool isValidVoiceHandle(handle aVoiceHandle);
 		// Get current relative play speed.
 		float getRelativePlaySpeed(handle aVoiceHandle);
+		// ###### flutter_soloud local patch (time stretch) ######
+		// Whether the relative play speed of the voice keeps its pitch: see
+		// setPreservePitch(). False for a voice it has no effect on.
+		bool getPreservePitch(handle aVoiceHandle);
 		// Get current post-clip scaler value.
 		float getPostClipScaler() const;
 		// Get the current main resampler
@@ -686,6 +709,31 @@ namespace SoLoud
 		void setPauseAll(bool aPause);
 		// Set the relative play speed
 		result setRelativePlaySpeed(handle aVoiceHandle, float aSpeed);
+		// ###### flutter_soloud local patch (time stretch) ######
+		// Makes the relative play speed of the voice change its duration
+		// only, and keep its pitch, or, with false, change both again. aMode
+		// is the algorithm (TimeStretch::Mode): 0, a time stretch made for
+		// speech; 1, one made for music (MusicStretch), for the format the
+		// voice has when it is set; another format the source takes later
+		// keeps the speech algorithm. A new mode on a voice that keeps its
+		// pitch takes over without a gap from speech to music, and from
+		// music to speech after 5 ms faded out and 5 ms faded in. The
+		// Doppler effect still changes the pitch. Not retroactive. Allocates
+		// outside the audio mutex, so never from the audio thread: with the
+		// render-ahead ring, also the snapshots the checkpoints take of a
+		// MusicStretch. Returns NOT_IMPLEMENTED, and leaves the voice as it
+		// is, for a voice it has no effect on: a bus, a source that writes
+		// into the mix directly (REALTIME_DIRECT), or a format under 8 kHz or
+		// over 192 kHz; INVALID_PARAMETER for an invalid handle or an aMode
+		// that is neither; OUT_OF_MEMORY. For a source that takes its format
+		// from its data the format is the one its data has, which the voice
+		// takes with its next read. Without data yet, as after a reset of a
+		// stream, the call returns SO_NO_ERROR: while its data has a format
+		// under 8 kHz or over 192 kHz, the switch has no effect, and
+		// getPreservePitch() returns false. setSamplerate() on a voice whose
+		// stretch is in use drops what the stretch holds, about 30 ms of the
+		// source (125 ms with music).
+		result setPreservePitch(handle aVoiceHandle, bool aPreserve, unsigned int aMode = 0);
 		// Set the voice protection state
 		void setProtectVoice(handle aVoiceHandle, bool aProtect);
 		// Set the sample rate
@@ -1141,6 +1189,86 @@ namespace SoLoud
 		void mixBus_internal(float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize, float *aScratch, unsigned int aBus, float aSamplerate, unsigned int aChannels, unsigned int aResampler);
 		// Fill a source block while enforcing its optional loop end point.
 		unsigned int readSourceSamples_internal(AudioSourceInstance *aVoice, float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize);
+		// ###### flutter_soloud local patch (time stretch) ######
+		// The block the mixer resamples for the voice in slot aVoice: its
+		// source, through its time stretch when it has one in use. Reads
+		// nothing from a source that has ended (and does not loop), but
+		// still gives what the time stretch holds.
+		unsigned int readVoiceSamples_internal(unsigned int aVoice, float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize);
+		// Whether the voice in slot aVoice has to be read: its source has not
+		// ended, it loops, or its time stretch still holds audio.
+		bool voiceHasSamples_internal(unsigned int aVoice) const;
+		// The frames of the last block read for the voice that the
+		// resampler has not played yet. With aInBuses, for a voice played
+		// through a bus, also those of its output that the bus that mixed
+		// it has not played yet, or has played into a bus that has not
+		// (each bus up to the main mix): they play as they were mixed,
+		// whatever the voice does now, so a change of speed (which changes
+		// how far the mixer moves the position for each) concerns them, and
+		// a turn of the switch (which changes how the voice is read from
+		// now on) does not.
+		double unplayedFrames_internal(const AudioSourceInstance *aVoice, bool aInBuses);
+		// setPreservePitch() for one voice (not a group).
+		result setVoicePreservePitch_internal(handle aVoiceHandle, bool aPreserve, unsigned int aMode);
+		// Turns on the time stretch the voice in slot aVoice already has.
+		// Does not allocate.
+		result enableTimeStretch_internal(unsigned int aVoice);
+		// Sets the algorithm of the time stretch the voice in slot aVoice
+		// already has, and turns it on. Does not allocate. aMusicChanged:
+		// the stretch has just taken another MusicStretch, which changes
+		// what the voice plays as another mode does.
+		result setTimeStretchMode_internal(unsigned int aVoice, unsigned int aMode, bool aMusicChanged);
+		// Whether the voice in slot aVoice keeps its pitch, as
+		// getPreservePitch() reads it: the switch is on, and the stretch
+		// gives the speed. For a source that takes its format from its
+		// data: the stretch supports the format its data has, which the
+		// voice takes with its next read, or the source has no data yet.
+		bool keepsPitch_internal(unsigned int aVoice);
+		// ###### flutter_soloud local patch (birth stretch) ######
+		// The time stretch of a voice born with its pitch kept, made with the
+		// audio mutex released for the instance a play has made and not
+		// inserted yet, as setPreservePitch() would make it. Sets the result
+		// of the request to NOT_IMPLEMENTED, with nothing made, when the
+		// voice cannot keep its pitch, and to OUT_OF_MEMORY when an
+		// allocation fails.
+		void prepareBirthStretch_internal(BirthStretch &aBirth, AudioSource &aSound, AudioSourceInstance *aInstance);
+		// Takes the audio mutex for a play, which inserts its voice next.
+		// With a request, first prepares its stretch, and with the
+		// render-ahead ring the snapshots of its MusicStretch the spares lack.
+		// Returns with the mutex held; false when the play must make no voice
+		// (the result of the request says why).
+		bool lockAudioMutexForBirth_internal(BirthStretch &aBirth, AudioSource &aSound, AudioSourceInstance *aInstance);
+		// Gives the voice in slot aVoice, just inserted, the stretch
+		// prepared, and turns it on: before the play places it or records
+		// its birth. Does not allocate.
+		void installBirthStretch_internal(BirthStretch &aBirth, unsigned int aVoice);
+		// With the render-ahead ring each checkpoint keeps a snapshot of a
+		// MusicStretch in use, which the audio thread takes from the spares
+		// (mFilterSnapshotSpares) and refills in place: the snapshots of
+		// aMusic's format (aSamplerate, aChannels) the spares lack for
+		// every voice whose stretch has a MusicStretch of that format, and
+		// aMore voices more. Each needs one for each checkpoint, and two
+		// more for the times one changes hands. Those that voices which have
+		// ended still hold are not counted: they come back to the spares too
+		// late for the first captures of a new voice. 0 without the ring.
+		unsigned int missingMusicSnapshots_internal(const MusicStretch &aMusic, float aSamplerate,
+			unsigned int aChannels, unsigned int aMore) const;
+		// How many more snapshots of MusicStretches, of any format, the
+		// spares can keep once every one there is has come back to them
+		// (MUSIC_SNAPSHOT_ROOM in all).
+		unsigned int musicSnapshotRoom_internal() const;
+		// Takes out of the spares, into aOut, up to aMax snapshots of
+		// MusicStretches no voice needs, all of one format: the first of the
+		// spares that has more than one for each checkpoint and two more for
+		// each voice whose stretch has a MusicStretch of it (aMore voices
+		// more for aSamplerate, aChannels), counted as
+		// missingMusicSnapshots_internal() does. Returns how many: 0 when no
+		// format has more.
+		unsigned int takeUnneededMusicSnapshots_internal(float aSamplerate, unsigned int aChannels,
+			unsigned int aMore, FilterStateSnapshot **aOut, unsigned int aMax);
+		// The same, until none is left, and deletes them with the audio mutex
+		// released. Takes the mutex itself.
+		void freeUnneededMusicSnapshots_internal(float aSamplerate, unsigned int aChannels, unsigned int aMore);
 		// Find a free voice, stopping the oldest if no free voice is found.
 		int findFreeVoice_internal();
 		// Converts handle to voice, if the handle is valid. Returns -1 if not.

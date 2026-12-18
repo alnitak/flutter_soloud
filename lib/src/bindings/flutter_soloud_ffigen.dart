@@ -617,6 +617,7 @@ PlayerErrors fadePan(int handle, double to, double time) {
 }
 
 /// Smoothly change a channel's relative play speed over specified time.
+/// A [to] below 0.05, 0 and negative values included, is raised to 0.05.
 @ffi.Native<ffi.UnsignedInt Function(ffi.UnsignedInt, ffi.Float, ffi.Float)>(
   symbol: 'fadeRelativePlaySpeed',
 )
@@ -1044,6 +1045,14 @@ external double getPlayheadTime();
 /// Returns time in seconds
 @ffi.Native<ffi.Double Function(ffi.UnsignedInt)>()
 external double getPosition(int handle);
+
+/// Whether the relative play speed of a sound keeps its pitch: see
+/// setPreservePitch. False for an invalid handle, and for a sound the
+/// switch has no effect on.
+///
+/// [handle] the sound handle.
+@ffi.Native<ffi.Bool Function(ffi.UnsignedInt)>()
+external bool getPreservePitch(int handle);
 
 /// Get a sound's protection state.
 @ffi.Native<ffi.Bool Function(ffi.UnsignedInt)>()
@@ -1623,6 +1632,8 @@ PlayerErrors oscillatePan(int handle, double from, double to, double time) {
 }
 
 /// Set fader to oscillate the relative play speed at specified frequency.
+/// A [from] or [to] below 0.05, 0 and negative values included, is raised
+/// to 0.05.
 @ffi.Native<
   ffi.UnsignedInt Function(ffi.UnsignedInt, ffi.Float, ffi.Float, ffi.Float)
 >(symbol: 'oscillateRelativePlaySpeed')
@@ -2135,6 +2146,114 @@ PlayerErrors play3dScheduled(
   );
 }
 
+/// [play3dClocked], [play3dScheduled] or [play3dRepeating] for a voice that
+/// keeps its pitch when its speed changes, from its first sample: the 3d
+/// version of [playTimedWithPreservePitch], whose parameters it takes.
+///
+/// This additive entry point preserves the ABI of those three.
+@ffi.Native<
+  ffi.UnsignedInt Function(
+    ffi.UnsignedInt,
+    ffi.Bool,
+    ffi.Double,
+    ffi.Double,
+    ffi.UnsignedInt,
+    ffi.Float,
+    ffi.Float,
+    ffi.Float,
+    ffi.Float,
+    ffi.Float,
+    ffi.Float,
+    ffi.Float,
+    ffi.Float,
+    ffi.Bool,
+    ffi.Double,
+    ffi.Double,
+    ffi.Int,
+    ffi.Int,
+    ffi.Double,
+    ffi.Int,
+    ffi.Pointer<ffi.UnsignedInt>,
+    ffi.Pointer<ffi.UnsignedInt>,
+  )
+>(symbol: 'play3dTimedWithPreservePitch')
+external int _play3dTimedWithPreservePitch(
+  int soundHash,
+  bool clocked,
+  double startTime,
+  double duration,
+  int busId,
+  double posX,
+  double posY,
+  double posZ,
+  double velX,
+  double velY,
+  double velZ,
+  double volume,
+  double scale,
+  bool looping,
+  double loopingStartAt,
+  double loopingEndAt,
+  int loopingStartOffsetAt,
+  int loopingEndOffsetAt,
+  double repeatEvery,
+  int preservePitch,
+  ffi.Pointer<ffi.UnsignedInt> handle,
+  ffi.Pointer<ffi.UnsignedInt> preservesPitch,
+);
+
+PlayerErrors play3dTimedWithPreservePitch(
+  int soundHash,
+  bool clocked,
+  double startTime,
+  double duration,
+  int busId,
+  double posX,
+  double posY,
+  double posZ,
+  double velX,
+  double velY,
+  double velZ,
+  double volume,
+  double scale,
+  bool looping,
+  double loopingStartAt,
+  double loopingEndAt,
+  int loopingStartOffsetAt,
+  int loopingEndOffsetAt,
+  double repeatEvery,
+  int preservePitch,
+  ffi.Pointer<ffi.UnsignedInt> handle,
+  ffi.Pointer<ffi.UnsignedInt> preservesPitch,
+) {
+  return PlayerErrors.fromValue(
+    _play3dTimedWithPreservePitch(
+      soundHash,
+      clocked,
+      startTime,
+      duration,
+      busId,
+      posX,
+      posY,
+      posZ,
+      velX,
+      velY,
+      velZ,
+      volume,
+      scale,
+      looping,
+      loopingStartAt,
+      loopingEndAt,
+      loopingStartOffsetAt,
+      loopingEndOffsetAt,
+      repeatEvery,
+      preservePitch,
+      handle,
+      preservesPitch,
+    ),
+  );
+}
+
 /// [play3dWithLoopPoints] with a fade in, see [playWithFadeIn].
 ///
 /// This additive entry point preserves the ABI of [play3dWithLoopPoints].
@@ -2311,6 +2430,107 @@ PlayerErrors play3dWithLoopPoints(
       loopingEndOffsetAt,
       scale,
       handle,
+    ),
+  );
+}
+
+/// [play3dWithFadeIn] for a voice that keeps its pitch when its speed
+/// changes, from its first sample, as with [setPreservePitch] right before
+/// it: see [playWithPreservePitch].
+///
+/// This additive entry point preserves the ABI of [play3d],
+/// [play3dWithLoopPoints] and [play3dWithFadeIn].
+@ffi.Native<
+  ffi.UnsignedInt Function(
+    ffi.UnsignedInt,
+    ffi.UnsignedInt,
+    ffi.Float,
+    ffi.Float,
+    ffi.Float,
+    ffi.Float,
+    ffi.Float,
+    ffi.Float,
+    ffi.Float,
+    ffi.Bool,
+    ffi.Bool,
+    ffi.Double,
+    ffi.Double,
+    ffi.Int,
+    ffi.Int,
+    ffi.Float,
+    ffi.Double,
+    ffi.Int,
+    ffi.Pointer<ffi.UnsignedInt>,
+    ffi.Pointer<ffi.UnsignedInt>,
+  )
+>(symbol: 'play3dWithPreservePitch')
+external int _play3dWithPreservePitch(
+  int soundHash,
+  int busId,
+  double posX,
+  double posY,
+  double posZ,
+  double velX,
+  double velY,
+  double velZ,
+  double volume,
+  bool paused,
+  bool looping,
+  double loopingStartAt,
+  double loopingEndAt,
+  int loopingStartOffsetAt,
+  int loopingEndOffsetAt,
+  double scale,
+  double fadeIn,
+  int preservePitch,
+  ffi.Pointer<ffi.UnsignedInt> handle,
+  ffi.Pointer<ffi.UnsignedInt> preservesPitch,
+);
+
+PlayerErrors play3dWithPreservePitch(
+  int soundHash,
+  int busId,
+  double posX,
+  double posY,
+  double posZ,
+  double velX,
+  double velY,
+  double velZ,
+  double volume,
+  bool paused,
+  bool looping,
+  double loopingStartAt,
+  double loopingEndAt,
+  int loopingStartOffsetAt,
+  int loopingEndOffsetAt,
+  double scale,
+  double fadeIn,
+  int preservePitch,
+  ffi.Pointer<ffi.UnsignedInt> handle,
+  ffi.Pointer<ffi.UnsignedInt> preservesPitch,
+) {
+  return PlayerErrors.fromValue(
+    _play3dWithPreservePitch(
+      soundHash,
+      busId,
+      posX,
+      posY,
+      posZ,
+      velX,
+      velY,
+      velZ,
+      volume,
+      paused,
+      looping,
+      loopingStartAt,
+      loopingEndAt,
+      loopingStartOffsetAt,
+      loopingEndOffsetAt,
+      scale,
+      fadeIn,
+      preservePitch,
+      handle,
+      preservesPitch,
     ),
   );
 }
@@ -2584,6 +2804,110 @@ PlayerErrors playScheduled(
   );
 }
 
+/// [playClocked], [playScheduled] or [playRepeating] for a voice that
+/// keeps its pitch when its speed changes, from its first sample, as with
+/// [setPreservePitch] right before it.
+///
+/// This additive entry point preserves the ABI of those three.
+///
+/// [clocked] whether [startTime] is on the caller's clock, as the
+/// `soundTime` of [playClocked], or on the engine clock, as the `atTime` of
+/// [playScheduled].
+/// [startTime] when the sound starts, in seconds.
+/// [duration] with [clocked] false and greater than zero, the voice is
+/// stopped at [startTime] + [duration].
+/// [repeatEvery] if greater than zero, the voice starts the sound again
+/// every that many seconds, as with [playRepeating]; the looping
+/// parameters are then not used. 0 plays the sound once.
+/// [preservePitch] the PreservePitchMode of the time stretch.
+/// [preservesPitch] pointer to whether the voice keeps its pitch: 0 where
+/// [setPreservePitch] has no effect, which is not an error.
+/// Return [outOfMemory], with no voice, when the time stretch cannot be
+/// allocated, [invalidParameter] for a [preservePitch] that is not a mode,
+/// any other error of the plays, and a new [handle] of this sound.
+@ffi.Native<
+  ffi.UnsignedInt Function(
+    ffi.UnsignedInt,
+    ffi.Bool,
+    ffi.Double,
+    ffi.Double,
+    ffi.UnsignedInt,
+    ffi.Float,
+    ffi.Float,
+    ffi.Float,
+    ffi.Bool,
+    ffi.Double,
+    ffi.Double,
+    ffi.Int,
+    ffi.Int,
+    ffi.Double,
+    ffi.Int,
+    ffi.Pointer<ffi.UnsignedInt>,
+    ffi.Pointer<ffi.UnsignedInt>,
+  )
+>(symbol: 'playTimedWithPreservePitch')
+external int _playTimedWithPreservePitch(
+  int soundHash,
+  bool clocked,
+  double startTime,
+  double duration,
+  int busId,
+  double volume,
+  double pan,
+  double scale,
+  bool looping,
+  double loopingStartAt,
+  double loopingEndAt,
+  int loopingStartOffsetAt,
+  int loopingEndOffsetAt,
+  double repeatEvery,
+  int preservePitch,
+  ffi.Pointer<ffi.UnsignedInt> handle,
+  ffi.Pointer<ffi.UnsignedInt> preservesPitch,
+);
+
+PlayerErrors playTimedWithPreservePitch(
+  int soundHash,
+  bool clocked,
+  double startTime,
+  double duration,
+  int busId,
+  double volume,
+  double pan,
+  double scale,
+  bool looping,
+  double loopingStartAt,
+  double loopingEndAt,
+  int loopingStartOffsetAt,
+  int loopingEndOffsetAt,
+  double repeatEvery,
+  int preservePitch,
+  ffi.Pointer<ffi.UnsignedInt> handle,
+  ffi.Pointer<ffi.UnsignedInt> preservesPitch,
+) {
+  return PlayerErrors.fromValue(
+    _playTimedWithPreservePitch(
+      soundHash,
+      clocked,
+      startTime,
+      duration,
+      busId,
+      volume,
+      pan,
+      scale,
+      looping,
+      loopingStartAt,
+      loopingEndAt,
+      loopingStartOffsetAt,
+      loopingEndOffsetAt,
+      repeatEvery,
+      preservePitch,
+      handle,
+      preservesPitch,
+    ),
+  );
+}
+
 /// [play] with a fade in.
 ///
 /// This additive entry point preserves the ABI of [play].
@@ -2657,6 +2981,94 @@ PlayerErrors playWithFadeIn(
       scale,
       fadeIn,
       handle,
+    ),
+  );
+}
+
+/// [playWithFadeIn] for a voice that keeps its pitch when its speed
+/// changes, from its first sample, as with [setPreservePitch] right before
+/// it.
+///
+/// This additive entry point preserves the ABI of [play] and
+/// [playWithFadeIn].
+///
+/// [preservePitch] the PreservePitchMode of the time stretch.
+/// [preservesPitch] pointer to whether the voice keeps its pitch: 0 where
+/// [setPreservePitch] has no effect, which is not an error.
+/// Return [outOfMemory], with no voice, when the time stretch cannot be
+/// allocated, [invalidParameter] for a [preservePitch] that is not a mode,
+/// any other error of [play], and a new [handle] of this sound.
+@ffi.Native<
+  ffi.UnsignedInt Function(
+    ffi.UnsignedInt,
+    ffi.UnsignedInt,
+    ffi.Float,
+    ffi.Float,
+    ffi.Bool,
+    ffi.Bool,
+    ffi.Double,
+    ffi.Double,
+    ffi.Int,
+    ffi.Int,
+    ffi.Float,
+    ffi.Double,
+    ffi.Int,
+    ffi.Pointer<ffi.UnsignedInt>,
+    ffi.Pointer<ffi.UnsignedInt>,
+  )
+>(symbol: 'playWithPreservePitch')
+external int _playWithPreservePitch(
+  int soundHash,
+  int busId,
+  double volume,
+  double pan,
+  bool paused,
+  bool looping,
+  double loopingStartAt,
+  double loopingEndAt,
+  int loopingStartOffsetAt,
+  int loopingEndOffsetAt,
+  double scale,
+  double fadeIn,
+  int preservePitch,
+  ffi.Pointer<ffi.UnsignedInt> handle,
+  ffi.Pointer<ffi.UnsignedInt> preservesPitch,
+);
+
+PlayerErrors playWithPreservePitch(
+  int soundHash,
+  int busId,
+  double volume,
+  double pan,
+  bool paused,
+  bool looping,
+  double loopingStartAt,
+  double loopingEndAt,
+  int loopingStartOffsetAt,
+  int loopingEndOffsetAt,
+  double scale,
+  double fadeIn,
+  int preservePitch,
+  ffi.Pointer<ffi.UnsignedInt> handle,
+  ffi.Pointer<ffi.UnsignedInt> preservesPitch,
+) {
+  return PlayerErrors.fromValue(
+    _playWithPreservePitch(
+      soundHash,
+      busId,
+      volume,
+      pan,
+      paused,
+      looping,
+      loopingStartAt,
+      loopingEndAt,
+      loopingStartOffsetAt,
+      loopingEndOffsetAt,
+      scale,
+      fadeIn,
+      preservePitch,
+      handle,
+      preservesPitch,
     ),
   );
 }
@@ -3672,6 +4084,29 @@ PlayerErrors setPauseWithFade(int handle, int pause, double fadeTime) {
   return PlayerErrors.fromValue(_setPauseWithFade(handle, pause, fadeTime));
 }
 
+/// Makes the relative play speed of a sound change only its duration, and
+/// keep its pitch. With [preserve] false the speed changes both again. Not
+/// retroactive.
+///
+/// [handle] the sound handle; a voice group applies it to each sound.
+/// [preserve] whether the speed keeps the pitch.
+/// [mode] the algorithm, from the PreservePitchMode enum: a time stretch
+/// made for speech, or one made for music. A new mode on a sound that
+/// keeps its pitch takes over while it plays.
+/// Returns noError; invalidParameter for a mode not in the enum;
+/// soundHandleNotFound for an invalid handle; notImplemented, and leaves
+/// the sound as it is, for a sound it has no effect on (a bus, a realtime
+/// stream, a custom audio source, a format under 8 kHz or over 192 kHz);
+/// outOfMemory.
+@ffi.Native<ffi.UnsignedInt Function(ffi.UnsignedInt, ffi.Bool, ffi.Int)>(
+  symbol: 'setPreservePitch',
+)
+external int _setPreservePitch(int handle, bool preserve, int mode);
+
+PlayerErrors setPreservePitch(int handle, bool preserve, int mode) {
+  return PlayerErrors.fromValue(_setPreservePitch(handle, preserve, mode));
+}
+
 /// Set a sound's protection state.
 ///
 /// Normally, if you try to play more sounds than there are voices,
@@ -3804,7 +4239,7 @@ PlayerErrors setRealtimeStream(
 }
 
 /// Set a sound's relative play speed.
-/// Setting the value to 0 will cause undefined behavior, likely a crash.
+/// A speed below 0.05, 0 and negative values included, is raised to 0.05.
 /// Change the relative play speed of a sample. This changes the effective
 /// sample rate while leaving the base sample rate alone.
 ///

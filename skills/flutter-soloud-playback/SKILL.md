@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-playback
-version: 14
+version: 26
 description: Teaches everyday playback control in the flutter_soloud package — play()/playSource, pause/stop/seek, looping regions, play speed, per-play pitch/volume variation, voice limit and protection, and voice groups. Use when the user asks to play a sound or sound effect, play the same sound many times (gunshots, footsteps, hits, UI clicks), loop music or an engine hum, pause/resume/stop playback or build a pause menu, seek or show position, loop a region of a track, change playback speed, or manage concurrent voices with flutter_soloud. For repeated sounds on a regular cadence, the lowest latency on a tap, or sample-accurate timing (playClocked, playScheduled), see flutter-soloud-scheduling.
 ---
 
@@ -52,12 +52,14 @@ SoundHandle play(
   int? loopingEndOffsetAt,
   double scale = 1,
   Duration fadeIn = Duration.zero,
+  PreservePitchMode? preservePitch,
 })
 ```
 
 - Synchronous and non-blocking — do **not** `await` it (unlike just_audio's `play()`).
 - The sound starts at the beginning of the next output buffer (~0–46 ms at the default 2048-frame buffer / 44.1 kHz). The `AudioSource` stays loaded and replayable until `disposeSource()`.
 - `scale` is the initial speed multiplier (1.0 = normal); available on all `play*` variants.
+- `preservePitch` (a `PreservePitchMode`, `null` by default): the sound keeps its pitch from its first sample, and the speed changes only how fast it plays. See "Speed without a change of pitch" below. Also on `playClocked`, `playScheduled`, the 3D plays and the plays of a `Bus`.
 - `volume`, `pan` or `scale` that is NaN or infinite throws `ArgumentError`.
 - `fadeIn` (since 5.5.3, off by default) fades the sound in from silence over that time. A sound starts at full `volume` from its first sample, which clicks when that sample is not silence: a loop region that starts in the middle (`loopingStartAt`), a sound started `paused`, moved with `seek` and resumed. 10 to 20 ms are enough. It is not a volume fade: `getVolume` gives `volume` all along and `fadeVolume` can run at the same time. It is made once, not at every loop, and a sound started `paused` fades in when it is resumed. Also on `play3d`, `Bus.play` and `Bus.play3d`; a negative value throws `ArgumentError`.
 - For the same sound repeated on a cadence (gunfire, footsteps), use `playClocked` / `playScheduled` from **flutter-soloud-scheduling**: they take the same parameters except `paused`, plus `repeatEvery`, which makes one voice repeat the sound at a fixed period until `stopRepeating(handle)` or `stop(handle)`.
@@ -185,7 +187,37 @@ SoLoud.instance.setRelativePlaySpeed(h, 2.0);        // live change
 final speed = SoLoud.instance.getRelativePlaySpeed(h);
 ```
 
-Speed changes the effective sample rate (pitch shifts with it — there is no built-in time-stretch). Faster = more CPU and memory; slower is cheaper.
+Speed changes the effective sample rate, so the pitch moves with it. Faster = more CPU and memory; slower is cheaper.
+
+#### Speed without a change of pitch
+
+To change the speed and keep the pitch, give the play a `preservePitch` mode: the voice keeps its pitch from its first sample. `PreservePitchMode.speech` is for speech (podcasts, audiobooks, voice messages), `PreservePitchMode.music` for music. On a voice that already plays, `setPreservePitch` turns it on with a mode and off with `null`:
+
+```dart
+final h = SoLoud.instance.play(
+  podcast,
+  scale: 1.5, // speed changes only the tempo
+  preservePitch: PreservePitchMode.speech,
+);
+SoLoud.instance.setRelativePlaySpeed(h, 1.25); // still the same pitch
+final on = SoLoud.instance.getPreservePitch(h);
+
+// A song: chords, instruments and high notes stay clean.
+SoLoud.instance.play(song, scale: 0.8, preservePitch: PreservePitchMode.music);
+
+// A voice that already plays: on with the music mode, then off.
+SoLoud.instance.setPreservePitch(handle, PreservePitchMode.music);
+SoLoud.instance.setPreservePitch(handle, null);
+```
+
+- `preservePitch` is on `play`, `playClocked`, `playScheduled`, `play3d`, `play3dClocked`, `play3dScheduled` and the same plays of a `Bus`. It also holds for a scheduled voice and for one that starts in audio the render-ahead ring has already mixed, where `setPreservePitch` after the play would come too late. Prefer it to `play(paused: true)` + `setPreservePitch` + `setPause(false)`.
+
+- Works with `setRelativePlaySpeed`, `fadeRelativePlaySpeed`, `oscillateRelativePlaySpeed` and `scale`; `getPosition`, loops and scheduled stops stay as without it, except that after a loop restarts, and in a buffer stream that keeps its data or repeats, `getPosition` can be up to ~31 ms of the sound further ahead of what is heard than without it (with the music mode ~160 ms at 1x, ~240 ms at 2x, ~0.4 s at 4x, ~0.75 s at 8x). The 3D Doppler effect still changes the pitch. Speed 1 plays the sound as it is (the music mode within rounding, with a 5 ms fade at its end). Can be switched on and off while playing, and the mode changed (speech to music without a gap, music to speech with a ~10 ms dip).
+- No effect (warning in the log, `getPreservePitch` false) on a `Bus` handle, `setRealtimeStream`, `createCustomAudioSource`, and sounds below 8 kHz or above 192 kHz: a play with `preservePitch` of such a sound plays as without it. A `BufferType.auto` stream counts the rate of its data: one with no audio data yet, also after `resetBufferStream` or `resetPullBufferStream`, takes it without a warning, and it has no effect while its data is below 8 kHz or above 192 kHz (`getPreservePitch` false, still no warning). The music mode needs that format when it is turned on: turned on before the stream has decoded its first data, it stretches with the speech mode until turned on again.
+- The speech mode (a modified [Sonic](https://github.com/waywardgeek/sonic)) skips short hits in music above ~2x and makes chords less clean: use the music mode for music. Speed limit: the sound's sample rate / 400 (110x at 44.1 kHz, 120x at 48 kHz, 20x at 8 kHz); above it, it plays at the limit while `getPosition` goes on at the speed set.
+- The music mode ([Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch)) costs more CPU, starts each time (start, seek, turned on, a stream that ran out of data) with 60 ms at speed 1, and makes a change of speed heard 60 to 85 ms later (more below 44.1 kHz): `getPosition` follows what is heard. The sound ends 60 ms × (1 − 1 / speed) later, and with `repeatEvery` every pass after the first comes as much later, or by less if it starts within the first 60 ms of the sound (`repeatEvery` × speed under 60 ms); keep the music mode off for a metronome. Streams need ~140 ms of data ahead with it, ~170 ms at 4x and above, more below 44.1 kHz (~31 ms with the speech mode). Below 0.5x tones blur a little; above 4x drum hits can be lost. Above 64x it plays at 64x, while `getPosition` goes on at the speed set.
+- Don't combine it with the pitch shift filter's `timeStretch` on the same voice: the filter's `1 / speed` shift then moves the pitch.
+- Allocates per voice (~60 KB stereo 48 kHz, ~450 KB for a `BufferType.auto` stream, which on the web is also any sound loaded with `LoadMode.memory` except M4A, MP4 and AAC; ~1.2 MB more with the music mode, ~1.5 MB with the render-ahead ring), freed when the voice ends. With the ring the music mode also makes copies of its state, ~520 KB each, `renderAheadFrames / bufferSize` + 6 (at least 10) per voice that has it; they stay allocated after the voice ends, for later voices of the same format; a later `setPreservePitch` with a mode frees those no voice needs, `deinit` frees all. Room for 1024 copies, all voices together: past it `setPreservePitch` throws `SoLoudOutOfMemoryException`, and so does a play with `preservePitch`, which then makes no voice. With `renderAheadFrames`, `setPreservePitch` and a change of mode apply after the audio already mixed; the `preservePitch` of a play applies from the first sample.
 
 ### Voice introspection
 
@@ -244,7 +276,7 @@ rewrite working code, and do not propose it when the simpler call is enough.
 - **Handles die silently.** A `SoundHandle` becomes invalid when the voice ends, is stopped, or is killed to make room at the voice limit. Most control calls on a dead handle do nothing (setters, fades, `scheduleStop`, `stop`); `setPause` and `pauseSwitch` throw `SoLoudSoundHandleNotFoundCppException`. Guard with `getIsValidVoiceHandle()` when in doubt.
 - **A sound left out of the mix is cut.** When more sounds play than the max active voice count (after lowering it with `setMaxActiveVoiceCount`, for example), the quietest unprotected ones are not mixed and stay where they are. One that gets a place again fades in over 10 ms, but the moment it is left out is a cut: lower the limit while little plays, and protect what must not drop out.
 - **Voice limit kills quietly.** At the max active voice count (default 16), playing a sound whose source already has voices stops its oldest unprotected voice; if that source has no voice, or all its voices are protected, the new sound simply does not play — no exception, and the returned handle addresses nothing. Protect music with `setProtectVoice` and/or raise `setMaxActiveVoiceCount` (values of 0 or >1023 are silently ignored).
-- **`setRelativePlaySpeed(handle, 0)` is undefined behavior, likely a crash.** The lower clamp is 0.05, applied silently.
+- **The speed stops at 0.05.** `setRelativePlaySpeed`, `fadeRelativePlaySpeed`, `oscillateRelativePlaySpeed` and the `scale` of every `play*` raise a lower value, 0 and negative ones included, to 0.05, without an error. A fade to 0 leaves the sound playing at 0.05.
 - **Mixing Duration-based and frame-offset looping params** (`loopingStartAt`/`loopingEndAt` vs `loopingStartOffsetAt`/`loopingEndOffsetAt`) is mutually exclusive and fails an assert in debug builds; invalid offsets throw `ArgumentError`.
 - **A seek with `fade` is not done when the call returns.** The sound is moved after its fade out: read `getPosition`, or start something that depends on the new position, after awaiting the future. An error of the seek itself then completes the future instead of being thrown by the call.
 - **Released buffer streams can't seek.** `seek()` on a stream created with `BufferingType.released` throws `SoLoudBufferStreamWithReleasedBufferTypeCannotBeSeekedCppException`; an unseekable handle throws `SoLoudInvalidParameterException`.

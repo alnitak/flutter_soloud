@@ -39,7 +39,7 @@ MACOS_FFMPEG=""
 SANITIZER=()
 for arg in "$@"; do
     case "$arg" in
-        --asan) SANITIZER=(-fsanitize=address,undefined -fno-omit-frame-pointer -g -O1) ;;
+        --asan) . test/support/asan_flags.sh; SANITIZER=("${ASAN_UBSAN_FLAGS[@]}") ;;
         --macos-ffmpeg) MACOS_FFMPEG=auto ;;
         --macos-ffmpeg=*) MACOS_FFMPEG="${arg#--macos-ffmpeg=}" ;;
         *) echo "unknown argument: $arg"; exit 2 ;;

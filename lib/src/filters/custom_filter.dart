@@ -10,8 +10,6 @@ import 'package:flutter_soloud/src/sound_hash.dart';
 import 'package:logging/logging.dart';
 import 'package:meta/meta.dart';
 
-const bool _kIsWeb = bool.fromEnvironment('dart.library.js_interop');
-
 /// Parameter definition for a [CustomFilterSlot].
 ///
 /// Parameter `0` is always reserved for `Wet` (`0.0..1.0`, default `1.0`),
@@ -115,9 +113,6 @@ class CustomFilterParam extends FilterParam {
   @override
   double get value {
     checkTarget();
-    if (_kIsWeb && soundHandle != null) {
-      throw const SoLoudFilterForSingleSoundOnWebDartException();
-    }
     final ret = SoLoudController().soLoudFFI.getCustomFilterParams(
       slotIndex,
       attributeId,
@@ -136,9 +131,6 @@ class CustomFilterParam extends FilterParam {
   @override
   set value(double val) {
     checkTarget();
-    if (_kIsWeb && soundHandle != null) {
-      throw const SoLoudFilterForSingleSoundOnWebDartException();
-    }
     if (val.isNaN || val < min || val > max) {
       Logger(
         'flutter_soloud.CustomFilter[$slotIndex]',
@@ -163,9 +155,6 @@ class CustomFilterParam extends FilterParam {
   @override
   void fadeFilterParameter({required double to, required Duration time}) {
     checkTarget();
-    if (_kIsWeb && soundHandle != null) {
-      throw const SoLoudFilterForSingleSoundOnWebDartException();
-    }
     if (!SoLoud.instance.isInitialized) {
       throw const SoLoudNotInitializedException();
     }
@@ -191,9 +180,6 @@ class CustomFilterParam extends FilterParam {
     required Duration time,
   }) {
     checkTarget();
-    if (_kIsWeb && soundHandle != null) {
-      throw const SoLoudFilterForSingleSoundOnWebDartException();
-    }
     if (!SoLoud.instance.isInitialized) {
       throw const SoLoudNotInitializedException();
     }
@@ -260,9 +246,6 @@ abstract class CustomFilterSlot extends FilterBase {
   /// sound through.
   @override
   void activate({int? index, Duration fade = Duration.zero}) {
-    if (_kIsWeb && soundHash != null) {
-      throw const SoLoudFilterForSingleSoundOnWebDartException();
-    }
     if (fade.isNegative) {
       throw ArgumentError.value(fade, 'fade', 'must not be negative');
     }
@@ -364,9 +347,6 @@ abstract class CustomFilterSlot extends FilterBase {
     int userdataAddress = 0,
     String? webJsFunctionName,
   }) {
-    if (_kIsWeb && soundHash != null) {
-      throw const SoLoudFilterForSingleSoundOnWebDartException();
-    }
     final error = SoLoudController().soLoudFFI.setCustomFilterCallback(
       slotIndex,
       soundHash: soundHash ?? const SoundHash.invalid(),

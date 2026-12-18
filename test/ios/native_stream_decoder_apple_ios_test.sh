@@ -39,7 +39,7 @@ SANITIZER=()
 ARGS=()
 for arg in "$@"; do
     case "$arg" in
-        --asan) SANITIZER=(-fsanitize=address,undefined -fno-omit-frame-pointer -g -O1); OUT="${OUT}_asan" ;;
+        --asan) . test/support/asan_flags.sh; SANITIZER=("${ASAN_UBSAN_FLAGS[@]}"); OUT="${OUT}_asan" ;;
         --strict) ARGS+=(--strict) ;;
     esac
 done

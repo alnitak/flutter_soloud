@@ -21,7 +21,10 @@ freely, subject to the following restrictions:
    distribution.
 */
 
+#include <string.h>
 #include "soloud.h"
+// ###### flutter_soloud local patch (time stretch) ######
+#include "soloud_timestretch.h"
 
 namespace SoLoud
 {
@@ -298,5 +301,132 @@ namespace SoLoud
 			applyGapFade(aVoice, aBuffer, readCount, aSamplesToRead, aBufferSize);
 
 		return readCount;
+	}
+
+	// ###### flutter_soloud local patch (time stretch) ######
+	namespace
+	{
+		struct StretchSource
+		{
+			Soloud *mSoloud;
+			AudioSourceInstance *mVoice;
+		};
+
+		// TimeStretch::ReadFunction: the source of the voice, with its loops
+		// and fades, as the mixer reads it without a time stretch.
+		unsigned int readStretchSource(void *aUserData, float *aBuffer,
+			unsigned int aFrames, unsigned int aStride, unsigned int *aChannels,
+			float *aSamplerate)
+		{
+			StretchSource *source = static_cast<StretchSource *>(aUserData);
+			AudioSourceInstance *voice = source->mVoice;
+			unsigned int read = 0;
+			if (!voice->hasEnded() || (voice->mFlags & AudioSourceInstance::LOOPING))
+				read = source->mSoloud->readSourceSamples_internal(voice, aBuffer,
+					aFrames, aStride);
+			// The source may have found its format in the read.
+			*aChannels = voice->mChannels;
+			*aSamplerate = voice->mBaseSamplerate;
+			return read;
+		}
+
+		// The position, which the mixer moves on by the speed, follows what
+		// is heard (see TimeStretch::takePositionShift()): by what the
+		// stretch moves it for the block just read, which the mixer adds as
+		// the resampler plays the block (AudioSourceInstance::mHeardShift).
+		// Not while the voice is starved: the mixer holds it then, at the
+		// end of the audio of the source. Nor when the source has set the
+		// position as it read the block (a buffer stream, a seek at a loop's
+		// wrap): it says where it is then, and the mixer has already moved
+		// the position on for this pass before the read. Nor after that in
+		// the same pass: nothing moves the position between two reads of a
+		// pass, so a source that sets it again to the same value leaves no
+		// trace (AudioSourceInstance::mPositionSet).
+		void followHeard(AudioSourceInstance *aVoice, TimeStretch *aStretch,
+			time aPositionBefore)
+		{
+			const double shift = aStretch->takePositionShift();
+			if (aVoice->mStreamPosition != aPositionBefore || aVoice->mPositionSet)
+			{
+				aVoice->mPositionSet = true;
+				aVoice->mHeardShift = 0;
+				aVoice->mHeardCarry = 0;
+			}
+			else if (aVoice->mDeclickAction != AudioSourceInstance::DECLICK_STARVED)
+				aVoice->mHeardShift += shift;
+		}
+	}
+
+	bool Soloud::voiceHasSamples_internal(unsigned int aVoice) const
+	{
+		AudioSourceInstance *voice = mVoice[aVoice];
+		return !voice->hasEnded() ||
+			(voice->mFlags & AudioSourceInstance::LOOPING) ||
+			(voice->mTimeStretch != NULL && !voice->mTimeStretch->isEmpty());
+	}
+
+	unsigned int Soloud::readVoiceSamples_internal(unsigned int aVoice,
+		float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize)
+	{
+		AudioSourceInstance *voice = mVoice[aVoice];
+		TimeStretch *stretch = voice->mTimeStretch;
+		const bool sourceLeft = !voice->hasEnded() ||
+			(voice->mFlags & AudioSourceInstance::LOOPING);
+		if (stretch == NULL)
+		{
+			return sourceLeft
+				? readSourceSamples_internal(voice, aBuffer, aSamplesToRead, aBufferSize)
+				: 0;
+		}
+		const time position = voice->mStreamPosition;
+		if (!voice->mPreservePitch && stretch->isEmpty())
+		{
+			// Switched off while it held nothing: what it moves the position
+			// by is still to be added.
+			const unsigned int read = sourceLeft
+				? readSourceSamples_internal(voice, aBuffer, aSamplesToRead, aBufferSize)
+				: 0;
+			followHeard(voice, stretch, position);
+			return read;
+		}
+
+		StretchSource source = { this, voice };
+		if (voice->mPreservePitch)
+		{
+			const unsigned int read = stretch->read(aBuffer, aSamplesToRead,
+				aBufferSize, voice->mSetRelativePlaySpeed, readStretchSource,
+				&source);
+			followHeard(voice, stretch, position);
+			// The source may have given its format, or a new one, which the
+			// stretch may not support: the resampler then applies the speed.
+			const bool stretches = stretch->isConfigured();
+			if (stretches != voice->mStretches)
+			{
+				voice->mStretches = stretches;
+				updateVoiceRelativePlaySpeed_internal(aVoice);
+			}
+			return read;
+		}
+
+		// Switched off: what the stretch holds comes out as it is, and then
+		// the source, read directly. Read through the stretch, a remainder
+		// of a block would stay in it for good.
+		const unsigned int drained = stretch->drain(aBuffer, aSamplesToRead, aBufferSize);
+		if (drained == aSamplesToRead || !sourceLeft)
+		{
+			followHeard(voice, stretch, position);
+			return drained;
+		}
+		const unsigned int channels = voice->mChannels;
+		voice->mStretchDrained = drained;
+		const unsigned int read = readSourceSamples_internal(voice,
+			aBuffer + drained, aSamplesToRead - drained, aBufferSize);
+		voice->mStretchDrained = 0;
+		followHeard(voice, stretch, position);
+		// A source that has found more channels in the read: the drained
+		// frames have none of them.
+		for (unsigned int c = channels; c < voice->mChannels && c < MAX_CHANNELS; c++)
+			memset(aBuffer + (size_t)c * aBufferSize, 0, sizeof(float) * drained);
+		return drained + read;
 	}
 }

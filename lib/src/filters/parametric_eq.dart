@@ -9,8 +9,6 @@ import 'package:flutter_soloud/src/sound_handle.dart';
 import 'package:flutter_soloud/src/sound_hash.dart';
 import 'package:meta/meta.dart';
 
-const bool _kIsWeb = bool.fromEnvironment('dart.library.js_interop');
-
 /// Parameter indices for the parametric equalizer filter.
 ///
 /// The parametric EQ has the following parameters:
@@ -165,10 +163,6 @@ abstract class _ParametricEqInternal extends FilterBase {
   /// is not active or the value cannot be read.
   @protected
   int getNumBands(SoundHandle? soundHandle) {
-    if (_kIsWeb && soundHash != null) {
-      // Web doesn't support single sound filters
-      return 0;
-    }
     final ret = SoLoudController().soLoudFFI.getFilterParams(
       handle: soundHandle,
       busId: busId,
@@ -303,16 +297,14 @@ class ParametricEqSingle extends _ParametricEqInternal {
   /// active reports the band's default frequency (see
   /// [ParametricEqParam.getDefault]).
   double bandFrequency(int bandIndex, {SoundHandle? soundHandle}) {
-    if (!_kIsWeb || soundHash == null) {
-      final ret = SoLoudController().soLoudFFI.getFilterParams(
-        handle: soundHandle,
-        busId: busId,
-        FilterType.parametricEq,
-        ParametricEqParam.bandFreq(bandIndex),
-      );
-      if (ret.error == PlayerErrors.noError && ret.value > 0) {
-        return ret.value;
-      }
+    final ret = SoLoudController().soLoudFFI.getFilterParams(
+      handle: soundHandle,
+      busId: busId,
+      FilterType.parametricEq,
+      ParametricEqParam.bandFreq(bandIndex),
+    );
+    if (ret.error == PlayerErrors.noError && ret.value > 0) {
+      return ret.value;
     }
     final nBands = getNumBands(soundHandle);
     // A filter that is not active has no band count to space bands by.

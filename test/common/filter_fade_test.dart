@@ -24,7 +24,6 @@ library;
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:logging/logging.dart';
@@ -47,8 +46,6 @@ const _amount = 0.9;
 /// How long past its time a fade is waited for before the filter is removed
 /// anyway (`_fadeOutTimeout` in filters.dart).
 const _giveUp = Duration(milliseconds: 300);
-
-const _webSingle = 'filters for single sounds are not supported on the web';
 
 void main() {
   setUpEngineTests();
@@ -530,7 +527,7 @@ void main() {
     });
   });
 
-  group('a filter of a sound', skip: kIsWeb ? _webSingle : null, () {
+  group('a filter of a sound', () {
     everyScope(single);
 
     test('a sound that does not play has nothing to fade: the filter is '

@@ -280,7 +280,7 @@ unsigned int BufferStreamInstance::getAudio(float *aBuffer,
     // The mixing rate includes the voice's relative play speed (doppler
     // too), as updateVoiceRelativePlaySpeed_internal() sets it: adopting the
     // source's format must keep it.
-    mSamplerate = mBaseSamplerate * mOverallRelativePlaySpeed;
+    updateSamplerate_internal();
     mChannels = mParent->autoTypeChannels;
     samplerateAlreadySet = true;
   } else if (mChannels == 0 && mParent->mChannels > 0) {
@@ -450,6 +450,23 @@ result BufferStreamInstance::rewind() {
   mRepeat.mPos = 0;
   mStreamPosition = 0.0f;
   return 0;
+}
+
+bool BufferStreamInstance::takesFormatFromData() {
+  // The type is set once, when the sound is created.
+  return mParent != nullptr && mParent->mPCMformat.dataType == BufferType::AUTO;
+}
+
+bool BufferStreamInstance::dataFormat(float &aSamplerate,
+                                      unsigned int &aChannels) {
+  // Published under the audio mutex by the first decode (addData()), and
+  // cleared by a reset: then the next data gives it again.
+  if (mParent == nullptr || mParent->autoTypeSamplerate == 0.f ||
+      mParent->autoTypeChannels == 0)
+    return false;
+  aSamplerate = mParent->autoTypeSamplerate;
+  aChannels = mParent->autoTypeChannels;
+  return true;
 }
 
 bool BufferStreamInstance::hasEnded() {

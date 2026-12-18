@@ -24,7 +24,8 @@ cd "$REPO_ROOT"
 SANITIZER=()
 OUT="${TMPDIR:-/tmp}/engine_lifecycle_test"
 if [ "$1" == "--asan" ]; then
-    SANITIZER=(-fsanitize=address -fno-omit-frame-pointer -g -O1)
+    . test/support/asan_flags.sh
+    SANITIZER=("${ASAN_FLAGS[@]}")
     OUT="${OUT}_asan"
 elif [ "$1" == "--tsan" ]; then
     SANITIZER=(-fsanitize=thread -g -O1)

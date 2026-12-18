@@ -1,6 +1,5 @@
 // ignore_for_file: prefer_int_literals
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_soloud/flutter_soloud.dart';
 
 import 'common.dart';
@@ -8,12 +7,6 @@ import 'common.dart';
 /// Test sound filters.
 Future<OutputBuffer> testSoundFilters() async {
   final strBuf = OutputBuffer();
-
-  if (kIsWeb || kIsWasm) {
-    return strBuf
-      ..write('WARNING: Web does not support single sound filters.')
-      ..writeln();
-  }
 
   await initialize();
 

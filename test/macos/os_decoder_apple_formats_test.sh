@@ -30,7 +30,8 @@ fi
 OUT="${TMPDIR:-/tmp}/os_decoder_apple_formats_test"
 SANITIZER=()
 if [ "${1:-}" == "--asan" ]; then
-    SANITIZER=(-fsanitize=address,undefined -fno-omit-frame-pointer -g -O1)
+    . test/support/asan_flags.sh
+    SANITIZER=("${ASAN_UBSAN_FLAGS[@]}")
     OUT="${OUT}_asan"
 fi
 

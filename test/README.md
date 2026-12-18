@@ -92,8 +92,8 @@ the autoplay flag (otherwise the AudioContext never runs) and leaves out the
 files that cannot compile for the web (FFI, build hook). Cases that do not
 apply to the web are marked: `@TestOn('vm')` for whole files (FFI and
 isolates, VST3, the device idle lifecycle, checks that read the C/C++
-sources) and `skip: kIsWeb ? ...` for single tests (filters on single
-sounds, which the web does not support).
+sources) and `skip: kIsWeb ? ...` for single tests (the render-ahead ring,
+loading files).
 
 `test/common/stress_soak_test.dart` runs a randomized 8 s soak by default.
 Set `SOLOUD_STRESS_SECONDS=600` (or `--dart-define=SOLOUD_STRESS_SECONDS=600`
@@ -111,6 +111,12 @@ NATIVE_TEST_FILTER='audio_session|background' ./test/ios/all.sh -- --device   # 
 ./test/android/android_abi_build_test.sh   # armeabi-v7a, arm64-v8a, x86_64 builds + bounds tests
 NATIVE_TEST_FILTER='decoder' ./test/macos/all.sh -- --asan
 ```
+
+`--asan` builds with the flags of `test/support/asan_flags.sh`:
+AddressSanitizer at `-O2`, as in the CMake suite, with UBSan except in four
+lifecycle and race tests that use ASan alone (`ASAN_FLAGS`). With GCC, UBSan
+leaves out its object-size check, which made the audio code many times
+slower. A new script takes its `--asan` flags from there.
 
 ### Native: CMake / ctest (macOS, Linux, Windows)
 

@@ -1347,7 +1347,7 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
   }
 
   @override
-  ({PlayerErrors error, SoundHandle newHandle}) play(
+  ({PlayerErrors error, SoundHandle newHandle, bool preservesPitch}) play(
     SoundHash soundHash, {
     int busId = 0,
     double volume = 1,
@@ -1360,9 +1360,29 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     int? loopingEndOffsetAt,
     double scale = 1,
     Duration fadeIn = Duration.zero,
+    PreservePitchMode? preservePitch,
   }) {
     final handlePtr = wasmMalloc(4); // 4 bytes for an int32
-    final result = fadeIn > Duration.zero
+    final preservesPtr = wasmMalloc(4);
+    final result = preservePitch != null
+        ? wasmPlayWithPreservePitch(
+            soundHash.hash,
+            busId,
+            volume,
+            pan,
+            paused,
+            looping,
+            loopingStartAt.toDouble(),
+            loopingEndAt?.toDouble() ?? 0,
+            loopingStartOffsetAt ?? -1,
+            loopingEndOffsetAt ?? -1,
+            scale,
+            fadeIn.toDouble(),
+            preservePitch.value,
+            handlePtr,
+            preservesPtr,
+          )
+        : fadeIn > Duration.zero
         ? wasmPlayWithFadeIn(
             soundHash.hash,
             busId,
@@ -1398,14 +1418,20 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     final ret = (
       error: PlayerErrors.values[result],
       newHandle: SoundHandle(newHandle),
+      // Written by the exports with the pitch kept only: the other
+      // plays leave the memory of wasmMalloc as it is.
+      preservesPitch:
+          preservePitch != null && wasmGetI32Value(preservesPtr, 'i32') != 0,
     );
     wasmFree(handlePtr);
+    wasmFree(preservesPtr);
 
     return ret;
   }
 
   @override
-  ({PlayerErrors error, SoundHandle newHandle}) playClocked(
+  ({PlayerErrors error, SoundHandle newHandle, bool preservesPitch})
+  playClocked(
     SoundHash soundHash,
     Duration soundTime, {
     int busId = 0,
@@ -1418,9 +1444,31 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
     Duration? repeatEvery,
+    PreservePitchMode? preservePitch,
   }) {
     final handlePtr = wasmMalloc(4); // 4 bytes for an int32
-    final result = repeatEvery == null
+    final preservesPtr = wasmMalloc(4);
+    final result = preservePitch != null
+        ? wasmPlayTimedWithPreservePitch(
+            soundHash.hash,
+            true,
+            soundTime.toDouble(),
+            0,
+            busId,
+            volume,
+            pan,
+            scale,
+            looping,
+            loopingStartAt.toDouble(),
+            loopingEndAt?.toDouble() ?? 0,
+            loopingStartOffsetAt ?? -1,
+            loopingEndOffsetAt ?? -1,
+            repeatEvery?.toDouble() ?? 0,
+            preservePitch.value,
+            handlePtr,
+            preservesPtr,
+          )
+        : repeatEvery == null
         ? wasmPlayClocked(
             soundHash.hash,
             soundTime.toDouble(),
@@ -1453,8 +1501,13 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     final ret = (
       error: PlayerErrors.values[result],
       newHandle: SoundHandle(newHandle),
+      // Written by the exports with the pitch kept only: the other
+      // plays leave the memory of wasmMalloc as it is.
+      preservesPitch:
+          preservePitch != null && wasmGetI32Value(preservesPtr, 'i32') != 0,
     );
     wasmFree(handlePtr);
+    wasmFree(preservesPtr);
 
     return ret;
   }
@@ -1506,7 +1559,8 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
   }
 
   @override
-  ({PlayerErrors error, SoundHandle newHandle}) playScheduled(
+  ({PlayerErrors error, SoundHandle newHandle, bool preservesPitch})
+  playScheduled(
     SoundHash soundHash,
     Duration atTime, {
     Duration duration = Duration.zero,
@@ -1520,9 +1574,31 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
     Duration? repeatEvery,
+    PreservePitchMode? preservePitch,
   }) {
     final handlePtr = wasmMalloc(4); // 4 bytes for an int32
-    final result = repeatEvery == null
+    final preservesPtr = wasmMalloc(4);
+    final result = preservePitch != null
+        ? wasmPlayTimedWithPreservePitch(
+            soundHash.hash,
+            false,
+            atTime.toDouble(),
+            duration.toDouble(),
+            busId,
+            volume,
+            pan,
+            scale,
+            looping,
+            loopingStartAt.toDouble(),
+            loopingEndAt?.toDouble() ?? 0,
+            loopingStartOffsetAt ?? -1,
+            loopingEndOffsetAt ?? -1,
+            repeatEvery?.toDouble() ?? 0,
+            preservePitch.value,
+            handlePtr,
+            preservesPtr,
+          )
+        : repeatEvery == null
         ? wasmPlayScheduled(
             soundHash.hash,
             atTime.toDouble(),
@@ -1556,8 +1632,13 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     final ret = (
       error: PlayerErrors.values[result],
       newHandle: SoundHandle(newHandle),
+      // Written by the exports with the pitch kept only: the other
+      // plays leave the memory of wasmMalloc as it is.
+      preservesPitch:
+          preservePitch != null && wasmGetI32Value(preservesPtr, 'i32') != 0,
     );
     wasmFree(handlePtr);
+    wasmFree(preservesPtr);
 
     return ret;
   }
@@ -1885,6 +1966,24 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
   @override
   bool getProtectVoice(SoundHandle handle) {
     return wasmGetProtectVoice(handle.id) == 1;
+  }
+
+  @override
+  PlayerErrors setPreservePitch(
+    SoundHandle handle,
+    bool preserve,
+    PreservePitchMode mode,
+  ) {
+    return PlayerErrors.values[wasmSetPreservePitch(
+      handle.id,
+      preserve ? 1 : 0,
+      mode.value,
+    )];
+  }
+
+  @override
+  bool getPreservePitch(SoundHandle handle) {
+    return wasmGetPreservePitch(handle.id) == 1;
   }
 
   @override
@@ -2292,7 +2391,7 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
   // //////////////////////////////////////
 
   @override
-  ({PlayerErrors error, SoundHandle newHandle}) play3d(
+  ({PlayerErrors error, SoundHandle newHandle, bool preservesPitch}) play3d(
     SoundHash soundHash,
     double posX,
     double posY,
@@ -2310,9 +2409,34 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     int? loopingEndOffsetAt,
     double scale = 1,
     Duration fadeIn = Duration.zero,
+    PreservePitchMode? preservePitch,
   }) {
     final handlePtr = wasmMalloc(4); // 4 bytes for an int32
-    final result = fadeIn > Duration.zero
+    final preservesPtr = wasmMalloc(4);
+    final result = preservePitch != null
+        ? wasmPlay3dWithPreservePitch(
+            soundHash.hash,
+            busId,
+            posX,
+            posY,
+            posZ,
+            velX,
+            velY,
+            velZ,
+            volume,
+            paused ? 1 : 0,
+            looping ? 1 : 0,
+            loopingStartAt.toDouble(),
+            loopingEndAt?.toDouble() ?? 0,
+            loopingStartOffsetAt ?? -1,
+            loopingEndOffsetAt ?? -1,
+            scale,
+            fadeIn.toDouble(),
+            preservePitch.value,
+            handlePtr,
+            preservesPtr,
+          )
+        : fadeIn > Duration.zero
         ? wasmPlay3dWithFadeIn(
             soundHash.hash,
             busId,
@@ -2358,14 +2482,20 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     final ret = (
       error: PlayerErrors.values[result],
       newHandle: SoundHandle(newHandle),
+      // Written by the exports with the pitch kept only: the other
+      // plays leave the memory of wasmMalloc as it is.
+      preservesPitch:
+          preservePitch != null && wasmGetI32Value(preservesPtr, 'i32') != 0,
     );
     wasmFree(handlePtr);
+    wasmFree(preservesPtr);
 
     return ret;
   }
 
   @override
-  ({PlayerErrors error, SoundHandle newHandle}) play3dClocked(
+  ({PlayerErrors error, SoundHandle newHandle, bool preservesPitch})
+  play3dClocked(
     SoundHash soundHash,
     Duration soundTime,
     double posX,
@@ -2383,9 +2513,36 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
     Duration? repeatEvery,
+    PreservePitchMode? preservePitch,
   }) {
     final handlePtr = wasmMalloc(4); // 4 bytes for an int32
-    final result = repeatEvery == null
+    final preservesPtr = wasmMalloc(4);
+    final result = preservePitch != null
+        ? wasmPlay3dTimedWithPreservePitch(
+            soundHash.hash,
+            true,
+            soundTime.toDouble(),
+            0,
+            busId,
+            posX,
+            posY,
+            posZ,
+            velX,
+            velY,
+            velZ,
+            volume,
+            scale,
+            looping ? 1 : 0,
+            loopingStartAt.toDouble(),
+            loopingEndAt?.toDouble() ?? 0,
+            loopingStartOffsetAt ?? -1,
+            loopingEndOffsetAt ?? -1,
+            repeatEvery?.toDouble() ?? 0,
+            preservePitch.value,
+            handlePtr,
+            preservesPtr,
+          )
+        : repeatEvery == null
         ? wasmPlay3dClocked(
             soundHash.hash,
             soundTime.toDouble(),
@@ -2428,14 +2585,20 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     final ret = (
       error: PlayerErrors.values[result],
       newHandle: SoundHandle(newHandle),
+      // Written by the exports with the pitch kept only: the other
+      // plays leave the memory of wasmMalloc as it is.
+      preservesPitch:
+          preservePitch != null && wasmGetI32Value(preservesPtr, 'i32') != 0,
     );
     wasmFree(handlePtr);
+    wasmFree(preservesPtr);
 
     return ret;
   }
 
   @override
-  ({PlayerErrors error, SoundHandle newHandle}) play3dScheduled(
+  ({PlayerErrors error, SoundHandle newHandle, bool preservesPitch})
+  play3dScheduled(
     SoundHash soundHash,
     Duration atTime,
     double posX,
@@ -2454,9 +2617,36 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
     Duration? repeatEvery,
+    PreservePitchMode? preservePitch,
   }) {
     final handlePtr = wasmMalloc(4); // 4 bytes for an int32
-    final result = repeatEvery == null
+    final preservesPtr = wasmMalloc(4);
+    final result = preservePitch != null
+        ? wasmPlay3dTimedWithPreservePitch(
+            soundHash.hash,
+            false,
+            atTime.toDouble(),
+            duration.toDouble(),
+            busId,
+            posX,
+            posY,
+            posZ,
+            velX,
+            velY,
+            velZ,
+            volume,
+            scale,
+            looping ? 1 : 0,
+            loopingStartAt.toDouble(),
+            loopingEndAt?.toDouble() ?? 0,
+            loopingStartOffsetAt ?? -1,
+            loopingEndOffsetAt ?? -1,
+            repeatEvery?.toDouble() ?? 0,
+            preservePitch.value,
+            handlePtr,
+            preservesPtr,
+          )
+        : repeatEvery == null
         ? wasmPlay3dScheduled(
             soundHash.hash,
             atTime.toDouble(),
@@ -2500,8 +2690,13 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
     final ret = (
       error: PlayerErrors.values[result],
       newHandle: SoundHandle(newHandle),
+      // Written by the exports with the pitch kept only: the other
+      // plays leave the memory of wasmMalloc as it is.
+      preservesPitch:
+          preservePitch != null && wasmGetI32Value(preservesPtr, 'i32') != 0,
     );
     wasmFree(handlePtr);
+    wasmFree(preservesPtr);
 
     return ret;
   }
