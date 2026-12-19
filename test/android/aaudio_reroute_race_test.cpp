@@ -615,6 +615,68 @@ void checkOperationWaitsForQueueRoom(SoLoud::Soloud &soloud)
 		  "the operation completes once the queue drains");
 }
 
+// Keeps gDevice.aaudio.pStreamPlayback pointing at the device's closed
+// stream for a while after the close returns, as every reroute does for an
+// instant: miniaudio clears the pointer only once AAudioStream_close() is back.
+ma_proc gLingerCloseBeneath = nullptr;
+std::atomic<bool> gLingering{false};
+std::atomic<int> gLingeredCloses{0};
+
+int32_t closeAndLinger(ma_AAudioStream *stream)
+{
+	const bool deviceStream = stream == currentStream();
+	const int32_t result = reinterpret_cast<int32_t (*)(ma_AAudioStream *)>(
+		gLingerCloseBeneath)(stream);
+	if (deviceStream)
+	{
+		gLingering = true;
+		std::this_thread::sleep_for(std::chrono::milliseconds(300));
+		gLingering = false;
+		gLingeredCloses++;
+	}
+	return result;
+}
+
+// A latency read made while a reroute closes the device's stream must not
+// pass the closed stream to AAudio, which has freed it: that aborts with
+// "Pure virtual function called!" inside libaaudio, or crashes.
+void checkLatencyReadsDuringReroute(SoLoud::Soloud &soloud)
+{
+	std::printf("latency reads while a reroute closes the stream\n");
+
+	startLikePlayer(soloud);
+	std::this_thread::sleep_for(std::chrono::milliseconds(300));
+
+	std::atomic<bool> reading{true};
+	std::atomic<long long> readsWhileClosed{0};
+	std::thread reader([&]
+					   {
+		while (reading.load())
+		{
+			const bool lingering = gLingering.load();
+			soloud.getHardwareOutputLatency();
+			if (lingering)
+				readsWhileClosed++;
+		} });
+
+	gLingerCloseBeneath = SoLoud::context.aaudio.AAudioStream_close;
+	SoLoud::context.aaudio.AAudioStream_close = (ma_proc)closeAndLinger;
+	reportDisconnect(currentStream());
+	for (int waited = 0; waited < 5000 && gLingeredCloses.load() == 0;
+		 waited += 10)
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	SoLoud::context.aaudio.AAudioStream_close = gLingerCloseBeneath;
+	reading = false;
+	reader.join();
+
+	std::printf("  %lld latency reads while the closed stream was still the "
+				"device's\n",
+				readsWhileClosed.load());
+	check(gLingeredCloses.load() > 0 && readsWhileClosed.load() > 0,
+		  "latency reads ran while a reroute closed the device's stream, "
+		  "without touching the closed stream");
+}
+
 void checkSettledDevice(SoLoud::Soloud &soloud)
 {
 	std::printf("settled device\n");
@@ -680,6 +742,7 @@ int main(int argc, char **argv)
 	checkClosedStreamErrorsIgnored(soloud);
 	checkFailedInitLeavesNoStream(soloud);
 	checkOperationWaitsForQueueRoom(soloud);
+	checkLatencyReadsDuringReroute(soloud);
 	stress(soloud, seconds);
 	checkSettledDevice(soloud);
 	checkReopenedStreamsKeepPerformanceMode();
