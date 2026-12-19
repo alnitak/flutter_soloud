@@ -9,6 +9,7 @@
 - **`seek`**: when a sound ends or is stopped before a seek that waits for a fade out has moved it, the future completes with a `SoLoudInvalidParameterException`, as a seek of a sound that has ended throws one. Before, it completed as if the sound had been moved. Code that awaits such a seek can catch it; a future that is not awaited reports no error. Thanks to @Colton127 #661
 
 ### Fixes
+- **Android, `getHardwareOutputLatency`**: no longer crashes, in rare cases, when the output device changes during the call.
 - **Web**: `SoLoudFilterForSingleSoundOnWebDartException` is deprecated and no longer thrown, because filters on a single sound now work on the web. Code that caught it to fall back to a global or bus filter no longer reaches the fallback.
 - **Pitch shift filter on a single sound**: changing the speed no longer silences the sound for about 110 ms, and a speed fade or a moving 3D sound (Doppler effect) no longer silences it for as long as the speed changes. Fast speech with `timeStretch` is clearer; chords at 1.5x and above are slightly less clean.
 - **Streams with `BufferType.auto`**: a stream that turns out to have more channels than it was set up with (a mono stream that receives stereo data) no longer plays a short burst of another sound in its new channels, when it plays at a speed other than 1 or at a sample rate other than the engine's.

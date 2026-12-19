@@ -2046,7 +2046,7 @@ namespace SoLoud
             return webLatency;
 #endif
 
-#if defined(__ANDROID__) && defined(MA_SUPPORT_AAUDIO)
+#if defined(__ANDROID__) && defined(MA_HAS_AAUDIO)
         if (context.backend == ma_backend_aaudio && gDevice.aaudio.pStreamPlayback != nullptr)
         {
             typedef int32_t (*pfn_AAudioStream_getTimestamp)(void*, clockid_t, int64_t*, int64_t*);
@@ -2071,7 +2071,14 @@ namespace SoLoud
                 }
             });
 
-            if (s_getTimestamp != nullptr && s_getFramesWritten != nullptr)
+            // A reroute closes the stream before clearing pStreamPlayback;
+            // a stream still in gOpenDeviceStreams stays open while we hold the gate.
+            std::lock_guard<std::mutex> streamLock(gAAudioStreamGate);
+            ma_AAudioStream *pStream = (ma_AAudioStream *)gDevice.aaudio.pStreamPlayback;
+            const bool streamOpen = pStream != nullptr &&
+                std::find(gOpenDeviceStreams.begin(), gOpenDeviceStreams.end(), pStream) != gOpenDeviceStreams.end();
+
+            if (streamOpen && s_getTimestamp != nullptr && s_getFramesWritten != nullptr)
             {
                 // framePosition does not advance at the stream rate on every
                 // device, and the timestamp can stay unavailable after a
@@ -2079,8 +2086,8 @@ namespace SoLoud
                 static AAudioTimestampLatency s_timestampLatency;
                 int64_t framePosition = 0;
                 int64_t timeNanos = 0;
-                int32_t res = s_getTimestamp(gDevice.aaudio.pStreamPlayback, CLOCK_MONOTONIC, &framePosition, &timeNanos);
-                int64_t framesWritten = s_getFramesWritten(gDevice.aaudio.pStreamPlayback);
+                int32_t res = s_getTimestamp(pStream, CLOCK_MONOTONIC, &framePosition, &timeNanos);
+                int64_t framesWritten = s_getFramesWritten(pStream);
                 if (res == 0 && framePosition > 0 && timeNanos > 0)
                 {
                     struct timespec nowTs;
@@ -2093,7 +2100,7 @@ namespace SoLoud
                             ? (double)gDevice.playback.internalSampleRate
                             : (double)gDevice.sampleRate;
                         double latencySec = s_timestampLatency.update(
-                            gDevice.aaudio.pStreamPlayback, framesWritten, framePosition,
+                            pStream, framesWritten, framePosition,
                             timeNanos, nowNanos, streamSampleRate);
                         if (latencySec > 0.0)
                             return latencySec;
@@ -2105,7 +2112,7 @@ namespace SoLoud
                     // stop/start on the legacy path): the stream and its
                     // route are unchanged, so is the latency.
                     double lastSec = s_timestampLatency.lastKnown(
-                        gDevice.aaudio.pStreamPlayback, framesWritten);
+                        pStream, framesWritten);
                     if (lastSec > 0.0)
                         return lastSec;
                 }
