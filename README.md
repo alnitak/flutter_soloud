@@ -133,6 +133,14 @@ A showcase of apps and games built with this plugin:
 
 *Want to add your app? Feel free to open a PR!*
 
+## A small note
+
+flutter_soloud has grown into a pretty big project, and keeping it going takes quite a lot of time.
+
+If it has been useful to you, a 👍 on [pub.dev](https://pub.dev/packages/flutter_soloud) or a ⭐ on [GitHub](https://github.com/alnitak/flutter_soloud) would make my day, and it helps more people find it. And if you ever feel like giving something back, there's [GitHub Sponsors](https://github.com/sponsors/alnitak) too.
+
+No pressure at all, though: using it, reporting a bug or telling me what you built with it already means a lot. Thank you! 💙
+
 ## License
 
 The Dart plugin is covered by the MIT license. The licenses of the libraries it contains are in the `NOTICES` file. For information about the underlying SoLoud engine license, see the [documentation](https://docs.page/alnitak/flutter_soloud_docs/get_started/license).
