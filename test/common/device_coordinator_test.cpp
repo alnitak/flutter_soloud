@@ -24,6 +24,9 @@
 //     mutex is held by an in-flight initialization;
 //   * an automatic start that exhausts rebuild/retry is reported as an event,
 //     so a background failure cannot leave a silent, apparently-playing engine;
+//   * a start of a device that a stop of miniaudio's own left at stopping for
+//     good (#663, miniaudio#1223) opens the device again instead of reporting
+//     success with the device silent;
 //   * clocked/scheduled playback never performs a backend device start on the
 //     calling thread.
 //
@@ -121,6 +124,12 @@ extern "C"
     void soloudTestResetIdleTimeoutWorkerPeak();
     int64_t soloudTestAppliedIdleTimeoutMs();
     int soloudTestEngineTeardownCompletedCount();
+}
+
+// Test-only hook of the miniaudio backend (SOLOUD_LIFECYCLE_TEST_HOOKS).
+namespace SoLoud
+{
+    void miniaudio_testLeaveDeviceStopping();
 }
 
 namespace
@@ -604,6 +613,38 @@ void testAutomaticStartFailureIsReported()
     stop(handle);
     tearDownEngine();
     std::printf("  ok: the failure reached the event bridge\n");
+}
+
+/// A stop of miniaudio's own can leave the device at stopping for good, its
+/// worker waiting for the next start: when the device stops by itself just as
+/// that stop sets the state, the worker's "stopped" is lost (miniaudio#1223,
+/// src/soloud/src/backend/miniaudio/soloud_miniaudio_device_stop.h). Such a
+/// device can never be started, so startAudioDevice() must open it again: it
+/// used to wait, skip the start and report success, with the device silent.
+void testStartReopensADeviceLeftStopping()
+{
+    std::printf("a start reopens a device left stopping\n");
+    if (!bringUpEngine())
+    {
+        std::printf("  skipped: no usable output device\n");
+        return;
+    }
+    setAudioDeviceIdleTimeout(kQuietIdleTimeoutMs);
+
+    EXPECT(stopAudioDevice(/*force*/ 1) == PlayerErrors::noError,
+           "the device should stop");
+    EXPECT(getAudioDeviceState() == audioDeviceStopped, "the device should be stopped");
+    SoLoud::miniaudio_testLeaveDeviceStopping();
+    EXPECT(getAudioDeviceState() == audioDeviceStopping,
+           "the hook should leave the device stopping");
+
+    const PlayerErrors err = startAudioDevice();
+    EXPECT(err == PlayerErrors::noError, "startAudioDevice() returned %d", (int)err);
+    EXPECT(getAudioDeviceState() == audioDeviceStarted,
+           "the device should be started, it is in state %d", (int)getAudioDeviceState());
+
+    tearDownEngine();
+    std::printf("  ok: the device was opened again and started\n");
 }
 
 /// Clocked and scheduled playback must not run a backend device start on the
@@ -1284,6 +1325,7 @@ int main()
     testExplicitStartYieldsToGenuineInterruption();
     testIdleTimeoutSetterDoesNotBlockOnInit();
     testAutomaticStartFailureIsReported();
+    testStartReopensADeviceLeftStopping();
     testClockedPlaybackDoesNotStartDeviceInline();
     testTeardownDoesNotRestartDeviceUnderKeepAlive();
     testEngineOwnedTeardownDoesNotRestartDevice();

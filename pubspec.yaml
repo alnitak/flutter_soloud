@@ -4,8 +4,9 @@ description: >-
   mainly meant for games and immersive apps.
   Based on the SoLoud (C++) and miniaudio
   audio engine.
-version: 5.6.0
+version: 5.6.1
 homepage: https://github.com/alnitak/flutter_soloud
+documentation: https://docs.page/alnitak/flutter_soloud_docs
 maintainer: Marco Bavagnoli (@alnitak)
 platforms:
   android:  
@@ -16,6 +17,8 @@ platforms:
   web:
 topics:
   - audio
+  - sound
+  - music
   - player
   - games
 
