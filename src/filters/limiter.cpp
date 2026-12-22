@@ -60,11 +60,27 @@ void LimiterInstance::filter(
     soloud_simd::ScopedFlushDenormals flushDenormals;
     updateParams(aTime);
 
-    const float thresholdDb = mParam[Limiter::THRESHOLD];
-    const float ceilingDb = mParam[Limiter::OUTPUT_CEILING];
-    const float wet = mParam[Limiter::WET];
-    const float lookaheadMs = mParam[Limiter::ATTACK_TIME];
-    const float releaseMs = mParam[Limiter::RELEASE_TIME];
+    if (!soloud_simd::isFiniteBits(aSamplerate) || !(aSamplerate > 0.0f)) {
+        return;
+    }
+
+    auto sanitizeParam = [this](unsigned int id, float fallback) {
+        float value = mParam[id];
+        if (!soloud_simd::isFiniteBits(value)) {
+            value = fallback;
+        }
+        const float minVal = mParent->getParamMin(id);
+        const float maxVal = mParent->getParamMax(id);
+        if (value < minVal) value = minVal;
+        else if (value > maxVal) value = maxVal;
+        return value;
+    };
+
+    const float thresholdDb = sanitizeParam(Limiter::THRESHOLD, mParent->mThreshold);
+    const float ceilingDb = sanitizeParam(Limiter::OUTPUT_CEILING, mParent->mOutputCeiling);
+    const float wet = sanitizeParam(Limiter::WET, mParent->mWet);
+    const float lookaheadMs = sanitizeParam(Limiter::ATTACK_TIME, mParent->mAttackTime);
+    const float releaseMs = sanitizeParam(Limiter::RELEASE_TIME, mParent->mReleaseTime);
 
     if (ceilingDb != mCachedCeilingDb) {
         mCachedCeilingDb = ceilingDb;
