@@ -1,3 +1,8 @@
+## 5.6.2 (unrelease)
+
+### Fixes
+- **Build**: no more `empty struct has size 0 in C, size 1 in C++` warning when the plugin is compiled with Clang. Thanks to @Aiuspaktyn #667
+
 ## 5.6.1 (19 Dec 2026)
 
 ### Added

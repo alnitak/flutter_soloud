@@ -402,8 +402,9 @@ extern "C"
     /// Waits for a teardown in progress to finish instead of being refused,
     /// for a caller that must not give up (vst3AudioThreadBarrier()). It must
     /// hold no pin itself: the teardown waits for that one.
-    struct WaitForTeardown
+    enum class WaitForTeardown
     {
+      tag,
     };
     PlayerPin(PlayerPinKind kind, WaitForTeardown) : mKind(kind)
     {
@@ -6930,7 +6931,7 @@ extern "C"
   static void vst3AudioThreadBarrier(void * /*userData*/)
   {
     const PlayerPin pin(PlayerPinKind::operation,
-                        PlayerPin::WaitForTeardown{});
+                        PlayerPin::WaitForTeardown::tag);
     Player *p = pin.get();
     if (p != nullptr && p->isInited())
     {
