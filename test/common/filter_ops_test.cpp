@@ -31,16 +31,33 @@
 //           with (only isolated samples where the delay rounds the other
 //           way).
 //
+//   range   A fade and an oscillation keep every parameter of every built-in
+//           filter within its range, whatever ends they are given and
+//           whichever end is the higher, and the output stays finite and
+//           bounded. Past it some filters blow up (a biquad with a resonance
+//           of 0, an echo with a filter of 2, a reverb with a damp of -1),
+//           and a pitch shift of -1e6 reads out of bounds.
+//
 // Build and run from the flutter_soloud repository root with:
 //
 //   ./test/common/filter_ops_test.sh [--asan|--tsan] [scenario]
 
+#include "filters/amplitude_modulator_filter.h"
 #include "filters/compressor.h"
+#include "filters/filters.h"
+#include "filters/limiter.h"
+#include "filters/parametric_eq_filter.h"
+#include "filters/pitch_shift_filter.h"
 
 #include "soloud.h"
+#include "soloud_bassboostfilter.h"
 #include "soloud_biquadresonantfilter.h"
 #include "soloud_echofilter.h"
 #include "soloud_flangerfilter.h"
+#include "soloud_freeverbfilter.h"
+#include "soloud_lofifilter.h"
+#include "soloud_robotizefilter.h"
+#include "soloud_waveshaperfilter.h"
 
 #include <algorithm>
 #include <atomic>
@@ -453,6 +470,149 @@ void testFlangerLfoIsPerFrame() {
     }
 }
 
+// ---- range --------------------------------------------------------------------
+
+struct BuiltInFilter {
+    FilterType type;
+    const char *name;
+    // Only to read the parameters' ranges.
+    std::unique_ptr<SoLoud::Filter> filter;
+};
+
+struct Automated {
+    bool finite = true;
+    float peak = 0;
+    // The parameter, read after every block.
+    float lowest = 1e30f, highest = -1e30f;
+};
+
+// A custom filter that only looks at the audio: after the filter under test
+// and before the engine clips its output, which would hide a blow-up.
+void listen(float *buffer, unsigned int samples, unsigned int stride,
+            unsigned int channels, float, double, const float *, uint64_t,
+            unsigned int, void *userData) {
+    auto *result = static_cast<Automated *>(userData);
+    for (unsigned int c = 0; c < channels; ++c)
+        for (unsigned int i = 0; i < samples; ++i) {
+            const float v = buffer[c * stride + i];
+            result->finite = result->finite && std::isfinite(v);
+            result->peak = std::max(result->peak, std::fabs(v));
+        }
+}
+
+// What comes out of a new global filter [type] of [soloud] while [automate]
+// moves a parameter.
+template <typename F>
+Automated runAutomated(SoLoud::Soloud &soloud, FilterType type, int param,
+                       F automate) {
+    Automated result;
+    Filters filters(&soloud, nullptr, nullptr);
+    EXPECT(filters.addFilter(type) == noError, "addFilter %d", (int)type);
+    filters.getOrCreateCustomFilter(0)->setCallback(listen, &result, 1);
+    EXPECT(filters.addFilter(CustomFilter, 0) == noError, "add the listener");
+    std::vector<float> out(kBuffer * kChannels);
+    for (int block = 0; block < 44; ++block) {
+        if (block == 4)
+            EXPECT(automate(filters) == noError,
+                   "filter %d, parameter %d: refused", (int)type, param);
+        soloud.mix(out.data(), kBuffer);
+        float value = 0;
+        filters.getFilterParams(0, type, param, &value);
+        result.lowest = std::min(result.lowest, value);
+        result.highest = std::max(result.highest, value);
+    }
+    filters.removeAllFilters();
+    return result;
+}
+
+void testAutomationStaysInRange() {
+    std::printf("range: fades and oscillations stay in the parameters' ranges\n");
+
+    SoLoud::Soloud soloud;
+    if (!initEngine(soloud))
+        return;
+    ToneSource tone;
+    soloud.play(tone);
+
+    std::vector<BuiltInFilter> all;
+    auto add = [&](FilterType type, const char *name, SoLoud::Filter *filter) {
+        all.push_back({type, name, std::unique_ptr<SoLoud::Filter>(filter)});
+    };
+    add(BiquadResonantFilter, "biquad", new SoLoud::BiquadResonantFilter());
+    add(EchoFilter, "echo", new SoLoud::EchoFilter());
+    add(LofiFilter, "lofi", new SoLoud::LofiFilter());
+    add(FlangerFilter, "flanger", new SoLoud::FlangerFilter());
+    add(BassboostFilter, "bassboost", new SoLoud::BassboostFilter());
+    add(WaveShaperFilter, "waveshaper", new SoLoud::WaveShaperFilter());
+    add(RobotizeFilter, "robotize", new SoLoud::RobotizeFilter());
+    add(FreeverbFilter, "freeverb", new SoLoud::FreeverbFilter());
+    add(PitchShiftFilter, "pitch shift", new PitchShift());
+    add(LimiterFilter, "limiter", new Limiter(kSampleRate));
+    add(CompressorFilter, "compressor", new Compressor(kSampleRate));
+    add(ParametricEQFilter, "parametric EQ", new ParametricEq(&soloud));
+    add(AmplitudeModulatorFilter, "amplitude modulator", new AmplitudeModulator());
+    EXPECT(all.size() == (size_t)CustomFilter,
+           "a built-in filter is missing here: %zu of %d", all.size(),
+           (int)CustomFilter);
+
+    constexpr float kTime = 0.1f;
+    // The loudest in range is the compressor's makeup gain of 40 dB, x100.
+    constexpr float kMaxPeak = 40.0f;
+    float loudest = 0;
+    for (const BuiltInFilter &f : all) {
+        for (int p = 0; p < f.filter->getParamCount(); ++p) {
+            // The parametric EQ has 64 bands with the same three parameters:
+            // the first of each.
+            if (f.type == ParametricEQFilter && p > ParametricEq::BAND_GAIN_OFFSET &&
+                p != ParametricEq::BAND_FREQ_OFFSET && p != ParametricEq::BAND_Q_OFFSET)
+                continue;
+            const float lo = f.filter->getParamMin(p);
+            const float hi = f.filter->getParamMax(p);
+            const float span = hi - lo;
+            auto check = [&](const Automated &a, const char *what, float from,
+                             float to) {
+                EXPECT(a.finite && a.peak <= kMaxPeak,
+                       "%s, %s %s %g..%g: %s, peak %g", f.name,
+                       f.filter->getParamName(p), what, from, to,
+                       a.finite ? "finite" : "NaN or infinite", a.peak);
+                EXPECT(a.lowest >= lo - 1e-5f * span && a.highest <= hi + 1e-5f * span,
+                       "%s, %s %s %g..%g: moves in %g..%g, its range is %g..%g",
+                       f.name, f.filter->getParamName(p), what, from, to,
+                       a.lowest, a.highest, lo, hi);
+                loudest = std::max(loudest, a.peak);
+            };
+
+            for (float to : {lo - span, hi + span, -1e6f, 1e6f, 0.0f}) {
+                const Automated a = runAutomated(soloud, f.type, p, [&](Filters &filters) {
+                    return filters.fadeFilterParameter(0, f.type, p, to, kTime);
+                });
+                check(a, "faded", to, to);
+            }
+            // With no time the parameter is there at once.
+            const Automated jump = runAutomated(soloud, f.type, p, [&](Filters &filters) {
+                return filters.fadeFilterParameter(0, f.type, p, lo - span, 0.0f);
+            });
+            check(jump, "faded in no time", lo - span, lo - span);
+
+            const float ends[][2] = {{lo - span, hi + span}, {hi + span, lo - span},
+                                     {hi, lo}, {hi - span / 4, lo + span / 4}};
+            for (const auto &e : ends) {
+                const Automated a = runAutomated(soloud, f.type, p, [&](Filters &filters) {
+                    return filters.oscillateFilterParameter(0, f.type, p, e[0],
+                                                            e[1], kTime);
+                });
+                check(a, "oscillated", e[0], e[1]);
+                EXPECT(a.highest - a.lowest > span / 4,
+                       "%s, %s oscillated %g..%g only moves in %g..%g", f.name,
+                       f.filter->getParamName(p), e[0], e[1], a.lowest, a.highest);
+            }
+        }
+    }
+    std::printf("  the loudest peak is %g\n", loudest);
+    soloud.stopAll();
+    soloud.deinit();
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -469,6 +629,8 @@ int main(int argc, char **argv) {
         testRestoreOfABufferlessSnapshot();
     if (wanted("flanger"))
         testFlangerLfoIsPerFrame();
+    if (wanted("range"))
+        testAutomationStaysInRange();
 
     std::printf("\n%d assertions, %d failures\n", gAssertions, gFailures);
     return gFailures == 0 ? 0 : 1;

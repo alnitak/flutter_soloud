@@ -558,6 +558,20 @@ PlayerErrors Filters::getFilterParams(SoLoud::handle handle,
   return noError;
 }
 
+// A fade or an oscillation writes the parameter while the filter runs, where
+// nothing checks it, and past the range some filters blow up (a biquad with a
+// resonance of 0) or read out of bounds (a pitch shift far below it). Both move
+// between their ends, so ends within the range keep the parameter in it. What
+// the parameters of a custom filter mean is up to its callback: they go as
+// they are.
+float Filters::inParamRange(int index, int attributeId, float value) const {
+  if (filters[index]->type == CustomFilter)
+    return value;
+  SoLoud::Filter &filter = *filters[index]->filter;
+  return std::clamp(value, filter.getParamMin(attributeId),
+                    filter.getParamMax(attributeId));
+}
+
 PlayerErrors Filters::fadeFilterParameter(SoLoud::handle handle,
                                           FilterType filterType,
                                           int attributeId, float to,
@@ -567,7 +581,8 @@ PlayerErrors Filters::fadeFilterParameter(SoLoud::handle handle,
       findParam(handle, filterType, attributeId, customFilterId, index);
   if (e != noError)
     return e;
-  mSoloud->fadeFilterParameter(handle, index, attributeId, to, time);
+  mSoloud->fadeFilterParameter(handle, index, attributeId,
+                               inParamRange(index, attributeId, to), time);
   return noError;
 }
 
@@ -581,7 +596,8 @@ PlayerErrors Filters::oscillateFilterParameter(SoLoud::handle handle,
       findParam(handle, filterType, attributeId, customFilterId, index);
   if (e != noError)
     return e;
-  mSoloud->oscillateFilterParameter(handle, index, attributeId, from, to,
-                                    time);
+  mSoloud->oscillateFilterParameter(
+      handle, index, attributeId, inParamRange(index, attributeId, from),
+      inParamRange(index, attributeId, to), time);
   return noError;
 }

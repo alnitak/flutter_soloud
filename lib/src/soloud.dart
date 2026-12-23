@@ -5889,7 +5889,8 @@ interface class SoLoud {
   ///
   /// [attributeId] the attribute index to fade.
   ///
-  /// [to] value the attribute should go in [time] duration.
+  /// [to] value the attribute should go in [time] duration. Outside
+  /// the range of the parameter it is brought to its nearest limit.
   ///
   /// [time] the fade slope duration.
   ///
@@ -5929,6 +5930,9 @@ interface class SoLoud {
   /// [from] the starting value the attribute sould start to oscillate.
   ///
   /// [to] the ending value the attribute sould end to oscillate.
+  ///
+  /// [from] and [to] outside the range of the parameter are brought to its
+  /// nearest limit.
   ///
   /// [time] the fade slope duration.
   ///

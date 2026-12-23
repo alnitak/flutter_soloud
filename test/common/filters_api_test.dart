@@ -583,6 +583,50 @@ void main() {
           await f.deactivate();
         });
 
+        test('a fade past the range of a parameter stops at its limit', () {
+          f.activate();
+          for (final p in filter.params) {
+            final param = p.global();
+            final span = p.max - p.min;
+            for (final (to, limit) in [
+              (p.max + span, p.max),
+              (p.min - span, p.min),
+            ]) {
+              // With no time the parameter is there at once.
+              param.fadeFilterParameter(to: to, time: Duration.zero);
+              expect(
+                param.value,
+                closeTo(limit, 1e-5 * span),
+                reason: '${p.name} faded to $to',
+              );
+            }
+          }
+          f.deactivate();
+        });
+
+        test('an oscillation past the range stays in it', () async {
+          f.activate();
+          // From the higher end to the lower one.
+          final wet = filter.params.first.global()
+            ..oscillateFilterParameter(
+              from: 2,
+              to: -1,
+              time: const Duration(milliseconds: 80),
+            );
+          final seen = <double>{};
+          expect(
+            await waitUntil(() {
+              final v = wet.value;
+              expect(v, inInclusiveRange(-1e-5, 1 + 1e-5));
+              seen.add(v);
+              return seen.length > 4;
+            }),
+            isTrue,
+            reason: 'it oscillates: $seen',
+          );
+          await f.deactivate();
+        });
+
         test('SoLoud.fadeGlobalFilterParameter reaches the target', () async {
           f.activate();
           soloud.fadeGlobalFilterParameter(
@@ -1012,6 +1056,9 @@ void main() {
       expect(slot.param(1).value, closeTo(1.5, 1e-4));
       slot.param(1, max: 2).value = 0.75;
       expect(slot.param(1).value, closeTo(0.75, 1e-4));
+      // The range is for `value`: what lies past it is up to the callback.
+      slot.param(1).fadeFilterParameter(to: 5, time: Duration.zero);
+      expect(slot.param(1).value, closeTo(5, 1e-4));
     });
 
     test('15 user parameters can be configured and used', () {
