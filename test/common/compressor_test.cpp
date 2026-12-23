@@ -22,7 +22,10 @@
 //             getParamCount() is the 7 real parameters;
 //   samplerate attack follows the sample rate passed to filter(), not the
 //             one the filter was constructed with;
-//   sweep     random in-range parameters on noise never produce NaN/Inf.
+//   sweep     random in-range parameters on noise never produce NaN/Inf;
+//   fades     a parameter faded past its range (a RATIO faded to 0, say)
+//             ends up sounding as the nearest limit does, with no peak on
+//             the way.
 //
 // No audio device and no assets.
 //
@@ -367,6 +370,37 @@ void caseSweep() {
     CHECK(bad == 0, "%d sweep runs produced NaN/Inf or exploded", bad);
 }
 
+void caseFades() {
+    Compressor c(44100);
+    // Well above the threshold, so that every parameter but the times counts.
+    const Params base = {{Compressor::THRESHOLD, -20.f}};
+    const auto in = constant(44100, 0.5f);
+    for (unsigned id = 0; id <= Compressor::RELEASE_TIME; id++) {
+        const float lo = c.getParamMin(id), hi = c.getParamMax(id);
+        for (float to : {lo - (hi - lo), hi + (hi - lo), 0.f}) {
+            if (to >= lo && to <= hi) continue;
+            auto faded = make(c, base);
+            faded->fadeFilterParameter(id, to, 0.1, 0.0);
+            const auto out = run(*faded, in, 1);
+            auto limit = make(c, base);
+            limit->setFilterParameter(id, to < lo ? lo : hi);
+            const auto want = run(*limit, in, 1);
+            bool finite = true;
+            float peak = 0;
+            for (float v : out) {
+                finite = finite && std::isfinite(v);
+                peak = std::max(peak, std::fabs(v));
+            }
+            // 0.5 with the largest makeup gain, 40 dB, is 50.
+            CHECK(finite && peak <= 50.5f, "%s faded to %g: %s, peak %g", c.getParamName(id), to,
+                  finite ? "finite" : "NaN/Inf", peak);
+            CHECK(std::fabs(out.back() - want.back()) <= 1e-3f * std::fabs(want.back()),
+                  "%s faded to %g settles at %g, at its limit it gives %g", c.getParamName(id), to,
+                  out.back(), want.back());
+        }
+    }
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -375,6 +409,7 @@ int main(int argc, char **argv) {
         {"attack", caseAttack}, {"release", caseRelease}, {"wet", caseWet},
         {"channels", caseChannels}, {"params", caseParams},
         {"samplerate", caseSamplerate}, {"sweep", caseSweep},
+        {"fades", caseFades},
     };
     const char *only = argc > 1 ? argv[1] : nullptr;
     int ran = 0;

@@ -417,7 +417,9 @@ static void testOutOfRangeFaderParamsClamped() {
     rig.inst->mParam[Limiter::THRESHOLD] = -20.0f;
     rig.inst->mParam[Limiter::RELEASE_TIME] = -10.0f;
 
-    constexpr unsigned int FRAMES = 256;
+    // Longer than the look-ahead (at most 9600 frames): before that the output
+    // is still the silence the delay line starts with.
+    constexpr unsigned int FRAMES = 48000;
     std::vector<float> buf(FRAMES * 2, 0.5f);
     rig.run(buf.data(), FRAMES, 2);
 
@@ -426,11 +428,13 @@ static void testOutOfRangeFaderParamsClamped() {
     EXPECT(rig.inst->heldFrames() <= maxExpectedLookahead,
            "lookahead exceeded max param bound: %u > %u",
            rig.inst->heldFrames(), maxExpectedLookahead);
-    for (float sample : buf) {
-        EXPECT(std::isfinite(sample), "non-finite output sample");
-        EXPECT(std::fabs(sample) <= 1.0f + CEILING_EPS,
-               "output exceeded max 0 dBFS ceiling: %.6f", sample);
-    }
+    bool finite = true;
+    for (float sample : buf) finite = finite && std::isfinite(sample);
+    const float peak = maxAbs(buf.data(), buf.size());
+    EXPECT(finite, "non-finite output sample");
+    EXPECT(peak > 0.5f, "the limited signal never came out: peak %.6f", peak);
+    EXPECT(peak <= 1.0f + CEILING_EPS,
+           "output exceeded max 0 dBFS ceiling: %.6f", peak);
 }
 
 // ---- main -----------------------------------------------------------------
