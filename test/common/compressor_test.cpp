@@ -25,7 +25,7 @@
 //   sweep     random in-range parameters on noise never produce NaN/Inf;
 //   fades     a parameter faded past its range (a RATIO faded to 0, say)
 //             ends up sounding as the nearest limit does, with no peak on
-//             the way.
+//             the way; a faded ATTACK_TIME or RELEASE_TIME is followed.
 //
 // No audio device and no assets.
 //
@@ -398,6 +398,28 @@ void caseFades() {
                   "%s faded to %g settles at %g, at its limit it gives %g", c.getParamName(id), to,
                   out.back(), want.back());
         }
+    }
+
+    // The coefficients follow the times: after the fade a burst is compressed
+    // as with the time set, not as with the one before.
+    const struct { unsigned id; float from, to; } times[] = {
+        {Compressor::ATTACK_TIME, 100.f, 1.f}, {Compressor::RELEASE_TIME, 1000.f, 10.f}};
+    for (auto &t : times) {
+        std::vector<float> burst(44100, 0.f);
+        for (unsigned i = 22050; i < burst.size(); i++) burst[i] = i < 30000 ? 0.9f : 0.09f;
+        auto faded = make(c, {{Compressor::THRESHOLD, -30.f}, {t.id, t.from}});
+        faded->fadeFilterParameter(t.id, t.to, 0.1, 0.0);
+        const auto out = run(*faded, burst, 1);
+        const auto want = run(*make(c, {{Compressor::THRESHOLD, -30.f}, {t.id, t.to}}), burst, 1);
+        const auto before = run(*make(c, {{Compressor::THRESHOLD, -30.f}, {t.id, t.from}}), burst, 1);
+        float fromSet = 0, fromBefore = 0;
+        for (size_t i = 0; i < burst.size(); i++) {
+            fromSet = std::max(fromSet, std::fabs(out[i] - want[i]));
+            fromBefore = std::max(fromBefore, std::fabs(out[i] - before[i]));
+        }
+        CHECK(fromSet < 1e-5f && fromBefore > 0.01f,
+              "%s faded %g to %g: %g away from it set, %g from it unchanged", c.getParamName(t.id),
+              t.from, t.to, fromSet, fromBefore);
     }
 }
 
