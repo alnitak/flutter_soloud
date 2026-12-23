@@ -12,8 +12,9 @@
 //   fade_volume     a volume fade follows its line and holds the target;
 //   fade_interrupt  a fade started during another starts from the current
 //                   level (no jump); setVolume() cancels a fade;
-//   oscillate       oscillateVolume swings between from and to with the given
-//                   period; a fade replaces the oscillation;
+//   oscillate       oscillateVolume swings between from and to, whichever is
+//                   the higher, with the given period; a fade replaces the
+//                   oscillation;
 //   pan             fadePan ends at the setPan() channel gains, each channel
 //                   moving monotonically; oscillatePan stays finite;
 //   speed           fadeRelativePlaySpeed 1 -> 2 over 1 s advances the
@@ -227,6 +228,22 @@ void oscillate() {
   std::vector<float> f = e.mix(frames(0.3));
   CHECK(std::fabs(f.back() / L - 0.1f) < 1e-5, "fade ends the LFO: %g",
         f.back() / L);
+
+  // From the higher end to the lower one: the same swing, which starts from
+  // the midpoint towards `to` as the other does. It used to be 0.8..1.4.
+  e.s.oscillateVolume(h, 0.8f, 0.2f, T);
+  std::vector<float> down = e.mix(frames(2.0));
+  lo = 1e9f;
+  hi = -1e9f;
+  for (size_t n = kBlock + 1; n < down.size(); n++) {
+    lo = std::min(lo, down[n] / L);
+    hi = std::max(hi, down[n] / L);
+  }
+  CHECK(std::fabs(lo - 0.2f) <= sampTol && std::fabs(hi - 0.8f) <= sampTol,
+        "0.8 to 0.2 swings %g..%g, expected 0.2..0.8", lo, hi);
+  const float quarter = down[(size_t)frames(T / 4)] / L;
+  CHECK(quarter < 0.3f, "0.8 to 0.2 starts towards 0.2: %g after a quarter",
+        quarter);
 }
 
 void pan() {

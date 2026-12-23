@@ -3,6 +3,7 @@
 ### Fixes
 - **Build**: no more `empty struct has size 0 in C, size 1 in C++` warning when the plugin is compiled with Clang. Thanks to @Aiuspaktyn #667
 - fix(filters): clamp automated parameters in Limiter and Compressor. Thanks to @vefose #668
+- **Oscillations from a higher to a lower value**: `oscillateVolume`, `oscillatePan`, `oscillateRelativePlaySpeed`, `oscillateGlobalVolume` and `oscillateFilterParameter` now stay between the two values. Before, from 1 to 0 moved between 1 and 2, so a volume became twice as loud.
 
 ## 5.6.1 (19 Dec 2026)
 

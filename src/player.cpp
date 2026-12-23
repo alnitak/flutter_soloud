@@ -2754,8 +2754,8 @@ static constexpr float kMinPlaySpeed = 0.05f;
 // A relative play speed raised to kMinPlaySpeed when it is lower. A play
 // raises its scale before it repeats the sound with it (repeatEvery) or gives
 // it to the engine. A fade raises its end and an oscillation both its ends: a
-// fade goes from the voice's speed to its end, and the lowest speed of an
-// oscillation is its from, so neither goes below kMinPlaySpeed.
+// fade goes from the voice's speed to its end, and an oscillation moves
+// between its ends, so neither goes below kMinPlaySpeed.
 static float playSpeed(float speed)
 {
     return speed >= kMinPlaySpeed ? speed : kMinPlaySpeed;
