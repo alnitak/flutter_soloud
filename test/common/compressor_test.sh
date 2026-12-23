@@ -2,7 +2,8 @@
 # Build and run the standalone tests for the plugin's Compressor filter
 # (test/common/compressor_test.cpp, src/filters/compressor.cpp): unity below
 # threshold, makeup gain, static curve, soft knee, attack/release timing,
-# wet mix, per-channel envelopes, parameter validation, sample-rate changes.
+# wet mix, per-channel envelopes, parameter validation, sample-rate changes,
+# fades past the range of a parameter.
 # The filter instance is driven directly on synthetic buffers.
 #
 #   ./test/common/compressor_test.sh [--asan] [case]
@@ -10,7 +11,7 @@
 # Device: none. Assets: none.
 # --asan builds with AddressSanitizer and UndefinedBehaviorSanitizer. A case
 # name (unity, static, knee, attack, release, wet, channels, params,
-# samplerate, sweep) runs only that case. Works on macOS and Linux.
+# samplerate, sweep, fades) runs only that case. Works on macOS and Linux.
 
 set -e
 

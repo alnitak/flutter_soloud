@@ -795,6 +795,9 @@ class FilterParam {
 
   /// Fade a parameter value to a new value [to] in [time] time duration.
   ///
+  /// A [to] outside [min]..[max] is brought to the nearest of the two, except
+  /// for a parameter of a custom filter, which can go past them.
+  ///
   /// Throws [ArgumentError] if [to] is NaN or infinite.
   void fadeFilterParameter({required double to, required Duration time}) {
     checkTarget();
@@ -803,6 +806,9 @@ class FilterParam {
 
   /// Oscillate a parameter value from [from] value to a new value [to]
   /// in [time] time duration.
+  ///
+  /// A [from] or [to] outside [min]..[max] is brought to the nearest of the
+  /// two, except for a parameter of a custom filter, which can go past them.
   ///
   /// Throws [ArgumentError] if [from] or [to] is NaN or infinite.
   void oscillateFilterParameter({

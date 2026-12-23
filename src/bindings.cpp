@@ -5454,7 +5454,8 @@ extern "C"
   /// If both [handle] and [busId] are =0 this function searches in the global filters.
   /// [filterType] filter to modify a param.
   /// [attributeId] the attribute index to fade.
-  /// [to] value the attribute should go in [time] duration.
+  /// [to] value the attribute should go in [time] duration. Outside the range
+  /// of the attribute it is brought to its nearest limit.
   /// [time] the fade slope duration. Returns [PlayerErrors.noError] if
   /// no errors.
   FFI_PLUGIN_EXPORT enum PlayerErrors
@@ -5489,6 +5490,7 @@ extern "C"
   /// [attributeId] the attribute index to fade.
   /// [from] the starting value the attribute sould start to oscillate.
   /// [to] the ending value the attribute sould end to oscillate.
+  /// Outside the range of the attribute they are brought to its nearest limit.
   /// [time] the fade slope duration.
   /// Returns [PlayerErrors.noError] if no errors.
   FFI_PLUGIN_EXPORT enum PlayerErrors

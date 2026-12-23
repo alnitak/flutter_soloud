@@ -52,8 +52,11 @@ namespace SoLoud
 		mFrom = aFrom;
 		mTo = aTo;
 		mTime = aTime;
+		// ###### flutter_soloud local patch (oscillation downwards) ######
+		// Signed: from the middle towards aTo first. Stock SoLoud dropped
+		// the sign, so with aFrom above aTo the value swung above aFrom
+		// (1 to 0 gave 1..2).
 		mDelta = (aTo - aFrom) / 2;
-		if (mDelta < 0) mDelta = -mDelta;
 		mStartTime = aStartTime;
 		mEndTime = (float)M_PI * 2 / mTime;
 	}

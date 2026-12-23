@@ -2,6 +2,9 @@
 
 ### Fixes
 - **Build**: no more `empty struct has size 0 in C, size 1 in C++` warning when the plugin is compiled with Clang. Thanks to @Aiuspaktyn #667
+- fix(filters): clamp automated parameters in Limiter and Compressor. Thanks to @vefose #668
+- **Filter fades stay in range**: a filter parameter faded or oscillated past its range now stops at its limit. Before, it could make the sound very loud or distorted (a biquad with its resonance faded to 0), or even crash the app (a pitch shift faded far out of range). The parameters of a custom filter still go to the value you give.
+- **Oscillations from a higher to a lower value**: `oscillateVolume`, `oscillatePan`, `oscillateRelativePlaySpeed`, `oscillateGlobalVolume` and `oscillateFilterParameter` now stay between the two values. Before, from 1 to 0 moved between 1 and 2, so a volume became twice as loud.
 
 ## 5.6.1 (19 Dec 2026)
 

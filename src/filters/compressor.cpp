@@ -64,11 +64,10 @@ void CompressorInstance::filter(
     const float attackMs = sanitizeParam(Compressor::ATTACK_TIME, mParent->mAttackTime);
     const float releaseMs = sanitizeParam(Compressor::RELEASE_TIME, mParent->mReleaseTime);
 
+    // updateParams() marks a parameter that is fading as changed too.
     if (aSamplerate != mLastSamplerate ||
         (mParamChanged & ((1ULL << Compressor::ATTACK_TIME) |
-                          (1ULL << Compressor::RELEASE_TIME))) != 0 ||
-        mParamFader[Compressor::ATTACK_TIME].mActive ||
-        mParamFader[Compressor::RELEASE_TIME].mActive) {
+                          (1ULL << Compressor::RELEASE_TIME))) != 0) {
         mLastSamplerate = aSamplerate;
         attackCoef = expf(-1.0f / fmaxf(attackMs * 0.001f * aSamplerate, 1e-6f));
         releaseCoef = expf(-1.0f / fmaxf(releaseMs * 0.001f * aSamplerate, 1e-6f));

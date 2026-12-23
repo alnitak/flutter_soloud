@@ -123,12 +123,18 @@ public:
                                int customFilterId = 0);
 
   /// If [handle]==0 the operation is done to global filters.
+  ///
+  /// A [to] outside the range of the parameter is brought to its nearest
+  /// limit, except for a custom filter.
   PlayerErrors fadeFilterParameter(SoLoud::handle handle,
                                    FilterType filterType, int attributeId,
                                    float to, float time,
                                    int customFilterId = 0);
 
   /// If [handle]==0 the operation is done to global filters.
+  ///
+  /// [from] and [to] are brought within the range of the parameter as in
+  /// fadeFilterParameter().
   PlayerErrors oscillateFilterParameter(SoLoud::handle handle,
                                         FilterType filterType,
                                         int attributeId, float from, float to,
@@ -147,6 +153,10 @@ private:
   /// On a bus, [handle] becomes the bus's voice.
   PlayerErrors findParam(SoLoud::handle &handle, FilterType filterType,
                          int attributeId, int customFilterId, int &index);
+
+  /// [value] brought within the range of the parameter [attributeId] of the
+  /// filter at [index]. As it is for a custom filter.
+  float inParamRange(int index, int attributeId, float value) const;
 
   /// Fades the live instances of the filter at [index] in ([on]) or out.
   void fadeInstances(int index, bool on, double fadeTime);

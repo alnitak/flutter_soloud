@@ -22,7 +22,10 @@
 //             getParamCount() is the 7 real parameters;
 //   samplerate attack follows the sample rate passed to filter(), not the
 //             one the filter was constructed with;
-//   sweep     random in-range parameters on noise never produce NaN/Inf.
+//   sweep     random in-range parameters on noise never produce NaN/Inf;
+//   fades     a parameter faded past its range (a RATIO faded to 0, say)
+//             ends up sounding as the nearest limit does, with no peak on
+//             the way; a faded ATTACK_TIME or RELEASE_TIME is followed.
 //
 // No audio device and no assets.
 //
@@ -367,6 +370,59 @@ void caseSweep() {
     CHECK(bad == 0, "%d sweep runs produced NaN/Inf or exploded", bad);
 }
 
+void caseFades() {
+    Compressor c(44100);
+    // Well above the threshold, so that every parameter but the times counts.
+    const Params base = {{Compressor::THRESHOLD, -20.f}};
+    const auto in = constant(44100, 0.5f);
+    for (unsigned id = 0; id <= Compressor::RELEASE_TIME; id++) {
+        const float lo = c.getParamMin(id), hi = c.getParamMax(id);
+        for (float to : {lo - (hi - lo), hi + (hi - lo), 0.f}) {
+            if (to >= lo && to <= hi) continue;
+            auto faded = make(c, base);
+            faded->fadeFilterParameter(id, to, 0.1, 0.0);
+            const auto out = run(*faded, in, 1);
+            auto limit = make(c, base);
+            limit->setFilterParameter(id, to < lo ? lo : hi);
+            const auto want = run(*limit, in, 1);
+            bool finite = true;
+            float peak = 0;
+            for (float v : out) {
+                finite = finite && std::isfinite(v);
+                peak = std::max(peak, std::fabs(v));
+            }
+            // 0.5 with the largest makeup gain, 40 dB, is 50.
+            CHECK(finite && peak <= 50.5f, "%s faded to %g: %s, peak %g", c.getParamName(id), to,
+                  finite ? "finite" : "NaN/Inf", peak);
+            CHECK(std::fabs(out.back() - want.back()) <= 1e-3f * std::fabs(want.back()),
+                  "%s faded to %g settles at %g, at its limit it gives %g", c.getParamName(id), to,
+                  out.back(), want.back());
+        }
+    }
+
+    // The coefficients follow the times: after the fade a burst is compressed
+    // as with the time set, not as with the one before.
+    const struct { unsigned id; float from, to; } times[] = {
+        {Compressor::ATTACK_TIME, 100.f, 1.f}, {Compressor::RELEASE_TIME, 1000.f, 10.f}};
+    for (auto &t : times) {
+        std::vector<float> burst(44100, 0.f);
+        for (unsigned i = 22050; i < burst.size(); i++) burst[i] = i < 30000 ? 0.9f : 0.09f;
+        auto faded = make(c, {{Compressor::THRESHOLD, -30.f}, {t.id, t.from}});
+        faded->fadeFilterParameter(t.id, t.to, 0.1, 0.0);
+        const auto out = run(*faded, burst, 1);
+        const auto want = run(*make(c, {{Compressor::THRESHOLD, -30.f}, {t.id, t.to}}), burst, 1);
+        const auto before = run(*make(c, {{Compressor::THRESHOLD, -30.f}, {t.id, t.from}}), burst, 1);
+        float fromSet = 0, fromBefore = 0;
+        for (size_t i = 0; i < burst.size(); i++) {
+            fromSet = std::max(fromSet, std::fabs(out[i] - want[i]));
+            fromBefore = std::max(fromBefore, std::fabs(out[i] - before[i]));
+        }
+        CHECK(fromSet < 1e-5f && fromBefore > 0.01f,
+              "%s faded %g to %g: %g away from it set, %g from it unchanged", c.getParamName(t.id),
+              t.from, t.to, fromSet, fromBefore);
+    }
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -375,6 +431,7 @@ int main(int argc, char **argv) {
         {"attack", caseAttack}, {"release", caseRelease}, {"wet", caseWet},
         {"channels", caseChannels}, {"params", caseParams},
         {"samplerate", caseSamplerate}, {"sweep", caseSweep},
+        {"fades", caseFades},
     };
     const char *only = argc > 1 ? argv[1] : nullptr;
     int ran = 0;
