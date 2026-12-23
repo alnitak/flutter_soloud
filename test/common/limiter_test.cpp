@@ -407,6 +407,32 @@ static void testPlanarLayoutNoCrossChannelBleed() {
                 maxErrL, maxErrR);
 }
 
+static void testOutOfRangeFaderParamsClamped() {
+    std::printf("Test: out-of-range fader params are clamped in filter()\n");
+    LimiterRig rig;
+    // Faders write directly to mParam[] during updateParams(), bypassing setFilterParameter().
+    rig.inst->mParam[Limiter::ATTACK_TIME] = 500.0f;
+    rig.inst->mParam[Limiter::WET] = 2.0f;
+    rig.inst->mParam[Limiter::OUTPUT_CEILING] = 6.0f;
+    rig.inst->mParam[Limiter::THRESHOLD] = -20.0f;
+    rig.inst->mParam[Limiter::RELEASE_TIME] = -10.0f;
+
+    constexpr unsigned int FRAMES = 256;
+    std::vector<float> buf(FRAMES * 2, 0.5f);
+    rig.run(buf.data(), FRAMES, 2);
+
+    const unsigned int maxExpectedLookahead =
+        (unsigned int)(rig.parent.getParamMax(Limiter::ATTACK_TIME) * 0.001f * SAMPLERATE + 0.5f);
+    EXPECT(rig.inst->heldFrames() <= maxExpectedLookahead,
+           "lookahead exceeded max param bound: %u > %u",
+           rig.inst->heldFrames(), maxExpectedLookahead);
+    for (float sample : buf) {
+        EXPECT(std::isfinite(sample), "non-finite output sample");
+        EXPECT(std::fabs(sample) <= 1.0f + CEILING_EPS,
+               "output exceeded max 0 dBFS ceiling: %.6f", sample);
+    }
+}
+
 // ---- main -----------------------------------------------------------------
 
 int main() {
@@ -419,6 +445,7 @@ int main() {
     testCeilingHonoredUnderFuzz();
     testLookaheadRampPrecedesPeak();
     testPlanarLayoutNoCrossChannelBleed();
+    testOutOfRangeFaderParamsClamped();
 
     std::printf("\n%d/%d assertions passed, %d failures\n",
                 g_assertions - g_failures, g_assertions, g_failures);

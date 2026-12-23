@@ -39,17 +39,39 @@ void CompressorInstance::filter(
     soloud_simd::ScopedFlushDenormals flushDenormals;
     updateParams(aTime);
 
-    const float wet = mParam[Compressor::WET];
-    if (wet <= 0.0f || aChannels == 0 || aSamples == 0) {
+    if (aChannels == 0 || aSamples == 0 ||
+        !soloud_simd::isFiniteBits(aSamplerate) || !(aSamplerate > 0.0f)) {
         return;
     }
 
+    auto sanitizeParam = [this](unsigned int id, float fallback) {
+        float value = mParam[id];
+        if (!soloud_simd::isFiniteBits(value)) {
+            value = fallback;
+        }
+        const float minVal = mParent->getParamMin(id);
+        const float maxVal = mParent->getParamMax(id);
+        if (value < minVal) value = minVal;
+        else if (value > maxVal) value = maxVal;
+        return value;
+    };
+
+    const float wet = sanitizeParam(Compressor::WET, mParent->mWet);
+    if (wet <= 0.0f) {
+        return;
+    }
+
+    const float attackMs = sanitizeParam(Compressor::ATTACK_TIME, mParent->mAttackTime);
+    const float releaseMs = sanitizeParam(Compressor::RELEASE_TIME, mParent->mReleaseTime);
+
     if (aSamplerate != mLastSamplerate ||
         (mParamChanged & ((1ULL << Compressor::ATTACK_TIME) |
-                          (1ULL << Compressor::RELEASE_TIME))) != 0) {
+                          (1ULL << Compressor::RELEASE_TIME))) != 0 ||
+        mParamFader[Compressor::ATTACK_TIME].mActive ||
+        mParamFader[Compressor::RELEASE_TIME].mActive) {
         mLastSamplerate = aSamplerate;
-        attackCoef = expf(-1.0f / fmaxf(mParam[Compressor::ATTACK_TIME] * 0.001f * aSamplerate, 1e-6f));
-        releaseCoef = expf(-1.0f / fmaxf(mParam[Compressor::RELEASE_TIME] * 0.001f * aSamplerate, 1e-6f));
+        attackCoef = expf(-1.0f / fmaxf(attackMs * 0.001f * aSamplerate, 1e-6f));
+        releaseCoef = expf(-1.0f / fmaxf(releaseMs * 0.001f * aSamplerate, 1e-6f));
         mParamChanged &= ~((1ULL << Compressor::ATTACK_TIME) |
                            (1ULL << Compressor::RELEASE_TIME));
     }
@@ -60,16 +82,17 @@ void CompressorInstance::filter(
     constexpr float kLog2ToDb = 6.020599913279624f;
 
     const float makeupGainLin =
-        soloud_simd::fast_exp2(mParam[Compressor::MAKEUP_GAIN] * kDbToLog2);
+        soloud_simd::fast_exp2(sanitizeParam(Compressor::MAKEUP_GAIN, mParent->mMakeupGain) * kDbToLog2);
 
     const unsigned int channels =
         aChannels > MAX_CHANNELS ? MAX_CHANNELS : aChannels;
-    const float threshold = mParam[Compressor::THRESHOLD];
-    const float knee = mParam[Compressor::KNEE_WIDTH];
+    const float threshold = sanitizeParam(Compressor::THRESHOLD, mParent->mThreshold);
+    const float knee = sanitizeParam(Compressor::KNEE_WIDTH, mParent->mKneeWidth);
     const float halfKnee = knee * 0.5f;
     const float kneeLo = threshold - halfKnee;
     const float kneeHi = threshold + halfKnee;
-    const float slope = 1.0f / mParam[Compressor::RATIO] - 1.0f;
+    const float ratio = sanitizeParam(Compressor::RATIO, mParent->mRatio);
+    const float slope = 1.0f / ratio - 1.0f;
     const float softKneeScale = (knee > 0.0f) ? (slope / (2.0f * knee)) : 0.0f;
     const float dry = 1.0f - wet;
     const float wetMakeup = wet * makeupGainLin;
