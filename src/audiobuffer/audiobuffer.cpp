@@ -1138,11 +1138,8 @@ void BufferStream::checkBufferingHoldingSoundsLock(
 
   for (const SoLoud::handle handle : handles) {
     if (!mThePlayer->isValidHandle(handle)) continue;
-    // Paused by the mixer for running out of data.
-    const bool pauseTaken = takeBufferingPause(handle);
     ActiveHandle *entry = entryOf(handle);
     if (entry == nullptr) continue; // Ended meanwhile.
-    if (pauseTaken) entry->isBufferingPaused = true;
     const SoLoud::time pauseDueAt = entry->pauseDueAt;
 
     SOLOUD_TEST_BARRIER(bufferCheckReadingPosition);
@@ -1159,9 +1156,8 @@ void BufferStream::checkBufferingHoldingSoundsLock(
     // Under the audio mutex, as in PullBufferStream::checkBuffering():
     // getPause() returns the state from before the mix block under way, in
     // which the mixer may pause the voice to wait for data. (The mixer does
-    // that under the buffer mutex, which a delivery takes too, and
-    // takeBufferingPause() above waits for the block; this read does not
-    // depend on either.)
+    // that under the buffer mutex, which a delivery takes too; this read does
+    // not depend on it.)
     bool isPaused = mThePlayer->getPauseLocked(handle);
     // ###### flutter_soloud local patch (reverse) ######
     // A voice that plays backwards has all that it plays: it waits for no
@@ -1173,8 +1169,12 @@ void BufferStream::checkBufferingHoldingSoundsLock(
     // wait for data, and then it holds the voice.
     const bool pauseIsDue = pauseDueAt != MAX_DOUBLE &&
                             pauseDueAt <= mThePlayer->getStreamTime(handle);
+    // Paused by the mixer for running out of data. Asked with the pause read,
+    // as in PullBufferStream::checkBuffering().
+    const bool pauseTaken = takeBufferingPause(handle);
     entry = entryOf(handle);
     if (entry == nullptr) continue;
+    if (pauseTaken) entry->isBufferingPaused = true;
     if (pauseIsDue) entry->isBufferingPaused = false;
     SoLoud::time availableAhead =
         reversed ? MAX_DOUBLE

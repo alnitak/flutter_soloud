@@ -1739,9 +1739,6 @@ void PullBufferStream::checkBuffering() {
   if (!isValid()) return;
   if (mParent == nullptr || mParent->handle.empty()) return;
 
-  // Paused by the mixer for running out of data (see mPausedForBuffering).
-  if (takeBufferingPause()) mParent->handle[0].isBufferingPaused = true;
-
   // The figures the decision needs, read under the decode mutex; the Player
   // calls below run without it (see its declaration).
   float baseSamplerate = 0.0f;
@@ -1810,6 +1807,10 @@ void PullBufferStream::checkBuffering() {
   // BufferStream::checkBufferingHoldingSoundsLock()). An ended voice needs
   // nothing more.
   if (mParent->handle.empty() || mParent->handle[0].handle != handle) return;
+  // Paused by the mixer for running out of data (see mPausedForBuffering).
+  // Asked with the pause read: before, it would miss one made in the block
+  // under way, and the voice would wait for ever.
+  if (takeBufferingPause()) mParent->handle[0].isBufferingPaused = true;
   if (pauseIsDue) mParent->handle[0].isBufferingPaused = false;
 
   if (!mDataIsEnded.load() && availableTime < kBufferingPauseTime &&
