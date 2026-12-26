@@ -873,6 +873,12 @@ void BufferStream::setDataIsEnded() {
 
         if (!decoded.empty()) {
           emptyPasses = 0;
+          // A platform codec that has just started can give its first audio
+          // only here.
+          if (autoTypeSamplerate == 0.f && !withSoundsLockFromDecodeThread([&] {
+                takeFormatHoldingSoundsLock(sampleRate, channels);
+              }))
+            break;
           if (!add(decoded))
             break;
         }
@@ -982,24 +988,9 @@ PlayerErrors BufferStream::addData(const void *aData, unsigned int aDataLen,
     }
 
     if (!decoded.empty()) {
-      if (autoTypeSamplerate == 0.f) {
-        // Publish the format only after decoding. Buffering checks read
-        // it under sounds_mutex, voice initialization under the audio
-        // mutex and stream readers under the buffer mutex.
-        std::lock_guard<std::recursive_mutex> sounds(mThePlayer->sounds_mutex);
-        AudioMutexLock audioLock(mThePlayer->soloud);
-        std::lock_guard<std::recursive_mutex> lock(mBuffer.bufferMutex);
-        if (sampleRate != -1) {
-          mPCMformat.sampleRate = sampleRate;
-          mBaseSamplerate = static_cast<float>(sampleRate);
-          autoTypeSamplerate = static_cast<float>(sampleRate);
-        }
-        if (channels != -1) {
-          mPCMformat.channels = channels;
-          mChannels = channels;
-          autoTypeChannels = channels;
-        }
-      }
+      if (autoTypeSamplerate == 0.f)
+        withSoundsLock(
+            [&] { takeFormatHoldingSoundsLock(sampleRate, channels); });
 
       bytesWritten = mBuffer.addData(BufferType::PCM_F32LE, decoded.data(),
                                      decoded.size(), &allDataAdded) *
@@ -1041,6 +1032,25 @@ PlayerErrors BufferStream::addData(const void *aData, unsigned int aDataLen,
   return PlayerErrors::pcmBufferFull;
 }
 
+void BufferStream::takeFormatHoldingSoundsLock(int aSamplerate,
+                                               int aChannels) {
+  // Publish the format only after decoding. Buffering checks read it under
+  // sounds_mutex, voice initialization under the audio mutex and stream
+  // readers under the buffer mutex.
+  AudioMutexLock audioLock(mThePlayer->soloud);
+  std::lock_guard<std::recursive_mutex> lock(mBuffer.bufferMutex);
+  if (aSamplerate != -1) {
+    mPCMformat.sampleRate = aSamplerate;
+    mBaseSamplerate = static_cast<float>(aSamplerate);
+    autoTypeSamplerate = static_cast<float>(aSamplerate);
+  }
+  if (aChannels != -1) {
+    mPCMformat.channels = aChannels;
+    mChannels = aChannels;
+    autoTypeChannels = aChannels;
+  }
+}
+
 void BufferStream::countAdded(size_t bytesWritten) {
   mUncompressedBytesReceived += bytesWritten;
   mSampleCount += static_cast<unsigned int>(bytesWritten / sizeof(float));
@@ -1068,14 +1078,11 @@ void BufferStream::checkBuffering(unsigned int afterAddingBytesCount) {
       [&] { checkBufferingHoldingSoundsLock(afterAddingBytesCount); });
 }
 
-bool BufferStream::checkBufferingAndCountFromDecodeThread(
-    size_t bytesWritten) {
-#ifdef __EMSCRIPTEN__
-  checkBufferingAndCount(bytesWritten);
-  return true;
-#else
+#ifndef __EMSCRIPTEN__
+bool BufferStream::withSoundsLockFromDecodeThread(
+    const std::function<void()> &work) {
   if (mThePlayer == nullptr) {
-    countAdded(bytesWritten);
+    work();
     return true;
   }
   // A reset or a disposal holds sounds_mutex while it stops this thread and
@@ -1086,14 +1093,15 @@ bool BufferStream::checkBufferingAndCountFromDecodeThread(
   const auto stopping = [this] {
     return mIsDestroyed.load() || mStopBackgroundDecode.load();
   };
-  return mThePlayer->runWithSoundsLock(
-      [&] {
-        checkBufferingHoldingSoundsLock(
-            static_cast<unsigned int>(bytesWritten));
-        countAdded(bytesWritten);
-      },
-      stopping);
-#endif
+  return mThePlayer->runWithSoundsLock(work, stopping);
+}
+
+bool BufferStream::checkBufferingAndCountFromDecodeThread(
+    size_t bytesWritten) {
+  return withSoundsLockFromDecodeThread([&] {
+    checkBufferingHoldingSoundsLock(static_cast<unsigned int>(bytesWritten));
+    countAdded(bytesWritten);
+  });
 }
 
 bool BufferStream::takeBufferingPause(SoLoud::handle aHandle) {
@@ -1111,6 +1119,7 @@ bool BufferStream::takeBufferingPause(SoLoud::handle aHandle) {
   soloud.unlockAudioMutex_internal();
   return taken;
 }
+#endif
 
 /// Check if some handles was paused for buffering and unpause them or restart
 /// them if needed after adding [afterAddingBytesCount] bytes.

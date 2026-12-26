@@ -53,6 +53,8 @@
 //                 The input ends with more in the decoder than a RELEASED
 //                 buffer has room for. The decode thread must wait for the
 //                 room the voice makes, and the voice play all of it.
+//   late-format   The decoder gives its first audio to the decode thread, once
+//                 the input has ended. The stream must take its format.
 //
 // A scenario that deadlocks cannot be cleaned up after: the run then prints
 // its counts and exits with failure.
@@ -653,6 +655,71 @@ void fullReleasedDrain() {
     soloud.mEngineReady.store(1);
 }
 
+/// Gives its audio, 0.5 s of it, only once the input has ended and it has been
+/// asked three times, as a platform codec that has just started. The audio is
+/// at half the rate the stream is set up with.
+class LateDecoder final : public IDecoderWrapper {
+public:
+    static constexpr unsigned int kRate = kSampleRate / 2;
+    bool initializeDecoder(int, int) override { return true; }
+    std::pair<std::vector<float>, DecoderError>
+    decode(std::vector<unsigned char> &buffer, int *sampleRate, int *channels,
+           size_t) override {
+        buffer.clear();
+        if (!hasPendingData() || ++mAsked < 3)
+            return {{}, DecoderError::NoError};
+        mGiven = true;
+        *sampleRate = static_cast<int>(kRate);
+        *channels = static_cast<int>(kChannels);
+        return {std::vector<float>(kRate / 2 * kChannels, 0.01f),
+                DecoderError::NoError};
+    }
+    void setDataEnded() override { mEnded = true; }
+    bool hasPendingData() const override { return mEnded && !mGiven; }
+
+private:
+    int mAsked = 0;
+    std::atomic<bool> mGiven{false};
+    std::atomic<bool> mEnded{false};
+};
+
+/// The first audio of the stream comes from the decode thread, after the
+/// input has ended: the stream takes its format from it all the same, and so
+/// does the voice that waits for it.
+void lateFormat() {
+    std::printf("late-format: the decoder answers only once the input has "
+                "ended\n");
+    unsigned int hash = 0;
+    EXPECT(setBufferStream(&hash, 1u << 20, kPreserved, 0.05, kSampleRate,
+                           kChannels, kAuto, onBuffering, nullptr) == noError,
+           "stream setup");
+    ActiveSound *sound = player->findByHash(hash);
+    if (sound == nullptr) {
+        EXPECT(false, "no stream to give the decoder to");
+        return;
+    }
+    static_cast<SoLoud::BufferStream *>(sound->sound.get())
+        ->streamDecoder->useWrapperForTest(std::make_unique<LateDecoder>());
+    const std::vector<unsigned char> bytes(8192, 0x55);
+    EXPECT(addAudioDataStream(hash, bytes.data(), bytes.size()) == noError,
+           "delivery");
+    gLastEnded.store(0);
+    const auto voice = playVoice(hash);
+    EXPECT(voice != 0, "play");
+    EXPECT(setDataIsEnded(hash) == noError, "ending the input");
+    double position = 0;
+    for (int i = 0; i < 1000 && gLastEnded.load() != voice; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        position = std::max(position, getPosition(voice));
+    }
+    EXPECT(gLastEnded.load() == voice, "the voice should have ended");
+    EXPECT(std::fabs(getLength(hash) - 0.5) < 0.001,
+           "the sound lasts 0.5 s, not %.3f s", getLength(hash));
+    EXPECT(position > 0.4 && position < 0.51,
+           "the voice should play 0.5 s, it was at %.3f s at last", position);
+    disposeSound(hash);
+}
+
 /// The decode thread parks right before a buffering check that will unpause
 /// a voice, while a reset of the stream holds sounds_mutex and waits for the
 /// thread to stop. The check pauses and unpauses voices through the Player,
@@ -1139,6 +1206,7 @@ int main(int argc, char **argv) {
     if (want("stuck-decoder")) stuckDecoder();
     if (want("full-drain")) fullPreservedDrain();
     if (want("released-drain")) fullReleasedDrain();
+    if (want("late-format")) lateFormat();
     if (want("play-during-delivery")) playDuringDelivery();
     if (want("repeat-during-decode"))
         for (bool stops : {false, true}) repeatDuringDecode(stops);
