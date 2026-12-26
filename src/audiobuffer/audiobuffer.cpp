@@ -184,6 +184,9 @@ void BufferStreamInstance::restoreSourceState(
 result BufferStreamInstance::setRepeat(SoLoud::time aEvery) {
   if (mParent == nullptr)
     return INVALID_PARAMETER;
+  // ###### flutter_soloud local patch (reverse) ######
+  if (mReverse)
+    return NOT_IMPLEMENTED;
   float samplerate = 0;
   unsigned int channels = 0;
   unsigned long long frames = 0;
@@ -245,22 +248,9 @@ unsigned int BufferStreamInstance::getRepeatedAudio(float *aBuffer,
   return aSamplesToRead;
 }
 
-
-unsigned int BufferStreamInstance::getAudio(float *aBuffer,
-                                            unsigned int aSamplesToRead,
-                                            unsigned int aBufferSize) {
-  if (aBuffer == nullptr || aSamplesToRead == 0) {
-    return 0;
-  }
-
-  // Check if parent is still valid before accessing it
-  if (mParent == nullptr || !mParent->isValid()) {
-    clearPlanarBuffer(aBuffer, aSamplesToRead, aBufferSize, mChannels);
-    return 0;
-  }
-
-  std::lock_guard<std::recursive_mutex> lock(mParent->mBuffer.bufferMutex);
-
+// Takes the format of the stream, once it is known. The caller holds the
+// buffer mutex.
+void BufferStreamInstance::adoptFormat() {
   // A reset of the stream lets a new source, maybe in another format, be
   // delivered: the format this voice adopted is stale then. Only a reset
   // advances the generation, so seeks and loop restarts keep the adopted
@@ -286,6 +276,67 @@ unsigned int BufferStreamInstance::getAudio(float *aBuffer,
   } else if (mChannels == 0 && mParent->mChannels > 0) {
     mChannels = mParent->mChannels;
   }
+}
+
+// ###### flutter_soloud local patch (reverse) ######
+bool BufferStreamInstance::canReverse() {
+  // A RELEASED stream has discarded what was played, and the passes of a
+  // repetition are laid out forwards on their timeline. The rest of the data
+  // may still have to arrive: a voice that turns goes back over what it has
+  // played.
+  return mParent != nullptr && mParent->isValid() &&
+         mParent->mBuffer.bufferingType == BufferingType::PRESERVED &&
+         !mRepeat.isRepeating();
+}
+
+uint64_t BufferStreamInstance::sourceFrames() {
+  if (mParent == nullptr || !mParent->isValid())
+    return 0;
+  std::lock_guard<std::recursive_mutex> lock(mParent->mBuffer.bufferMutex);
+  adoptFormat();
+  return mChannels > 0 ? mParent->mBuffer.getFloatsBufferSize() / mChannels : 0;
+}
+
+// Reads the frames before mOffset, the nearest one first: they are the next
+// that a voice which plays backwards plays. They are all there, so it never
+// waits for data, and the mixer moves its position, as it does for a Wav. The
+// caller holds the buffer mutex.
+unsigned int BufferStreamInstance::getReversedAudio(float *aBuffer,
+                                                    unsigned int aSamplesToRead,
+                                                    unsigned int aBufferSize) {
+  const unsigned int channels = mChannels;
+  // The stream may hold less than before: it was reset.
+  const unsigned int available = static_cast<unsigned int>(
+      mParent->mBuffer.getFloatsBufferSize() / channels);
+  const unsigned int place = MIN(mOffset / channels, available);
+  const unsigned int count = MIN(place, aSamplesToRead);
+  const float *data =
+      reinterpret_cast<const float *>(mParent->mBuffer.buffer.data() +
+                                      mParent->mBuffer.getReadOffset());
+  for (unsigned int ch = 0; ch < channels; ch++) {
+    float *dst = aBuffer + ch * aBufferSize;
+    for (unsigned int j = 0; j < count; j++)
+      dst[j] = data[(size_t)(place - 1 - j) * channels + ch];
+  }
+  mOffset = (place - count) * channels;
+  return count;
+}
+
+unsigned int BufferStreamInstance::getAudio(float *aBuffer,
+                                            unsigned int aSamplesToRead,
+                                            unsigned int aBufferSize) {
+  if (aBuffer == nullptr || aSamplesToRead == 0) {
+    return 0;
+  }
+
+  // Check if parent is still valid before accessing it
+  if (mParent == nullptr || !mParent->isValid()) {
+    clearPlanarBuffer(aBuffer, aSamplesToRead, aBufferSize, mChannels);
+    return 0;
+  }
+
+  std::lock_guard<std::recursive_mutex> lock(mParent->mBuffer.bufferMutex);
+  adoptFormat();
 
   if (mChannels == 0) {
     clearPlanarBuffer(aBuffer, aSamplesToRead, aBufferSize, mChannels);
@@ -295,6 +346,10 @@ unsigned int BufferStreamInstance::getAudio(float *aBuffer,
   // ###### flutter_soloud local patch (repeating voice) ######
   if (mRepeat.isRepeating())
     return getRepeatedAudio(aBuffer, aSamplesToRead, aBufferSize);
+
+  // ###### flutter_soloud local patch (reverse) ######
+  if (mReverse)
+    return getReversedAudio(aBuffer, aSamplesToRead, aBufferSize);
 
   const unsigned int bufferSize =
       static_cast<unsigned int>(mParent->mBuffer.getFloatsBufferSize());
@@ -434,6 +489,18 @@ result BufferStreamInstance::seek(double aSeconds, float *mScratch,
     return SO_NO_ERROR;
   }
 
+  // ###### flutter_soloud local patch (reverse) ######
+  // Backwards, the offset is what is left to play, which the engine counts
+  // too: the frame nearest to aSeconds, among those there (Soloud::seek()).
+  if (mReverse) {
+    const double frames = static_cast<double>(sourceFrames());
+    const double nearest = floor(aSeconds * mBaseSamplerate + 0.5);
+    const double place = !(nearest > 0) ? 0 : nearest < frames ? nearest : frames;
+    mOffset = static_cast<unsigned int>(place) * mChannels;
+    mStreamPosition = mBaseSamplerate > 0.0f ? place / mBaseSamplerate : 0.0;
+    return SO_NO_ERROR;
+  }
+
   // For PRESERVED mode the decoded buffer is kept from the start, so we can
   // jump directly to the target sample. Align the offset down to a whole
   // frame: getAudio() consumes data in units of `mChannels` floats, so an
@@ -479,6 +546,12 @@ bool BufferStreamInstance::hasEnded() {
   // further pass, until the last one has played.
   if (mRepeat.isRepeating()) {
     return mRepeat.hasEnded();
+  }
+  // ###### flutter_soloud local patch (reverse) ######
+  // Backwards, the sound ends at its start, whether its data has all arrived
+  // or not.
+  if (mReverse) {
+    return !(mFlags & AudioSourceInstance::LOOPING) && mOffset == 0;
   }
   if (!mParent->dataIsEnded || mParent->mDecodePending) {
     return false;
@@ -538,6 +611,18 @@ result BufferStream::checkRepeat(SoLoud::time aEvery, float aSpeed) {
                                               frames) > 0
              ? SO_NO_ERROR
              : INVALID_PARAMETER;
+}
+
+// ###### flutter_soloud local patch (reverse) ######
+result BufferStream::checkReverse() {
+  // A voice that starts backwards starts from the end of the sound: the end
+  // must be there, with the data that arrived last decoded too.
+  float samplerate = 0;
+  unsigned int channels = 0;
+  unsigned long long frames = 0;
+  return !mDecodePending && repeatFormat(samplerate, channels, frames)
+             ? SO_NO_ERROR
+             : NOT_IMPLEMENTED;
 }
 
 void BufferStream::stopBackgroundDecode() {
@@ -1035,10 +1120,15 @@ void BufferStream::checkBufferingHoldingSoundsLock(
     // takeBufferingPause() above waits for the block; this read does not
     // depend on either.)
     bool isPaused = mThePlayer->getPauseLocked(handle);
+    // ###### flutter_soloud local patch (reverse) ######
+    // A voice that plays backwards has all that it plays: it waits for no
+    // data, and one that was waiting when it turned goes on.
+    const bool reversed = mThePlayer->soloud.getReverse(handle);
     entry = entryOf(handle);
     if (entry == nullptr) continue;
     SoLoud::time availableAhead =
-        totalDataTime >= pos ? (totalDataTime - pos) : 0.0;
+        reversed ? MAX_DOUBLE
+                 : totalDataTime >= pos ? (totalDataTime - pos) : 0.0;
 
     // This handle needs to wait for [mBufferingTimeNeeds]. Pause it.
     // Pause when:

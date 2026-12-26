@@ -179,13 +179,13 @@ add_library(soloud_shared_objs_02 OBJECT
 target_compile_definitions(soloud_shared_objs_02 PRIVATE WITH_NULL)
 target_include_directories(soloud_shared_objs_02 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include)
 
-# 1 source, 34 tests
+# 1 source, 35 tests
 add_library(soloud_shared_objs_03 OBJECT
   ${REPO_ROOT}/src/pffft/pffft.c
 )
 target_include_directories(soloud_shared_objs_03 PRIVATE ${REPO_ROOT}/src/pffft)
 
-# 106 sources, 3 tests
+# 106 sources, 4 tests
 add_library(soloud_shared_objs_04 OBJECT
   ${REPO_ROOT}/src/soloud_common.cpp
   ${REPO_ROOT}/src/device_lifecycle_test_hooks.cpp
@@ -2502,6 +2502,18 @@ target_include_directories(retroactive_remix_test PRIVATE ${REPO_ROOT}/src ${REP
 target_link_libraries(retroactive_remix_test PRIVATE Threads::Threads ${SOLOUD_PLATFORM_LIBS})
 add_test(NAME retroactive_remix_test COMMAND retroactive_remix_test WORKING_DIRECTORY ${REPO_ROOT})
 set_tests_properties(retroactive_remix_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
+
+# ---- test/common/reverse_stream_test.sh
+add_executable(reverse_stream_test
+  ${REPO_ROOT}/test/common/reverse_stream_test.cpp
+  $<TARGET_OBJECTS:soloud_shared_objs_04>
+  $<TARGET_OBJECTS:soloud_shared_objs_03>
+)
+target_compile_definitions(reverse_stream_test PRIVATE MA_ENABLE_NULL MA_ENABLE_ONLY_SPECIFIC_BACKENDS NO_XIPH_LIBS WITH_MINIAUDIO)
+target_include_directories(reverse_stream_test PRIVATE ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src ${REPO_ROOT}/src/pffft ${REPO_ROOT}/src ${REPO_ROOT}/src/native_decoder)
+target_link_libraries(reverse_stream_test PRIVATE ${CMAKE_DL_LIBS} ${SOLOUD_M_LIB} Threads::Threads ${SOLOUD_PLATFORM_LIBS})
+add_test(NAME reverse_stream_test COMMAND reverse_stream_test WORKING_DIRECTORY ${REPO_ROOT})
+set_tests_properties(reverse_stream_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
 
 # ---- test/common/reverse_test.sh
 add_executable(reverse_test

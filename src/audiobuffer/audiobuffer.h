@@ -59,6 +59,11 @@ public:
   // pass of a repetition (see AudioSourceInstance::setRepeat).
   virtual result setRepeat(SoLoud::time aEvery);
   virtual result stopRepeat();
+  // ###### flutter_soloud local patch (reverse) ######
+  // A PRESERVED stream keeps the whole decoded sound, which can be read
+  // backwards too.
+  virtual bool canReverse();
+  virtual uint64_t sourceFrames();
   bool samplerateAlreadySet;
   /// Set by the mixer when it pauses this voice for running out of data, and
   /// taken by the next buffering check (BufferStream::takeBufferingPause()).
@@ -67,6 +72,10 @@ public:
   uint64_t mFormatGeneration{0};
 
 private:
+  void adoptFormat();
+  // ###### flutter_soloud local patch (reverse) ######
+  unsigned int getReversedAudio(float *aBuffer, unsigned int aSamplesToRead,
+                                unsigned int aBufferSize);
   // ###### flutter_soloud local patch (repeating voice) ######
   SoLoud::RepeatTimeline mRepeat;
   /// The frames of the sound when the repetition started, which every pass
@@ -171,6 +180,8 @@ public:
   virtual AudioSourceInstance *createInstance();
   // ###### flutter_soloud local patch (repeating voice) ######
   virtual result checkRepeat(SoLoud::time aEvery, float aSpeed);
+  // ###### flutter_soloud local patch (reverse) ######
+  virtual result checkReverse();
   /// The sample rate, the channels and the frames a repetition reads this
   /// stream with. Returns false when the stream cannot repeat: only a
   /// PRESERVED stream that was given all its data holds a whole sound.
