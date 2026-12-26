@@ -3517,6 +3517,78 @@ extern "C"
                    { return pin.get()->setReverse(handle, reverse); });
   }
 
+  /// Put a finger on a sound, as on a record that plays: the sound stops, in
+  /// silence, and then goes where scratchTo says, forwards and backwards, until
+  /// scratchEnd.
+  ///
+  /// [handle] the sound handle; a voice group applies it to each sound.
+  /// [position] gets the place, in seconds, where the finger stops the sound:
+  /// the positions given to scratchTo count from there. 0 when it stops none.
+  /// Must not be null.
+  /// Returns noError; nullPointer; soundHandleNotFound for an invalid handle;
+  /// notImplemented, and leaves the sound as it is, for one that cannot play
+  /// backwards (see setRelativePlaySpeed); outOfMemory. In a group the sounds
+  /// that can do it do.
+  FFI_PLUGIN_EXPORT enum PlayerErrors scratchBegin(unsigned int handle,
+                                                   double *position)
+  {
+    const PlayerPin pin(PlayerPinKind::operation);
+    if (pin.get() == nullptr || !pin.get()->isInited())
+      return backendNotInited;
+    if (position == nullptr)
+      return nullPointer;
+    *position = 0;
+    if (!pin.get()->isValidHandle(handle))
+      return soundHandleNotFound;
+    return noThrow([&]
+                   { return pin.get()->scratchBegin(handle, *position); });
+  }
+
+  /// Say where the finger on a sound is (see scratchBegin). Does nothing to a
+  /// sound that has none on it.
+  ///
+  /// [handle] the sound handle; a voice group applies it to each sound.
+  /// [position] in seconds of the sound: where scratchBegin said, plus what the
+  /// finger has moved since. Of a sound that loops it goes on past the end of
+  /// the loop region, and below its start.
+  /// [timeStamp] when the finger was there, in seconds of any clock that all
+  /// the calls share, or NaN when it is not known.
+  /// Returns noError; soundHandleNotFound for an invalid handle;
+  /// invalidParameter for a value that is not finite.
+  FFI_PLUGIN_EXPORT enum PlayerErrors scratchTo(unsigned int handle,
+                                                double position,
+                                                double timeStamp)
+  {
+    const PlayerPin pin(PlayerPinKind::operation);
+    if (pin.get() == nullptr || !pin.get()->isInited())
+      return backendNotInited;
+    if (!pin.get()->isValidHandle(handle))
+      return soundHandleNotFound;
+    return noThrow([&]
+                   { return pin.get()->scratchTo(handle, position, timeStamp); });
+  }
+
+  /// Take the finger off a sound (see scratchBegin): the sound goes from the
+  /// speed it was moved at back to its own. Does nothing to a sound that has
+  /// none on it.
+  ///
+  /// [handle] the sound handle; a voice group applies it to each sound.
+  /// [inertia] the seconds the sound takes to change its speed by 1. With 0 it
+  /// has its own at once.
+  /// Returns noError; soundHandleNotFound for an invalid handle;
+  /// invalidParameter for an inertia that is negative or not finite.
+  FFI_PLUGIN_EXPORT enum PlayerErrors scratchEnd(unsigned int handle,
+                                                 double inertia)
+  {
+    const PlayerPin pin(PlayerPinKind::operation);
+    if (pin.get() == nullptr || !pin.get()->isInited())
+      return backendNotInited;
+    if (!pin.get()->isValidHandle(handle))
+      return soundHandleNotFound;
+    return noThrow([&]
+                   { return pin.get()->scratchEnd(handle, inertia); });
+  }
+
   /// Get a sound's relative play speed.
   /// If an invalid handle is given to getRelativePlaySpeed, it will return 1.
   ///

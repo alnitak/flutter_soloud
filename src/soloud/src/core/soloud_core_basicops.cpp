@@ -719,9 +719,12 @@ namespace SoLoud
 			const bool ended = mVoice[ch]->mDeclickAction == AudioSourceInstance::DECLICK_STOP &&
 				(time)mVoice[ch]->mDeclickSamplesLeft <= floor(AudioSourceInstance::GAP_FADE_TIME * (time)mSamplerate + 0.5) &&
 				mVoice[ch]->hasEnded();
-			singleres = ended ? (result)INVALID_PARAMETER :
+			// ###### flutter_soloud local patch (scratch) ######
+			const bool scratched = mVoice[ch]->isScratched();
+			singleres = scratched ? seekDisc_internal(ch, aSeconds) :
+				ended ? (result)INVALID_PARAMETER :
 				mVoice[ch]->seek(aSeconds, mScratch.mData, mScratchSize);
-		if (singleres == SO_NO_ERROR)
+		if (singleres == SO_NO_ERROR && !scratched)
 		{
 			// flutter_soloud: clamped before the conversion, which is
 			// undefined for a negative, huge or NaN value.
@@ -762,7 +765,7 @@ namespace SoLoud
 		}
 		// ###### flutter_soloud local patch (retroactive re-mix) ######
 		// A rollback restores the source position from before the seek.
-		if (!ended)
+		if (!ended || scratched)
 			voiceStateChanged_internal(ch);
 		if (singleres != SO_NO_ERROR && !(ended && group))
 			res = singleres;

@@ -142,7 +142,7 @@ endif()
 # ---- Sources that several tests compile with the same flags: each is
 # compiled once, in an object library that those tests link.
 
-# 24 sources, 19 tests
+# 26 sources, 19 tests
 add_library(soloud_shared_objs_01 OBJECT
   ${REPO_ROOT}/src/soloud/src/core/soloud.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_audiosource.cpp
@@ -154,9 +154,11 @@ add_library(soloud_shared_objs_01 OBJECT
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_filterops.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_getters.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_looping.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_scratch.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_setters.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_voicegroup.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_voiceops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_disc.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fader.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fft.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fft_lut.cpp
@@ -185,7 +187,7 @@ add_library(soloud_shared_objs_03 OBJECT
 )
 target_include_directories(soloud_shared_objs_03 PRIVATE ${REPO_ROOT}/src/pffft)
 
-# 106 sources, 4 tests
+# 108 sources, 4 tests
 add_library(soloud_shared_objs_04 OBJECT
   ${REPO_ROOT}/src/soloud_common.cpp
   ${REPO_ROOT}/src/device_lifecycle_test_hooks.cpp
@@ -240,9 +242,11 @@ add_library(soloud_shared_objs_04 OBJECT
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_filterops.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_getters.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_looping.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_scratch.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_setters.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_voicegroup.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_voiceops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_disc.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fader.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fft.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fft_lut.cpp
@@ -297,7 +301,7 @@ add_library(soloud_shared_objs_04 OBJECT
 target_compile_definitions(soloud_shared_objs_04 PRIVATE MA_ENABLE_NULL MA_ENABLE_ONLY_SPECIFIC_BACKENDS NO_XIPH_LIBS WITH_MINIAUDIO)
 target_include_directories(soloud_shared_objs_04 PRIVATE ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src ${REPO_ROOT}/src/pffft ${REPO_ROOT}/src ${REPO_ROOT}/src/native_decoder)
 
-# 106 sources, 7 tests
+# 108 sources, 7 tests
 if(SOLOUD_XIPH_FOUND)
   add_library(soloud_shared_objs_05 OBJECT
     ${REPO_ROOT}/src/soloud_common.cpp
@@ -353,9 +357,11 @@ if(SOLOUD_XIPH_FOUND)
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_filterops.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_getters.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_looping.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_core_scratch.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_setters.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_voicegroup.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_voiceops.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_disc.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_fader.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_fft.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_fft_lut.cpp
@@ -411,7 +417,7 @@ if(SOLOUD_XIPH_FOUND)
   target_include_directories(soloud_shared_objs_05 PRIVATE ${XIPH_INCLUDE_DIR} ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src ${REPO_ROOT}/src/pffft ${REPO_ROOT}/src ${REPO_ROOT}/src/native_decoder)
 endif()
 
-# 106 sources, 4 tests
+# 108 sources, 4 tests
 if(SOLOUD_XIPH_FOUND)
   add_library(soloud_shared_objs_06 OBJECT
     ${REPO_ROOT}/src/soloud_common.cpp
@@ -467,9 +473,11 @@ if(SOLOUD_XIPH_FOUND)
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_filterops.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_getters.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_looping.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_core_scratch.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_setters.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_voicegroup.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_voiceops.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_disc.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_fader.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_fft.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_fft_lut.cpp
@@ -525,7 +533,7 @@ if(SOLOUD_XIPH_FOUND)
   target_include_directories(soloud_shared_objs_06 PRIVATE ${XIPH_INCLUDE_DIR} ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src ${REPO_ROOT}/src/pffft ${REPO_ROOT}/src ${REPO_ROOT}/src/native_decoder)
 endif()
 
-# 24 sources, 8 tests
+# 26 sources, 8 tests
 add_library(soloud_shared_objs_07 OBJECT
   ${REPO_ROOT}/src/soloud/src/core/soloud.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_audiosource.cpp
@@ -537,9 +545,11 @@ add_library(soloud_shared_objs_07 OBJECT
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_filterops.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_getters.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_looping.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_scratch.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_setters.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_voicegroup.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_voiceops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_disc.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fader.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fft.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fft_lut.cpp
@@ -560,7 +570,7 @@ add_library(soloud_shared_objs_08 OBJECT
   ${REPO_ROOT}/src/pffft/pffft.c
 )
 
-# 39 sources, 2 tests
+# 41 sources, 2 tests
 add_library(soloud_shared_objs_09 OBJECT
   ${REPO_ROOT}/src/soloud/src/core/soloud.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_audiosource.cpp
@@ -572,9 +582,11 @@ add_library(soloud_shared_objs_09 OBJECT
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_filterops.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_getters.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_looping.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_scratch.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_setters.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_voicegroup.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_voiceops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_disc.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fader.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fft.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fft_lut.cpp
@@ -605,7 +617,7 @@ add_library(soloud_shared_objs_09 OBJECT
 target_compile_definitions(soloud_shared_objs_09 PRIVATE NO_XIPH_LIBS WITH_NULL)
 target_include_directories(soloud_shared_objs_09 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/native_decoder ${REPO_ROOT}/src/audiobuffer ${REPO_ROOT}/src/soloud/include)
 
-# 107 sources, 2 tests
+# 109 sources, 2 tests
 add_library(soloud_shared_objs_10 OBJECT
   ${REPO_ROOT}/src/soloud_common.cpp
   ${REPO_ROOT}/src/device_lifecycle_test_hooks.cpp
@@ -660,9 +672,11 @@ add_library(soloud_shared_objs_10 OBJECT
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_filterops.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_getters.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_looping.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_scratch.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_setters.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_voicegroup.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_voiceops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_disc.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fader.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fft.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fft_lut.cpp
@@ -774,7 +788,7 @@ add_library(soloud_shared_objs_16 OBJECT
 target_compile_definitions(soloud_shared_objs_16 PRIVATE WITH_NULL)
 target_include_directories(soloud_shared_objs_16 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include)
 
-# 106 sources, 2 tests
+# 108 sources, 2 tests
 add_library(soloud_shared_objs_17 OBJECT
   ${REPO_ROOT}/src/soloud_common.cpp
   ${REPO_ROOT}/src/device_lifecycle_test_hooks.cpp
@@ -829,9 +843,11 @@ add_library(soloud_shared_objs_17 OBJECT
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_filterops.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_getters.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_looping.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_scratch.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_setters.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_voicegroup.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_voiceops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_disc.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fader.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fft.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fft_lut.cpp
@@ -886,7 +902,7 @@ add_library(soloud_shared_objs_17 OBJECT
 target_compile_definitions(soloud_shared_objs_17 PRIVATE NO_XIPH_LIBS SOLOUD_LIFECYCLE_TEST_HOOKS WITH_MINIAUDIO)
 target_include_directories(soloud_shared_objs_17 PRIVATE ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src ${REPO_ROOT}/src/pffft ${REPO_ROOT}/src ${REPO_ROOT}/src/native_decoder)
 
-# 106 sources, 8 tests
+# 108 sources, 8 tests
 add_library(soloud_shared_objs_18 OBJECT
   ${REPO_ROOT}/src/soloud_common.cpp
   ${REPO_ROOT}/src/device_lifecycle_test_hooks.cpp
@@ -941,9 +957,11 @@ add_library(soloud_shared_objs_18 OBJECT
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_filterops.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_getters.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_looping.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_scratch.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_setters.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_voicegroup.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_voiceops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_disc.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fader.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fft.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fft_lut.cpp
@@ -1060,7 +1078,7 @@ if(SOLOUD_XIPH_FOUND)
   target_include_directories(soloud_shared_objs_24 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include ${XIPH_INCLUDE_DIR})
 endif()
 
-# 25 sources, 2 tests
+# 27 sources, 2 tests
 add_library(soloud_shared_objs_25 OBJECT
   ${REPO_ROOT}/src/device_lifecycle_test_hooks.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud.cpp
@@ -1073,9 +1091,11 @@ add_library(soloud_shared_objs_25 OBJECT
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_filterops.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_getters.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_looping.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_scratch.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_setters.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_voicegroup.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_voiceops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_disc.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fader.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fft.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fft_lut.cpp
@@ -1091,7 +1111,7 @@ add_library(soloud_shared_objs_25 OBJECT
 target_compile_definitions(soloud_shared_objs_25 PRIVATE SOLOUD_LIFECYCLE_TEST_HOOKS WITH_NULL)
 target_include_directories(soloud_shared_objs_25 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include)
 
-# 39 sources, 3 tests
+# 41 sources, 4 tests
 add_library(soloud_shared_objs_26 OBJECT
   ${REPO_ROOT}/src/soloud/src/core/soloud.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_audiosource.cpp
@@ -1103,9 +1123,11 @@ add_library(soloud_shared_objs_26 OBJECT
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_filterops.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_getters.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_looping.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_scratch.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_setters.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_voicegroup.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_voiceops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_disc.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fader.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fft.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fft_lut.cpp
@@ -1136,7 +1158,7 @@ add_library(soloud_shared_objs_26 OBJECT
 target_compile_definitions(soloud_shared_objs_26 PRIVATE NO_XIPH_LIBS SOLOUD_RETRO_TEST_HOOKS WITH_NULL)
 target_include_directories(soloud_shared_objs_26 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/native_decoder ${REPO_ROOT}/src/audiobuffer ${REPO_ROOT}/src/soloud/include)
 
-# 27 sources, 2 tests
+# 29 sources, 2 tests
 add_library(soloud_shared_objs_27 OBJECT
   ${REPO_ROOT}/src/soloud/src/core/soloud.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_audiosource.cpp
@@ -1148,9 +1170,11 @@ add_library(soloud_shared_objs_27 OBJECT
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_filterops.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_getters.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_looping.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_scratch.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_setters.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_voicegroup.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_voiceops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_disc.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fader.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fft.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fft_lut.cpp
@@ -1343,9 +1367,11 @@ add_executable(bus_visualization_test
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_filterops.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_getters.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_looping.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_scratch.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_setters.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_voicegroup.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_voiceops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_disc.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fader.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fft.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fft_lut.cpp
@@ -1869,9 +1895,11 @@ add_executable(native_stream_test
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_filterops.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_getters.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_looping.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_scratch.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_setters.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_voicegroup.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_voiceops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_disc.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fader.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fft.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fft_lut.cpp
@@ -1907,9 +1935,11 @@ if(SOLOUD_XIPH_FOUND)
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_filterops.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_getters.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_looping.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_core_scratch.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_setters.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_voicegroup.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_voiceops.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_disc.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_fader.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_fft.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_fft_lut.cpp
@@ -2038,9 +2068,11 @@ if(NOT WIN32)
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_filterops.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_getters.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_looping.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_core_scratch.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_setters.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_voicegroup.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_voiceops.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_disc.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_fader.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_fft.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_fft_lut.cpp
@@ -2362,9 +2394,11 @@ add_executable(render_ring_device_test
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_filterops.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_getters.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_looping.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_scratch.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_setters.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_voicegroup.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_voiceops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_disc.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fader.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fft.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fft_lut.cpp
@@ -2457,9 +2491,11 @@ add_executable(resampler_carry_test
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_filterops.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_getters.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_looping.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_core_scratch.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_setters.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_voicegroup.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_core_voiceops.cpp
+  ${REPO_ROOT}/src/soloud/src/core/soloud_disc.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fader.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fft.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_fft_lut.cpp
@@ -2525,6 +2561,17 @@ target_include_directories(reverse_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/sr
 target_link_libraries(reverse_test PRIVATE Threads::Threads ${SOLOUD_PLATFORM_LIBS})
 add_test(NAME reverse_test COMMAND reverse_test WORKING_DIRECTORY ${REPO_ROOT})
 set_tests_properties(reverse_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
+
+# ---- test/common/scratch_test.sh
+add_executable(scratch_test
+  ${REPO_ROOT}/test/common/scratch_test.cpp
+  $<TARGET_OBJECTS:soloud_shared_objs_26>
+)
+target_compile_definitions(scratch_test PRIVATE NO_XIPH_LIBS SOLOUD_RETRO_TEST_HOOKS WITH_NULL)
+target_include_directories(scratch_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/native_decoder ${REPO_ROOT}/src/audiobuffer ${REPO_ROOT}/src/soloud/include)
+target_link_libraries(scratch_test PRIVATE Threads::Threads ${SOLOUD_PLATFORM_LIBS})
+add_test(NAME scratch_test COMMAND scratch_test WORKING_DIRECTORY ${REPO_ROOT})
+set_tests_properties(scratch_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
 
 # ---- test/common/seek_filter_test.sh
 if(SOLOUD_XIPH_FOUND)
@@ -2606,9 +2653,11 @@ if(SOLOUD_XIPH_FOUND)
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_filterops.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_getters.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_looping.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_core_scratch.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_setters.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_voicegroup.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_voiceops.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_disc.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_fader.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_fft.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_fft_lut.cpp
@@ -2839,9 +2888,11 @@ if(SOLOUD_XIPH_FOUND)
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_filterops.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_getters.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_looping.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_core_scratch.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_setters.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_voicegroup.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_voiceops.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_disc.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_fader.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_fft.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_fft_lut.cpp
@@ -2879,9 +2930,11 @@ if(SOLOUD_XIPH_FOUND)
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_filterops.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_getters.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_looping.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_core_scratch.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_setters.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_voicegroup.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_core_voiceops.cpp
+    ${REPO_ROOT}/src/soloud/src/core/soloud_disc.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_fader.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_fft.cpp
     ${REPO_ROOT}/src/soloud/src/core/soloud_fft_lut.cpp

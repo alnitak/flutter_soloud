@@ -297,6 +297,33 @@ uint64_t BufferStreamInstance::sourceFrames() {
   return mChannels > 0 ? mParent->mBuffer.getFloatsBufferSize() / mChannels : 0;
 }
 
+// ###### flutter_soloud local patch (scratch) ######
+unsigned int BufferStreamInstance::readFrames(uint64_t aFirst, float *aBuffer,
+                                              unsigned int aCount,
+                                              unsigned int aStride) {
+  if (mParent == nullptr || !mParent->isValid() || mChannels == 0)
+    return 0;
+  std::lock_guard<std::recursive_mutex> lock(mParent->mBuffer.bufferMutex);
+  const unsigned int channels = mChannels;
+  const uint64_t frames = mParent->mBuffer.getFloatsBufferSize() / channels;
+  if (aFirst >= frames)
+    return 0;
+  const uint64_t left = frames - aFirst;
+  const unsigned int count =
+      left < aCount ? static_cast<unsigned int>(left) : aCount;
+  const float *data =
+      reinterpret_cast<const float *>(mParent->mBuffer.buffer.data() +
+                                      mParent->mBuffer.getReadOffset()) +
+      aFirst * channels;
+  for (unsigned int ch = 0; ch < channels; ch++) {
+    float *dst = aBuffer + (size_t)ch * aStride;
+    for (unsigned int j = 0; j < count; j++)
+      dst[j] = data[(size_t)j * channels + ch];
+  }
+  return count;
+}
+
+// ###### flutter_soloud local patch (reverse) ######
 // Reads the frames before mOffset, the nearest one first: they are the next
 // that a voice which plays backwards plays. They are all there, so it never
 // waits for data, and the mixer moves its position, as it does for a Wav. The
@@ -1123,7 +1150,9 @@ void BufferStream::checkBufferingHoldingSoundsLock(
     // ###### flutter_soloud local patch (reverse) ######
     // A voice that plays backwards has all that it plays: it waits for no
     // data, and one that was waiting when it turned goes on.
-    const bool reversed = mThePlayer->soloud.getReverse(handle);
+    // Nor does one that is scratched, wherever the finger takes it.
+    const bool reversed = mThePlayer->soloud.getReverse(handle) ||
+                          mThePlayer->soloud.isScratched(handle);
     entry = entryOf(handle);
     if (entry == nullptr) continue;
     SoLoud::time availableAhead =

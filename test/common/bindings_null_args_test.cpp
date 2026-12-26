@@ -644,6 +644,34 @@ CASE("pauseAndSpeed") {
     CALL(setPauseWithFade(v, 0, 5e-324));
   }
 }
+CASE("scratch") {
+  double position = 0;
+  FOR_HANDLES {
+    ERR(scratchBegin(h, nullptr));
+    ERR(scratchBegin(h, &position));
+    ERR(scratchTo(h, 0.0, 0.0));
+    ERR(scratchTo(h, kNaN, kNaN));
+    ERR(scratchEnd(h, 0.0));
+    ERR(scratchEnd(h, kNaN));
+  }
+  const unsigned int v = validHandle();
+  if (v != 0) {
+    ctx("valid handle");
+    ERR(scratchBegin(v, nullptr));
+    CALL(scratchBegin(v, &position));
+    for (double bad : {(double)kNaN, (double)kInf, -(double)kInf}) {
+      ERR(scratchTo(v, bad, 0.0));
+      ERR(scratchEnd(v, bad));
+    }
+    ERR(scratchTo(v, 1.0, kInf));
+    ERR(scratchTo(v, 1.0, -kInf));
+    ERR(scratchEnd(v, -1.0));
+    CALL(scratchTo(v, -1e8, -1e6));
+    CALL(scratchTo(v, 1e8, 1e6));
+    CALL(scratchTo(v, 5e-324, kNaN));
+    CALL(scratchEnd(v, 5e-324));
+  }
+}
 CASE("getApproximateVolume") {
   CALL(getApproximateVolume(0));
   CALL(getApproximateVolume(255));

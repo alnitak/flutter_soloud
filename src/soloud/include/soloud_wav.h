@@ -64,6 +64,8 @@ namespace SoLoud
 		// ###### flutter_soloud local patch (reverse) ######
 		virtual bool canReverse();
 		virtual uint64_t sourceFrames();
+		// ###### flutter_soloud local patch (scratch) ######
+		virtual unsigned int readFrames(uint64_t aFirst, float *aBuffer, unsigned int aCount, unsigned int aStride);
 	};
 
 	class Wav : public AudioSource

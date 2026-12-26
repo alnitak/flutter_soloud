@@ -678,6 +678,28 @@ abstract class FlutterSoLoud {
   @mustBeOverridden
   PlayerErrors setReverse(SoundHandle handle, bool reverse);
 
+  /// Puts a finger on a sound, as on a record that plays: it stops, and then
+  /// goes where [scratchTo] says until [scratchEnd]. The `position` returned,
+  /// in seconds, is where the finger stops it: the positions of [scratchTo]
+  /// count from there.
+  ///
+  /// The errors are [PlayerErrors.backendNotInited],
+  /// [PlayerErrors.soundHandleNotFound], [PlayerErrors.outOfMemory] and
+  /// [PlayerErrors.notImplemented], with the sound left as it is, for one that
+  /// cannot play backwards (see [setRelativePlaySpeed]).
+  @mustBeOverridden
+  ({PlayerErrors error, double position}) scratchBegin(SoundHandle handle);
+
+  /// Says that the finger on a sound was at [position], in seconds of the
+  /// sound, at [timeStamp], in seconds of a clock that all the calls share.
+  @mustBeOverridden
+  PlayerErrors scratchTo(SoundHandle handle, double position, double timeStamp);
+
+  /// Takes the finger off a sound, which takes [inertia] seconds to change its
+  /// speed by 1 on its way back to its own.
+  @mustBeOverridden
+  PlayerErrors scratchEnd(SoundHandle handle, double inertia);
+
   /// Return the current play speed: negative when the sound plays backwards.
   ///
   /// [handle] the sound handle.

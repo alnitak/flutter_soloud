@@ -1182,6 +1182,33 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
   }
 
   @override
+  ({PlayerErrors error, double position}) scratchBegin(SoundHandle handle) {
+    final positionPtr = calloc<ffi.Double>();
+    final e = native.scratchBegin(handle.id, positionPtr);
+    final result = (
+      error: PlayerErrors.values[e.value],
+      position: positionPtr.value,
+    );
+    calloc.free(positionPtr);
+    return result;
+  }
+
+  @override
+  PlayerErrors scratchTo(
+    SoundHandle handle,
+    double position,
+    double timeStamp,
+  ) {
+    final e = native.scratchTo(handle.id, position, timeStamp);
+    return PlayerErrors.values[e.value];
+  }
+
+  @override
+  PlayerErrors scratchEnd(SoundHandle handle, double inertia) {
+    return PlayerErrors.values[native.scratchEnd(handle.id, inertia).value];
+  }
+
+  @override
   double getRelativePlaySpeed(SoundHandle handle) {
     return native.getRelativePlaySpeed(handle.id);
   }

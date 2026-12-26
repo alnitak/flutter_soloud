@@ -69,6 +69,23 @@ bool WavInstance::canReverse() {
 
 uint64_t WavInstance::sourceFrames() { return mParent->mActualSampleCount; }
 
+// ###### flutter_soloud local patch (scratch) ######
+unsigned int WavInstance::readFrames(uint64_t aFirst, float *aBuffer,
+                                     unsigned int aCount,
+                                     unsigned int aStride) {
+  if (mParent->mData == NULL || aFirst >= mParent->mActualSampleCount)
+    return 0;
+  const uint64_t left = mParent->mActualSampleCount - aFirst;
+  const unsigned int count =
+      left < aCount ? static_cast<unsigned int>(left) : aCount;
+  for (unsigned int i = 0; i < mChannels; i++) {
+    memcpy(aBuffer + (size_t)i * aStride,
+           mParent->mData + (size_t)i * mParent->mSampleCount + aFirst,
+           sizeof(float) * count);
+  }
+  return count;
+}
+
 result WavInstance::setRepeat(time aEvery) {
   if (mParent->mData == NULL)
     return INVALID_PARAMETER;

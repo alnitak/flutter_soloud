@@ -25,6 +25,8 @@ freely, subject to the following restrictions:
 #include "soloud.h"
 // ###### flutter_soloud local patch (time stretch) ######
 #include "soloud_timestretch.h"
+// ###### flutter_soloud local patch (scratch) ######
+#include "soloud_disc.h"
 
 namespace SoLoud
 {
@@ -160,6 +162,14 @@ namespace SoLoud
 		mBlockFrame = 0;
 		mBlockLoopStart = NO_FRAME;
 		mBlockLoopEnd = NO_FRAME;
+		// ###### flutter_soloud local patch (scratch) ######
+		mDisc = NULL;
+	}
+
+	// ###### flutter_soloud local patch (scratch) ######
+	bool AudioSourceInstance::isScratched() const
+	{
+		return mDisc != NULL && mDisc->isActive();
 	}
 
 	// ###### flutter_soloud local patch (filter tail) ######
@@ -187,6 +197,8 @@ namespace SoLoud
 		}		
 		// ###### flutter_soloud local patch (time stretch) ######
 		delete mTimeStretch;
+		// ###### flutter_soloud local patch (scratch) ######
+		delete mDisc;
 	}
 
 	void AudioSourceInstance::init(AudioSource &aSource, int aPlayIndex)

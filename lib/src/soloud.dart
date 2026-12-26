@@ -3946,6 +3946,154 @@ interface class SoLoud {
     return _controller.soLoudFFI.getRelativePlaySpeed(handle) < 0;
   }
 
+  /// Puts a finger on the sound with [handle], as a DJ does on a record: the
+  /// sound stops there, and then goes where [scratchTo] says, forwards and
+  /// backwards, until [scratchEnd].
+  ///
+  /// Returns the place of the sound that is under the finger: the positions
+  /// given to [scratchTo] count from it.
+  ///
+  /// ```dart
+  /// Listener(
+  ///   onPointerDown: (event) {
+  ///     position = SoLoud.instance.scratchBegin(handle);
+  ///   },
+  ///   onPointerMove: (event) {
+  ///     // 200 pixels are a second of the sound.
+  ///     position += const Duration(seconds: 1) * (event.delta.dx / 200);
+  ///     SoLoud.instance.scratchTo(
+  ///       handle,
+  ///       position,
+  ///       timeStamp: event.timeStamp,
+  ///     );
+  ///   },
+  ///   onPointerUp: (event) => SoLoud.instance.scratchEnd(handle),
+  ///   onPointerCancel: (event) => SoLoud.instance.scratchEnd(handle),
+  ///   child: const FlutterLogo(size: 200),
+  /// )
+  /// ```
+  ///
+  /// Use a `Listener` and not a `GestureDetector`, which waits for the finger
+  /// to move a little before it calls. A record turns 33⅓ times a minute: on
+  /// a disc, a whole turn is 1.8 seconds of the sound.
+  ///
+  /// While the finger is on the sound:
+  /// - it is heard at the speed, and so at the pitch, the finger moves it at,
+  ///   up to 16 times the normal one. It fades out below 0.05 of the normal
+  ///   speed, and a finger that stays where it is makes silence;
+  /// - it does not end. Before its start and after its end there is silence,
+  ///   and a sound that loops goes round its loop region both ways;
+  /// - [getPosition] is where the sound is, and [seek] moves the sound under
+  ///   the finger, which goes on counting from the position returned here;
+  /// - [setRelativePlaySpeed] and [setReverse] set the speed and the
+  ///   direction it will have once it is left;
+  /// - a paused sound goes with the finger too, in silence.
+  ///
+  /// The sound follows the finger a moment later: about 30 ms with a touch
+  /// screen that gives 60 points a second and a `bufferSize` of 256 (see
+  /// [init]), plus the latency of the audio device. With the default
+  /// `bufferSize` it is about 65 ms. With the render-ahead ring
+  /// (`renderAheadFrames` of [init]) the finger is heard only after the audio
+  /// that is mixed already: leave it off.
+  ///
+  /// The sounds that can be scratched are the ones that can play backwards
+  /// (see [setReverse]). While a sound is scratched [setPreservePitch] has no
+  /// effect on it. A sound slowed down lets the artifacts of a compressed file
+  /// be heard: WAV, FLAC or a high bit rate sound best.
+  ///
+  /// With the handle of a voice group all its sounds that can go with the
+  /// finger, each from where it is. The place returned is the one of the first
+  /// of them.
+  ///
+  /// Does nothing, and returns [Duration.zero], if [handle] is not a playing
+  /// voice (for example a voice that has just ended).
+  ///
+  /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
+  ///
+  /// Throws [SoLoudNotImplementedException] if the sound cannot play
+  /// backwards. It goes on as it was.
+  Duration scratchBegin(SoundHandle handle) {
+    if (!isInitialized) {
+      throw const SoLoudNotInitializedException();
+    }
+    final result = _controller.soLoudFFI.scratchBegin(handle);
+    if (result.error == PlayerErrors.notImplemented) {
+      const message =
+          'this sound cannot be scratched: its audio must be held decoded in '
+          'memory (LoadMode.memory, or a preserved buffer stream), and it must '
+          'not repeat (repeatEvery) nor keep its pitch (setPreservePitch).';
+      _log.severe(() => 'scratchBegin(): $message');
+      throw const SoLoudNotImplementedException(message);
+    }
+    _checkVoiceCommand('scratchBegin', result.error);
+    return result.position.toDuration();
+  }
+
+  /// Moves the sound with [handle], which has a finger on it since
+  /// [scratchBegin], to [position].
+  ///
+  /// [position] is what [scratchBegin] returned plus how far the finger has
+  /// moved the sound since: it can go below zero, past the end of the sound
+  /// and, in a sound that loops, past the ends of its loop region.
+  ///
+  /// [timeStamp] is when the finger was there: give the `timeStamp` of the
+  /// pointer event. The events come in bunches and late by a time that
+  /// changes, and without it the pitch wavers. Any clock is good if all the
+  /// calls use it; `null` is the time of this call.
+  ///
+  /// Does nothing if the sound has no finger on it, or if [handle] is not a
+  /// playing voice.
+  ///
+  /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
+  void scratchTo(SoundHandle handle, Duration position, {Duration? timeStamp}) {
+    if (!isInitialized) {
+      throw const SoLoudNotInitializedException();
+    }
+    final error = _controller.soLoudFFI.scratchTo(
+      handle,
+      position.toDouble(),
+      (timeStamp ?? _scratchClock.elapsed).toDouble(),
+    );
+    _checkVoiceCommand('scratchTo', error);
+  }
+
+  /// The time of the calls to [scratchTo] without one.
+  static final Stopwatch _scratchClock = Stopwatch()..start();
+
+  /// Takes the finger off the sound with [handle] (see [scratchBegin]): the
+  /// sound goes from the speed the finger had back to its own, as a record
+  /// that is let go.
+  ///
+  /// [inertia] is the time it takes to change its speed by 1: with the default
+  /// of 150 ms, a sound that was held still is at its normal speed after
+  /// 150 ms, and one that was thrown back at twice the speed after 450 ms.
+  /// 100 to 200 ms are a record on its mat, and 700 ms a heavy turntable that
+  /// starts. With [Duration.zero] the sound has its own speed at once.
+  ///
+  /// A sound that was left after its end stops, and one that was left before
+  /// its start plays from there (the other way round for a sound that plays
+  /// backwards).
+  ///
+  /// Does nothing if the sound has no finger on it, or if [handle] is not a
+  /// playing voice.
+  ///
+  /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
+  ///
+  /// Throws [ArgumentError] if [inertia] is negative.
+  void scratchEnd(
+    SoundHandle handle, {
+    Duration inertia = const Duration(milliseconds: 150),
+  }) {
+    if (!isInitialized) {
+      throw const SoLoudNotInitializedException();
+    }
+    if (inertia.isNegative) {
+      throw ArgumentError.value(inertia, 'inertia', 'must not be negative');
+    }
+    final error = _controller.soLoudFFI.scratchEnd(handle, inertia.toDouble());
+    _checkVoiceCommand('scratchEnd', error);
+  }
+
   /// Makes the speed of the sound with [handle] keep its pitch with [mode],
   /// or, with `null`, change it again as it does by default.
   ///
@@ -4087,8 +4235,8 @@ interface class SoLoud {
         _log.warning(
           'setPreservePitch(): no effect on this sound (a bus, a realtime '
           'stream, a custom audio source, a sample rate below 8 kHz or '
-          'above 192 kHz, or a speed that is fading to a negative one): its '
-          'speed changes its pitch',
+          'above 192 kHz, a speed that is fading to a negative one, or a '
+          'finger on it): its speed changes its pitch',
         );
         return;
       // ignore: no_default_cases

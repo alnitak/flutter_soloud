@@ -25,6 +25,8 @@ freely, subject to the following restrictions:
 #include "soloud.h"
 // ###### flutter_soloud local patch (time stretch) ######
 #include "soloud_timestretch.h"
+// ###### flutter_soloud local patch (scratch) ######
+#include "soloud_disc.h"
 
 namespace SoLoud
 {
@@ -487,6 +489,42 @@ namespace SoLoud
 		loopRegion(aVoice, aVoice->mBlockLoopStart, aVoice->mBlockLoopEnd);
 	}
 
+	// Whether the time stretch of the voice, turned off a moment ago, still
+	// holds what it read ahead, or what it gave is played.
+	static bool playsStretch(const AudioSourceInstance *aVoice)
+	{
+		return aVoice->mTimeStretch != NULL && (!aVoice->mTimeStretch->isEmpty() ||
+			(aVoice->mLeftoverSamples != 0 && aVoice->mBlockFrame == AudioSourceInstance::NO_FRAME));
+	}
+
+	double Soloud::leaveBlock_internal(AudioSourceInstance *aVoice, uint64_t &aPlace)
+	{
+		const uint64_t frames = aVoice->sourceFrames();
+		if (playsStretch(aVoice))
+		{
+			// What is heard is where the position says.
+			const double at = floor(aVoice->mStreamPosition * aVoice->mBaseSamplerate + 0.5);
+			aPlace = !(at > 0) ? 0 : at < (double)frames ? (uint64_t)at : frames;
+			aVoice->mTimeStretch->reset();
+			dropResampleBlock_internal(aVoice);
+			return (double)aPlace;
+		}
+		const bool inBlock = aVoice->mLeftoverSamples != 0;
+		const LoopRegion loop(aVoice, frames);
+		uint64_t from = 0;
+		unsigned int count = 0;
+		double rest = 0;
+		turnResampleBlock_internal(aVoice, from, count, rest);
+		aPlace = placeAfter(inBlock ? LoopRegion::ofBlock(aVoice, frames) : loop,
+			frames, aVoice->mReverse, from, count);
+		// The end of a block that a source without more data did not fill is
+		// silence.
+		if (inBlock && !aVoice->mReverse && !loop.mLoops &&
+			aPlace > aVoice->mSourceSamplePosition)
+			aPlace = aVoice->mSourceSamplePosition;
+		return aVoice->mReverse ? (double)aPlace + rest : (double)aPlace - rest;
+	}
+
 	// The voice in slot aVoice goes on in the other direction from what is
 	// heard. The mixer calls it too, when the speed of a voice fades through
 	// zero, and a re-mix of the render-ahead ring does it again: it depends on
@@ -504,6 +542,14 @@ namespace SoLoud
 			(time)voice->mDeclickSamplesLeft <= floor(AudioSourceInstance::GAP_FADE_TIME * (time)mSamplerate + 0.5) &&
 			voice->hasEnded())
 			return SO_NO_ERROR;
+		// ###### flutter_soloud local patch (scratch) ######
+		// The disc moves the voice: the direction is the one it plays in once
+		// the disc has let it go.
+		if (voice->isScratched())
+		{
+			voice->mReverse = !voice->mReverse;
+			return SO_NO_ERROR;
+		}
 
 		const uint64_t frames = voice->sourceFrames();
 		const LoopRegion loop(voice, frames);
@@ -513,20 +559,7 @@ namespace SoLoud
 		double heard = (double)place;
 
 		time held = 0;
-		const bool inBlock = voice->mLeftoverSamples != 0;
-		if (voice->mTimeStretch != NULL && (!voice->mTimeStretch->isEmpty() ||
-			(inBlock && voice->mBlockFrame == AudioSourceInstance::NO_FRAME)))
-		{
-			// The time stretch, turned off a moment ago, still holds what it
-			// read ahead, or what it gave is played. What is heard is where
-			// the position says.
-			const double at = floor(voice->mStreamPosition * voice->mBaseSamplerate + 0.5);
-			place = !(at > 0) ? 0 : at < (double)frames ? (uint64_t)at : frames;
-			heard = (double)place;
-			voice->mTimeStretch->reset();
-			dropResampleBlock_internal(voice);
-		}
-		else if (voice->hasFilters(held))
+		if (!playsStretch(voice) && voice->hasFilters(held))
 		{
 			// The filters have been given the whole block already, and what
 			// they get must have no jump, or it comes out as a click, late
@@ -538,19 +571,7 @@ namespace SoLoud
 			heard = wasReversed ? heard - left : heard + left;
 		}
 		else
-		{
-			uint64_t from = 0;
-			unsigned int count = 0;
-			double rest = 0;
-			turnResampleBlock_internal(voice, from, count, rest);
-			place = placeAfter(inBlock ? LoopRegion::ofBlock(voice, frames) : loop,
-				frames, wasReversed, from, count);
-			// The end of a block that a source without more data did not
-			// fill is silence.
-			if (inBlock && !wasReversed && !loop.mLoops && place > voice->mSourceSamplePosition)
-				place = voice->mSourceSamplePosition;
-			heard = wasReversed ? (double)place + rest : (double)place - rest;
-		}
+			heard = leaveBlock_internal(voice, place);
 
 		// The same gains on the way back: a fade out that runs is a fade in
 		// now, and the other way round. When the mixer has read past a wrap
@@ -607,6 +628,35 @@ namespace SoLoud
 		voice->mStreamPosition = (double)loop.mEnd / voice->mBaseSamplerate;
 		voice->mReverse = true;
 		return SO_NO_ERROR;
+	}
+
+	// ###### flutter_soloud local patch (scratch) ######
+	void Soloud::discSound_internal(AudioSourceInstance *aVoice, DiscSound &aSound) const
+	{
+		const uint64_t frames = aVoice->sourceFrames();
+		const LoopRegion loop(aVoice, frames);
+		aSound.mFrames = (double)frames;
+		aSound.mSamplerate = aVoice->mBaseSamplerate;
+		aSound.mLoops = loop.mLoops;
+		aSound.mLoopStart = loop.mLoops ? (double)loop.mStart : 0;
+		aSound.mLoopEnd = loop.mLoops ? (double)loop.mEnd : 0;
+		aSound.mLoopFade = loop.mLoops && loop.mBounded && aVoice->mLoopFadeTime > 0
+			? (double)loopFadeFrames(aVoice, loop.mStart, loop.mEnd) : 0;
+		aSound.mFadesIn = aVoice->mLoopCount > 0 || aVoice->mLoopFadeInFrames > 0;
+	}
+
+	// ###### flutter_soloud local patch (scratch) ######
+	void Soloud::joinLoopFade_internal(AudioSourceInstance *aVoice, const DiscSound &aSound, bool aFadesIn)
+	{
+		aVoice->mLoopFadeOutFrames = 0;
+		aVoice->mLoopFadeInFrames = 0;
+		if (aSound.mLoopFade > 0 && aFadesIn)
+		{
+			// The loop fade leaves aside one that the voice is not in.
+			aVoice->mLoopFadeInFrames = (uint64_t)aSound.mLoopFade;
+			aVoice->mLoopFadeInStart = aVoice->mReverse
+				? MIRROR - (uint64_t)aSound.mLoopEnd : (uint64_t)aSound.mLoopStart;
+		}
 	}
 
 	// ###### flutter_soloud local patch (time stretch) ######

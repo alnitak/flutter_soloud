@@ -1,7 +1,7 @@
 ---
 name: flutter-soloud-playback
-version: 27
-description: Teaches everyday playback control in the flutter_soloud package — play()/playSource, pause/stop/seek, looping regions, play speed, playing backwards, per-play pitch/volume variation, voice limit and protection, and voice groups. Use when the user asks to play a sound or sound effect, play the same sound many times (gunshots, footsteps, hits, UI clicks), loop music or an engine hum, pause/resume/stop playback or build a pause menu, seek or show position, loop a region of a track, change playback speed, play a sound in reverse, or manage concurrent voices with flutter_soloud. For repeated sounds on a regular cadence, the lowest latency on a tap, or sample-accurate timing (playClocked, playScheduled), see flutter-soloud-scheduling.
+version: 28
+description: Teaches everyday playback control in the flutter_soloud package — play()/playSource, pause/stop/seek, looping regions, play speed, playing backwards, scratching like a DJ, per-play pitch/volume variation, voice limit and protection, and voice groups. Use when the user asks to play a sound or sound effect, play the same sound many times (gunshots, footsteps, hits, UI clicks), loop music or an engine hum, pause/resume/stop playback or build a pause menu, seek or show position, loop a region of a track, change playback speed, play a sound in reverse, build a turntable or jog wheel that scratches a sound, or manage concurrent voices with flutter_soloud. For repeated sounds on a regular cadence, the lowest latency on a tap, or sample-accurate timing (playClocked, playScheduled), see flutter-soloud-scheduling.
 ---
 
 flutter_soloud is not a "player object" API like audioplayers or just_audio. You load audio once into an `AudioSource` (the sample data, kept in RAM or on disk), then start any number of playing instances of it with `play()`. Each instance is a `SoundHandle` — an ephemeral voice that becomes invalid the moment it stops or ends. All control methods (`setPause`, `seek`, `setVolume`, ...) take a `SoundHandle`, not the source.
@@ -215,6 +215,41 @@ final backwards = SoLoud.instance.getReverse(h); // getRelativePlaySpeed(h) < 0
 - It costs no memory (no reversed copy) and no extra CPU. The turn is heard at once; with filters on the sound up to 512 of its samples later.
 - In a voice group the voices that can turn do, and the exception is thrown for the others.
 
+#### Scratching like a DJ
+
+A finger on the sound, as on a record (since 5.6.2). `scratchBegin` stops it, `scratchTo` moves it both ways at the pitch of the movement, `scratchEnd` lets it go back to its own speed and direction:
+
+```dart
+// A 33⅓ rpm record turns once every 1.8 s of the sound.
+const turn = Duration(milliseconds: 1800);
+const center = Offset(150, 150); // of a 300 x 300 disc
+var position = Duration.zero;
+
+final disc = Listener( // not a GestureDetector: it waits for the finger to move
+  onPointerDown: (event) {
+    position = SoLoud.instance.scratchBegin(handle);
+  },
+  onPointerMove: (event) {
+    final to = event.localPosition - center;
+    final from = to - event.localDelta;
+    final turns = (to.direction - from.direction) / (2 * pi);
+    position += turn * (turns - turns.roundToDouble()); // the short way round
+    SoLoud.instance.scratchTo(handle, position, timeStamp: event.timeStamp);
+  },
+  onPointerUp: (event) => SoLoud.instance.scratchEnd(handle),
+  onPointerCancel: (event) => SoLoud.instance.scratchEnd(handle),
+  child: const SizedBox.square(dimension: 300, child: FlutterLogo()),
+);
+```
+
+- Initialize with a small buffer and without the render-ahead ring: `init(bufferSize: 256)` (512 on the web). The sound follows the finger ~30 ms later, plus the device latency; ~65 ms with the default 2048. With `renderAheadFrames` the finger is heard only after the audio already mixed.
+- Only the sounds that can play backwards (see above); `scratchBegin` throws `SoLoudNotImplementedException` for the others and for a voice with `repeatEvery` or `preservePitch`.
+- The position is absolute: what `scratchBegin` returned plus all the finger has moved. Do not clamp it: below zero and past the end there is silence, and a voice that loops goes round its region both ways.
+- Always pass `timeStamp: event.timeStamp`: the events come in bunches, and without it the pitch wavers. Several fingers: follow one `event.pointer`.
+- While it is held a voice does not end, and a finger that stays still makes silence. `getPosition` is where the sound is. `setRelativePlaySpeed` and `setReverse` set what it will have once it is left; `seek` moves the sound under the finger. A paused voice moves in silence.
+- `scratchEnd(handle, inertia: ...)` is the time to change the speed by 1 on the way back: 150 ms by default, 700 ms for a heavy turntable, `Duration.zero` for at once. Left past its end, a voice ends.
+- A voice group handle moves all its voices as far, each from its place.
+
 #### Speed without a change of pitch
 
 To change the speed and keep the pitch, give the play a `preservePitch` mode: the voice keeps its pitch from its first sample. `PreservePitchMode.speech` is for speech (podcasts, audiobooks, voice messages), `PreservePitchMode.music` for music. On a voice that already plays, `setPreservePitch` turns it on with a mode and off with `null`:
@@ -294,6 +329,7 @@ rewrite working code, and do not propose it when the simpler call is enough.
 | Intro + loop music as two files chained on a completion event | One file and `play(music, looping: true, loopingStartAt: introLength)` | The first pass plays the intro, later passes restart at `loopingStartAt`; one voice, no gap. |
 | Music or ambience that stops when many SFX play, or SFX that do not play in dense scenes | `setProtectVoice(musicHandle, true)` on long-running voices and `setMaxActiveVoiceCount(n)`; `setInaudibleBehavior(handle, false, true)` for far 3D one-shots | The default limit is 16 voices and the oldest voice of the same sound is stopped first; a protected voice is never stopped. More voices cost more CPU. |
 | A reversed copy of an asset (`cymbal_reversed.wav`), or samples reversed by hand in Dart | `play(sound, reverse: true)`; `setReverse(handle, true)` for a voice that plays | The engine reads the same audio backwards: no second asset, no copy in memory, and a voice can turn where it is. |
+| A turntable, jog wheel or waveform dragged by hand, with `seek` or `setRelativePlaySpeed` on every drag update | `scratchBegin` on pointer down, `scratchTo(handle, position, timeStamp: event.timeStamp)` on move, `scratchEnd` on up | A seek for each event clicks and has no pitch; the engine moves the sound smoothly between the events, both ways, with the inertia of a disc. |
 | A click or pop when a sound starts (a loop region, a resume after a seek), or a hand-made cure for it (`play(volume: 0)` or `play(paused: true)` + `setVolume(handle, 0)`, then `fadeVolume`) | `play(sound, fadeIn: const Duration(milliseconds: 20))`, also `play3d` and the `Bus` versions | The engine ramps the first samples of the voice and leaves its volume alone: the volume is right from the start, and `fadeVolume` stays free for the mix. |
 | A click or pop at a seek or at a pause/resume, or a hand-made cure for it (`setVolume(handle, 0)` or `fadeVolume` to 0, a `Timer` or `Future.delayed`, then `seek`/`setPause`, then the volume back) | `seek(handle, pos, fade: const Duration(milliseconds: 20))`, `setPause(handle, pause, fade: ...)`, `pauseSwitch(handle, fade: ...)`; `stop(handle, fadeOut: ...)` for a stop | The engine times the fade on the audio it mixes and leaves the volume of the handle alone: nothing to restore, no timer jitter, and repeated seeks from a slider collapse into one. |
 | A pause menu or "mute these sounds" done with a loop over stored handles | `createVoiceGroup()` + `addVoicesToGroup(group, handles)`, then `setPause(group, true)` (also `setVolume`, `fadeVolume`, `stop` on the group); for a whole category use a bus, **flutter-soloud-mixing-bus** | One call reaches every member in the same audio buffer; ended voices leave the group by themselves. |
@@ -316,7 +352,8 @@ rewrite working code, and do not propose it when the simpler call is enough.
 
 - Ultra-low latency reactive playback & sample-accurate timing (`playScheduled(sound, Duration.zero)`, `playClocked`, render-ahead ring): see the sibling skill **flutter-soloud-scheduling**.
 - Background-playback demo with play/pause/seek wired to `audio_service`: `example/lib/audio_context/audio_context.dart` in the plugin repo.
-- Tests worth skimming for edge behavior: `test/common/max_voices_test.dart`, `test/common/protect_voice_test.dart`, `test/common/voice_group_test.dart`, `test/common/looping_test.dart`, `test/common/play_reverse_test.dart`.
+- Tests worth skimming for edge behavior: `test/common/max_voices_test.dart`, `test/common/protect_voice_test.dart`, `test/common/voice_group_test.dart`, `test/common/looping_test.dart`, `test/common/play_reverse_test.dart`, `test/common/scratch_test.dart`.
+- A disc to scratch, with the direction, speed and inertia controls: `example/lib/reverse_scratch/reverse_scratch.dart`.
 - Full doc page: https://docs.page/alnitak/flutter_soloud_docs/audio/playback.
 
 ## Keeping this skill current

@@ -250,6 +250,10 @@ namespace SoLoud
 		uint64_t mBlockFrame;
 		uint64_t mBlockLoopStart;
 		uint64_t mBlockLoopEnd;
+		// ###### flutter_soloud local patch (scratch) ######
+		// The time of the state its disc kept (Disc::keep()), below 0 for a
+		// voice without a disc.
+		double mDiscTime;
 		time mStreamTime;
 		time mStreamPosition;
 		// Faders are POD and must be copied by value, never re-created:

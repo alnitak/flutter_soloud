@@ -64,6 +64,9 @@ public:
   // backwards too.
   virtual bool canReverse();
   virtual uint64_t sourceFrames();
+  // ###### flutter_soloud local patch (scratch) ######
+  virtual unsigned int readFrames(uint64_t aFirst, float *aBuffer,
+                                  unsigned int aCount, unsigned int aStride);
   bool samplerateAlreadySet;
   /// Set by the mixer when it pauses this voice for running out of data, and
   /// taken by the next buffering check (BufferStream::takeBufferingPause()).

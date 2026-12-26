@@ -1342,6 +1342,29 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
   }
 
   @override
+  ({PlayerErrors error, double position}) scratchBegin(SoundHandle handle) {
+    final positionPtr = wasmMalloc(8); // 8 bytes for a double
+    final result = wasmScratchBegin(handle.id, positionPtr);
+    final position = wasmGetF64Value(positionPtr, 'double');
+    wasmFree(positionPtr);
+    return (error: PlayerErrors.values[result], position: position);
+  }
+
+  @override
+  PlayerErrors scratchTo(
+    SoundHandle handle,
+    double position,
+    double timeStamp,
+  ) {
+    return PlayerErrors.values[wasmScratchTo(handle.id, position, timeStamp)];
+  }
+
+  @override
+  PlayerErrors scratchEnd(SoundHandle handle, double inertia) {
+    return PlayerErrors.values[wasmScratchEnd(handle.id, inertia)];
+  }
+
+  @override
   double getRelativePlaySpeed(SoundHandle handle) {
     return wasmGetRelativePlaySpeed(handle.id);
   }

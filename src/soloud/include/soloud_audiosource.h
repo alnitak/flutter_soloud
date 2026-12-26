@@ -39,6 +39,8 @@ namespace SoLoud
 	// ###### flutter_soloud local patch (time stretch) ######
 	class TimeStretch;
 	class MusicStretch;
+	// ###### flutter_soloud local patch (scratch) ######
+	class Disc;
 
 	class AudioCollider
 	{
@@ -276,6 +278,15 @@ namespace SoLoud
 		uint64_t mBlockFrame;
 		uint64_t mBlockLoopStart;
 		uint64_t mBlockLoopEnd;
+		// ###### flutter_soloud local patch (scratch) ######
+		// What moves the voice while it is scratched, or NULL for one that
+		// never was. Made by Soloud::scratchBegin(), deleted with the voice.
+		// While it is active the resampler plays what is left of its block,
+		// whose frames the filters have been given, and reads no other: then
+		// the disc reads the source, and the position is where it is.
+		Disc *mDisc;
+		// Whether it is active.
+		bool isScratched() const;
 		// How long this stream has played, in seconds.
 		time mStreamTime;
 		// Position of this stream, in seconds.
@@ -598,6 +609,18 @@ namespace SoLoud
 		// The frames of such a source: where a voice that plays backwards
 		// starts. Called under the audio mutex.
 		virtual uint64_t sourceFrames() { return 0; }
+		// ###### flutter_soloud local patch (scratch) ######
+		// Copies aCount frames of such a source from aFirst on, wherever the
+		// voice is, to aBuffer (a channel every aStride floats). Returns how
+		// many there were. Called under the audio mutex.
+		virtual unsigned int readFrames(uint64_t aFirst, float *aBuffer, unsigned int aCount, unsigned int aStride)
+		{
+			(void)aFirst;
+			(void)aBuffer;
+			(void)aCount;
+			(void)aStride;
+			return 0;
+		}
 	};
 
 	class Soloud;

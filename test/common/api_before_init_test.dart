@@ -76,6 +76,9 @@ final Map<String, _Call> _calls = {
   'getRelativePlaySpeed': (s, _, h) => s.getRelativePlaySpeed(h),
   'setReverse': (s, _, h) => s.setReverse(h, true),
   'getReverse': (s, _, h) => s.getReverse(h),
+  'scratchBegin': (s, _, h) => s.scratchBegin(h),
+  'scratchTo': (s, _, h) => s.scratchTo(h, Duration.zero),
+  'scratchEnd': (s, _, h) => s.scratchEnd(h),
   'setPreservePitch': (s, _, h) =>
       s.setPreservePitch(h, PreservePitchMode.speech),
   'getPreservePitch': (s, _, h) => s.getPreservePitch(h),

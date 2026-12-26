@@ -247,6 +247,9 @@ namespace SoLoud
 	// Render worker thread state (soloud.cpp).
 	struct RenderWorker;
 
+	// ###### flutter_soloud local patch (scratch) ######
+	struct DiscSound;
+
 	// Soloud core class.
 	class Soloud
 	{
@@ -729,6 +732,27 @@ namespace SoLoud
 		// its loop set start backwards from its end, or from the end of its
 		// loop region. NOT_IMPLEMENTED for a voice that cannot.
 		result startReversed(handle aVoiceHandle);
+		// ###### flutter_soloud local patch (scratch) ######
+		// Puts a finger on the voice, as on a record that plays: the voice
+		// stops, in silence, and from then on goes where scratchTo() says,
+		// forwards and backwards, until scratchEnd(). See Disc. aPosition
+		// gets where the finger stops it, in seconds: scratchTo() counts from
+		// there. Of a voice group it is the place of the first voice, and the
+		// others go as far as that one, each from where it is.
+		// NOT_IMPLEMENTED for a voice that cannot play backwards (see
+		// setRelativePlaySpeed()), INVALID_PARAMETER for one that is over.
+		result scratchBegin(handle aVoiceHandle, time *aPosition = 0);
+		// The finger is at aPosition since aWhen, in seconds of any clock:
+		// the same one for all the calls, or NaN. The position of a voice that
+		// loops goes on past the end of its loop region, and below its start.
+		// Nothing for a voice that has no finger on it.
+		result scratchTo(handle aVoiceHandle, time aPosition, time aWhen);
+		// Takes the finger off: the voice goes from the speed the finger had
+		// back to its own, by 1 every aInertia seconds, or at once with 0.
+		result scratchEnd(handle aVoiceHandle, time aInertia);
+		// Whether something else than its own speed moves the voice: from
+		// scratchBegin() until it has its speed again.
+		bool isScratched(handle aVoiceHandle);
 		// ###### flutter_soloud local patch (time stretch) ######
 		// Makes the relative play speed of the voice change its duration
 		// only, and keep its pitch, or, with false, change both again. aMode
@@ -1221,6 +1245,11 @@ namespace SoLoud
 		// the source, in the direction the voice has had: the next block has
 		// to start with the last of them.
 		void turnResampleBlock_internal(AudioSourceInstance *aVoice, uint64_t &aFrom, unsigned int &aCount, double &aRest);
+		// ###### flutter_soloud local patch (scratch) ######
+		// The next sample of the voice is aAhead frames (a few at most) into
+		// the next block its resampler reads.
+		void startResampleBlock_internal(AudioSourceInstance *aVoice, double aAhead);
+		// ###### flutter_soloud local patch (reverse) ######
 		// The frames before the point it is at that the resampler of the
 		// voice, the one of the bus it plays through, reads.
 		unsigned int resamplerLookBack_internal(const AudioSourceInstance *aVoice) const;
@@ -1241,6 +1270,42 @@ namespace SoLoud
 		bool canReverse_internal(unsigned int aVoice) const;
 		// startReversed() for a voice (not a handle).
 		result startReversed_internal(unsigned int aVoice);
+		// Takes the voice out of the block in its resampler, whose frames are
+		// not given to filters. Returns the place in the source that comes
+		// next in the output, in frames as the position counts them. aPlace
+		// gets the one the source goes on from after a turn (see
+		// turnResampleBlock_internal()).
+		double leaveBlock_internal(AudioSourceInstance *aVoice, uint64_t &aPlace);
+		// ###### flutter_soloud local patch (scratch) ######
+		// What the disc of the voice plays: the frames of its source, and its
+		// loop.
+		void discSound_internal(AudioSourceInstance *aVoice, DiscSound &aSound) const;
+		// The loop fade of a voice that its disc lets go somewhere in aSound,
+		// as one that fades in after a wrap, or not.
+		void joinLoopFade_internal(AudioSourceInstance *aVoice, const DiscSound &aSound, bool aFadesIn);
+		// scratchBegin() for one voice, with a disc for it if it has none.
+		// aStop gets where it stops. The finger counts from there, or from
+		// *aFrom.
+		result scratchVoice_internal(handle aVoiceHandle, const time *aFrom, time &aStop);
+		// seek() for the voice in slot aVoice, moved by its disc: the sound
+		// moves under the finger.
+		result seekDisc_internal(unsigned int aVoice, time aSeconds);
+		// Mixes a voice moved by its disc.
+		void mixDisc_internal(AudioSourceInstance *aVoice, float *aOutput, unsigned int aSamples, unsigned int aStride, float aSamplerate);
+		// The disc of the voice lets it go: the voice plays on from there.
+		// aOutput holds the last aSamples samples of each of its channels, or
+		// is NULL.
+		void leaveDisc_internal(AudioSourceInstance *aVoice, const float *aOutput, unsigned int aSamples, unsigned int aStride, float aSamplerate);
+		// aTime seconds have passed without the voice in the mix: its disc is
+		// where the finger is.
+		void skipDisc_internal(AudioSourceInstance *aVoice, double aTime);
+		// The disc of the voice in slot aVoice goes where the finger is at
+		// once, if nothing of it can be heard: a voice is paused, and the
+		// audio device may have stopped, with nothing else to play.
+		void moveUnheardDisc_internal(unsigned int aVoice);
+		// aSamples samples are mixed: the discs of the voices that are not in
+		// the mix go on.
+		void waitDiscs_internal(unsigned int aSamples);
 		// setRelativePlaySpeed() for a voice (not a handle).
 		result setPlaySpeed_internal(unsigned int aVoice, float aSpeed);
 		// The speed, with its direction, that the voice in slot aVoice was

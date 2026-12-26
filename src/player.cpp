@@ -2780,6 +2780,26 @@ PlayerErrors Player::setReverse(unsigned int handle, bool reverse)
     return error;
 }
 
+PlayerErrors Player::scratchBegin(unsigned int handle, double &position)
+{
+    const SoLoud::result result = soloud.scratchBegin(handle, &position);
+    // The handle has become invalid meanwhile: the sound has ended.
+    if (result == SoLoud::INVALID_PARAMETER)
+        return soundHandleNotFound;
+    resumeReversed(handle);
+    return fromSoLoudError(result);
+}
+
+PlayerErrors Player::scratchTo(unsigned int handle, double position, double timeStamp)
+{
+    return fromSoLoudError(soloud.scratchTo(handle, position, timeStamp));
+}
+
+PlayerErrors Player::scratchEnd(unsigned int handle, double inertia)
+{
+    return fromSoLoudError(soloud.scratchEnd(handle, inertia));
+}
+
 unsigned int Player::voicesOf(SoLoud::handle handle,
                               SoLoud::handle (&voices)[VOICE_COUNT])
 {
@@ -2806,7 +2826,7 @@ void Player::resumeReversed(SoLoud::handle handle)
     const unsigned int count = voicesOf(handle, voices);
     for (unsigned int i = 0; i < count; ++i)
     {
-        if (!soloud.getReverse(voices[i]))
+        if (!soloud.getReverse(voices[i]) && !soloud.isScratched(voices[i]))
             continue;
         const SoundUse sound = useSoundByHandle(voices[i]);
         if (sound == nullptr || sound->soundType != SoundType::TYPE_BUFFER_STREAM)

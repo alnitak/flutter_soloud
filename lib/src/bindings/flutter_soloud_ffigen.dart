@@ -3372,6 +3372,65 @@ PlayerErrors scheduleStopWithFade(int handle, double time, double fadeTime) {
   return PlayerErrors.fromValue(_scheduleStopWithFade(handle, time, fadeTime));
 }
 
+/// Put a finger on a sound, as on a record that plays: the sound stops, in
+/// silence, and then goes where scratchTo says, forwards and backwards, until
+/// scratchEnd.
+///
+/// [handle] the sound handle; a voice group applies it to each sound.
+/// [position] gets the place, in seconds, where the finger stops the sound:
+/// the positions given to scratchTo count from there. 0 when it stops none.
+/// Must not be null.
+/// Returns noError; nullPointer; soundHandleNotFound for an invalid handle;
+/// notImplemented, and leaves the sound as it is, for one that cannot play
+/// backwards (see setRelativePlaySpeed); outOfMemory. In a group the sounds
+/// that can do it do.
+@ffi.Native<ffi.UnsignedInt Function(ffi.UnsignedInt, ffi.Pointer<ffi.Double>)>(
+  symbol: 'scratchBegin',
+)
+external int _scratchBegin(int handle, ffi.Pointer<ffi.Double> position);
+
+PlayerErrors scratchBegin(int handle, ffi.Pointer<ffi.Double> position) {
+  return PlayerErrors.fromValue(_scratchBegin(handle, position));
+}
+
+/// Take the finger off a sound (see scratchBegin): the sound goes from the
+/// speed it was moved at back to its own. Does nothing to a sound that has
+/// none on it.
+///
+/// [handle] the sound handle; a voice group applies it to each sound.
+/// [inertia] the seconds the sound takes to change its speed by 1. With 0 it
+/// has its own at once.
+/// Returns noError; soundHandleNotFound for an invalid handle;
+/// invalidParameter for an inertia that is negative or not finite.
+@ffi.Native<ffi.UnsignedInt Function(ffi.UnsignedInt, ffi.Double)>(
+  symbol: 'scratchEnd',
+)
+external int _scratchEnd(int handle, double inertia);
+
+PlayerErrors scratchEnd(int handle, double inertia) {
+  return PlayerErrors.fromValue(_scratchEnd(handle, inertia));
+}
+
+/// Say where the finger on a sound is (see scratchBegin). Does nothing to a
+/// sound that has none on it.
+///
+/// [handle] the sound handle; a voice group applies it to each sound.
+/// [position] in seconds of the sound: where scratchBegin said, plus what the
+/// finger has moved since. Of a sound that loops it goes on past the end of
+/// the loop region, and below its start.
+/// [timeStamp] when the finger was there, in seconds of any clock that all
+/// the calls share, or NaN when it is not known.
+/// Returns noError; soundHandleNotFound for an invalid handle;
+/// invalidParameter for a value that is not finite.
+@ffi.Native<ffi.UnsignedInt Function(ffi.UnsignedInt, ffi.Double, ffi.Double)>(
+  symbol: 'scratchTo',
+)
+external int _scratchTo(int handle, double position, double timeStamp);
+
+PlayerErrors scratchTo(int handle, double position, double timeStamp) {
+  return PlayerErrors.fromValue(_scratchTo(handle, position, timeStamp));
+}
+
 /// Seek playing in [time] seconds
 /// [time]
 /// [handle] the sound handle

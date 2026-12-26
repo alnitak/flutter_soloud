@@ -573,6 +573,37 @@ public:
   /// @return as [setRelativePlaySpeed].
   PlayerErrors setReverse(unsigned int handle, bool reverse);
 
+  /// @brief Put a finger on a sound, as on a record that plays: it stops, in
+  /// silence, and then goes where [scratchTo] says, forwards and backwards,
+  /// until [scratchEnd]. Not retroactive.
+  /// @param handle the sound handle; a voice group applies it to each sound.
+  /// @param position gets where the finger stops the sound, in seconds: the
+  /// positions of [scratchTo] count from there. Left as it is when no sound
+  /// is stopped.
+  /// @return noError; soundHandleNotFound for an invalid handle;
+  /// notImplemented, leaving the sound as it is, for one that cannot play
+  /// backwards (see [setRelativePlaySpeed]); outOfMemory.
+  PlayerErrors scratchBegin(unsigned int handle, double &position);
+
+  /// @brief Say where the finger on a sound is. Nothing for a sound without
+  /// one.
+  /// @param handle the sound handle; a voice group applies it to each sound.
+  /// @param position in seconds of the sound. It goes on past the end of a
+  /// loop region, and below its start, as the finger does.
+  /// @param timeStamp when it was there, in seconds of any clock that all the
+  /// calls share, or NaN.
+  /// @return noError; invalidParameter for values that are not finite.
+  PlayerErrors scratchTo(unsigned int handle, double position, double timeStamp);
+
+  /// @brief Take the finger off a sound: it goes from the speed it was moved
+  /// at back to its own. Nothing for a sound without one.
+  /// @param handle the sound handle; a voice group applies it to each sound.
+  /// @param inertia the seconds it takes to change its speed by 1. With 0 it
+  /// has its own at once.
+  /// @return noError; invalidParameter for an inertia that is negative or not
+  /// finite.
+  PlayerErrors scratchEnd(unsigned int handle, double inertia);
+
   /// @brief Makes the relative play speed of a sound change only its
   /// duration, and keep its pitch, or, with [preserve] false, change both
   /// again. Not retroactive.
@@ -1674,9 +1705,10 @@ private:
   unsigned int voicesOf(SoLoud::handle handle,
                         SoLoud::handle (&voices)[VOICE_COUNT]);
   /// To be called once [handle], a voice or a group, may have been turned
-  /// backwards. A voice of a buffer stream that has paused to wait for data
-  /// needs none to play what it has played already: it goes on now, instead
-  /// of with the next delivery (see BufferStream::checkBuffering()).
+  /// backwards, or is scratched. A voice of a buffer stream that has paused
+  /// to wait for data needs none to play what it has played already: it goes
+  /// on now, instead of with the next delivery (see
+  /// BufferStream::checkBuffering()).
   void resumeReversed(SoLoud::handle handle);
   PlayerErrors performAudioDeviceStart();
   PlayerErrors performAudioDeviceStop(bool explicitRequest);

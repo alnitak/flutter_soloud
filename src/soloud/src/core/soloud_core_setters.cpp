@@ -138,6 +138,8 @@ namespace SoLoud
 		return !aVoice->mIsBus &&
 			!(aVoice->mFlags & AudioSourceInstance::REALTIME_DIRECT) &&
 			!aVoice->mReverse &&
+			// ###### flutter_soloud local patch (scratch) ######
+			!aVoice->isScratched() &&
 			!(speed.mActive > 0 && (speed.mFrom < 0 || speed.mTo < 0));
 	}
 

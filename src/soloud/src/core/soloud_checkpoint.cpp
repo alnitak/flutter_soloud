@@ -34,6 +34,8 @@
 // ###### flutter_soloud local patch (time stretch) ######
 #include "soloud_timestretch.h"
 #include "soloud_musicstretch.h"
+// ###### flutter_soloud local patch (scratch) ######
+#include "soloud_disc.h"
 
 namespace SoLoud
 {
@@ -632,6 +634,8 @@ namespace SoLoud
 		cv.mBlockFrame = v->mBlockFrame;
 		cv.mBlockLoopStart = v->mBlockLoopStart;
 		cv.mBlockLoopEnd = v->mBlockLoopEnd;
+		// ###### flutter_soloud local patch (scratch) ######
+		cv.mDiscTime = v->mDisc != NULL ? v->mDisc->keep() : -1;
 		cv.mStreamTime = v->mStreamTime;
 		cv.mStreamPosition = v->mStreamPosition;
 		// Faders copied by value, never re-created (see header comment).
@@ -876,6 +880,12 @@ namespace SoLoud
 		v->mBlockFrame = cv.mBlockFrame;
 		v->mBlockLoopStart = cv.mBlockLoopStart;
 		v->mBlockLoopEnd = cv.mBlockLoopEnd;
+		// ###### flutter_soloud local patch (scratch) ######
+		// The state is there: the disc keeps one for each checkpoint, and a
+		// voice that got its disc later is not restored from this one (see
+		// voiceStateChanged_internal()).
+		if (v->mDisc != NULL && !v->mDisc->restore(cv.mDiscTime))
+			v->mDisc->stop();
 		v->mStreamTime = cv.mStreamTime;
 		v->mStreamPosition = cv.mStreamPosition;
 		// Faders restored by value before anything ticks them against
