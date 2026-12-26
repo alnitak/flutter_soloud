@@ -227,6 +227,15 @@ namespace SoLoud
 		// and off the next passes, by no more than the mixer moves the
 		// position on in each. 0 for a voice mixed directly.
 		double mHeardCarry;
+		// ###### flutter_soloud local patch (position in a loop) ######
+		// How many times the source has gone from frame mWrapFrom, the end
+		// of its loop region, to mWrapTo, the start of it, and that is not
+		// heard yet: the mixer reads it a block at a time, ahead. The
+		// position follows what is heard, so it still has to wrap as many
+		// times (Soloud::wrapPosition_internal()).
+		unsigned int mWraps;
+		uint64_t mWrapFrom;
+		uint64_t mWrapTo;
 		// The blocks of its resampler the mixer has read: the stream of a
 		// bus (the blocks it mixes its voices into, of SAMPLE_GRANULARITY
 		// frames) is that many blocks long.

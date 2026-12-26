@@ -762,6 +762,7 @@ namespace SoLoud
 				mVoice[ch]->mTimeStretch->reset();
 			mVoice[ch]->mHeardShift = 0;
 			mVoice[ch]->mHeardCarry = 0;
+			mVoice[ch]->mWraps = 0;
 		}
 		// ###### flutter_soloud local patch (retroactive re-mix) ######
 		// A rollback restores the source position from before the seek.

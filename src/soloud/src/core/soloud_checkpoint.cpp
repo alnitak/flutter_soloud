@@ -625,6 +625,9 @@ namespace SoLoud
 		cv.mStretchLive = v->mTimeStretch != NULL;
 		cv.mHeardShift = v->mHeardShift;
 		cv.mHeardCarry = v->mHeardCarry;
+		cv.mWraps = v->mWraps;
+		cv.mWrapFrom = v->mWrapFrom;
+		cv.mWrapTo = v->mWrapTo;
 		cv.mBlocksRead = v->mBlocksRead;
 		cv.mBusRunStart = v->mBusRunStart;
 		cv.mBusRunEnd = v->mBusRunEnd;
@@ -871,6 +874,9 @@ namespace SoLoud
 		v->mStretches = cv.mStretches;
 		v->mHeardShift = cv.mHeardShift;
 		v->mHeardCarry = cv.mHeardCarry;
+		v->mWraps = cv.mWraps;
+		v->mWrapFrom = cv.mWrapFrom;
+		v->mWrapTo = cv.mWrapTo;
 		v->mBlocksRead = cv.mBlocksRead;
 		v->mBusRunStart = cv.mBusRunStart;
 		v->mBusRunEnd = cv.mBusRunEnd;

@@ -614,6 +614,59 @@ void testRewindThroughLoops() {
     }
 }
 
+void testThePositionInALoop() {
+    std::puts("Test: in a loop the position is what is heard, both ways, also through a bus and after a re-mix of the ring");
+    constexpr unsigned int kFrames = 1500;
+    const unsigned int regions[][2] = {{300, 1000}, {700, 705}, {200, 0}};
+    for (unsigned int renderAhead : {0u, 2048u}) {
+        for (bool throughABus : {false, true}) {
+            for (float speed : {1.0f, 0.37f, 2.0f, -1.0f, -0.37f, -2.0f}) {
+                for (const auto& region : regions) {
+                    Rig rig(Soloud::RESAMPLER_POINT, 1, renderAhead);
+                    SoLoud::Bus bus;
+                    SoLoud::Wav sound, other;
+                    load(sound, ramp(kFrames));
+                    load(other, std::vector<float>(100, 0.1f));
+                    const SoLoud::handle busHandle =
+                        throughABus ? playBus(rig, bus, Soloud::RESAMPLER_POINT) : 0;
+                    const SoLoud::handle h =
+                        start(rig, sound, {speed, true, region[0], region[1]}, busHandle);
+                    const double loopStart = region[0];
+                    const double loopEnd = region[1] > 0 ? region[1] : kFrames;
+                    const double length = loopEnd - loopStart;
+                    // A frame of the output, which a bus, whose rate is its
+                    // own, can have played a part of.
+                    const double tolerance = 0.5 + std::max(1.0f, std::fabs(speed));
+                    double worst = 0;
+                    for (unsigned int pass = 0; pass < 200; ++pass) {
+                        rig.mix(64 + 64 * (pass % 3));
+                        // The ring is mixed again from the playhead for a
+                        // sound that starts now.
+                        if (pass % 7 == 3) rig.engine.play(other);
+                        // The position is the one of the mixer, which the
+                        // ring keeps ahead of what is read.
+                        const double played =
+                            rig.engine.mStreamTime * kRate * std::fabs(speed);
+                        double heard = speed > 0 ? played : loopEnd - played;
+                        if (speed > 0 && heard >= loopEnd)
+                            heard = loopStart + std::fmod(heard - loopStart, length);
+                        if (speed < 0 && heard <= loopStart)
+                            heard = loopEnd - std::fmod(played, length);
+                        // The ends of the region are the same place.
+                        double off = std::fabs(rig.frame(h) - heard);
+                        if (played >= length) off = std::min(off, std::fabs(off - length));
+                        worst = std::max(worst, off);
+                    }
+                    EXPECT(worst < tolerance,
+                           "ring %u, bus %d, speed %g, loop %u-%u: the position "
+                           "is up to %.1f frames off what is heard",
+                           renderAhead, throughABus, speed, region[0], region[1], worst);
+                }
+            }
+        }
+    }
+}
+
 void testTurnInAFadeWithoutItsLoop() {
     std::puts("Test: a voice turned in the fade after a wrap goes back down that fade, also when it does not loop any more");
     constexpr unsigned int kStart = 300, kEnd = 1000, kFade = 50;
@@ -1453,6 +1506,7 @@ int main() {
     testRewind();
     testTurnsInARow();
     testRewindThroughLoops();
+    testThePositionInALoop();
     testTurnInAFadeWithoutItsLoop();
     testTurnBeforeTheRegion();
     testTurnThroughFilter();

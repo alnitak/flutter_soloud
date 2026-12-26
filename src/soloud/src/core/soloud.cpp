@@ -4422,6 +4422,14 @@ namespace SoLoud
 			? (long long)llround(mStreamTime * (time)mSamplerate) - (long long)aSamples
 			: 0;
 		mixBus_internal(mOutputScratch.mData, aSamples, aStride, mScratch.mData, 0, (float)mSamplerate, mChannels, mResampler);
+		// ###### flutter_soloud local patch (position in a loop) ######
+		// The buses have played their blocks too: what is heard of a voice
+		// is known now.
+		for (i = 0; i < (signed)mHighestVoice; i++)
+		{
+			if (mVoice[i] && mVoice[i]->mWraps > 0)
+				wrapPosition_internal(mVoice[i]);
+		}
 
 		// When mixing into mRenderRing (or re-mixing a rolled-back window),
 		// global filters are applied post-ring at the device playhead in

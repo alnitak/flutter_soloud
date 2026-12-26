@@ -189,6 +189,34 @@ namespace SoLoud
 			aVoice->mGapHadAudio = true;
 	}
 
+	// ###### flutter_soloud local patch (position in a loop) ######
+	result Soloud::wrapSource_internal(AudioSourceInstance *aVoice, time aTo, uint64_t aToFrame)
+	{
+		const time heard = aVoice->mStreamPosition;
+		const uint64_t from = aVoice->mSourceSamplePosition;
+		const result moved = aVoice->seek(aTo, mScratch.mData, mScratchSize);
+		if (moved != SO_NO_ERROR)
+			return moved;
+		aVoice->mSourceSamplePosition = aToFrame;
+		// The streams whose data can run out set the position themselves, to
+		// the place they are read at, but backwards.
+		if ((aVoice->mFadesGaps && !aVoice->mReverse) || !(aVoice->mBaseSamplerate > 0))
+			return moved;
+		aVoice->mStreamPosition = heard;
+		// The region has changed since the last wrap: those before are done
+		// with, a few milliseconds early.
+		if (aVoice->mWraps > 0 && (aVoice->mWrapFrom != from || aVoice->mWrapTo != aToFrame))
+		{
+			aVoice->mStreamPosition += (double)aVoice->mWraps *
+				((double)aVoice->mWrapTo - (double)aVoice->mWrapFrom) / aVoice->mBaseSamplerate;
+			aVoice->mWraps = 0;
+		}
+		aVoice->mWrapFrom = from;
+		aVoice->mWrapTo = aToFrame;
+		aVoice->mWraps++;
+		return moved;
+	}
+
 	unsigned int Soloud::readSourceSamples_internal(AudioSourceInstance *aVoice,
 		float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize)
 	{
@@ -225,12 +253,10 @@ namespace SoLoud
 				const double seekTime = (aVoice->mLoopStartFrame >= 0 && aVoice->mBaseSamplerate > 0)
 					? ((double)aVoice->mLoopStartFrame / aVoice->mBaseSamplerate)
 					: aVoice->mLoopPoint;
-				if (aVoice->seek(seekTime, mScratch.mData,
-					mScratchSize) != SO_NO_ERROR)
+				if (wrapSource_internal(aVoice, seekTime, loopStartFrame) != SO_NO_ERROR)
 				{
 					break;
 				}
-				aVoice->mSourceSamplePosition = loopStartFrame;
 				if (aVoice->mSourceSamplePosition >= loopEndFrame)
 				{
 					break;
@@ -294,12 +320,10 @@ namespace SoLoud
 			const double seekTime = (aVoice->mLoopStartFrame >= 0 && aVoice->mBaseSamplerate > 0)
 				? ((double)aVoice->mLoopStartFrame / aVoice->mBaseSamplerate)
 				: aVoice->mLoopPoint;
-			if (aVoice->seek(seekTime, mScratch.mData,
-				mScratchSize) != SO_NO_ERROR)
+			if (wrapSource_internal(aVoice, seekTime, loopStartFrame) != SO_NO_ERROR)
 			{
 				break;
 			}
-			aVoice->mSourceSamplePosition = loopStartFrame;
 			aVoice->mLoopCount++;
 			// ###### flutter_soloud local patch (loop fade) ######
 			// A wrap at the source's end is not one of the region: no fade
@@ -442,10 +466,9 @@ namespace SoLoud
 			{
 				if (!loop.mLoops || wrappedWithoutProgress)
 					break;
-				if (aVoice->seek((double)loop.mEnd / aVoice->mBaseSamplerate,
-					mScratch.mData, mScratchSize) != SO_NO_ERROR)
+				if (wrapSource_internal(aVoice, (double)loop.mEnd / aVoice->mBaseSamplerate,
+					loop.mEnd) != SO_NO_ERROR)
 					break;
-				aVoice->mSourceSamplePosition = loop.mEnd;
 				aVoice->mLoopCount++;
 				// The fade out that ran up to this wrap goes on as a fade in
 				// from the end of the region.
@@ -495,6 +518,41 @@ namespace SoLoud
 	{
 		return aVoice->mTimeStretch != NULL && (!aVoice->mTimeStretch->isEmpty() ||
 			(aVoice->mLeftoverSamples != 0 && aVoice->mBlockFrame == AudioSourceInstance::NO_FRAME));
+	}
+
+	// ###### flutter_soloud local patch (position in a loop) ######
+	void Soloud::wrapPosition_internal(AudioSourceInstance *aVoice)
+	{
+		const double rate = aVoice->mBaseSamplerate;
+		const double from = (double)aVoice->mWrapFrom;
+		const double step = (double)aVoice->mWrapTo - from;
+		const double way = aVoice->mReverse ? -1 : 1;
+		// The place that is heard, on a source that goes on past the end of
+		// the region instead of wrapping there: where the source is, without
+		// the wraps, less what it has given that is not heard yet. The time
+		// stretch reads further ahead and counts what it has played: there it
+		// is where the position says.
+		double at = aVoice->mPreservePitch || playsStretch(aVoice)
+			? aVoice->mStreamPosition * rate
+			: (double)aVoice->mSourceSamplePosition - way * unplayedFrames_internal(aVoice, true) -
+				(double)aVoice->mWraps * step;
+		if (!(way * step < 0))
+		{
+			aVoice->mWraps = 0;
+			return;
+		}
+		// How far past the end of the region: a wrap there, and another for
+		// each length of the region.
+		const double past = way * (at - from) + 1e-6;
+		if (past >= 0)
+		{
+			double wraps = floor(past / -(way * step)) + 1;
+			if (wraps > (double)aVoice->mWraps)
+				wraps = (double)aVoice->mWraps;
+			at += wraps * step;
+			aVoice->mWraps -= (unsigned int)wraps;
+		}
+		aVoice->mStreamPosition = at / rate;
 	}
 
 	double Soloud::leaveBlock_internal(AudioSourceInstance *aVoice, uint64_t &aPlace)
@@ -598,6 +656,7 @@ namespace SoLoud
 		voice->mStreamPosition = heard / voice->mBaseSamplerate;
 		voice->mHeardShift = 0;
 		voice->mHeardCarry = 0;
+		voice->mWraps = 0;
 		voice->mReverse = !wasReversed;
 		voice->mSourceDrained = false;
 		return SO_NO_ERROR;

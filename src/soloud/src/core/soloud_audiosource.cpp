@@ -153,6 +153,9 @@ namespace SoLoud
 		mPositionSet = false;
 		mPositionFloor = 0;
 		mHeardCarry = 0;
+		mWraps = 0;
+		mWrapFrom = 0;
+		mWrapTo = 0;
 		mBlocksRead = 0;
 		mBusRunStart = 0;
 		mBusRunEnd = 0;
@@ -214,6 +217,9 @@ namespace SoLoud
 		mPositionSet = false;
 		mPositionFloor = 0;
 		mHeardCarry = 0;
+		mWraps = 0;
+		mWrapFrom = 0;
+		mWrapTo = 0;
 		mBlocksRead = 0;
 		mBusRunStart = 0;
 		mBusRunEnd = 0;

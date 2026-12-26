@@ -4176,11 +4176,11 @@ interface class SoLoud {
   ///   to 15 ms early or late, and the passes of a sound played with
   ///   `repeatEvery` can start up to 15 ms off, without adding up; with the
   ///   music mode they come later by the amount above: leave it off for a
-  ///   metronome. After a loop restarts, and in a buffer stream that keeps
-  ///   its data (`BufferingType.preserved`) or repeats, [getPosition] can be
-  ///   up to about 31 ms of the sound further ahead of what is heard than
-  ///   without it; with the music mode up to about 160 ms at 1x, 240 ms at
-  ///   2x, 0.4 s at 4x and 0.75 s at 8x (at 44.1 or 48 kHz).
+  ///   metronome. In a buffer stream that keeps its data
+  ///   (`BufferingType.preserved`) or repeats, [getPosition] can be up to
+  ///   about 31 ms of the sound further ahead of what is heard than without
+  ///   it; with the music mode up to about 160 ms at 1x, 240 ms at 2x, 0.4 s
+  ///   at 4x and 0.75 s at 8x (at 44.1 or 48 kHz).
   /// - **Backwards**: a sound that keeps its pitch cannot play backwards, and
   ///   one that plays backwards cannot keep its pitch (see [setReverse]).
   /// - **Pitch shift filter**: do not use its `timeStretch` on a sound that

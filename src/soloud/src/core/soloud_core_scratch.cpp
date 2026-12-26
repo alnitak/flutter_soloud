@@ -189,6 +189,7 @@ namespace SoLoud
 			voice->mStreamPosition = clampPlace(stop * sound.mSamplerate, sound) / sound.mSamplerate;
 			voice->mHeardShift = 0;
 			voice->mHeardCarry = 0;
+			voice->mWraps = 0;
 			voice->mSourceDrained = false;
 			voice->mSilentFrames = 0;
 			// ###### flutter_soloud local patch (retroactive re-mix) ######

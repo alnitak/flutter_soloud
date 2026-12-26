@@ -241,6 +241,9 @@ namespace SoLoud
 		bool mStretchLive;
 		double mHeardShift;
 		double mHeardCarry;
+		unsigned int mWraps;
+		uint64_t mWrapFrom;
+		uint64_t mWrapTo;
 		unsigned int mBlocksRead;
 		unsigned long long mBusRunStart;
 		unsigned long long mBusRunEnd;

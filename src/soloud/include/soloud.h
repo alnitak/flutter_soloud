@@ -1263,6 +1263,15 @@ namespace SoLoud
 		// The voice reads the next block of its resampler: remembers where in
 		// the source it starts, for a turn (AudioSourceInstance::mBlockFrame).
 		void markBlock_internal(AudioSourceInstance *aVoice);
+		// ###### flutter_soloud local patch (position in a loop) ######
+		// The mixer has read the source to the end of its loop region: moves
+		// it to the other end, aTo in seconds and aToFrame in frames. What is
+		// heard has not got there yet, and nor has the position, which this
+		// leaves as it is (see AudioSourceInstance::mWraps).
+		result wrapSource_internal(AudioSourceInstance *aVoice, time aTo, uint64_t aToFrame);
+		// After a pass of the mixer, for a voice with mWraps: puts its
+		// position where it is heard, past the wraps that are heard by now.
+		void wrapPosition_internal(AudioSourceInstance *aVoice);
 		// Turns the voice in slot aVoice to the other direction, from what is
 		// heard. NOT_IMPLEMENTED for a voice that cannot play backwards.
 		result turnVoice_internal(unsigned int aVoice);

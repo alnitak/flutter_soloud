@@ -434,6 +434,45 @@ void testLoopWrapDoesNotCorruptScratchOrTruncateFrame8138() {
     engine.deinit();
 }
 
+// The position is the frame that is heard, after a wrap too: the source has
+// gone back to the start of the region when the mixer has read its end, up to
+// a block of 512 frames and the rest of the pass before that end is heard.
+void testPositionAfterAWrapIsTheFrameHeard() {
+    std::printf("Test: the position after a loop wrap is the frame heard\n");
+    constexpr unsigned int kFrames = 1200;
+    // The last one has no end point: it loops at the end of the sound.
+    const unsigned int regions[][2] = {{300, 1100}, {5, 8}, {200, 0}};
+    for (const auto& region : regions) {
+        const unsigned int start = region[0];
+        const unsigned int end = region[1] > 0 ? region[1] : kFrames;
+        double least = 0, most = 0;
+        for (const unsigned int pass : {64u, 512u, 1024u}) {
+            for (const float speed : {0.5f, 1.0f, 2.0f}) {
+                LoopRig rig(kFrames);
+                const SoLoud::handle handle = rig.start(start, region[1]);
+                rig.engine.setRelativePlaySpeed(handle, speed);
+                for (unsigned int i = 1; i * pass * speed < 6 * kFrames; ++i) {
+                    rig.mix(pass);
+                    double heard = i * pass * speed;
+                    if (heard >= end)
+                        heard = start + std::fmod(heard - start, end - start);
+                    double at =
+                        rig.engine.getStreamPosition(handle) * kSampleRate;
+                    // The end of the region is the same place as its start.
+                    if (std::fabs(at - end) < 0.25) at -= end - start;
+                    const double off = at - heard;
+                    least = std::min(least, off);
+                    most = std::max(most, off);
+                }
+            }
+        }
+        EXPECT(least > -1.5 && most < 1.5,
+               "loop %u..%u: the position is from %.0f to %.0f frames off what "
+               "is heard",
+               start, end, least, most);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -450,6 +489,7 @@ int main() {
     testInaudibleTickUsesTheSameLoopBoundary();
     testLoopStartPastEofStopsAfterNoProgress();
     testLoopWrapDoesNotCorruptScratchOrTruncateFrame8138();
+    testPositionAfterAWrapIsTheFrameHeard();
 
     if (gFailures != 0) {
         std::fprintf(stderr, "\n%d of %d assertions failed.\n",
