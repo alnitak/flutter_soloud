@@ -328,6 +328,7 @@ std::pair<std::vector<float>, DecoderError> StreamDecoder::decode(
             }
         } else if (detectedType == DetectedType::BUFFER_AAC) {
             mWrapper = std::make_unique<AACDecoderWrapper>(DetectedType::BUFFER_AAC);
+            mWrapper->setSoundHash(mSoundHash);
             isFormatDetected = static_cast<AACDecoderWrapper*>(mWrapper.get())->initializeDecoder(*samplerate, *channels);
             if (!isFormatDetected) {
                 fprintf(stderr, "[flutter_soloud] Failed to initialize AAC stream decoder (not supported or invalid format).\n");
@@ -336,6 +337,7 @@ std::pair<std::vector<float>, DecoderError> StreamDecoder::decode(
             static_cast<AACDecoderWrapper*>(mWrapper.get())->setIcyMetaInt(mIcyMetaInt);
         } else if (detectedType == DetectedType::BUFFER_AC3 || detectedType == DetectedType::BUFFER_EAC3) {
             mWrapper = std::make_unique<AACDecoderWrapper>(detectedType);
+            mWrapper->setSoundHash(mSoundHash);
             isFormatDetected = static_cast<AACDecoderWrapper*>(mWrapper.get())->initializeDecoder(*samplerate, *channels);
             if (!isFormatDetected) {
                 fprintf(stderr, "[flutter_soloud] Failed to initialize %s stream decoder (format not supported on this device).\n",

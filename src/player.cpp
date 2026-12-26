@@ -1400,6 +1400,27 @@ PlayerErrors Player::addPullBufferDataStream(
     return stream->addAudioData(data, aDataLen, offset);
 }
 
+#ifdef __EMSCRIPTEN__
+PlayerErrors Player::takeStreamDecoderOutput(unsigned int hash)
+{
+    SoLoud::PullBufferStream *pullStream = nullptr;
+    if (pinPullBufferStream(hash, pullStream) == PlayerErrors::noError)
+    {
+        const PullStreamUnpinner unpinner{pullStream};
+        pullStream->takeDecoderOutput();
+        return PlayerErrors::noError;
+    }
+
+    const SoundUse s = useSoundByHash(hash);
+    if (s == nullptr || s->soundType != SoundType::TYPE_BUFFER_STREAM)
+        return PlayerErrors::soundHashNotFound;
+    auto *stream = static_cast<SoLoud::BufferStream *>(s->sound.get());
+    std::lock_guard<std::recursive_mutex> delivery(stream->mDeliveryMutex);
+    stream->takeDecoderOutput();
+    return PlayerErrors::noError;
+}
+#endif
+
 PlayerErrors Player::getPullBufferTimeRange(
     unsigned int hash,
     double *startTime,

@@ -157,6 +157,12 @@ public:
                   dartOnMetadataCallback_t onMetadataCallback = nullptr);
   void resetBuffer();
   void setDataIsEnded();
+#ifdef __EMSCRIPTEN__
+  /// Takes the audio of a decoder that gives it later
+  /// (IDecoderWrapper::decodesLater()), when it says there is some, or that
+  /// all of it has come. Main thread.
+  void takeDecoderOutput();
+#endif
   void setBufferIcyMetaInt(int icyMetaInt);
   PlayerErrors addData(const void *aData, unsigned int numSamples,
                        bool forceAdd = false);
@@ -226,6 +232,17 @@ private:
   /// Takes the format of the first audio decoded, before it is added, with
   /// sounds_mutex held.
   void takeFormatHoldingSoundsLock(int aSamplerate, int aChannels);
+#ifdef __EMSCRIPTEN__
+  /// Takes what the decoder has left after the end of the data, and clears
+  /// mDecodePending once that is all.
+  void drainDecoder();
+  /// What drainDecoder() has taken and a full released buffer has no room
+  /// for yet.
+  std::vector<float> mNotAdded;
+  /// Set when takeDecoderOutput() finds the buffer full, with no caller to
+  /// tell: the next addData() returns pcmBufferFull, once.
+  bool mFullUnreported = false;
+#endif
 };
 }; // namespace SoLoud
 

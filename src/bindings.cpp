@@ -3242,6 +3242,21 @@ extern "C"
                    { return pin.get()->setDataIsEnded(hash); });
   }
 
+#ifdef __EMSCRIPTEN__
+  /// The browser's decoder of the stream [hash] has audio to give, or has
+  /// given all of it. Called from JS, on the main thread, in a task of its
+  /// own: by the decoder (see WebAACImpl in aac_stream_decoder_web.cpp), and
+  /// by the timer of BufferStream::drainDecoder().
+  FFI_PLUGIN_EXPORT void streamDecoderHasOutput(unsigned int hash)
+  {
+    const PlayerPin pin(PlayerPinKind::operation);
+    if (pin.get() == nullptr || !pin.get()->isInited())
+      return;
+    noThrow([&]
+            { return pin.get()->takeStreamDecoderOutput(hash); });
+  }
+#endif
+
   // Get the current buffer size in bytes of this sound with hash [hash].
   // [hash] the hash of the stream sound.
   FFI_PLUGIN_EXPORT enum PlayerErrors getBufferSize(unsigned int hash,

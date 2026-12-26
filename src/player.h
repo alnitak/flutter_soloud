@@ -306,6 +306,13 @@ public:
                                        unsigned int aDataLen,
                                        uint64_t offset);
 
+#ifdef __EMSCRIPTEN__
+  /// @brief The browser's decoder of a stream has audio to give, or has given
+  /// all of it (IDecoderWrapper::decodesLater()): the stream takes it.
+  /// @param hash the hash of the sound.
+  PlayerErrors takeStreamDecoderOutput(unsigned int hash);
+#endif
+
   /// @brief Get the current decoded buffer time range for a pull buffer stream.
   /// @param hash the hash of the sound.
   /// @param startTime returns the start time in seconds of the decoded buffer.

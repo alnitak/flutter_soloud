@@ -2,6 +2,7 @@
 #include <string.h>
 #include <thread>
 #include <chrono>
+#include <utility>
 
 #include "../device_lifecycle_test_hooks.h"
 #include "../soloud_common.h"
@@ -752,6 +753,10 @@ void BufferStream::resetBuffer() {
     mBytesConsumed = 0;
     dataIsEnded = false;
     mDecodePending = false;
+#ifdef __EMSCRIPTEN__
+    mFullUnreported = false;
+    mNotAdded.clear();
+#endif
     mIsBuffering = true;
     autoTypeChannels = 0;
     autoTypeSamplerate = 0.f;
@@ -795,32 +800,9 @@ void BufferStream::setDataIsEnded() {
   checkBuffering(0);
 
 #if defined(__EMSCRIPTEN__)
-  // On Web, drain any remaining pending data from the decoder.
-  while (streamDecoder && streamDecoder->hasPendingData()) {
-    int sampleRate = (mThePlayer != nullptr) ? mThePlayer->mSampleRate : 44100;
-    int channels = (mThePlayer != nullptr) ? mThePlayer->mChannels : 2;
-    std::vector<unsigned char> emptyBuf;
-    auto [decoded, error] = streamDecoder->decode(
-        emptyBuf, &sampleRate, &channels, nullptr, 0);
-
-    if (!decoded.empty()) {
-      bool allDataAdded = false;
-      size_t bytesWritten = 0;
-      {
-        std::lock_guard<std::recursive_mutex> lock(mBuffer.bufferMutex);
-        bytesWritten = mBuffer.addData(BufferType::PCM_F32LE, decoded.data(),
-                                       decoded.size(), &allDataAdded) *
-                       sizeof(float);
-      }
-      checkBufferingAndCount(bytesWritten);
-      // A full preserved buffer takes no more (see the drain below).
-      if (!allDataAdded && mBuffer.bufferingType == BufferingType::PRESERVED)
-        break;
-    } else {
-      break;
-    }
-  }
-  mDecodePending = false;
+  // The web has no thread for this. What a decoder that works on its own has
+  // not given yet comes with takeDecoderOutput().
+  drainDecoder();
 #else
   // If the decoder has remaining buffered data (e.g. Android MediaCodec with
   // unthrottled incoming chunks), decode them in a background worker thread
@@ -907,6 +889,68 @@ void BufferStream::setDataIsEnded() {
 #endif
 }
 
+#ifdef __EMSCRIPTEN__
+void BufferStream::takeDecoderOutput() {
+  if (dataIsEnded)
+    drainDecoder();
+  // Not for a decoder that has been replaced since it called.
+  else if (streamDecoder && streamDecoder->decodesLater())
+    mFullUnreported =
+        addData(nullptr, 0, true) == PlayerErrors::pcmBufferFull;
+}
+
+void BufferStream::drainDecoder() {
+  while (mDecodePending) {
+    if (mNotAdded.empty()) {
+      int sampleRate = (mThePlayer != nullptr) ? mThePlayer->mSampleRate : 44100;
+      int channels = (mThePlayer != nullptr) ? mThePlayer->mChannels : 2;
+      std::vector<unsigned char> emptyBuf;
+      mNotAdded = streamDecoder
+                      ->decode(emptyBuf, &sampleRate, &channels, nullptr, 0)
+                      .first;
+      if (mNotAdded.empty()) {
+        // A decoder that works on its own calls again for the rest.
+        mDecodePending =
+            streamDecoder->decodesLater() && streamDecoder->hasPendingData();
+        return;
+      }
+      if (autoTypeSamplerate == 0.f)
+        withSoundsLock(
+            [&] { takeFormatHoldingSoundsLock(sampleRate, channels); });
+    }
+
+    bool allDataAdded = false;
+    size_t written = 0;
+    {
+      std::lock_guard<std::recursive_mutex> lock(mBuffer.bufferMutex);
+      written = mBuffer.addData(BufferType::PCM_F32LE, mNotAdded.data(),
+                                mNotAdded.size(), &allDataAdded);
+    }
+    checkBufferingAndCount(written * sizeof(float));
+    if (!allDataAdded &&
+        mBuffer.bufferingType == BufferingType::RELEASED) {
+      // As on the decode thread: the rest waits for playback to free space.
+      mNotAdded.erase(mNotAdded.begin(), mNotAdded.begin() + written);
+      EM_ASM({
+        var hash = $0;
+        var waiting = globalThis._soloudWaitingForRoom;
+        if (!waiting) waiting = globalThis._soloudWaitingForRoom = new Set();
+        if (waiting.has(hash)) return;
+        waiting.add(hash);
+        setTimeout(function() {
+          waiting.delete(hash);
+          Module_soloud._streamDecoderHasOutput(hash);
+        }, 20);
+      }, mParent->soundHash);
+      return;
+    }
+    mNotAdded.clear();
+    // A full preserved buffer takes no more (see setDataIsEnded()).
+    mDecodePending = allDataAdded && streamDecoder->hasPendingData();
+  }
+}
+#endif
+
 void BufferStream::setBufferIcyMetaInt(int icyMetaInt) {
   mIcyMetaInt = icyMetaInt;
   if (streamDecoder) {
@@ -917,6 +961,10 @@ void BufferStream::setBufferIcyMetaInt(int icyMetaInt) {
 PlayerErrors BufferStream::addData(const void *aData, unsigned int aDataLen,
                                    bool dontAdd) {
   if (dataIsEnded) {
+#ifdef __EMSCRIPTEN__
+    if (std::exchange(mFullUnreported, false))
+      return PlayerErrors::pcmBufferFull;
+#endif
     return PlayerErrors::streamEndedAlready;
   }
 
@@ -958,6 +1006,9 @@ PlayerErrors BufferStream::addData(const void *aData, unsigned int aDataLen,
     // AudioSource will impose the mp3 settings (the engine will convert to its
     // settings).
     const size_t maxSamples = dontAdd ? (4096 * 4) : 0;
+#ifdef __EMSCRIPTEN__
+    streamDecoder->setSoundHash(mParent->soundHash);
+#endif
     SOLOUD_TEST_BARRIER(bufferStreamDecoding);
     auto [decoded, error] = streamDecoder->decode(
         buffer, &sampleRate, &channels, [&](AudioMetadata meta) {
@@ -1103,6 +1154,7 @@ bool BufferStream::checkBufferingAndCountFromDecodeThread(
     countAdded(bytesWritten);
   });
 }
+#endif
 
 bool BufferStream::takeBufferingPause(SoLoud::handle aHandle) {
   if (mThePlayer == nullptr) return false;
@@ -1119,7 +1171,6 @@ bool BufferStream::takeBufferingPause(SoLoud::handle aHandle) {
   soloud.unlockAudioMutex_internal();
   return taken;
 }
-#endif
 
 /// Check if some handles was paused for buffering and unpause them or restart
 /// them if needed after adding [afterAddingBytesCount] bytes.

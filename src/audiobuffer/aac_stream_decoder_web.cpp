@@ -3,6 +3,10 @@
 #include "aac_stream_decoder.h"
 #include "../native_decoder/native_audio_decoder.h"
 #include <emscripten.h>
+#ifdef MA_ENABLE_AUDIO_WORKLETS
+#include <emscripten/threading.h>
+#include <emscripten/webaudio.h>
+#endif
 #include <vector>
 #include <deque>
 #include <cstring>
@@ -41,25 +45,48 @@ static const uint16_t kAc3FrameSizes[19][3] = {
 
 static std::atomic<int> sNextDecoderId{1};
 
+/// Closes the browser's decoder [id], on the main thread.
+void closeWebDecoder(int id) {
+  EM_ASM({
+    var id = $0;
+    if (globalThis._soloudWebDecoders && globalThis._soloudWebDecoders[id]) {
+      var d = globalThis._soloudWebDecoders[id];
+      try {
+        if (d.decoder && d.decoder.state !== 'closed') {
+          d.decoder.close();
+        }
+      } catch (e) {}
+      delete globalThis._soloudWebDecoders[id];
+    }
+  }, id);
+}
+
+/// A WebCodecs AudioDecoder. It works on its own: its audio comes to the
+/// main thread in tasks of their own, after the call that gave it the data
+/// has returned, and with it the call to streamDecoderHasOutput() that makes
+/// the stream take it (IDecoderWrapper::decodesLater()). The decoder is an
+/// object of the main thread, which the audio thread cannot reach.
 class WebAACImpl : public AACDecoderWrapper::Impl {
 public:
   explicit WebAACImpl(DetectedType format)
       : mFormat(format), mDecoderId(sNextDecoderId++) {}
 
   ~WebAACImpl() override {
-    EM_ASM({
-      var id = $0;
-      if (globalThis._soloudWebDecoders && globalThis._soloudWebDecoders[id]) {
-        var d = globalThis._soloudWebDecoders[id];
-        try {
-          if (d.decoder && d.decoder.state !== 'closed') {
-            d.decoder.close();
-          }
-        } catch (e) {}
-        delete globalThis._soloudWebDecoders[id];
-      }
-    }, mDecoderId);
+#ifdef MA_ENABLE_AUDIO_WORKLETS
+    // A pull stream replaces its decoder when it is moved, which the mixer
+    // does for a loop or a seek.
+    if (!emscripten_is_main_browser_thread()) {
+      emscripten_audio_worklet_post_function_vi(EMSCRIPTEN_AUDIO_MAIN_THREAD,
+                                                closeWebDecoder, mDecoderId);
+      return;
+    }
+#endif
+    closeWebDecoder(mDecoderId);
   }
+
+  bool decodesLater() const override { return true; }
+
+  void setSoundHash(unsigned int hash) override { mSoundHash = hash; }
 
   bool initialize(int sampleRate, int channels) override {
     mTargetSampleRate = sampleRate > 0 ? sampleRate : 44100;
@@ -77,6 +104,7 @@ public:
       var formatCode = $1;
       var sRate = $2;
       var ch = $3;
+      var soundHash = $4;
 
       if (typeof AudioDecoder === 'undefined') {
         console.warn("[WebCodecs] AudioDecoder is not supported in this browsing context.");
@@ -125,11 +153,21 @@ public:
       d.queue = [];
       d.queueOffset = 0;
       d.totalSamples = 0;
+      // The end of the audio given to the decoder, and of the one it has
+      // given back.
       d.ptsUs = 0;
+      d.outUs = 0;
+      d.flushing = false;
+      // The stream takes what is in the queue.
+      d.tell = function() {
+        var all = globalThis._soloudWebDecoders;
+        if (all && all[id] === d) Module_soloud._streamDecoderHasOutput(soundHash);
+      };
 
       try {
         var initOptions = ({
           output: function(frame) {
+            d.outUs = frame.timestamp + frame.duration;
             var nFrames = frame.numberOfFrames;
             var nCh = frame.numberOfChannels;
             d.outputSampleRate = frame.sampleRate;
@@ -150,6 +188,7 @@ public:
             frame.close();
             d.queue.push(buf);
             d.totalSamples += total;
+            d.tell();
           },
           error: function(err) {
             console.error("[WebCodecs] AudioDecoder error:", err);
@@ -164,10 +203,15 @@ public:
             )) {
               d.unsupported = true;
             }
+            d.tell();
           }
         });
 
         d.decoder = new AudioDecoder(initOptions);
+        // It has taken all the data: also when it gave no audio for it.
+        d.decoder.ondequeue = function() {
+          if (d.decoder.decodeQueueSize === 0) d.tell();
+        };
 
         var configObj = ({
           codec: codecStr,
@@ -182,7 +226,7 @@ public:
         console.warn("[WebCodecs] AudioDecoder initialization failed:", e);
         return 0;
       }
-    }, mDecoderId, formatCode, mTargetSampleRate, mTargetChannels);
+    }, mDecoderId, formatCode, mTargetSampleRate, mTargetChannels, mSoundHash);
 
     if (ok == -1) {
       mUnsupportedFormat = true;
@@ -215,6 +259,14 @@ public:
         feedAacFrames(buffer);
       } else {
         feedAc3Frames(buffer);
+      }
+    }
+    if (mDataEnded) {
+      // What is left is a part of a frame whose rest will not come.
+      buffer.clear();
+      if (!mFlushed) {
+        mFlushed = true;
+        flush();
       }
     }
 
@@ -295,29 +347,50 @@ public:
     return {std::move(decodedData), DecoderError::NoError};
   }
 
-  void setDataEnded() override {
-    mDataEnded = true;
-    EM_ASM({
-      var d = globalThis._soloudWebDecoders ? globalThis._soloudWebDecoders[$0] : null;
-      if (d && d.decoder && d.decoder.state === 'configured') {
-        try {
-          d.decoder.flush();
-        } catch (e) {}
-      }
-    }, mDecoderId);
-  }
+  /// The decode() that follows gives the decoder the last data, then flushes
+  /// it.
+  void setDataEnded() override { mDataEnded = true; }
 
   bool hasPendingData() const override {
     return EM_ASM_INT({
       var d = globalThis._soloudWebDecoders ? globalThis._soloudWebDecoders[$0] : null;
       if (!d) return 0;
+      if (d.totalSamples > 0) return 1;
+      if (d.error) return 0;
       var queueSize = (d.decoder && typeof d.decoder.decodeQueueSize === 'number')
           ? d.decoder.decodeQueueSize : 0;
-      return (d.totalSamples > 0 || queueSize > 0) ? 1 : 0;
+      return (d.flushing || queueSize > 0) ? 1 : 0;
+    }, mDecoderId) != 0;
+  }
+
+  bool isBusy() const override {
+    return EM_ASM_INT({
+      var d = globalThis._soloudWebDecoders ? globalThis._soloudWebDecoders[$0] : null;
+      if (!d || d.error || !d.decoder) return 0;
+      return (d.decoder.decodeQueueSize > 0 && d.ptsUs - d.outUs > 500000) ? 1 : 0;
     }, mDecoderId) != 0;
   }
 
 private:
+  /// Asks for the audio of all the data given: hasPendingData() tells when it
+  /// has come.
+  void flush() {
+    EM_ASM({
+      var d = globalThis._soloudWebDecoders ? globalThis._soloudWebDecoders[$0] : null;
+      if (!d || d.error || !d.decoder || d.decoder.state !== 'configured') return;
+      var done = function() {
+        d.flushing = false;
+        d.tell();
+      };
+      d.flushing = true;
+      try {
+        d.decoder.flush().then(done, done);
+      } catch (e) {
+        d.flushing = false;
+      }
+    }, mDecoderId);
+  }
+
   void feedAacFrames(std::vector<unsigned char> &buffer) {
     size_t offset = 0;
     const size_t available = buffer.size();
@@ -501,6 +574,8 @@ private:
   bool mUnsupportedFormat = false;
   bool mConfiguredStream = false;
   bool mDataEnded = false;
+  bool mFlushed = false;
+  unsigned int mSoundHash = 0;
   int mTargetSampleRate = 44100;
   int mTargetChannels = 2;
 };
