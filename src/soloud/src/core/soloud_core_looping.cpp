@@ -751,12 +751,12 @@ namespace SoLoud
 		// the resampler plays the block (AudioSourceInstance::mHeardShift).
 		// Not while the voice is starved: the mixer holds it then, at the
 		// end of the audio of the source. Nor when the source has set the
-		// position as it read the block (a buffer stream, a seek at a loop's
-		// wrap): it says where it is then, and the mixer has already moved
-		// the position on for this pass before the read. Nor after that in
-		// the same pass: nothing moves the position between two reads of a
-		// pass, so a source that sets it again to the same value leaves no
-		// trace (AudioSourceInstance::mPositionSet).
+		// position as it read the block (a buffer stream): it says where it
+		// is then, and the mixer has already moved the position on for this
+		// pass before the read. Nor after that in the same pass: nothing
+		// moves the position between two reads of a pass, so a source that
+		// sets it again to the same value leaves no trace
+		// (AudioSourceInstance::mPositionSet).
 		void followHeard(AudioSourceInstance *aVoice, TimeStretch *aStretch,
 			time aPositionBefore)
 		{

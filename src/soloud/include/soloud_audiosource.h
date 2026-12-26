@@ -204,12 +204,12 @@ namespace SoLoud
 		// what it still held. Soloud::pauseStarvedVoice_internal() counts
 		// them, as they play after the start of the block.
 		unsigned int mStretchDrained;
-		// The seconds the music algorithm's stretch moves the position by
-		// for the block in the resampler, not added yet
-		// (TimeStretch::takePositionShift()): the mixer adds them to
+		// The seconds the time stretch moves the position by for the block
+		// in the resampler, not added yet (TimeStretch::takePositionShift(),
+		// TimeStretch::recountShift()): the mixer adds them to
 		// mStreamPosition as the resampler plays the block, so that the
-		// position moves by what each frame played makes heard. 0 without
-		// the music algorithm.
+		// position moves by what each frame played makes heard. 0 without a
+		// time stretch.
 		double mHeardShift;
 		// Whether the source has set mStreamPosition in a read of this pass
 		// of the mixer (Soloud::readVoiceSamples_internal()): a later read

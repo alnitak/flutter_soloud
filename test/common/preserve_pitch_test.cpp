@@ -37,6 +37,8 @@
 //             before its delay ended; also for a voice or a bus inaudible
 //             and ticking, and for a voice moved to another bus, whose
 //             output the bus it left still plays
+//   drift     the position is on what is heard after many changes of speed,
+//             and after the switch has gone off and on again many times
 //   seek      no audio from before a seek after it
 //   loop      a loop without gaps, whose position does not drift from what
 //             is heard with the wraps; a loop fade still takes the click out
@@ -459,12 +461,14 @@ float noiseSample(unsigned int i)
     return 0.2f + 0.3f * (float)(x >> 8) / 16777216.0f;
 }
 
-enum Kind { NOISE, TONE, MARKED, BURSTS };
+enum Kind { NOISE, TONE, MARKED, BURSTS, RAMP };
 
 // A sound in memory, like a Wav: its frame i of channel c comes from
 // sample(). MARKED is a tone over +0.5 before mMark and over -0.5 after it.
 // BURSTS is silence with a burst every mFrequency seconds, half of that
-// after the start: 2 ms of a 3 kHz tone under a Hann window.
+// after the start: 2 ms of a 3 kHz tone under a Hann window. RAMP tells its
+// frames apart: the first channel goes from 0 to the constant level of the
+// second one over the sound.
 struct Sound;
 
 // What a checkpoint saves of a sound in memory: where it reads.
@@ -558,6 +562,8 @@ struct Sound : SoLoud::AudioSource
             const double w = 0.5 - 0.5 * std::cos(2 * kPi * (i + 0.5) / n);
             return (float)(0.8 * w * std::sin(2 * kPi * 3000.0 * i / mBaseSamplerate));
         }
+        case RAMP:
+            return aChannel == 0 ? (float)(0.5 * aFrame / mFrames) : 0.5f;
         }
         return 0;
     }
@@ -1996,6 +2002,46 @@ void testRecount()
     movedToBus("moved to another bus", false, false);
     movedToBus("moved while it waits out a delay", true, false);
     movedToBus("moved while it waits out a delay, ticking", true, true);
+}
+
+// The position is on what is heard after 40 changes of speed, and after the
+// switch has gone off and on again 20 times: what each leaves does not add
+// up. A RAMP tells the frame heard at the end, at speed 1 with the switch off.
+void testDrift()
+{
+    Sound sound(RAMP, (float)kRate, 2, 20.0);
+    for (bool switching : {false, true})
+    {
+        double least = 0, most = 0;
+        for (unsigned int seed = 0; seed < 6; seed++)
+        {
+            // From 0 to 1, a new one at each call.
+            unsigned int calls = 0;
+            const auto random = [&]() { return (noiseSample(1000 * seed + calls++) - 0.2f) / 0.3f; };
+            Engine e;
+            const SoLoud::handle h = start(e.s, sound, true, 1.5f);
+            for (int i = 0; i < 40; i++)
+            {
+                e.render(3000 + (unsigned int)(4000 * random()));
+                if (switching)
+                    e.s.setPreservePitch(h, i % 2 != 0, gMode);
+                else
+                    e.s.setRelativePlaySpeed(h, 0.5f + 1.5f * random());
+            }
+            e.s.setRelativePlaySpeed(h, 1);
+            e.s.setPreservePitch(h, false, gMode);
+            std::vector<float> right;
+            e.mRight = &right;
+            const std::vector<float> left = e.render(40 * kBlock);
+            // The next frame, whose place the position is.
+            const double heard = left.back() / right.back() * sound.mFrames + 1;
+            const double off = e.s.getStreamPosition(h) * 1000 - heard * 1000 / kRate;
+            least = std::min(least, off);
+            most = std::max(most, off);
+        }
+        EXPECT(least > -0.2 && most < 0.2, "%s: the position is from %.1f to %.1f ms off what is heard",
+               switching ? "20 times off and on again" : "40 changes of speed", least, most);
+    }
 }
 
 void testSeek()
@@ -4709,7 +4755,7 @@ struct Case { const char *mName; void (*mRun)(); };
 const Case kCases[] = {
     {"api", testApi}, {"group", testGroup}, {"same", testSame}, {"duration", testDuration},
     {"pitch", testPitch}, {"doppler", testDoppler}, {"position", testPosition},
-    {"heard", testHeard}, {"steady", testSteady}, {"dropped", testDropped}, {"carry", testCarry}, {"recount", testRecount}, {"seek", testSeek}, {"loop", testLoop}, {"end", testEnd},
+    {"heard", testHeard}, {"steady", testSteady}, {"dropped", testDropped}, {"carry", testCarry}, {"recount", testRecount}, {"drift", testDrift}, {"seek", testSeek}, {"loop", testLoop}, {"end", testEnd},
     {"starved", testStarved}, {"starved-tail", testStarvedTail},
     {"stop", testStop}, {"switch", testSwitch},
     {"format", testFormat}, {"onset", testOnset}, {"data-gone", testDataGone}, {"alloc", testAlloc},
