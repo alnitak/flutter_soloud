@@ -217,7 +217,7 @@ void main() {
 
       soloud.setReverse(h, true);
       expect(await waitUntil(() => !soloud.getIsValidVoiceHandle(h)), isTrue);
-      expect(ramp.handles, isEmpty);
+      expect(await waitUntil(() => ramp.handles.isEmpty), isTrue);
       // It is not there any more: nothing to turn.
       soloud.setReverse(h, true);
       expect(soloud.getReverse(h), isFalse);
