@@ -1091,7 +1091,7 @@ add_library(soloud_shared_objs_25 OBJECT
 target_compile_definitions(soloud_shared_objs_25 PRIVATE SOLOUD_LIFECYCLE_TEST_HOOKS WITH_NULL)
 target_include_directories(soloud_shared_objs_25 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include)
 
-# 39 sources, 2 tests
+# 39 sources, 3 tests
 add_library(soloud_shared_objs_26 OBJECT
   ${REPO_ROOT}/src/soloud/src/core/soloud.cpp
   ${REPO_ROOT}/src/soloud/src/core/soloud_audiosource.cpp
@@ -2502,6 +2502,17 @@ target_include_directories(retroactive_remix_test PRIVATE ${REPO_ROOT}/src ${REP
 target_link_libraries(retroactive_remix_test PRIVATE Threads::Threads ${SOLOUD_PLATFORM_LIBS})
 add_test(NAME retroactive_remix_test COMMAND retroactive_remix_test WORKING_DIRECTORY ${REPO_ROOT})
 set_tests_properties(retroactive_remix_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
+
+# ---- test/common/reverse_test.sh
+add_executable(reverse_test
+  ${REPO_ROOT}/test/common/reverse_test.cpp
+  $<TARGET_OBJECTS:soloud_shared_objs_26>
+)
+target_compile_definitions(reverse_test PRIVATE NO_XIPH_LIBS SOLOUD_RETRO_TEST_HOOKS WITH_NULL)
+target_include_directories(reverse_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/native_decoder ${REPO_ROOT}/src/audiobuffer ${REPO_ROOT}/src/soloud/include)
+target_link_libraries(reverse_test PRIVATE Threads::Threads ${SOLOUD_PLATFORM_LIBS})
+add_test(NAME reverse_test COMMAND reverse_test WORKING_DIRECTORY ${REPO_ROOT})
+set_tests_properties(reverse_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
 
 # ---- test/common/seek_filter_test.sh
 if(SOLOUD_XIPH_FOUND)

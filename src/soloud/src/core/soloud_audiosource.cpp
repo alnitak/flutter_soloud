@@ -155,6 +155,11 @@ namespace SoLoud
 		mBusRunStart = 0;
 		mBusRunEnd = 0;
 		mBusRunOf = 0;
+		// ###### flutter_soloud local patch (reverse) ######
+		mReverse = false;
+		mBlockFrame = 0;
+		mBlockLoopStart = NO_FRAME;
+		mBlockLoopEnd = NO_FRAME;
 	}
 
 	// ###### flutter_soloud local patch (filter tail) ######
@@ -201,6 +206,11 @@ namespace SoLoud
 		mBusRunStart = 0;
 		mBusRunEnd = 0;
 		mBusRunOf = 0;
+		// ###### flutter_soloud local patch (reverse) ######
+		mReverse = false;
+		mBlockFrame = 0;
+		mBlockLoopStart = NO_FRAME;
+		mBlockLoopEnd = NO_FRAME;
 		mLoopPoint = aSource.mLoopPoint;
 		mLoopEndPoint = 0;
 		mSourceSamplePosition = 0;
@@ -252,6 +262,12 @@ namespace SoLoud
 	{
 		(void)aEvery;
 		(void)aSpeed;
+		return NOT_IMPLEMENTED;
+	}
+
+	// ###### flutter_soloud local patch (reverse) ######
+	result AudioSource::checkReverse()
+	{
 		return NOT_IMPLEMENTED;
 	}
 

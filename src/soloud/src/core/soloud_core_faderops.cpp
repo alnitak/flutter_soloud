@@ -621,7 +621,9 @@ namespace SoLoud
 		if (voice->mBaseSamplerate > 0)
 		{
 			const time end = (time)voice->mSourceSamplePosition / (time)voice->mBaseSamplerate;
-			if (voice->mStreamPosition > end)
+			// ###### flutter_soloud local patch (reverse) ######
+			// Backwards, the position comes down to it.
+			if (voice->mReverse ? voice->mStreamPosition < end : voice->mStreamPosition > end)
 				voice->mStreamPosition = end;
 		}
 		// The last block given to the filters may not have been output yet.
@@ -897,32 +899,38 @@ namespace SoLoud
 		FOR_ALL_VOICES_POST
 	}
 
-	void Soloud::fadeRelativePlaySpeed(handle aVoiceHandle, float aTo, time aTime)
+	result Soloud::fadeRelativePlaySpeed(handle aVoiceHandle, float aTo, time aTime)
 	{
 		if (aTime <= 0)
-		{
-			setRelativePlaySpeed(aVoiceHandle, aTo);
-			return;
-		}
+			return setRelativePlaySpeed(aVoiceHandle, aTo);
+		// ###### flutter_soloud local patch (reverse) ######
+		result retVal = SO_NO_ERROR;
 		FOR_ALL_VOICES_PRE
+		float to = aTo;
+		const result checked = checkSpeed_internal(ch, to, lastSetSpeed_internal(ch) < 0);
+		if (checked != SO_NO_ERROR)
+		{
+			retVal = checked;
+		}
 		// ###### flutter_soloud local patch (retroactive re-mix) ######
 		// As in fadeVolume().
-		if (!retroactiveParam_internal(ch, RetroJournalEntry::PARAM_SPEED, aTo, aTime, playheadTimeLocked_internal()))
+		else if (!retroactiveParam_internal(ch, RetroJournalEntry::PARAM_SPEED, to, aTime, playheadTimeLocked_internal()))
 		{
-			const float from = mVoice[ch]->mSetRelativePlaySpeed;
-			if (aTo == from)
+			const float from = mVoice[ch]->signedPlaySpeed();
+			if (to == from)
 			{
 				mVoice[ch]->mRelativePlaySpeedFader.mActive = 0;
-				if (setVoiceRelativePlaySpeed_internal(ch, aTo) == SO_NO_ERROR)
-					journalParam_internal(ch, mVoice[ch]->mPlayIndex, RetroJournalEntry::PARAM_SPEED, aTo, mStreamTime, 0);
+				if (setVoiceRelativePlaySpeed_internal(ch, to) == SO_NO_ERROR)
+					journalParam_internal(ch, mVoice[ch]->mPlayIndex, RetroJournalEntry::PARAM_SPEED, to, mStreamTime, 0);
 			}
 			else
 			{
-				mVoice[ch]->mRelativePlaySpeedFader.set(from, aTo, aTime, mVoice[ch]->mStreamTime);
-				journalParam_internal(ch, mVoice[ch]->mPlayIndex, RetroJournalEntry::PARAM_SPEED, aTo, mStreamTime, aTime);
+				mVoice[ch]->mRelativePlaySpeedFader.set(from, to, aTime, mVoice[ch]->mStreamTime);
+				journalParam_internal(ch, mVoice[ch]->mPlayIndex, RetroJournalEntry::PARAM_SPEED, to, mStreamTime, aTime);
 			}
 		}
 		FOR_ALL_VOICES_POST
+		return retVal;
 	}
 
 	void Soloud::fadeGlobalVolume(float aTo, time aTime)
@@ -979,19 +987,32 @@ namespace SoLoud
 		FOR_ALL_VOICES_POST
 	}
 
-	void Soloud::oscillateRelativePlaySpeed(handle aVoiceHandle, float aFrom, float aTo, time aTime)
+	result Soloud::oscillateRelativePlaySpeed(handle aVoiceHandle, float aFrom, float aTo, time aTime)
 	{
 		if (aTime <= 0 || aTo == aFrom)
-		{
-			setRelativePlaySpeed(aVoiceHandle, aTo);
-			return;
-		}
-		
+			return setRelativePlaySpeed(aVoiceHandle, aTo);
+
+		// ###### flutter_soloud local patch (reverse) ######
+		// An end at 0 is the slowest speed in the direction of the other.
+		result retVal = SO_NO_ERROR;
 		FOR_ALL_VOICES_PRE
-		mVoice[ch]->mRelativePlaySpeedFader.setLFO(aFrom, aTo, aTime, mVoice[ch]->mStreamTime);
-		// ###### flutter_soloud local patch (retroactive re-mix) ######
-		voiceStateChanged_internal(ch);
+		float from = aFrom;
+		float to = aTo;
+		result checked = checkSpeed_internal(ch, from, aTo < 0);
+		if (checked == SO_NO_ERROR)
+			checked = checkSpeed_internal(ch, to, aFrom < 0);
+		if (checked != SO_NO_ERROR)
+		{
+			retVal = checked;
+		}
+		else
+		{
+			mVoice[ch]->mRelativePlaySpeedFader.setLFO(from, to, aTime, mVoice[ch]->mStreamTime);
+			// ###### flutter_soloud local patch (retroactive re-mix) ######
+			voiceStateChanged_internal(ch);
+		}
 		FOR_ALL_VOICES_POST
+		return retVal;
 	}
 
 	void Soloud::oscillateGlobalVolume(float aFrom, float aTo, time aTime)

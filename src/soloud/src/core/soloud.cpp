@@ -3270,6 +3270,8 @@ namespace SoLoud
 						}
 						// ###### flutter_soloud local patch (time stretch) ######
 						voice->mBlocksRead++;
+						// ###### flutter_soloud local patch (reverse) ######
+						markBlock_internal(voice);
 
 						// Get a block of source data
 
@@ -3504,7 +3506,7 @@ namespace SoLoud
 					// ###### flutter_soloud local patch (position of an ended voice) ######
 					// It has advanced by the whole block: back to the stop.
 					voice->mStreamPosition -= (time)(aSamplesToRead - samplesToProduce) /
-						(time)aSamplerate * (time)voice->mOverallRelativePlaySpeed;
+						(time)aSamplerate * voice->positionSpeed();
 					stopVoice_internal(mActiveVoice[i]);
 				}
 				// ###### flutter_soloud local patch (voice tail) ######
@@ -3570,7 +3572,7 @@ namespace SoLoud
 						// ###### flutter_soloud local patch (position of an ended voice) ######
 						// As in the audible branch.
 						voice->mStreamPosition -= (time)((long long)aSamplesToRead - voice->mStopSamplesLeft) /
-							(time)aSamplerate * (time)voice->mOverallRelativePlaySpeed;
+							(time)aSamplerate * voice->positionSpeed();
 						voice->mStopSamplesLeft = -1;
 						stopVoice_internal(mActiveVoice[i]);
 						continue;
@@ -3593,6 +3595,8 @@ namespace SoLoud
 						}
 						// ###### flutter_soloud local patch (time stretch) ######
 						voice->mBlocksRead++;
+						// ###### flutter_soloud local patch (reverse) ######
+						markBlock_internal(voice);
 
 						// Get a block of source data
 
@@ -3739,6 +3743,50 @@ namespace SoLoud
 			for (k = SAMPLE_GRANULARITY - 3; k < SAMPLE_GRANULARITY; k++)
 				block[k] = frame;
 		}
+	}
+
+	// ###### flutter_soloud local patch (reverse) ######
+	unsigned int Soloud::resamplerLookBack_internal(const AudioSourceInstance *aVoice) const
+	{
+		unsigned int resampler = mResampler;
+		if (aVoice->mBusHandle != 0)
+		{
+			const int ch = getVoiceFromHandle_internal(aVoice->mBusHandle);
+			if (ch >= 0 && mVoice[ch] != NULL && mVoice[ch]->mIsBus)
+				resampler = static_cast<const BusInstance *>(mVoice[ch])->mParent->mResampler;
+		}
+		return resampler == RESAMPLER_POINT ? 0 : resampler == RESAMPLER_CATMULLROM ? 3 : 1;
+	}
+
+	// ###### flutter_soloud local patch (reverse) ######
+	// The resamplers interpolate symmetrically: among the same frames in the
+	// other order, the point as far from the other side of them gives the
+	// same value. So the first sample after a turn is the one that would have
+	// come next, and the sound goes back from there without a step, however
+	// slow it plays.
+	void Soloud::turnResampleBlock_internal(AudioSourceInstance *aVoice, uint64_t &aFrom, unsigned int &aCount, double &aRest)
+	{
+		const unsigned int blockEnd = (unsigned int)SAMPLE_GRANULARITY * FIXPOINT_FRAC_MUL;
+		unsigned int offset = aVoice->mSrcOffset;
+		if (aVoice->mLeftoverSamples != 0 && aVoice->mResampleData[0] != NULL)
+		{
+			aFrom = aVoice->mBlockFrame;
+		}
+		else
+		{
+			// Between two blocks: where the next one starts, and how far into
+			// it the resampler will be (see mixBus_internal()).
+			aFrom = aVoice->mSourceSamplePosition;
+			offset = offset < blockEnd ? 0 : offset - blockEnd;
+		}
+		const unsigned int part = offset & FIXPOINT_FRAC_MASK;
+		const unsigned int rest = part != 0 ? FIXPOINT_FRAC_MUL - part : 0;
+		aCount = (offset >> FIXPOINT_FRAC_BITS) + (part != 0 ? 1 : 0);
+		aRest = (double)rest / (double)FIXPOINT_FRAC_MUL;
+		aVoice->mLeftoverSamples = 0;
+		// A voice that has not been mixed yet has nothing to go on from.
+		aVoice->mSrcOffset = aVoice->mBlocksRead == 0 ? 0 :
+			blockEnd + resamplerLookBack_internal(aVoice) * FIXPOINT_FRAC_MUL + rest;
 	}
 
 	void Soloud::mapResampleBuffers_internal()
@@ -4065,7 +4113,18 @@ namespace SoLoud
 				// play speed.
 				if (mVoice[i]->mRelativePlaySpeedFader.mActive > 0)
 				{
-					float speed = mVoice[i]->mRelativePlaySpeedFader.get(mVoice[i]->mStreamTime);
+					Fader &fader = mVoice[i]->mRelativePlaySpeedFader;
+					float speed = fader.get(mVoice[i]->mStreamTime);
+					// ###### flutter_soloud local patch (reverse) ######
+					// On its way through zero to the other direction, the voice
+					// turns at the slowest speed instead of standing still.
+					if ((fader.mFrom < 0) != (fader.mTo < 0))
+					{
+						if (speed >= 0 && speed < AudioSourceInstance::MIN_PLAY_SPEED)
+							speed = AudioSourceInstance::MIN_PLAY_SPEED;
+						else if (speed < 0 && speed > -AudioSourceInstance::MIN_PLAY_SPEED)
+							speed = -AudioSourceInstance::MIN_PLAY_SPEED;
+					}
 					setVoiceRelativePlaySpeed_internal(i, speed);
 				}
 
@@ -4078,7 +4137,7 @@ namespace SoLoud
 				// the time stretch counts the frames it gives in the pass at
 				// it too (TimeStretch::takePositionShift()).
 				if (mVoice[i]->mDeclickAction != AudioSourceInstance::DECLICK_STARVED)
-					positionStep[i] = (double)buffertime * (double)mVoice[i]->mOverallRelativePlaySpeed;
+					positionStep[i] = (double)buffertime * mVoice[i]->positionSpeed();
 
 				volume[0] = mVoice[i]->mOverallVolume;
 				if (mVoice[i]->mVolumeFader.mActive > 0)
@@ -4202,7 +4261,7 @@ namespace SoLoud
 				// virtual voice or a paused bus prevents mixBus from running,
 				// undo that shift up to clock zero. Any requested start delay
 				// after insertion still waits until the voice can play.
-				else if (mRemixing && mVoice[i] && positionStep[i] > 0 &&
+				else if (mRemixing && mVoice[i] && positionStep[i] != 0 &&
 				         mVoice[i]->mStreamTime < 0.5 / mSamplerate)
 				{
 					stepPosition(mVoice[i], positionStep[i]);

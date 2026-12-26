@@ -651,7 +651,11 @@ namespace SoLoud
 		// Check if the handle is still valid, or if the sound has stopped.
 		bool isValidVoiceHandle(handle aVoiceHandle);
 		// Get current relative play speed.
+		// ###### flutter_soloud local patch (reverse) ######
+		// Negative for a voice that plays backwards.
 		float getRelativePlaySpeed(handle aVoiceHandle);
+		// Whether a voice plays backwards.
+		bool getReverse(handle aVoiceHandle);
 		// ###### flutter_soloud local patch (time stretch) ######
 		// Whether the relative play speed of the voice keeps its pitch: see
 		// setPreservePitch(). False for a voice it has no effect on.
@@ -708,7 +712,23 @@ namespace SoLoud
 		// Pause all voices
 		void setPauseAll(bool aPause);
 		// Set the relative play speed
+		// ###### flutter_soloud local patch (reverse) ######
+		// A negative speed plays the voice backwards from where it is, at
+		// that speed, and 0 stands for the slowest speed in the direction the
+		// voice has. NOT_IMPLEMENTED, with the voice left as it is, for a
+		// negative speed on a voice that cannot play backwards: its source
+		// does not hold all its frames (AudioSourceInstance::canReverse()),
+		// it repeats, or it keeps its pitch. The same in
+		// fadeRelativePlaySpeed and oscillateRelativePlaySpeed.
 		result setRelativePlaySpeed(handle aVoiceHandle, float aSpeed);
+		// Play a voice backwards, or forwards again, from where it is, at the
+		// speed it has: setRelativePlaySpeed() with the sign of the
+		// direction. As that, it ends a fade of the speed.
+		result setReverse(handle aVoiceHandle, bool aReverse);
+		// Make a voice that has just been created, is still paused and has
+		// its loop set start backwards from its end, or from the end of its
+		// loop region. NOT_IMPLEMENTED for a voice that cannot.
+		result startReversed(handle aVoiceHandle);
 		// ###### flutter_soloud local patch (time stretch) ######
 		// Makes the relative play speed of the voice change its duration
 		// only, and keep its pitch, or, with false, change both again. aMode
@@ -754,7 +774,10 @@ namespace SoLoud
 		// Set up panning fader
 		void fadePan(handle aVoiceHandle, float aTo, time aTime);
 		// Set up relative play speed fader
-		void fadeRelativePlaySpeed(handle aVoiceHandle, float aTo, time aTime);
+		// ###### flutter_soloud local patch (reverse) ######
+		// Between speeds of opposite signs the voice slows down to
+		// AudioSourceInstance::MIN_PLAY_SPEED, turns and speeds up again.
+		result fadeRelativePlaySpeed(handle aVoiceHandle, float aTo, time aTime);
 		// Set up global volume fader
 		void fadeGlobalVolume(float aTo, time aTime);
 		// Schedule a stream to pause
@@ -801,7 +824,7 @@ namespace SoLoud
 		// Set up panning oscillator
 		void oscillatePan(handle aVoiceHandle, float aFrom, float aTo, time aTime);
 		// Set up relative play speed oscillator
-		void oscillateRelativePlaySpeed(handle aVoiceHandle, float aFrom, float aTo, time aTime);
+		result oscillateRelativePlaySpeed(handle aVoiceHandle, float aFrom, float aTo, time aTime);
 		// Set up global volume oscillator
 		void oscillateGlobalVolume(float aFrom, float aTo, time aTime);
 
@@ -1025,6 +1048,11 @@ namespace SoLoud
 		bool checkRepeat_internal(AudioSource &aSound, time aRepeatEvery, float aScale, bool &aLooping);
 		// Makes a voice that has just been created, and is still paused, repeat every aRepeatEvery seconds (0 leaves it alone). Returns false, with the voice stopped, if its source refuses.
 		bool setVoiceRepeat_internal(unsigned int aVoice, time aRepeatEvery);
+		// ###### flutter_soloud local patch (reverse) ######
+		// Checks a play call that asks for a voice born backwards (aScale < 0): false when aSound cannot, or when the call also asks for a repetition or for the pitch to be kept, so nothing must be played.
+		bool checkReverse_internal(AudioSource &aSound, float aScale, time aRepeatEvery, const PreservePitchRequest *aPreservePitch);
+		// startReversed() for a voice of such a call (aScale < 0; nothing otherwise), with its loop set and before its birth is recorded. Returns false, with the voice stopped, if its source refuses.
+		bool setVoiceBackwards_internal(unsigned int aVoice, float aScale);
 		// Try to move the already-inserted voice at aSlot into the
 		// rendered-but-unplayed window: roll back to the checkpoint at or
 		// before aEventTime, replay the in-window journal, retarget the
@@ -1185,10 +1213,43 @@ namespace SoLoud
 		// Makes the voice read a new block with the next sample mixed,
 		// leaving what it has not played of the block it is in.
 		void dropResampleBlock_internal(AudioSourceInstance *aVoice);
+		// ###### flutter_soloud local patch (reverse) ######
+		// Makes the resampler of a voice without filters go on from the point
+		// of the sound it is at in the next block read, which holds the
+		// frames in the other order. That point is aRest frames (less than 1)
+		// before the end of the aCount frames that follow the frame aFrom of
+		// the source, in the direction the voice has had: the next block has
+		// to start with the last of them.
+		void turnResampleBlock_internal(AudioSourceInstance *aVoice, uint64_t &aFrom, unsigned int &aCount, double &aRest);
+		// The frames before the point it is at that the resampler of the
+		// voice, the one of the bus it plays through, reads.
+		unsigned int resamplerLookBack_internal(const AudioSourceInstance *aVoice) const;
 		// Perform mixing for a specific bus
 		void mixBus_internal(float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize, float *aScratch, unsigned int aBus, float aSamplerate, unsigned int aChannels, unsigned int aResampler);
 		// Fill a source block while enforcing its optional loop end point.
 		unsigned int readSourceSamples_internal(AudioSourceInstance *aVoice, float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize);
+		// ###### flutter_soloud local patch (reverse) ######
+		// The same for a voice that plays backwards.
+		unsigned int readReversedSamples_internal(AudioSourceInstance *aVoice, float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize);
+		// The voice reads the next block of its resampler: remembers where in
+		// the source it starts, for a turn (AudioSourceInstance::mBlockFrame).
+		void markBlock_internal(AudioSourceInstance *aVoice);
+		// Turns the voice in slot aVoice to the other direction, from what is
+		// heard. NOT_IMPLEMENTED for a voice that cannot play backwards.
+		result turnVoice_internal(unsigned int aVoice);
+		// Whether the voice in slot aVoice can play backwards.
+		bool canReverse_internal(unsigned int aVoice) const;
+		// startReversed() for a voice (not a handle).
+		result startReversed_internal(unsigned int aVoice);
+		// setRelativePlaySpeed() for a voice (not a handle).
+		result setPlaySpeed_internal(unsigned int aVoice, float aSpeed);
+		// The speed, with its direction, that the voice in slot aVoice was
+		// last set to: also one that waits for the next mix quantum.
+		float lastSetSpeed_internal(unsigned int aVoice) const;
+		// Replaces an aSpeed of 0 with the slowest speed, backwards when
+		// aBackwards. Returns why the voice in slot aVoice cannot take the
+		// speed, or SO_NO_ERROR.
+		result checkSpeed_internal(unsigned int aVoice, float &aSpeed, bool aBackwards) const;
 		// ###### flutter_soloud local patch (time stretch) ######
 		// The block the mixer resamples for the voice in slot aVoice: its
 		// source, through its time stretch when it has one in use. Reads

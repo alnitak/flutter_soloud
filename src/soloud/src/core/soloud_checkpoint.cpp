@@ -55,6 +55,19 @@ namespace SoLoud
 		return f.get(aTime);
 	}
 
+	// ###### flutter_soloud local patch (reverse) ######
+	// With the render-ahead ring a speed set at once is a fade of
+	// RETRO_FADE_TIME, which starts with a mix quantum that may be still to
+	// come: until then the voice has the speed before it.
+	float Soloud::lastSetSpeed_internal(unsigned int aVoice) const
+	{
+		const AudioSourceInstance *voice = mVoice[aVoice];
+		const Fader &fader = voice->mRelativePlaySpeedFader;
+		if ((fader.mActive == 1 || fader.mActive == 3) && fader.mTime <= RETRO_FADE_TIME)
+			return fader.mTo;
+		return voice->signedPlaySpeed();
+	}
+
 	// Delete the heap snapshots owned by a checkpoint slot, preparing it for
 	// reuse or teardown. CheckpointVoice/MixCheckpoint stay POD-copyable on
 	// purpose (no destructors), so cleanup is explicit.
@@ -614,6 +627,11 @@ namespace SoLoud
 		cv.mBusRunStart = v->mBusRunStart;
 		cv.mBusRunEnd = v->mBusRunEnd;
 		cv.mBusRunOf = v->mBusRunOf;
+		// ###### flutter_soloud local patch (reverse) ######
+		cv.mReverse = v->mReverse;
+		cv.mBlockFrame = v->mBlockFrame;
+		cv.mBlockLoopStart = v->mBlockLoopStart;
+		cv.mBlockLoopEnd = v->mBlockLoopEnd;
 		cv.mStreamTime = v->mStreamTime;
 		cv.mStreamPosition = v->mStreamPosition;
 		// Faders copied by value, never re-created (see header comment).
@@ -853,6 +871,11 @@ namespace SoLoud
 		v->mBusRunStart = cv.mBusRunStart;
 		v->mBusRunEnd = cv.mBusRunEnd;
 		v->mBusRunOf = cv.mBusRunOf;
+		// ###### flutter_soloud local patch (reverse) ######
+		v->mReverse = cv.mReverse;
+		v->mBlockFrame = cv.mBlockFrame;
+		v->mBlockLoopStart = cv.mBlockLoopStart;
+		v->mBlockLoopEnd = cv.mBlockLoopEnd;
 		v->mStreamTime = cv.mStreamTime;
 		v->mStreamPosition = cv.mStreamPosition;
 		// Faders restored by value before anything ticks them against
@@ -1490,7 +1513,7 @@ namespace SoLoud
 			case RetroJournalEntry::PARAM_SPEED:
 				fromVal = mVoice[aSlot]->mRelativePlaySpeedFader.mActive == 3
 					? mVoice[aSlot]->mRelativePlaySpeedFader.mFrom
-					: mVoice[aSlot]->mSetRelativePlaySpeed;
+					: mVoice[aSlot]->signedPlaySpeed();
 				break;
 			default:
 				fromVal = 1.0f;
@@ -1902,8 +1925,10 @@ namespace SoLoud
 				{
 					const time shift = e.mSnapshotEngineTime - aFromTime;
 					v->mStreamTime = e.mBirth.mStreamTime - shift;
+					// ###### flutter_soloud local patch (reverse) ######
+					// In the direction it was born with, set above.
 					v->mStreamPosition = e.mBirth.mStreamPosition -
-						shift * (time)e.mBirth.mOverallRelativePlaySpeed;
+						shift * v->positionSpeed();
 					v->mDelaySamples = (unsigned int)floor(
 						(e.mTime - aFromTime) * (time)mSamplerate + 0.5);
 				}
@@ -2629,7 +2654,7 @@ namespace SoLoud
 		case RetroJournalEntry::PARAM_SPEED:
 			// From the speed the voice has at the start time, which the
 			// quantum ending there plays at.
-			v->mRelativePlaySpeedFader.setScheduled(faderValueAt(v->mRelativePlaySpeedFader, v->mSetRelativePlaySpeed, voiceTime), aValue, dur, voiceTime);
+			v->mRelativePlaySpeedFader.setScheduled(faderValueAt(v->mRelativePlaySpeedFader, v->signedPlaySpeed(), voiceTime), aValue, dur, voiceTime);
 			break;
 		case RetroJournalEntry::PARAM_PAUSE:
 			v->mPauseScheduler.setScheduled(1, 0, dur, voiceTime);

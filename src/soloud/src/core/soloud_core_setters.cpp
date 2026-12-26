@@ -62,17 +62,66 @@ namespace SoLoud
 
 	result Soloud::setRelativePlaySpeed(handle aVoiceHandle, float aSpeed)
 	{
-		result retVal = 0;
+		result retVal = SO_NO_ERROR;
 		FOR_ALL_VOICES_PRE
-			// ###### flutter_soloud local patch (retroactive re-mix) ######
-			if (!retroactiveParam_internal(ch, RetroJournalEntry::PARAM_SPEED, aSpeed, 0, playheadTimeLocked_internal()))
-			{
-				mVoice[ch]->mRelativePlaySpeedFader.mActive = 0;
-				retVal = setVoiceRelativePlaySpeed_internal(ch, aSpeed);
-				if (retVal == SO_NO_ERROR)
-					journalParam_internal(ch, mVoice[ch]->mPlayIndex, RetroJournalEntry::PARAM_SPEED, aSpeed, mStreamTime, 0);
-			}
+			// ###### flutter_soloud local patch (reverse) ######
+			// The ones of a group that can take the speed do.
+			const result set = setPlaySpeed_internal(ch, aSpeed);
+			if (set != SO_NO_ERROR)
+				retVal = set;
 			FOR_ALL_VOICES_POST
+		return retVal;
+	}
+
+	// ###### flutter_soloud local patch (reverse) ######
+	result Soloud::setPlaySpeed_internal(unsigned int aVoice, float aSpeed)
+	{
+		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+		// Before anything is changed: the render-ahead ring sets the speed
+		// from inside the mixer, where nobody hears of an error.
+		const result checked = checkSpeed_internal(aVoice, aSpeed, lastSetSpeed_internal(aVoice) < 0);
+		if (checked != SO_NO_ERROR)
+			return checked;
+		// ###### flutter_soloud local patch (retroactive re-mix) ######
+		if (retroactiveParam_internal(aVoice, RetroJournalEntry::PARAM_SPEED, aSpeed, 0, playheadTimeLocked_internal()))
+			return SO_NO_ERROR;
+		mVoice[aVoice]->mRelativePlaySpeedFader.mActive = 0;
+		const result set = setVoiceRelativePlaySpeed_internal(aVoice, aSpeed);
+		if (set == SO_NO_ERROR)
+			journalParam_internal(aVoice, mVoice[aVoice]->mPlayIndex, RetroJournalEntry::PARAM_SPEED, aSpeed, mStreamTime, 0);
+		return set;
+	}
+
+	// ###### flutter_soloud local patch (reverse) ######
+	result Soloud::setReverse(handle aVoiceHandle, bool aReverse)
+	{
+		result retVal = SO_NO_ERROR;
+		FOR_ALL_VOICES_PRE
+			const float speed = fabsf(lastSetSpeed_internal(ch));
+			const result set = setPlaySpeed_internal(ch, aReverse ? -speed : speed);
+			if (set != SO_NO_ERROR)
+				retVal = set;
+		FOR_ALL_VOICES_POST
+		return retVal;
+	}
+
+	// ###### flutter_soloud local patch (reverse) ######
+	result Soloud::startReversed(handle aVoiceHandle)
+	{
+		result retVal = SO_NO_ERROR;
+		FOR_ALL_VOICES_PRE
+			const result started = startReversed_internal(ch);
+			if (started == SO_NO_ERROR)
+			{
+				// ###### flutter_soloud local patch (retroactive re-mix) ######
+				// A speed set before it is journaled without the direction.
+				journalParam_internal(ch, mVoice[ch]->mPlayIndex, RetroJournalEntry::PARAM_SPEED,
+					mVoice[ch]->signedPlaySpeed(), mStreamTime, 0);
+				voiceStateChanged_internal(ch);
+			}
+			else
+				retVal = started;
+		FOR_ALL_VOICES_POST
 		return retVal;
 	}
 
@@ -80,10 +129,16 @@ namespace SoLoud
 	// A bus mixes other voices, and a source that writes into the mix
 	// directly places its audio from the voice's rate: neither can be
 	// stretched.
+	// ###### flutter_soloud local patch (reverse) ######
+	// Nor can a voice that plays backwards, or that its speed fader takes
+	// there: the stretch counts the position forwards.
 	static bool canStretch(const AudioSourceInstance *aVoice)
 	{
+		const Fader &speed = aVoice->mRelativePlaySpeedFader;
 		return !aVoice->mIsBus &&
-			!(aVoice->mFlags & AudioSourceInstance::REALTIME_DIRECT);
+			!(aVoice->mFlags & AudioSourceInstance::REALTIME_DIRECT) &&
+			!aVoice->mReverse &&
+			!(speed.mActive > 0 && (speed.mFrom < 0 || speed.mTo < 0));
 	}
 
 	// ###### flutter_soloud local patch (time stretch) ######

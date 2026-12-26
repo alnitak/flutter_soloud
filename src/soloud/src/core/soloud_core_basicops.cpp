@@ -335,6 +335,23 @@ namespace SoLoud
 		return false;
 	}
 
+	// ###### flutter_soloud local patch (reverse) ######
+	bool Soloud::checkReverse_internal(AudioSource &aSound, float aScale, time aRepeatEvery, const PreservePitchRequest *aPreservePitch)
+	{
+		return !(aScale < 0) || (!(aRepeatEvery > 0) && aPreservePitch == NULL &&
+			aSound.checkReverse() == SO_NO_ERROR);
+	}
+
+	// ###### flutter_soloud local patch (reverse) ######
+	bool Soloud::setVoiceBackwards_internal(unsigned int aVoice, float aScale)
+	{
+		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+		if (!(aScale < 0) || startReversed_internal(aVoice) == SO_NO_ERROR)
+			return true;
+		stopVoice_internal(aVoice);
+		return false;
+	}
+
 	handle Soloud::playClocked(time aSoundTime, AudioSource &aSound, float aVolume, float aPan, unsigned int aBus, float aScale, bool aLooping, time aLoopPoint, time aLoopEndPoint, long long aLoopStartOffset, long long aLoopEndOffset, time aRepeatEvery, PreservePitchRequest *aPreservePitch)
 	{
 		// ###### flutter_soloud local patch (birth stretch) ######
@@ -342,6 +359,9 @@ namespace SoLoud
 			return 0;
 		// ###### flutter_soloud local patch (repeating voice) ######
 		if (!checkRepeat_internal(aSound, aRepeatEvery, aScale, aLooping))
+			return 0;
+		// ###### flutter_soloud local patch (reverse) ######
+		if (!checkReverse_internal(aSound, aScale, aRepeatEvery, aPreservePitch))
 			return 0;
 
 		// ###### flutter_soloud local patch (retroactive re-mix) ######
@@ -379,9 +399,9 @@ namespace SoLoud
 				return 0;
 			}
 			handle h = getHandleFromVoice_internal(ch);
-			if (aScale != 1.0f && aScale > 0.0f)
+			if (aScale != 1.0f && aScale != 0.0f)
 			{
-				setVoiceRelativePlaySpeed_internal(ch, aScale);
+				setVoiceRelativePlaySpeed_internal(ch, fabsf(aScale));
 			}
 			if (!setVoiceRepeat_internal(ch, aRepeatEvery))
 			{
@@ -408,6 +428,12 @@ namespace SoLoud
 					mVoice[ch]->mLoopEndFrame = aLoopEndOffset;
 				}
 			}
+			// ###### flutter_soloud local patch (reverse) ######
+			if (!setVoiceBackwards_internal(ch, aScale))
+			{
+				unlockAudioMutex_internal();
+				return 0;
+			}
 			// ###### flutter_soloud local patch (birth stretch) ######
 			// Once it has its speed and its repetition (a voice that may not
 			// repeat is not made), before its birth is recorded.
@@ -424,9 +450,9 @@ namespace SoLoud
 		// No voice was allocated: don't delay/unpause anything.
 		if (h == 0)
 			return 0;
-		if (aScale != 1.0f && aScale > 0.0f)
+		if (aScale != 1.0f && aScale != 0.0f)
 		{
-			setRelativePlaySpeed(h, aScale);
+			setRelativePlaySpeed(h, fabsf(aScale));
 		}
 		if (aRepeatEvery > 0)
 		{
@@ -457,6 +483,12 @@ namespace SoLoud
 				setLoopEndPoint(h, aLoopEndPoint);
 			}
 			setLooping(h, 1);
+		}
+		// ###### flutter_soloud local patch (reverse) ######
+		if (aScale < 0 && startReversed(h) != SO_NO_ERROR)
+		{
+			stop(h);
+			return 0;
 		}
 		setDelaySamples(h, getClockedDelaySamples(aSoundTime));
 		setPause(h, 0);
@@ -521,6 +553,9 @@ namespace SoLoud
 		// ###### flutter_soloud local patch (repeating voice) ######
 		if (!checkRepeat_internal(aSound, aRepeatEvery, aScale, aLooping))
 			return 0;
+		// ###### flutter_soloud local patch (reverse) ######
+		if (!checkReverse_internal(aSound, aScale, aRepeatEvery, aPreservePitch))
+			return 0;
 
 		// ###### flutter_soloud local patch (retroactive re-mix) ######
 		// With the render-ahead ring enabled, do the whole operation in one
@@ -556,9 +591,9 @@ namespace SoLoud
 				return 0;
 			}
 			handle h = getHandleFromVoice_internal(ch);
-			if (aScale != 1.0f && aScale > 0.0f)
+			if (aScale != 1.0f && aScale != 0.0f)
 			{
-				setVoiceRelativePlaySpeed_internal(ch, aScale);
+				setVoiceRelativePlaySpeed_internal(ch, fabsf(aScale));
 			}
 			if (!setVoiceRepeat_internal(ch, aRepeatEvery))
 			{
@@ -585,6 +620,12 @@ namespace SoLoud
 					mVoice[ch]->mLoopEndFrame = aLoopEndOffset;
 				}
 			}
+			// ###### flutter_soloud local patch (reverse) ######
+			if (!setVoiceBackwards_internal(ch, aScale))
+			{
+				unlockAudioMutex_internal();
+				return 0;
+			}
 			// ###### flutter_soloud local patch (birth stretch) ######
 			// As in playClocked(): before the start is placed.
 			installBirthStretch_internal(birth, ch);
@@ -605,9 +646,9 @@ namespace SoLoud
 		// No voice was allocated: don't delay/unpause anything.
 		if (h == 0)
 			return 0;
-		if (aScale != 1.0f && aScale > 0.0f)
+		if (aScale != 1.0f && aScale != 0.0f)
 		{
-			setRelativePlaySpeed(h, aScale);
+			setRelativePlaySpeed(h, fabsf(aScale));
 		}
 		if (aRepeatEvery > 0)
 		{
@@ -638,6 +679,12 @@ namespace SoLoud
 				setLoopEndPoint(h, aLoopEndPoint);
 			}
 			setLooping(h, 1);
+		}
+		// ###### flutter_soloud local patch (reverse) ######
+		if (aScale < 0 && startReversed(h) != SO_NO_ERROR)
+		{
+			stop(h);
+			return 0;
 		}
 		setDelaySamples(h, getScheduledDelaySamples(aEngineTime));
 		// ###### flutter_soloud local patch (fade in) ######
@@ -684,6 +731,18 @@ namespace SoLoud
 				!(samplePosition > 0) ? 0
 				: samplePosition >= 18446744073709549568.0 ? UINT64_MAX
 				: (uint64_t)samplePosition;
+			// ###### flutter_soloud local patch (reverse) ######
+			// Backwards, this is how many frames are left: the same as the
+			// source has, which takes the nearest one.
+			if (mVoice[ch]->mReverse)
+			{
+				const uint64_t frames = mVoice[ch]->sourceFrames();
+				const double nearest = floor(aSeconds * mVoice[ch]->mBaseSamplerate + 0.5);
+				mVoice[ch]->mSourceSamplePosition =
+					!(nearest > 0) ? 0
+					: nearest >= (double)frames ? frames
+					: (uint64_t)nearest;
+			}
 			// ###### flutter_soloud local patch (seek drops the block) ######
 			// The rest of the block the mixer has read is audio from
 			// before the seek.

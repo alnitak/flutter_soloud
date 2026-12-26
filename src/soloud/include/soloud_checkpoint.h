@@ -245,6 +245,11 @@ namespace SoLoud
 		unsigned long long mBusRunStart;
 		unsigned long long mBusRunEnd;
 		unsigned int mBusRunOf;
+		// ###### flutter_soloud local patch (reverse) ######
+		bool mReverse;
+		uint64_t mBlockFrame;
+		uint64_t mBlockLoopStart;
+		uint64_t mBlockLoopEnd;
 		time mStreamTime;
 		time mStreamPosition;
 		// Faders are POD and must be copied by value, never re-created:
