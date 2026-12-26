@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-scheduling
-version: 7
+version: 8
 description: Teaches sample-accurate audio scheduling and ultra-low-latency playback in flutter_soloud with playScheduled (absolute engine-time scheduling, sample-accurate auto-stop, and retroactive render-ahead remixing for lowest possible latency) and playClocked (sounds anchored to a running "physics time" clock without buffer-clumping), their repeatEvery argument (one voice that repeats a sound at a fixed period, placed by the engine on the exact sample, ended with stop or stopRepeating), plus clock helpers getEngineTime/getPlayheadTime/getOutputLatency/getHardwareOutputLatency/resetStreamTime and stopScheduled/fadeScheduled. Use when the user asks for the same sound repeated on a cadence in a game (automatic gunfire, gunshots, footsteps, engine ticks) or plays sounds from Timer.periodic or the game loop, for lowest possible latency on click/tap/button press, a metronome, step sequencer, rhythm game, pre-computed music timeline/score, visuals synced to audio, or complains that sounds have latency or periodic play() calls clump or drift.
 ---
 
@@ -170,6 +170,7 @@ SoundHandle playClocked(
   double volume = 1,
   double pan = 0,
   double scale = 1,
+  bool reverse = false,
   bool looping = false,
   Duration loopingStartAt = Duration.zero,
   Duration? loopingEndAt,
@@ -186,6 +187,7 @@ SoundHandle playClocked(
 - All clocked calls share one anchor — they must all use the same time base.
 - Divergence from other packages: no `paused` parameter (unlike `play()`), and you schedule by passing a time, not by pre-creating a paused player and calling `resume` later.
 - `volume`, `pan` or `scale` that is NaN or infinite throws `ArgumentError` (all `play*` variants).
+- `reverse` (all `play*` variants): the sound plays backwards from its end, as with a negative `scale`. For a sound held decoded in memory, and not together with `repeatEvery` or `preservePitch`: otherwise it throws `SoLoudNotImplementedException`. See **flutter-soloud-playback**.
 - `preservePitch` (all `play*` variants): the voice keeps its pitch from its first sample, and the speed (`scale`) changes only how fast it plays, also for a voice that waits for its time or starts in audio the render-ahead ring has already mixed. `PreservePitchMode.speech` for speech, `.music` for music; `null` (the default) leaves the pitch moving with the speed. See **flutter-soloud-playback**. With `repeatEvery` a pass can start up to 15 ms off with the speech mode, without adding up, and with the music mode every pass after the first comes 60 ms × (1 − 1 / speed) later (earlier below 1x), by less if it starts within the first 60 ms of the sound (`repeatEvery` × speed under 60 ms): leave it off for a metronome.
 
 ```dart
@@ -198,6 +200,7 @@ SoundHandle playScheduled(
   double volume = 1,
   double pan = 0,
   double scale = 1,
+  bool reverse = false,
   bool looping = false,
   Duration loopingStartAt = Duration.zero,
   Duration? loopingEndAt,
@@ -349,7 +352,7 @@ rewrite working code, and do not propose it when the simpler call is enough.
 - **No `Future`, no completion callback per call.** These are synchronous fire-and-forget; device-start failures cannot throw — listen to `SoLoud.instance.audioDeviceStartFailures` if that matters.
 - **A `repeatEvery` voice plays until it is ended.** Keep the handle and call `stopRepeating(handle)` (the tails play out) or `stop(handle)` (cut now), or give `playScheduled` a `duration`. Calling the play again without ending the first one stacks a second repetition.
 - **`repeatEvery` is one voice.** Every pass has the same volume, pitch, pan and position. For a variation per shot, play each shot with `playClocked`.
-- **`repeatEvery` needs a sound in memory** (`LoadMode.memory`, the default, or a preserved buffer stream that has all its data) and cannot be combined with `looping`.
+- **`repeatEvery` needs a sound in memory** (`LoadMode.memory`, the default, or a preserved buffer stream that has all its data) and cannot be combined with `looping` nor with `reverse`.
 - **Voice limit still applies.** Default max active voices is 16 (`setMaxActiveVoiceCount`); a dense sequencer scheduling many simultaneous notes must raise it.
 - **`playClocked` does not support buffer streams with `BufferingType.released`** (throws `SoLoudBufferStreamCanBePlayedOnlyOnceCppException` on second play), same as `play`.
 - **Web**: `getPlayheadTime()` equals `getEngineTime()` and `getOutputLatency()` returns zero (render-ahead ring is native-only), while `getHardwareOutputLatency()` queries the Web Audio `AudioContext` (`outputLatency + baseLatency`); scheduling itself works on web.

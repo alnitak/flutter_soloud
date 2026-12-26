@@ -603,8 +603,11 @@ CASE("pauseAndSpeed") {
       ERR(setPauseWithFade(h, 0, fade));
     }
     CALL(getPause(h));
-    CALL((setRelativePlaySpeed(h, kNaN), 0));
-    CALL((setRelativePlaySpeed(h, -1.0f), 0));
+    ERR(setRelativePlaySpeed(h, kNaN));
+    ERR(setRelativePlaySpeed(h, 1.0f));
+    ERR(setRelativePlaySpeed(h, -1.0f));
+    ERR(setReverse(h, true));
+    ERR(setReverse(h, false));
     CALL(getRelativePlaySpeed(h));
     ERR(setPreservePitch(h, true, PRESERVE_PITCH_SPEECH));
     ERR(setPreservePitch(h, false, PRESERVE_PITCH_SPEECH));
@@ -615,17 +618,21 @@ CASE("pauseAndSpeed") {
   const unsigned int v = validHandle();
   if (v != 0) {
     ctx("valid handle");
-    CALL((setRelativePlaySpeed(v, kNaN), 0));
-    CALL((setRelativePlaySpeed(v, 0.0f), 0));
-    CALL((setRelativePlaySpeed(v, -kInf), 0));
+    ERR(setRelativePlaySpeed(v, kNaN));
+    CALL(setRelativePlaySpeed(v, 0.0f));
+    ERR(setRelativePlaySpeed(v, -kInf));
+    CALL(setRelativePlaySpeed(v, -1e-30f));
+    CALL(setRelativePlaySpeed(v, -1e30f));
+    CALL(setReverse(v, true));
+    CALL(setReverse(v, false));
     CALL(setPreservePitch(v, true, PRESERVE_PITCH_SPEECH));
-    CALL((setRelativePlaySpeed(v, kNaN), 0));
-    CALL((setRelativePlaySpeed(v, 1e-30f), 0));
+    ERR(setRelativePlaySpeed(v, kNaN));
+    CALL(setRelativePlaySpeed(v, 1e-30f));
     for (int mode : {-1, 2, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()})
       ERR(setPreservePitch(v, true, mode));
     CALL(setPreservePitch(v, true, PRESERVE_PITCH_MUSIC));
-    CALL((setRelativePlaySpeed(v, kNaN), 0));
-    CALL((setRelativePlaySpeed(v, 64.0f), 0));
+    ERR(setRelativePlaySpeed(v, kNaN));
+    CALL(setRelativePlaySpeed(v, 64.0f));
     CALL(setPreservePitch(v, false, PRESERVE_PITCH_MUSIC));
     for (double fade : {-1.0, (double)kNaN, (double)kInf, -(double)kInf}) {
       ERR(setPauseWithFade(v, 1, fade));

@@ -1,6 +1,7 @@
 // ignore_for_file: require_trailing_commas, avoid_positional_boolean_parameters
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -2771,9 +2772,20 @@ interface class SoLoud {
   /// Note: frame offset looping and Duration-based looping are
   /// mutually exclusive.
   ///
-  /// [scale] relative playback speed multiplier (1.0 = normal speed). Below
-  /// 0.05, 0 and negative values included, it is 0.05, as with
-  /// [setRelativePlaySpeed].
+  /// [scale] relative playback speed multiplier (1.0 = normal speed). It is
+  /// never slower than 0.05, as with [setRelativePlaySpeed], and a negative
+  /// one is the same speed with [reverse].
+  ///
+  /// With [reverse] the sound plays backwards: from its end to its beginning
+  /// or, with [looping], from the end of its loop region, where it goes on
+  /// from each time it has reached the start of it:
+  ///
+  /// ```dart
+  /// final handle = SoLoud.instance.play(cymbal, reverse: true);
+  /// ```
+  ///
+  /// A sound can also be turned while it plays. See [setReverse] for that,
+  /// and for the sounds that can play backwards.
   ///
   /// The sound starts at its [volume] from its first sample. When it does
   /// not start from silence (a loop region set with [loopingStartAt], a
@@ -2867,6 +2879,10 @@ interface class SoLoud {
   /// Throws [SoLoudOutOfMemoryException] if the buffers for [preservePitch]
   /// could not be allocated, or the copies of the music mode would not fit
   /// in their room (see [setPreservePitch]): the sound does not play.
+  ///
+  /// Throws [SoLoudNotImplementedException] if the sound has to start
+  /// backwards ([reverse], or a negative [scale]) and cannot (see
+  /// [setReverse]), or [preservePitch] is given too.
   SoundHandle play(
     AudioSource sound, {
     int busId = 0,
@@ -2879,6 +2895,7 @@ interface class SoLoud {
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
     double scale = 1,
+    bool reverse = false,
     Duration fadeIn = Duration.zero,
     PreservePitchMode? preservePitch,
   }) {
@@ -2909,13 +2926,14 @@ interface class SoLoud {
       loopingEndAt: loopingEndAt,
       loopingStartOffsetAt: loopingStartOffsetAt,
       loopingEndOffsetAt: loopingEndOffsetAt,
-      scale: scale,
+      scale: _signedScale(scale, reverse: reverse),
       fadeIn: fadeIn,
       preservePitch: preservePitch,
     );
     if (!_checkPlaybackResult(
       ret,
       from: 'play()',
+      reverse: reverse || scale < 0,
       preservePitch: preservePitch,
     )) {
       // Non-blocking failure: nothing is playing, so don't register
@@ -2981,9 +2999,12 @@ interface class SoLoud {
   /// device runs. Device startup is therefore queued rather than performed
   /// inline, and this method does not report output-device failures — listen to
   /// [audioDeviceStartFailures] for those.
-  /// [scale] relative playback speed multiplier (1.0 = normal speed). Below
-  /// 0.05, 0 and negative values included, it is 0.05, as with
-  /// [setRelativePlaySpeed].
+  /// [scale] relative playback speed multiplier (1.0 = normal speed). It is
+  /// never slower than 0.05, as with [setRelativePlaySpeed], and a negative
+  /// one is the same speed with [reverse].
+  ///
+  /// [reverse] whether the sound plays backwards, from its end or from the
+  /// end of its loop region (see [play]).
   ///
   /// [looping] whether the sound should loop when reaching the end.
   ///
@@ -3058,7 +3079,9 @@ interface class SoLoud {
   /// Throws [SoLoudNotImplementedException] if [repeatEvery] is given for a
   /// sound that is not held decoded in memory: a [LoadMode.disk] stream, a
   /// buffer stream that is [BufferingType.released] or still receives data,
-  /// a waveform.
+  /// a waveform. Also if the sound has to start backwards ([reverse], or a
+  /// negative [scale]) and cannot (see [setReverse]), or [repeatEvery] or
+  /// [preservePitch] is given too.
   ///
   /// Throws [SoLoudInvalidParameterException] if [repeatEvery] is shorter
   /// than one frame of the sound, or so short that more than 256 passes
@@ -3070,6 +3093,7 @@ interface class SoLoud {
     double volume = 1,
     double pan = 0,
     double scale = 1,
+    bool reverse = false,
     bool looping = false,
     Duration loopingStartAt = Duration.zero,
     Duration? loopingEndAt,
@@ -3098,7 +3122,7 @@ interface class SoLoud {
       busId: busId,
       volume: volume,
       pan: pan,
-      scale: scale,
+      scale: _signedScale(scale, reverse: reverse),
       looping: looping,
       loopingStartAt: loopingStartAt,
       loopingEndAt: loopingEndAt,
@@ -3107,12 +3131,11 @@ interface class SoLoud {
       repeatEvery: repeatEvery,
       preservePitch: preservePitch,
     );
-    if (repeatEvery != null) {
-      _throwRepeatError(ret.error, repeatEvery, from: 'playClocked()');
-    }
     if (!_checkPlaybackResult(
       ret,
       from: 'playClocked()',
+      reverse: reverse || scale < 0,
+      repeatEvery: repeatEvery,
       preservePitch: preservePitch,
     )) {
       // Non-blocking failure: nothing is playing, so don't register
@@ -3325,8 +3348,12 @@ interface class SoLoud {
   ///
   /// [scale] relative playback speed multiplier (1.0 = normal speed). Applied
   /// atomically at sound birth so render-ahead and retroactive buffers are
-  /// pitched accurately from sample 0 without pitch glitches. Below 0.05, 0
-  /// and negative values included, it is 0.05, as with [setRelativePlaySpeed].
+  /// pitched accurately from sample 0 without pitch glitches. It is never
+  /// slower than 0.05, as with [setRelativePlaySpeed], and a negative one is
+  /// the same speed with [reverse].
+  ///
+  /// [reverse] whether the sound plays backwards, from its end or from the
+  /// end of its loop region (see [play]).
   ///
   /// [looping] whether the voice should loop when reaching the end.
   ///
@@ -3411,7 +3438,9 @@ interface class SoLoud {
   /// Throws [SoLoudNotImplementedException] if [repeatEvery] is given for a
   /// sound that is not held decoded in memory: a [LoadMode.disk] stream, a
   /// buffer stream that is [BufferingType.released] or still receives data,
-  /// a waveform.
+  /// a waveform. Also if the sound has to start backwards ([reverse], or a
+  /// negative [scale]) and cannot (see [setReverse]), or [repeatEvery] or
+  /// [preservePitch] is given too.
   ///
   /// Throws [SoLoudInvalidParameterException] if [repeatEvery] is shorter
   /// than one frame of the sound, or so short that more than 256 passes
@@ -3425,6 +3454,7 @@ interface class SoLoud {
     double volume = 1,
     double pan = 0,
     double scale = 1,
+    bool reverse = false,
     bool looping = false,
     Duration loopingStartAt = Duration.zero,
     Duration? loopingEndAt,
@@ -3459,7 +3489,7 @@ interface class SoLoud {
       busId: busId,
       volume: volume,
       pan: pan,
-      scale: scale,
+      scale: _signedScale(scale, reverse: reverse),
       looping: looping,
       loopingStartAt: loopingStartAt,
       loopingEndAt: loopingEndAt,
@@ -3468,12 +3498,11 @@ interface class SoLoud {
       repeatEvery: repeatEvery,
       preservePitch: preservePitch,
     );
-    if (repeatEvery != null) {
-      _throwRepeatError(ret.error, repeatEvery, from: 'playScheduled()');
-    }
     if (!_checkPlaybackResult(
       ret,
       from: 'playScheduled()',
+      reverse: reverse || scale < 0,
+      repeatEvery: repeatEvery,
       preservePitch: preservePitch,
     )) {
       // Non-blocking failure: nothing is playing, so don't register
@@ -3811,8 +3840,12 @@ interface class SoLoud {
   /// Provide the currently playing sound instance via its [handle],
   /// and the new [speed].
   ///
-  /// A [speed] below 0.05, 0 and negative values included, is raised to
-  /// 0.05.
+  /// A negative [speed] plays the sound backwards from where it is: -1 is the
+  /// normal speed, -2 twice as fast. See [setReverse] for the sounds that can
+  /// do it, and to turn a sound at the speed it has.
+  ///
+  /// The slowest speed is 0.05 in both directions: one between -0.05 and 0.05
+  /// is raised to it, and 0 is 0.05 in the direction the sound has.
   ///
   /// This changes the effective sample rate
   /// while leaving the base sample rate alone.
@@ -3823,17 +3856,26 @@ interface class SoLoud {
   ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
   ///
+  /// Does nothing if [handle] is not a playing voice (for example a voice
+  /// that has just ended).
+  ///
   /// Throws [ArgumentError] if [speed] is NaN or infinite.
+  ///
+  /// Throws [SoLoudNotImplementedException] if [speed] is negative and the
+  /// sound cannot play backwards. The sound goes on as it was.
   void setRelativePlaySpeed(SoundHandle handle, double speed) {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
     }
     checkFinite(speed, 'speed');
-    _controller.soLoudFFI.setRelativePlaySpeed(handle, speed);
+    final error = _controller.soLoudFFI.setRelativePlaySpeed(handle, speed);
+    _checkSpeedCommand('setRelativePlaySpeed', error);
   }
 
   /// Get a sound's relative play speed. Provide the sound instance via
   /// its [handle].
+  ///
+  /// It is negative while the sound plays backwards (see [setReverse]).
   ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
   double getRelativePlaySpeed(SoundHandle handle) {
@@ -3841,6 +3883,67 @@ interface class SoLoud {
       throw const SoLoudNotInitializedException();
     }
     return _controller.soLoudFFI.getRelativePlaySpeed(handle);
+  }
+
+  /// Plays the sound with [handle] backwards, or forwards again, from where
+  /// it is.
+  ///
+  /// ```dart
+  /// // Back over what has just been heard...
+  /// SoLoud.instance.setReverse(handle, true);
+  /// // ...and on again.
+  /// SoLoud.instance.setReverse(handle, false);
+  /// ```
+  ///
+  /// The sound keeps its speed: this is [setRelativePlaySpeed] with the speed
+  /// it has, negative when [reverse] is `true`, and like it this ends a
+  /// [fadeRelativePlaySpeed] or an [oscillateRelativePlaySpeed]. To start a
+  /// sound backwards from its end, use the `reverse` of [play].
+  ///
+  /// Backwards, [getPosition] goes down and the sound ends at its beginning.
+  /// One that loops goes on from the end of its loop region each time it has
+  /// reached the start of it; turned before it has got to the region, it
+  /// plays back to its beginning first.
+  ///
+  /// Only a sound whose audio is held decoded in memory can play backwards:
+  /// - one loaded with [LoadMode.memory];
+  /// - a buffer stream with [BufferingType.preserved]. While it still
+  ///   receives data it goes back over what it has played, and it can start
+  ///   backwards (`reverse`) only once it has all its data: after
+  ///   [setDataIsEnded], when the last of it has been decoded.
+  ///
+  /// A sound that repeats (`repeatEvery`) or keeps its pitch
+  /// ([setPreservePitch]) cannot either.
+  ///
+  /// The turn is heard at once. With filters on the sound it comes up to 512
+  /// samples of the sound later, 12 ms at 44.1 kHz: the filters have already
+  /// been given that audio.
+  ///
+  /// Does nothing if [handle] is not a playing voice (for example a voice
+  /// that has just ended). With the handle of a voice group, it turns the
+  /// sounds of the group that can.
+  ///
+  /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
+  ///
+  /// Throws [SoLoudNotImplementedException] if [reverse] is `true` and the
+  /// sound cannot play backwards. The sound goes on as it was.
+  void setReverse(SoundHandle handle, bool reverse) {
+    if (!isInitialized) {
+      throw const SoLoudNotInitializedException();
+    }
+    final error = _controller.soLoudFFI.setReverse(handle, reverse);
+    _checkSpeedCommand('setReverse', error);
+  }
+
+  /// Whether the sound with [handle] plays backwards (see [setReverse]).
+  /// `false` for a handle that is not valid.
+  ///
+  /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
+  bool getReverse(SoundHandle handle) {
+    if (!isInitialized) {
+      throw const SoLoudNotInitializedException();
+    }
+    return _controller.soLoudFFI.getRelativePlaySpeed(handle) < 0;
   }
 
   /// Makes the speed of the sound with [handle] keep its pitch with [mode],
@@ -3930,6 +4033,8 @@ interface class SoLoud {
   ///   up to about 31 ms of the sound further ahead of what is heard than
   ///   without it; with the music mode up to about 160 ms at 1x, 240 ms at
   ///   2x, 0.4 s at 4x and 0.75 s at 8x (at 44.1 or 48 kHz).
+  /// - **Backwards**: a sound that keeps its pitch cannot play backwards, and
+  ///   one that plays backwards cannot keep its pitch (see [setReverse]).
   /// - **Pitch shift filter**: do not use its `timeStretch` on a sound that
   ///   keeps its pitch
   ///   (`sound.filters.pitchShiftFilter.timeStretch(handle, speed)`): it
@@ -3957,6 +4062,9 @@ interface class SoLoud {
   ///
   /// Throws [SoLoudOutOfMemoryException] if the buffers could not be
   /// allocated, or the copies of the music mode would not fit in their room.
+  ///
+  /// Throws [SoLoudNotImplementedException] if a [mode] is given for a sound
+  /// that plays backwards.
   void setPreservePitch(SoundHandle handle, PreservePitchMode? mode) {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
@@ -3971,10 +4079,16 @@ interface class SoLoud {
       case PlayerErrors.soundHandleNotFound:
         return;
       case PlayerErrors.notImplemented:
+        if (getReverse(handle)) {
+          const message = 'a sound that plays backwards cannot keep its pitch.';
+          _log.severe('setPreservePitch(): $message');
+          throw const SoLoudNotImplementedException(message);
+        }
         _log.warning(
           'setPreservePitch(): no effect on this sound (a bus, a realtime '
-          'stream, a custom audio source, or a sample rate below 8 kHz or '
-          'above 192 kHz): its speed changes its pitch',
+          'stream, a custom audio source, a sample rate below 8 kHz or '
+          'above 192 kHz, or a speed that is fading to a negative one): its '
+          'speed changes its pitch',
         );
         return;
       // ignore: no_default_cases
@@ -4956,7 +5070,8 @@ interface class SoLoud {
   ///
   /// Returns the position as a [Duration]. For example,
   /// `Duration(milliseconds: 200)` means that the play head is currently
-  /// 200 milliseconds into the audio source.
+  /// 200 milliseconds into the audio source. It goes down while the sound
+  /// plays backwards (see [setReverse]).
   ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
   Duration getPosition(SoundHandle handle) {
@@ -5678,9 +5793,19 @@ interface class SoLoud {
   ///
   /// The sound instance is provided via its [handle].
   ///
-  /// A [to] below 0.05, 0 and negative values included, is raised to 0.05,
-  /// as with [setRelativePlaySpeed]: a fade to 0 slows the sound down to
-  /// 0.05 and leaves it playing.
+  /// The speeds are those of [setRelativePlaySpeed]: never slower than 0.05,
+  /// so a fade to 0 slows the sound down to 0.05 and leaves it playing, and
+  /// negative for a sound that plays backwards. A fade between the two
+  /// directions slows the sound down to 0.05, turns it and speeds it up
+  /// again, as a hand on a record does:
+  ///
+  /// ```dart
+  /// SoLoud.instance.fadeRelativePlaySpeed(
+  ///   handle,
+  ///   -1,
+  ///   const Duration(milliseconds: 800),
+  /// );
+  /// ```
   ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
   ///
@@ -5688,13 +5813,16 @@ interface class SoLoud {
   /// that has just ended).
   ///
   /// Throws [ArgumentError] if [to] is NaN or infinite.
+  ///
+  /// Throws [SoLoudNotImplementedException] if [to] is negative and the sound
+  /// cannot play backwards (see [setReverse]).
   void fadeRelativePlaySpeed(SoundHandle handle, double to, Duration time) {
     if (!isInitialized) {
       throw const SoLoudNotInitializedException();
     }
     checkFinite(to, 'to');
     final error = _controller.soLoudFFI.fadeRelativePlaySpeed(handle, to, time);
-    _checkVoiceCommand('fadeRelativePlaySpeed', error);
+    _checkSpeedCommand('fadeRelativePlaySpeed', error);
   }
 
   /// Waits the specified [time], then pauses the currently playing sound.
@@ -5826,8 +5954,10 @@ interface class SoLoud {
   ///
   /// The value of [to] is the highest value for the oscillation.
   ///
-  /// A [from] or [to] below 0.05, 0 and negative values included, is raised
-  /// to 0.05, as with [setRelativePlaySpeed].
+  /// The speeds are those of [setRelativePlaySpeed]: never slower than 0.05,
+  /// and negative for a sound that plays backwards. Between two directions
+  /// the sound goes back and forth, and turns at 0.05. A [from] or [to] of 0
+  /// is 0.05 in the direction of the other one.
   ///
   /// The specified [time] is the period of oscillation.
   ///
@@ -5837,6 +5967,9 @@ interface class SoLoud {
   /// that has just ended).
   ///
   /// Throws [ArgumentError] if [from] or [to] is NaN or infinite.
+  ///
+  /// Throws [SoLoudNotImplementedException] if [from] or [to] is negative and
+  /// the sound cannot play backwards (see [setReverse]).
   void oscillateRelativePlaySpeed(
     SoundHandle handle,
     double from,
@@ -5854,7 +5987,7 @@ interface class SoLoud {
       to,
       time,
     );
-    _checkVoiceCommand('oscillateRelativePlaySpeed', error);
+    _checkSpeedCommand('oscillateRelativePlaySpeed', error);
   }
 
   /// Set fader to oscillate the global volume at specified frequency.
@@ -6022,9 +6155,12 @@ interface class SoLoud {
   /// `true` no device is requested at all. Use [startAudioDevice] when you need
   /// to observe a device-start failure.
   ///
-  /// [scale] relative playback speed multiplier (1.0 = normal speed). Below
-  /// 0.05, 0 and negative values included, it is 0.05, as with
-  /// [setRelativePlaySpeed].
+  /// [scale] relative playback speed multiplier (1.0 = normal speed). It is
+  /// never slower than 0.05, as with [setRelativePlaySpeed], and a negative
+  /// one is the same speed with [reverse].
+  ///
+  /// [reverse] whether the sound plays backwards, from its end or from the
+  /// end of its loop region (see [play]).
   ///
   /// [loopingStartOffsetAt] optional exact frame offset to restart
   /// looping from.
@@ -6061,6 +6197,10 @@ interface class SoLoud {
   /// Throws [SoLoudOutOfMemoryException] if the buffers for [preservePitch]
   /// could not be allocated, or the copies of the music mode would not fit
   /// in their room (see [setPreservePitch]): the sound does not play.
+  ///
+  /// Throws [SoLoudNotImplementedException] if the sound has to start
+  /// backwards ([reverse], or a negative [scale]) and cannot (see
+  /// [setReverse]), or [preservePitch] is given too.
   SoundHandle play3d(
     AudioSource sound,
     double posX,
@@ -6078,6 +6218,7 @@ interface class SoLoud {
     int? loopingStartOffsetAt,
     int? loopingEndOffsetAt,
     double scale = 1,
+    bool reverse = false,
     Duration fadeIn = Duration.zero,
     PreservePitchMode? preservePitch,
   }) {
@@ -6119,7 +6260,7 @@ interface class SoLoud {
       loopingEndAt: loopingEndAt,
       loopingStartOffsetAt: loopingStartOffsetAt,
       loopingEndOffsetAt: loopingEndOffsetAt,
-      scale: scale,
+      scale: _signedScale(scale, reverse: reverse),
       fadeIn: fadeIn,
       preservePitch: preservePitch,
     );
@@ -6127,6 +6268,7 @@ interface class SoLoud {
     if (!_checkPlaybackResult(
       ret,
       from: 'play3d()',
+      reverse: reverse || scale < 0,
       preservePitch: preservePitch,
     )) {
       // Non-blocking failure: nothing is playing, so don't register
@@ -6166,9 +6308,12 @@ interface class SoLoud {
   /// device runs. Device startup is therefore queued rather than performed
   /// inline, and this method does not report output-device failures — listen to
   /// [audioDeviceStartFailures] for those.
-  /// [scale] relative playback speed multiplier (1.0 = normal speed). Below
-  /// 0.05, 0 and negative values included, it is 0.05, as with
-  /// [setRelativePlaySpeed].
+  /// [scale] relative playback speed multiplier (1.0 = normal speed). It is
+  /// never slower than 0.05, as with [setRelativePlaySpeed], and a negative
+  /// one is the same speed with [reverse].
+  ///
+  /// [reverse] whether the sound plays backwards, from its end or from the
+  /// end of its loop region (see [play]).
   ///
   /// [looping] whether the sound should loop when reaching the end.
   ///
@@ -6221,7 +6366,9 @@ interface class SoLoud {
   /// Throws [SoLoudNotImplementedException] if [repeatEvery] is given for a
   /// sound that is not held decoded in memory: a [LoadMode.disk] stream, a
   /// buffer stream that is [BufferingType.released] or still receives data,
-  /// a waveform.
+  /// a waveform. Also if the sound has to start backwards ([reverse], or a
+  /// negative [scale]) and cannot (see [setReverse]), or [repeatEvery] or
+  /// [preservePitch] is given too.
   ///
   /// Throws [SoLoudInvalidParameterException] if [repeatEvery] is shorter
   /// than one frame of the sound, or so short that more than 256 passes
@@ -6238,6 +6385,7 @@ interface class SoLoud {
     int busId = 0,
     double volume = 1,
     double scale = 1,
+    bool reverse = false,
     bool looping = false,
     Duration loopingStartAt = Duration.zero,
     Duration? loopingEndAt,
@@ -6277,7 +6425,7 @@ interface class SoLoud {
       velZ: velZ,
       busId: busId,
       volume: volume,
-      scale: scale,
+      scale: _signedScale(scale, reverse: reverse),
       looping: looping,
       loopingStartAt: loopingStartAt,
       loopingEndAt: loopingEndAt,
@@ -6287,12 +6435,11 @@ interface class SoLoud {
       preservePitch: preservePitch,
     );
 
-    if (repeatEvery != null) {
-      _throwRepeatError(ret.error, repeatEvery, from: 'play3dClocked()');
-    }
     if (!_checkPlaybackResult(
       ret,
       from: 'play3dClocked()',
+      reverse: reverse || scale < 0,
+      repeatEvery: repeatEvery,
       preservePitch: preservePitch,
     )) {
       // Non-blocking failure: nothing is playing, so don't register
@@ -6333,9 +6480,12 @@ interface class SoLoud {
   ///
   /// [volume] 1.0 full volume.
   ///
-  /// [scale] relative playback speed multiplier (1.0 = normal speed). Below
-  /// 0.05, 0 and negative values included, it is 0.05, as with
-  /// [setRelativePlaySpeed].
+  /// [scale] relative playback speed multiplier (1.0 = normal speed). It is
+  /// never slower than 0.05, as with [setRelativePlaySpeed], and a negative
+  /// one is the same speed with [reverse].
+  ///
+  /// [reverse] whether the sound plays backwards, from its end or from the
+  /// end of its loop region (see [play]).
   ///
   /// [looping] whether the sound should loop when reaching the end.
   ///
@@ -6388,7 +6538,9 @@ interface class SoLoud {
   /// Throws [SoLoudNotImplementedException] if [repeatEvery] is given for a
   /// sound that is not held decoded in memory: a [LoadMode.disk] stream, a
   /// buffer stream that is [BufferingType.released] or still receives data,
-  /// a waveform.
+  /// a waveform. Also if the sound has to start backwards ([reverse], or a
+  /// negative [scale]) and cannot (see [setReverse]), or [repeatEvery] or
+  /// [preservePitch] is given too.
   ///
   /// Throws [SoLoudInvalidParameterException] if [repeatEvery] is shorter
   /// than one frame of the sound, or so short that more than 256 passes
@@ -6414,6 +6566,7 @@ interface class SoLoud {
     int busId = 0,
     double volume = 1,
     double scale = 1,
+    bool reverse = false,
     bool looping = false,
     Duration loopingStartAt = Duration.zero,
     Duration? loopingEndAt,
@@ -6459,7 +6612,7 @@ interface class SoLoud {
       velZ: velZ,
       busId: busId,
       volume: volume,
-      scale: scale,
+      scale: _signedScale(scale, reverse: reverse),
       looping: looping,
       loopingStartAt: loopingStartAt,
       loopingEndAt: loopingEndAt,
@@ -6469,12 +6622,11 @@ interface class SoLoud {
       preservePitch: preservePitch,
     );
 
-    if (repeatEvery != null) {
-      _throwRepeatError(ret.error, repeatEvery, from: 'play3dScheduled()');
-    }
     if (!_checkPlaybackResult(
       ret,
       from: 'play3dScheduled()',
+      reverse: reverse || scale < 0,
+      repeatEvery: repeatEvery,
       preservePitch: preservePitch,
     )) {
       // Non-blocking failure: nothing is playing, so don't register
@@ -7298,6 +7450,49 @@ interface class SoLoud {
     return newSound;
   }
 
+  /// The `scale` of a play as the native side takes it, with the direction the
+  /// sound starts in as its sign. 0 has none: it is raised here, as the
+  /// native side does with every speed that is too slow.
+  static double _signedScale(double scale, {required bool reverse}) =>
+      reverse ? -math.max(scale.abs(), _minPlaySpeed) : scale;
+
+  /// The slowest play speed, in both directions (`MIN_PLAY_SPEED` in the
+  /// native code).
+  static const _minPlaySpeed = 0.05;
+
+  /// Why a play that starts a sound backwards has been refused.
+  static String _whyNotReversed({
+    required Duration? repeatEvery,
+    required PreservePitchMode? preservePitch,
+  }) {
+    if (repeatEvery != null) {
+      return 'a sound that repeats (repeatEvery) cannot play backwards.';
+    }
+    if (preservePitch != null) {
+      return 'a sound that keeps its pitch (preservePitch) cannot play '
+          'backwards.';
+    }
+    return 'only a sound held decoded in memory can play backwards: one '
+        'loaded with LoadMode.memory, or a preserved buffer stream that has '
+        'all its data (setDataIsEnded). A disk stream, a stream that still '
+        'receives data or a waveform cannot.';
+  }
+
+  /// [_checkVoiceCommand] for the calls that set the speed of a sound, which
+  /// can ask one that cannot play backwards to do it.
+  void _checkSpeedCommand(String name, PlayerErrors error) {
+    if (error != PlayerErrors.notImplemented) {
+      _checkVoiceCommand(name, error);
+      return;
+    }
+    const message =
+        'this sound cannot play backwards: its audio must be held decoded in '
+        'memory (LoadMode.memory, or a preserved buffer stream), and it must '
+        'not repeat (repeatEvery) nor keep its pitch (setPreservePitch).';
+    _log.severe(() => '$name(): $message');
+    throw const SoLoudNotImplementedException(message);
+  }
+
   /// Throws, with the reason, for the two errors that only the `repeatEvery`
   /// argument of the clocked and the scheduled plays can cause; any other
   /// [error] is left to [_checkPlaybackResult].
@@ -7343,13 +7538,28 @@ interface class SoLoud {
   /// is logged and reported as "not started", but it is never thrown. Every
   /// other error is thrown.
   ///
-  /// A voice played with [preservePitch] that does not keep its pitch is not
-  /// an error: a warning goes to the log.
+  /// [reverse], [repeatEvery] and [preservePitch] are what the play asked
+  /// for: the errors they cause are thrown with the reason. A voice played
+  /// with [preservePitch] that does not keep its pitch is not an error: a
+  /// warning goes to the log.
   bool _checkPlaybackResult(
     ({PlayerErrors error, SoundHandle newHandle, bool preservesPitch}) ret, {
     required String from,
+    required bool reverse,
+    Duration? repeatEvery,
     PreservePitchMode? preservePitch,
   }) {
+    if (reverse && ret.error == PlayerErrors.notImplemented) {
+      final message = _whyNotReversed(
+        repeatEvery: repeatEvery,
+        preservePitch: preservePitch,
+      );
+      _log.severe(() => '$from: $message');
+      throw SoLoudNotImplementedException(message);
+    }
+    if (repeatEvery != null) {
+      _throwRepeatError(ret.error, repeatEvery, from: from);
+    }
     _logPlayerError(ret.error, from: from);
     if (ret.error == PlayerErrors.maxActiveVoiceCountReached) {
       // The sound did not play, but this is a warning, not a failure: the

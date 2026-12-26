@@ -127,9 +127,9 @@ void main() {
       expect(soloud.getRelativePlaySpeed(h), closeTo(1.5, 1e-6));
     });
 
-    test('a speed of 0 or below is raised to 0.05', () {
+    test('a speed slower than 0.05 is raised to it', () {
       final h = soloud.play(tone);
-      for (final speed in [0.0, -1.0]) {
+      for (final speed in [0.0, 0.01]) {
         soloud
           ..setRelativePlaySpeed(h, 1)
           ..setRelativePlaySpeed(h, speed);

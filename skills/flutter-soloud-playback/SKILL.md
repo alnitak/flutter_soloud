@@ -1,7 +1,7 @@
 ---
 name: flutter-soloud-playback
-version: 26
-description: Teaches everyday playback control in the flutter_soloud package — play()/playSource, pause/stop/seek, looping regions, play speed, per-play pitch/volume variation, voice limit and protection, and voice groups. Use when the user asks to play a sound or sound effect, play the same sound many times (gunshots, footsteps, hits, UI clicks), loop music or an engine hum, pause/resume/stop playback or build a pause menu, seek or show position, loop a region of a track, change playback speed, or manage concurrent voices with flutter_soloud. For repeated sounds on a regular cadence, the lowest latency on a tap, or sample-accurate timing (playClocked, playScheduled), see flutter-soloud-scheduling.
+version: 27
+description: Teaches everyday playback control in the flutter_soloud package — play()/playSource, pause/stop/seek, looping regions, play speed, playing backwards, per-play pitch/volume variation, voice limit and protection, and voice groups. Use when the user asks to play a sound or sound effect, play the same sound many times (gunshots, footsteps, hits, UI clicks), loop music or an engine hum, pause/resume/stop playback or build a pause menu, seek or show position, loop a region of a track, change playback speed, play a sound in reverse, or manage concurrent voices with flutter_soloud. For repeated sounds on a regular cadence, the lowest latency on a tap, or sample-accurate timing (playClocked, playScheduled), see flutter-soloud-scheduling.
 ---
 
 flutter_soloud is not a "player object" API like audioplayers or just_audio. You load audio once into an `AudioSource` (the sample data, kept in RAM or on disk), then start any number of playing instances of it with `play()`. Each instance is a `SoundHandle` — an ephemeral voice that becomes invalid the moment it stops or ends. All control methods (`setPause`, `seek`, `setVolume`, ...) take a `SoundHandle`, not the source.
@@ -51,6 +51,7 @@ SoundHandle play(
   int? loopingStartOffsetAt,
   int? loopingEndOffsetAt,
   double scale = 1,
+  bool reverse = false,
   Duration fadeIn = Duration.zero,
   PreservePitchMode? preservePitch,
 })
@@ -59,6 +60,7 @@ SoundHandle play(
 - Synchronous and non-blocking — do **not** `await` it (unlike just_audio's `play()`).
 - The sound starts at the beginning of the next output buffer (~0–46 ms at the default 2048-frame buffer / 44.1 kHz). The `AudioSource` stays loaded and replayable until `disposeSource()`.
 - `scale` is the initial speed multiplier (1.0 = normal); available on all `play*` variants.
+- `reverse: true` (all `play*` variants) starts the sound from its end and plays it backwards. A negative `scale` does the same. See "Playing backwards" below.
 - `preservePitch` (a `PreservePitchMode`, `null` by default): the sound keeps its pitch from its first sample, and the speed changes only how fast it plays. See "Speed without a change of pitch" below. Also on `playClocked`, `playScheduled`, the 3D plays and the plays of a `Bus`.
 - `volume`, `pan` or `scale` that is NaN or infinite throws `ArgumentError`.
 - `fadeIn` (since 5.5.3, off by default) fades the sound in from silence over that time. A sound starts at full `volume` from its first sample, which clicks when that sample is not silence: a loop region that starts in the middle (`loopingStartAt`), a sound started `paused`, moved with `seek` and resumed. 10 to 20 ms are enough. It is not a volume fade: `getVolume` gives `volume` all along and `fadeVolume` can run at the same time. It is made once, not at every loop, and a sound started `paused` fades in when it is resumed. Also on `play3d`, `Bus.play` and `Bus.play3d`; a negative value throws `ArgumentError`.
@@ -189,6 +191,30 @@ final speed = SoLoud.instance.getRelativePlaySpeed(h);
 
 Speed changes the effective sample rate, so the pitch moves with it. Faster = more CPU and memory; slower is cheaper.
 
+#### Playing backwards
+
+The direction is the sign of the speed (since 5.6.2):
+
+```dart
+final h = SoLoud.instance.play(cymbal, reverse: true); // from the end; same as scale: -1
+
+// A voice that already plays turns where it is.
+SoLoud.instance.setReverse(h, false);          // forwards again, same speed
+SoLoud.instance.setRelativePlaySpeed(h, -1.5); // backwards at 1.5x
+// Slows down, turns and speeds up again:
+SoLoud.instance.fadeRelativePlaySpeed(h, 1, const Duration(milliseconds: 800));
+
+final backwards = SoLoud.instance.getReverse(h); // getRelativePlaySpeed(h) < 0
+```
+
+- Only for a sound held decoded in memory: `LoadMode.memory` (the default, on the web too), or a buffer stream with `BufferingType.preserved`. With any other (`LoadMode.disk`, a released, pull or realtime stream, a waveform, a custom source, a `Bus` handle) `reverse`, `setReverse(h, true)` and every negative speed throw `SoLoudNotImplementedException`.
+- Not together with `repeatEvery` or `preservePitch`: the same exception, whichever comes second.
+- A preserved stream that still receives data can be turned while it plays: it goes back over what it has played. It can *start* backwards only when it has all its data: after `setDataIsEnded`, and once the last of it has been decoded.
+- `getPosition` goes down, and the voice ends at 0 with the usual events. `seek` stays absolute.
+- With `looping` it plays the region from its end to its start and wraps to the end. A voice turned before it has got to the region plays back to 0 first.
+- It costs no memory (no reversed copy) and no extra CPU. The turn is heard at once; with filters on the sound up to 512 of its samples later.
+- In a voice group the voices that can turn do, and the exception is thrown for the others.
+
 #### Speed without a change of pitch
 
 To change the speed and keep the pitch, give the play a `preservePitch` mode: the voice keeps its pitch from its first sample. `PreservePitchMode.speech` is for speech (podcasts, audiobooks, voice messages), `PreservePitchMode.music` for music. On a voice that already plays, `setPreservePitch` turns it on with a mode and off with `null`:
@@ -267,6 +293,7 @@ rewrite working code, and do not propose it when the simpler call is enough.
 | A loop restarted from Dart (replay on `allInstancesFinished`, a `Timer` as long as the file) for engine hum, ambience or music | `play(sound, looping: true)`, with `loopingStartAt` / `loopingEndAt` for a region; `setRelativePlaySpeed` to follow engine RPM | The engine wraps the loop while mixing: no gap from the Dart round trip, no drift. |
 | Intro + loop music as two files chained on a completion event | One file and `play(music, looping: true, loopingStartAt: introLength)` | The first pass plays the intro, later passes restart at `loopingStartAt`; one voice, no gap. |
 | Music or ambience that stops when many SFX play, or SFX that do not play in dense scenes | `setProtectVoice(musicHandle, true)` on long-running voices and `setMaxActiveVoiceCount(n)`; `setInaudibleBehavior(handle, false, true)` for far 3D one-shots | The default limit is 16 voices and the oldest voice of the same sound is stopped first; a protected voice is never stopped. More voices cost more CPU. |
+| A reversed copy of an asset (`cymbal_reversed.wav`), or samples reversed by hand in Dart | `play(sound, reverse: true)`; `setReverse(handle, true)` for a voice that plays | The engine reads the same audio backwards: no second asset, no copy in memory, and a voice can turn where it is. |
 | A click or pop when a sound starts (a loop region, a resume after a seek), or a hand-made cure for it (`play(volume: 0)` or `play(paused: true)` + `setVolume(handle, 0)`, then `fadeVolume`) | `play(sound, fadeIn: const Duration(milliseconds: 20))`, also `play3d` and the `Bus` versions | The engine ramps the first samples of the voice and leaves its volume alone: the volume is right from the start, and `fadeVolume` stays free for the mix. |
 | A click or pop at a seek or at a pause/resume, or a hand-made cure for it (`setVolume(handle, 0)` or `fadeVolume` to 0, a `Timer` or `Future.delayed`, then `seek`/`setPause`, then the volume back) | `seek(handle, pos, fade: const Duration(milliseconds: 20))`, `setPause(handle, pause, fade: ...)`, `pauseSwitch(handle, fade: ...)`; `stop(handle, fadeOut: ...)` for a stop | The engine times the fade on the audio it mixes and leaves the volume of the handle alone: nothing to restore, no timer jitter, and repeated seeks from a slider collapse into one. |
 | A pause menu or "mute these sounds" done with a loop over stored handles | `createVoiceGroup()` + `addVoicesToGroup(group, handles)`, then `setPause(group, true)` (also `setVolume`, `fadeVolume`, `stop` on the group); for a whole category use a bus, **flutter-soloud-mixing-bus** | One call reaches every member in the same audio buffer; ended voices leave the group by themselves. |
@@ -276,7 +303,8 @@ rewrite working code, and do not propose it when the simpler call is enough.
 - **Handles die silently.** A `SoundHandle` becomes invalid when the voice ends, is stopped, or is killed to make room at the voice limit. Most control calls on a dead handle do nothing (setters, fades, `scheduleStop`, `stop`); `setPause` and `pauseSwitch` throw `SoLoudSoundHandleNotFoundCppException`. Guard with `getIsValidVoiceHandle()` when in doubt.
 - **A sound left out of the mix is cut.** When more sounds play than the max active voice count (after lowering it with `setMaxActiveVoiceCount`, for example), the quietest unprotected ones are not mixed and stay where they are. One that gets a place again fades in over 10 ms, but the moment it is left out is a cut: lower the limit while little plays, and protect what must not drop out.
 - **Voice limit kills quietly.** At the max active voice count (default 16), playing a sound whose source already has voices stops its oldest unprotected voice; if that source has no voice, or all its voices are protected, the new sound simply does not play — no exception, and the returned handle addresses nothing. Protect music with `setProtectVoice` and/or raise `setMaxActiveVoiceCount` (values of 0 or >1023 are silently ignored).
-- **The speed stops at 0.05.** `setRelativePlaySpeed`, `fadeRelativePlaySpeed`, `oscillateRelativePlaySpeed` and the `scale` of every `play*` raise a lower value, 0 and negative ones included, to 0.05, without an error. A fade to 0 leaves the sound playing at 0.05.
+- **The speed stops at 0.05.** `setRelativePlaySpeed`, `fadeRelativePlaySpeed`, `oscillateRelativePlaySpeed` and the `scale` of every `play*` raise a slower speed to 0.05, without an error. A fade to 0 leaves the sound playing at 0.05.
+- **A negative speed is not "the slowest".** It plays the sound backwards, or throws `SoLoudNotImplementedException` on a sound that cannot. Clamp a speed computed from the game state at 0 when it must not turn the sound.
 - **Mixing Duration-based and frame-offset looping params** (`loopingStartAt`/`loopingEndAt` vs `loopingStartOffsetAt`/`loopingEndOffsetAt`) is mutually exclusive and fails an assert in debug builds; invalid offsets throw `ArgumentError`.
 - **A seek with `fade` is not done when the call returns.** The sound is moved after its fade out: read `getPosition`, or start something that depends on the new position, after awaiting the future. An error of the seek itself then completes the future instead of being thrown by the call.
 - **Released buffer streams can't seek.** `seek()` on a stream created with `BufferingType.released` throws `SoLoudBufferStreamWithReleasedBufferTypeCannotBeSeekedCppException`; an unseekable handle throws `SoLoudInvalidParameterException`.
@@ -288,7 +316,7 @@ rewrite working code, and do not propose it when the simpler call is enough.
 
 - Ultra-low latency reactive playback & sample-accurate timing (`playScheduled(sound, Duration.zero)`, `playClocked`, render-ahead ring): see the sibling skill **flutter-soloud-scheduling**.
 - Background-playback demo with play/pause/seek wired to `audio_service`: `example/lib/audio_context/audio_context.dart` in the plugin repo.
-- Tests worth skimming for edge behavior: `test/common/max_voices_test.dart`, `test/common/protect_voice_test.dart`, `test/common/voice_group_test.dart`, `test/common/looping_test.dart`.
+- Tests worth skimming for edge behavior: `test/common/max_voices_test.dart`, `test/common/protect_voice_test.dart`, `test/common/voice_group_test.dart`, `test/common/looping_test.dart`, `test/common/play_reverse_test.dart`.
 - Full doc page: https://docs.page/alnitak/flutter_soloud_docs/audio/playback.
 
 ## Keeping this skill current

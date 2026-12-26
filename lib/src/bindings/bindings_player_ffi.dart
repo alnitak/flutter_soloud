@@ -1170,8 +1170,15 @@ class FlutterSoLoudFfi extends FlutterSoLoud {
   }
 
   @override
-  void setRelativePlaySpeed(SoundHandle handle, double speed) {
-    return native.setRelativePlaySpeed(handle.id, speed);
+  PlayerErrors setRelativePlaySpeed(SoundHandle handle, double speed) {
+    return PlayerErrors.values[native
+        .setRelativePlaySpeed(handle.id, speed)
+        .value];
+  }
+
+  @override
+  PlayerErrors setReverse(SoundHandle handle, bool reverse) {
+    return PlayerErrors.values[native.setReverse(handle.id, reverse).value];
   }
 
   @override

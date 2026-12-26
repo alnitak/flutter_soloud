@@ -1332,8 +1332,13 @@ class FlutterSoLoudWeb extends FlutterSoLoud {
   }
 
   @override
-  void setRelativePlaySpeed(SoundHandle handle, double speed) {
-    return wasmSetRelativePlaySpeed(handle.id, speed);
+  PlayerErrors setRelativePlaySpeed(SoundHandle handle, double speed) {
+    return PlayerErrors.values[wasmSetRelativePlaySpeed(handle.id, speed)];
+  }
+
+  @override
+  PlayerErrors setReverse(SoundHandle handle, bool reverse) {
+    return PlayerErrors.values[wasmSetReverse(handle.id, reverse ? 1 : 0)];
   }
 
   @override

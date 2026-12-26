@@ -381,7 +381,10 @@ external int wasmSetPauseWithFade(int handle, int pause, double fadeTime);
 external int wasmGetPause(int handle);
 
 @JS('Module_soloud._setRelativePlaySpeed')
-external void wasmSetRelativePlaySpeed(int handle, double speed);
+external int wasmSetRelativePlaySpeed(int handle, double speed);
+
+@JS('Module_soloud._setReverse')
+external int wasmSetReverse(int handle, int reverse);
 
 @JS('Module_soloud._getRelativePlaySpeed')
 external double wasmGetRelativePlaySpeed(int handle);

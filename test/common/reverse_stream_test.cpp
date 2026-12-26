@@ -1,6 +1,7 @@
 // Tests the buffer streams that play backwards (Soloud::setReverse() and
-// negative play speeds). On the web LoadMode.memory is such a stream, so it
-// has to do what a Wav does (see test/common/reverse_test.cpp).
+// negative play speeds), and the exports that make any sound do it. On the web
+// LoadMode.memory is such a stream, so it has to do what a Wav does (see
+// test/common/reverse_test.cpp).
 //
 // Scenarios (run one by naming it):
 //
@@ -15,6 +16,13 @@
 //                 and one that has not all of it cannot start from its end.
 //   format        A voice that plays backwards takes the format of the source
 //                 that is delivered after a reset.
+//   plays         Every play starts a sound backwards from its end, or from
+//                 the end of its loop region, when its scale is negative, and
+//                 refuses the sounds and the options that cannot go with it
+//                 before it gives up a voice.
+//   speeds        The exports that set, fade and oscillate the speed: their
+//                 errors, the slowest speeds, groups, and the voices that
+//                 wait for data when they turn.
 //
 // It links the plugin's own `bindings.cpp`, so the streams are driven through
 // the exports Dart uses, and mixes a real engine on miniaudio's null backend
@@ -461,16 +469,12 @@ void arriving() {
                                           had + more);
                         EXPECT(engine.getPause(h) == waits,
                                "%s: %u frames change the pause", what, more);
-                        EXPECT(engine.setReverse(h, true) ==
-                                   SoLoud::SO_NO_ERROR,
+                        EXPECT(setReverse(h, true) == PlayerErrors::noError,
                                "%s: does not turn", what);
                         EXPECT(std::fabs(engine.getStreamPosition(h) * kRate -
                                          had) < 0.01,
                                "%s: turned at %g instead of %u", what,
                                engine.getStreamPosition(h) * kRate, had);
-                        // What makes it go on: here the next delivery, or a
-                        // check without any.
-                        streamOf(hash).checkBuffering(0);
                         EXPECT(!engine.getPause(h),
                                "%s: it still waits for data", what);
                         const std::vector<float> back = mix(400);
@@ -650,6 +654,527 @@ void format() {
     });
 }
 
+// ---- plays -----------------------------------------------------------------
+
+// Loads the frames of a ramp() as LoadMode.memory does on native platforms
+// (a Wav) or, with `inMemory` false, as LoadMode.disk.
+unsigned int loadRamp(const char *name, unsigned int frames, bool inMemory) {
+    std::vector<unsigned char> file = wavFile(kRate, frames, 1);
+    std::string path = name;
+    unsigned int hash = 0;
+    const PlayerErrors error =
+        loadMem(&path[0], file.data(), static_cast<int>(file.size()),
+                inMemory ? 1 : 0, &hash);
+    EXPECT(error == PlayerErrors::noError, "loadMem: %d", error);
+    return hash;
+}
+
+// The same as LoadMode.memory does on the web.
+unsigned int streamRamp(unsigned int frames, int type = kPreserved,
+                        bool ended = true) {
+    const unsigned int hash = newStream(type, 0.0, kRate, 1);
+    deliver(hash, ramp(frames, 1));
+    if (ended)
+        EXPECT(setDataIsEnded(hash) == PlayerErrors::noError,
+               "setDataIsEnded");
+    return hash;
+}
+
+// The plays, with what they have in common.
+struct Play {
+    const char *name;
+    bool paused;
+    PlayerErrors (*start)(unsigned int hash, unsigned int bus, float scale,
+                          bool loops, double from, double to,
+                          unsigned int *handle);
+};
+
+double gClock = 0;
+
+const Play kPlays[] = {
+    {"play", false,
+     [](unsigned int hash, unsigned int bus, float scale, bool loops,
+        double from, double to, unsigned int *handle) {
+         return play(hash, bus, 1, 0, false, loops, from, to, -1, -1, scale,
+                     handle);
+     }},
+    {"play, paused", true,
+     [](unsigned int hash, unsigned int bus, float scale, bool loops,
+        double from, double to, unsigned int *handle) {
+         return play(hash, bus, 1, 0, true, loops, from, to, -1, -1, scale,
+                     handle);
+     }},
+    {"play, paused, loop in frames", true,
+     [](unsigned int hash, unsigned int bus, float scale, bool loops,
+        double from, double to, unsigned int *handle) {
+         return play(hash, bus, 1, 0, true, loops, 0, 0,
+                     static_cast<int>(from * kRate + 0.5),
+                     static_cast<int>(to * kRate + 0.5), scale, handle);
+     }},
+    {"playClocked", false,
+     [](unsigned int hash, unsigned int bus, float scale, bool loops,
+        double from, double to, unsigned int *handle) {
+         return playClocked(hash, gClock, bus, 1, 0, scale, loops, from, to,
+                            -1, -1, handle);
+     }},
+    {"playScheduled", false,
+     [](unsigned int hash, unsigned int bus, float scale, bool loops,
+        double from, double to, unsigned int *handle) {
+         return playScheduled(hash, 0, 0, bus, 1, 0, scale, loops, from, to,
+                              -1, -1, handle);
+     }},
+    {"play3d", false,
+     [](unsigned int hash, unsigned int bus, float scale, bool loops,
+        double from, double to, unsigned int *handle) {
+         return play3dWithLoopPoints(hash, bus, 0, 0, 0, 0, 0, 0, 1, false,
+                                     loops, from, to, -1, -1, scale, handle);
+     }},
+    {"play3d, paused", true,
+     [](unsigned int hash, unsigned int bus, float scale, bool loops,
+        double from, double to, unsigned int *handle) {
+         return play3dWithLoopPoints(hash, bus, 0, 0, 0, 0, 0, 0, 1, true,
+                                     loops, from, to, -1, -1, scale, handle);
+     }},
+    {"play3dClocked", false,
+     [](unsigned int hash, unsigned int bus, float scale, bool loops,
+        double from, double to, unsigned int *handle) {
+         return play3dClocked(hash, gClock, bus, 0, 0, 0, 0, 0, 0, 1, scale,
+                              loops, from, to, -1, -1, handle);
+     }},
+    {"play3dScheduled", false,
+     [](unsigned int hash, unsigned int bus, float scale, bool loops,
+        double from, double to, unsigned int *handle) {
+         return play3dScheduled(hash, 0, 0, bus, 0, 0, 0, 0, 0, 0, 1, scale,
+                                loops, from, to, -1, -1, handle);
+     }},
+};
+
+// The plays that repeat a sound or keep its pitch, which are always forwards.
+const Play kForwardPlays[] = {
+    {"playRepeating, clocked", false,
+     [](unsigned int hash, unsigned int bus, float scale, bool, double,
+        double, unsigned int *handle) {
+         return playRepeating(hash, true, gClock, 0, 0.5, bus, 1, 0, scale,
+                              handle);
+     }},
+    {"playRepeating, scheduled", false,
+     [](unsigned int hash, unsigned int bus, float scale, bool, double,
+        double, unsigned int *handle) {
+         return playRepeating(hash, false, 0, 0, 0.5, bus, 1, 0, scale,
+                              handle);
+     }},
+    {"play3dRepeating, clocked", false,
+     [](unsigned int hash, unsigned int bus, float scale, bool, double,
+        double, unsigned int *handle) {
+         return play3dRepeating(hash, true, gClock, 0, 0.5, bus, 0, 0, 0, 0, 0,
+                                0, 1, scale, handle);
+     }},
+    {"play3dRepeating, scheduled", false,
+     [](unsigned int hash, unsigned int bus, float scale, bool, double,
+        double, unsigned int *handle) {
+         return play3dRepeating(hash, false, 0, 0, 0.5, bus, 0, 0, 0, 0, 0, 0,
+                                1, scale, handle);
+     }},
+    {"playWithPreservePitch", false,
+     [](unsigned int hash, unsigned int bus, float scale, bool loops,
+        double from, double to, unsigned int *handle) {
+         unsigned int keeps = 0;
+         return playWithPreservePitch(hash, bus, 1, 0, true, loops, from, to,
+                                      -1, -1, scale, 0, PRESERVE_PITCH_SPEECH,
+                                      handle, &keeps);
+     }},
+    {"playTimedWithPreservePitch, clocked", false,
+     [](unsigned int hash, unsigned int bus, float scale, bool loops,
+        double from, double to, unsigned int *handle) {
+         unsigned int keeps = 0;
+         return playTimedWithPreservePitch(
+             hash, true, gClock, 0, bus, 1, 0, scale, loops, from, to, -1, -1,
+             0, PRESERVE_PITCH_MUSIC, handle, &keeps);
+     }},
+    {"playTimedWithPreservePitch, scheduled", false,
+     [](unsigned int hash, unsigned int bus, float scale, bool loops,
+        double from, double to, unsigned int *handle) {
+         unsigned int keeps = 0;
+         return playTimedWithPreservePitch(
+             hash, false, 0, 0, bus, 1, 0, scale, loops, from, to, -1, -1, 0,
+             PRESERVE_PITCH_SPEECH, handle, &keeps);
+     }},
+    {"play3dWithPreservePitch", false,
+     [](unsigned int hash, unsigned int bus, float scale, bool loops,
+        double from, double to, unsigned int *handle) {
+         unsigned int keeps = 0;
+         return play3dWithPreservePitch(hash, bus, 0, 0, 0, 0, 0, 0, 1, true,
+                                        loops, from, to, -1, -1, scale, 0,
+                                        PRESERVE_PITCH_SPEECH, handle, &keeps);
+     }},
+    {"play3dTimedWithPreservePitch, clocked", false,
+     [](unsigned int hash, unsigned int bus, float scale, bool loops,
+        double from, double to, unsigned int *handle) {
+         unsigned int keeps = 0;
+         return play3dTimedWithPreservePitch(
+             hash, true, gClock, 0, bus, 0, 0, 0, 0, 0, 0, 1, scale, loops,
+             from, to, -1, -1, 0, PRESERVE_PITCH_SPEECH, handle, &keeps);
+     }},
+    {"play3dTimedWithPreservePitch, scheduled", false,
+     [](unsigned int hash, unsigned int bus, float scale, bool loops,
+        double from, double to, unsigned int *handle) {
+         unsigned int keeps = 0;
+         return play3dTimedWithPreservePitch(
+             hash, false, 0, 0, bus, 0, 0, 0, 0, 0, 0, 1, scale, loops, from,
+             to, -1, -1, 0, PRESERVE_PITCH_SPEECH, handle, &keeps);
+     }},
+};
+
+// Plays a ramp() and checks that it starts at the frame `first` and moves on
+// by `speed` frames a sample. A ramp stays one through the resampler, and
+// tells the level it is played at by its slope.
+void expectPlayed(const Play &play, unsigned int hash, unsigned int bus,
+                  float speed, bool loops, double from, double to,
+                  double first, const char *what) {
+    unsigned int h = 0;
+    const PlayerErrors error =
+        play.start(hash, bus, speed, loops, from, to, &h);
+    EXPECT(error == PlayerErrors::noError && h != 0,
+           "%s, %s, speed %g: error %d", what, play.name, speed, error);
+    if (h == 0) return;
+    EXPECT(getRelativePlaySpeed(h) == speed, "%s, %s: speed %g instead of %g",
+           what, play.name, getRelativePlaySpeed(h), speed);
+    if (play.paused) {
+        EXPECT(std::fabs(getPosition(h) * kRate - first) < 0.01,
+               "%s, %s: paused at frame %g instead of %g", what, play.name,
+               getPosition(h) * kRate, first);
+        EXPECT(getPause(h) && setPause(h, 0) == PlayerErrors::noError,
+               "%s, %s: not paused", what, play.name);
+    }
+    const std::vector<float> out = mix(10 * kQuantum);
+    // Silence comes before a clocked play, and what the ring held before the
+    // end of a pause. The levels of the channels rise in the first pass.
+    unsigned int begin = 0;
+    while (begin < out.size() / 2 && out[begin * 2] == 0) ++begin;
+    const unsigned int at = begin + 2 * kQuantum;
+    const unsigned int length = 500;
+    EXPECT(at + length < out.size() / 2, "%s, %s: starts at %u", what,
+           play.name, begin);
+    if (at + length < out.size() / 2) {
+        const double gain = (out[(at + length) * 2] - out[at * 2]) * 65536.0 /
+                            length / speed;
+        const double frame = out[at * 2] * 65536.0 / gain - 1;
+        const double starts = frame - speed * (2.0 * kQuantum);
+        EXPECT(gain > 0.1 && std::fabs(starts - first) < 3,
+               "%s, %s, speed %g: it starts at frame %g instead of %g, at "
+               "level %g",
+               what, play.name, speed, starts, first, gain);
+    }
+    stop(h);
+    mix(8 * kQuantum);
+    gClock += 18.0 * kQuantum / kRate;
+}
+
+// Checks that `play` makes no voice, and stops none to make room for it.
+void expectRefused(const Play &play, unsigned int hash, float scale,
+                   const char *what) {
+    unsigned int other = 0;
+    PlayerErrors error = ::play(hash, 0, 1, 0, true, false, 0, 0, -1, -1, 1,
+                                &other);
+    EXPECT(error == PlayerErrors::noError, "%s: play: %d", what, error);
+    setMaxActiveVoiceCount(getActiveVoiceCount());
+    unsigned int h = 77;
+    error = play.start(hash, 0, scale, false, 0, 0, &h);
+    EXPECT(error == PlayerErrors::notImplemented && h == 0,
+           "%s, %s: error %d, handle %u", what, play.name, error, h);
+    EXPECT(getIsValidVoiceHandle(other), "%s, %s: it stopped another voice",
+           what, play.name);
+    setMaxActiveVoiceCount(16);
+    stop(other);
+}
+
+void plays() {
+    const unsigned int frames = 9000;
+    const double from = 1000.0 / kRate;
+    const double to = 7000.0 / kRate;
+    for (unsigned int renderAhead : {0u, 2048u}) {
+        std::printf("plays: %s the render-ahead ring\n",
+                    renderAhead == 0 ? "without" : "with");
+        withEngine(renderAhead, [&] {
+            gClock = 0;
+            const unsigned int bus = createBus();
+            unsigned int busHandle = 0;
+            EXPECT(busPlayOnEngine(bus, 1.0f, false, &busHandle) ==
+                       PlayerErrors::noError,
+                   "busPlayOnEngine");
+            mix(8 * kQuantum);
+            const struct {
+                const char *what;
+                unsigned int hash;
+            } sounds[] = {{"a sound in memory", loadRamp("ramp", frames, true)},
+                          {"a stream", streamRamp(frames)}};
+            for (const auto &sound : sounds) {
+                for (const Play &play : kPlays) {
+                    for (unsigned int on : {0u, bus}) {
+                        for (float speed : {-1.0f, -1.5f}) {
+                            expectPlayed(play, sound.hash, on, speed, false, 0,
+                                         0, frames, sound.what);
+                            expectPlayed(play, sound.hash, on, speed, true,
+                                         from, to, 7000, sound.what);
+                        }
+                        // As before, forwards.
+                        expectPlayed(play, sound.hash, on, 1.5f, false, 0, 0, 0,
+                                     sound.what);
+                    }
+                    // The slowest speeds.
+                    for (const auto &scale : {std::make_pair(-0.01f, -0.05f),
+                                              std::make_pair(0.0f, 0.05f),
+                                              std::make_pair(-0.0f, 0.05f)}) {
+                        unsigned int h = 0;
+                        play.start(sound.hash, 0, scale.first, false, 0, 0, &h);
+                        EXPECT(getRelativePlaySpeed(h) == scale.second,
+                               "%s, %s: speed %g for a scale of %g", sound.what,
+                               play.name, getRelativePlaySpeed(h), scale.first);
+                        stop(h);
+                    }
+                }
+                for (const Play &play : kForwardPlays) {
+                    unsigned int h = 0;
+                    const PlayerErrors error =
+                        play.start(sound.hash, 0, 1.0f, false, 0, 0, &h);
+                    EXPECT(error == PlayerErrors::noError, "%s, %s: %d",
+                           sound.what, play.name, error);
+                    stop(h);
+                    expectRefused(play, sound.hash, -1.0f, sound.what);
+                }
+            }
+
+            unsigned int waveform = 0;
+            loadWaveform(0, false, 1.0f, 0.0f, &waveform);
+            const struct {
+                const char *what;
+                unsigned int hash;
+            } others[] = {
+                {"a sound on disk", loadRamp("disk", frames, false)},
+                {"a stream without its end",
+                 streamRamp(frames, kPreserved, false)},
+                {"a waveform", waveform}};
+            for (const auto &sound : others)
+                for (const Play &play : kPlays)
+                    expectRefused(play, sound.hash, -1.0f, sound.what);
+            // It has room for one voice.
+            const unsigned int released = streamRamp(frames, kReleased);
+            for (const Play &play : kPlays) {
+                unsigned int h = 77;
+                const PlayerErrors error =
+                    play.start(released, 0, -1.0f, false, 0, 0, &h);
+                EXPECT(error == PlayerErrors::notImplemented && h == 0,
+                       "a released stream, %s: error %d", play.name, error);
+            }
+        });
+    }
+}
+
+// ---- speeds ----------------------------------------------------------------
+
+void speeds() {
+    std::printf("speeds: the exports that change the speed\n");
+    for (unsigned int renderAhead : {0u, 2048u}) {
+        withEngine(renderAhead, [&] {
+            const unsigned int frames = 40000;
+            const unsigned int wav = loadRamp("ramp", frames, true);
+            const unsigned int disk = loadRamp("disk", frames, false);
+            const auto paused = [](unsigned int hash) {
+                unsigned int h = 0;
+                play(hash, 0, 1, 0, true, false, 0, 0, -1, -1, 1, &h);
+                EXPECT(h != 0, "play");
+                return h;
+            };
+            unsigned int h = paused(wav);
+            const auto speedIs = [&](unsigned int voice, float speed,
+                                     const char *what) {
+                EXPECT(getRelativePlaySpeed(voice) == speed,
+                       "%s: speed %g instead of %g", what,
+                       getRelativePlaySpeed(voice), speed);
+            };
+            const auto ok = [](PlayerErrors error, const char *what) {
+                EXPECT(error == PlayerErrors::noError, "%s: %d", what, error);
+            };
+
+            ok(setRelativePlaySpeed(h, -2.0f), "-2");
+            speedIs(h, -2.0f, "-2");
+            ok(setReverse(h, false), "forwards");
+            speedIs(h, 2.0f, "forwards");
+            ok(setReverse(h, false), "forwards again");
+            speedIs(h, 2.0f, "forwards again");
+            ok(setReverse(h, true), "backwards");
+            speedIs(h, -2.0f, "backwards");
+            ok(setRelativePlaySpeed(h, -0.01f), "-0.01");
+            speedIs(h, -0.05f, "-0.01");
+            ok(setRelativePlaySpeed(h, -3.0f), "-3");
+            ok(setRelativePlaySpeed(h, 0.0f), "0, backwards");
+            speedIs(h, -0.05f, "0, backwards");
+            ok(setRelativePlaySpeed(h, 0.01f), "0.01");
+            speedIs(h, 0.05f, "0.01");
+            ok(setRelativePlaySpeed(h, 3.0f), "3");
+            ok(setRelativePlaySpeed(h, 0.0f), "0, forwards");
+            speedIs(h, 0.05f, "0, forwards");
+            ok(fadeRelativePlaySpeed(h, -1.5f, 0.0f), "a fade without a time");
+            speedIs(h, -1.5f, "a fade without a time");
+            ok(oscillateRelativePlaySpeed(h, 1.0f, -0.5f, 0.0f),
+               "an oscillation without a time");
+            speedIs(h, -0.5f, "an oscillation without a time");
+            ok(oscillateRelativePlaySpeed(h, 1.0f, 0.0f, 0.0f),
+               "an oscillation to 0 without a time");
+            speedIs(h, 0.05f, "an oscillation to 0 without a time");
+            // Between two ends that are the same it is set at once too.
+            ok(setRelativePlaySpeed(h, 1.0f), "1");
+            ok(oscillateRelativePlaySpeed(h, -0.0f, -0.04f, 0.2f),
+               "an oscillation below the slowest speed");
+            speedIs(h, -0.05f, "an oscillation below the slowest speed");
+            ok(setRelativePlaySpeed(h, -0.5f), "-0.5");
+
+            // A bad value changes nothing.
+            for (float bad : {NAN, INFINITY, -INFINITY})
+                EXPECT(setRelativePlaySpeed(h, bad) ==
+                           PlayerErrors::invalidParameter,
+                       "speed %g", bad);
+            speedIs(h, -0.5f, "a speed that is not a number");
+            EXPECT(setRelativePlaySpeed(0x0BAD0BAD, 1.0f) ==
+                           PlayerErrors::soundHandleNotFound &&
+                       setReverse(0x0BAD0BAD, true) ==
+                           PlayerErrors::soundHandleNotFound,
+                   "a handle of nothing");
+
+            // The fades that turn, while it plays: through the slowest speed.
+            ok(setRelativePlaySpeed(h, 1.0f), "1");
+            ok(setPause(h, 0), "setPause");
+            mix(static_cast<unsigned int>(0.3 * kRate));
+            ok(fadeRelativePlaySpeed(h, -1.0f, 0.2f), "a fade that turns");
+            const double before = getPosition(h);
+            mix(static_cast<unsigned int>(0.3 * kRate));
+            speedIs(h, -1.0f, "a fade that turned");
+            // Up by 0.05 s and down by as much, and 0.1 s back. The position
+            // is that of the end of the ring, and the fade starts at what is
+            // read from it: it had gone forwards since then. The speed
+            // changes once a quantum.
+            const double back = 0.1 + 2.0 * renderAhead / kRate;
+            EXPECT(std::fabs(before - back - getPosition(h)) <
+                       1.5 * kQuantum / kRate,
+                   "a fade that turned goes from %g to %g", before,
+                   getPosition(h));
+            ok(oscillateRelativePlaySpeed(h, 1.0f, -1.0f, 0.1f),
+               "an oscillation that turns");
+            bool forwards = false;
+            bool backwards = false;
+            for (int i = 0; i < 40; ++i) {
+                mix(kQuantum);
+                const float speed = getRelativePlaySpeed(h);
+                forwards |= speed > 0.5f;
+                backwards |= speed < -0.5f;
+                EXPECT(std::fabs(speed) >= 0.05f && std::fabs(speed) <= 1.001f,
+                       "an oscillation gets to %g", speed);
+            }
+            EXPECT(forwards && backwards, "an oscillation does not turn");
+
+            // A sound that cannot: it is left as it was, and in a group the
+            // others are not.
+            const unsigned int other = paused(disk);
+            ok(setRelativePlaySpeed(other, 2.0f), "2, on disk");
+            const PlayerErrors errors[] = {
+                setRelativePlaySpeed(other, -1.0f), setReverse(other, true),
+                fadeRelativePlaySpeed(other, -1.0f, 0.0f),
+                fadeRelativePlaySpeed(other, -1.0f, 0.1f),
+                oscillateRelativePlaySpeed(other, 1.0f, -1.0f, 0.1f),
+                oscillateRelativePlaySpeed(other, -1.0f, 1.0f, 0.1f)};
+            for (PlayerErrors error : errors)
+                EXPECT(error == PlayerErrors::notImplemented,
+                       "a sound on disk: %d", error);
+            speedIs(other, 2.0f, "a sound on disk");
+            stop(h);
+            h = paused(wav);
+            const unsigned int group = createVoiceGroup();
+            addVoiceToGroup(group, other);
+            addVoiceToGroup(group, h);
+            EXPECT(setReverse(group, true) == PlayerErrors::notImplemented,
+                   "a group with one on disk");
+            speedIs(other, 2.0f, "one on disk in a group");
+            speedIs(h, -1.0f, "one in memory in the same group");
+            destroyVoiceGroup(group);
+            stop(other);
+
+            // A voice that keeps its pitch, and the other way round.
+            ok(setReverse(h, false), "forwards");
+            ok(setPreservePitch(h, true, PRESERVE_PITCH_SPEECH), "the pitch");
+            EXPECT(setReverse(h, true) == PlayerErrors::notImplemented,
+                   "a voice that keeps its pitch turns");
+            ok(setPreservePitch(h, false, PRESERVE_PITCH_SPEECH), "the pitch");
+            ok(setReverse(h, true), "backwards");
+            EXPECT(setPreservePitch(h, true, PRESERVE_PITCH_SPEECH) ==
+                       PlayerErrors::notImplemented,
+                   "a voice that plays backwards keeps its pitch");
+            stop(h);
+        });
+    }
+
+    // The voices that a turn makes go on, and the ones it does not.
+    withEngine(0, [] {
+        const std::vector<float> sound = ramp(6000, 1);
+        const auto waiting = [&](unsigned int &hash) {
+            hash = newStream(kPreserved, 0.05, kRate, 1);
+            deliverFrames(hash, sound, 1, 0, 3000);
+            const unsigned int h = playStream(hash);
+            mix(4000);
+            EXPECT(getPause(h), "it does not wait for data");
+            return h;
+        };
+        const auto goesOn = [](unsigned int h, const char *what) {
+            EXPECT(!getPause(h), "%s: it still waits", what);
+            const double at = getPosition(h);
+            mix(kQuantum);
+            EXPECT(getPosition(h) < at, "%s: it does not go back", what);
+        };
+        unsigned int hash = 0;
+        unsigned int h = waiting(hash);
+        EXPECT(setRelativePlaySpeed(h, 0.5f) == PlayerErrors::noError &&
+                   getPause(h),
+               "a new speed forwards ends the wait");
+        setRelativePlaySpeed(h, -1.0f);
+        goesOn(h, "a negative speed");
+        disposeSound(hash);
+        h = waiting(hash);
+        fadeRelativePlaySpeed(h, -1.0f, 0.0f);
+        goesOn(h, "a fade without a time");
+        disposeSound(hash);
+        h = waiting(hash);
+        oscillateRelativePlaySpeed(h, 1.0f, -1.0f, 0.0f);
+        goesOn(h, "an oscillation without a time");
+        disposeSound(hash);
+        unsigned int hash2 = 0;
+        h = waiting(hash);
+        const unsigned int h2 = waiting(hash2);
+        const unsigned int group = createVoiceGroup();
+        addVoiceToGroup(group, h);
+        addVoiceToGroup(group, h2);
+        setReverse(group, true);
+        goesOn(h, "the first of a group");
+        goesOn(h2, "the second of a group");
+        destroyVoiceGroup(group);
+        disposeSound(hash);
+        disposeSound(hash2);
+
+        // Paused by the user, or at the time they asked for, it stays so.
+        h = waiting(hash);
+        setPause(h, 1);
+        setReverse(h, true);
+        EXPECT(getPause(h), "a turn ends a pause of the user");
+        disposeSound(hash);
+        hash = streamRamp(6000);
+        h = playStream(hash);
+        schedulePause(h, 0.02f);
+        mix(3000);
+        EXPECT(getPause(h), "schedulePause");
+        setReverse(h, true);
+        EXPECT(getPause(h), "a turn ends a pause that was scheduled");
+        disposeSound(hash);
+    });
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -662,6 +1187,8 @@ int main(int argc, char **argv) {
     if (want("arriving")) arriving();
     if (want("refused")) refused();
     if (want("format")) format();
+    if (want("plays")) plays();
+    if (want("speeds")) speeds();
     std::printf("\n%d assertions, %d failures\n", gAssertions, gFailures);
     return gFailures == 0 ? 0 : 1;
 }

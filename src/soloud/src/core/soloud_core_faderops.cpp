@@ -989,18 +989,24 @@ namespace SoLoud
 
 	result Soloud::oscillateRelativePlaySpeed(handle aVoiceHandle, float aFrom, float aTo, time aTime)
 	{
+		// ###### flutter_soloud local patch (reverse) ######
+		// An end at 0 is the slowest speed in the direction of the other.
+		const float slowest = aFrom < 0 || aTo < 0
+			? -AudioSourceInstance::MIN_PLAY_SPEED : AudioSourceInstance::MIN_PLAY_SPEED;
+		if (aFrom == 0 && aTo != 0)
+			aFrom = slowest;
+		else if (aTo == 0 && aFrom != 0)
+			aTo = slowest;
 		if (aTime <= 0 || aTo == aFrom)
 			return setRelativePlaySpeed(aVoiceHandle, aTo);
 
-		// ###### flutter_soloud local patch (reverse) ######
-		// An end at 0 is the slowest speed in the direction of the other.
 		result retVal = SO_NO_ERROR;
 		FOR_ALL_VOICES_PRE
 		float from = aFrom;
 		float to = aTo;
-		result checked = checkSpeed_internal(ch, from, aTo < 0);
+		result checked = checkSpeed_internal(ch, from, false);
 		if (checked == SO_NO_ERROR)
-			checked = checkSpeed_internal(ch, to, aFrom < 0);
+			checked = checkSpeed_internal(ch, to, false);
 		if (checked != SO_NO_ERROR)
 		{
 			retVal = checked;

@@ -1893,15 +1893,7 @@ void Player::applyPauseState(unsigned int handle, bool pause, bool isUserAction,
         // the array is stable, then use the same pause bookkeeping as for
         // individual handles without nesting the audio mutex.
         SoLoud::handle members[VOICE_COUNT];
-        unsigned int count = 0;
-        soloud.lockAudioMutex_internal();
-        auto *group = soloud.voiceGroupHandleToArray_internal(handle);
-        while (group && count < VOICE_COUNT && group[count])
-        {
-            members[count] = group[count];
-            ++count;
-        }
-        soloud.unlockAudioMutex_internal();
+        const unsigned int count = voicesOf(handle, members);
         for (unsigned int i = 0; i < count; ++i)
             recordPause(members[i], findByHandle(members[i]));
     }
@@ -2746,24 +2738,85 @@ bool Player::getPauseLocked(unsigned int handle)
     return soloud.getPauseLocked(handle);
 }
 
-// The lowest relative play speed: setRelativePlaySpeed(), the speed fades and
-// oscillations, and every play for its scale raise a lower one, 0 and negative
-// ones included, to it (playSpeed()).
-static constexpr float kMinPlaySpeed = 0.05f;
+// The slowest relative play speed, forwards and, with its sign, backwards:
+// setRelativePlaySpeed(), the speed fades and oscillations, and every play for
+// its scale raise a slower one to it (playSpeed(), playScale()).
+static constexpr float kMinPlaySpeed = SoLoud::AudioSourceInstance::MIN_PLAY_SPEED;
 
-// A relative play speed raised to kMinPlaySpeed when it is lower. A play
-// raises its scale before it repeats the sound with it (repeatEvery) or gives
-// it to the engine. A fade raises its end and an oscillation both its ends: a
-// fade goes from the voice's speed to its end, and an oscillation moves
-// between its ends, so neither goes below kMinPlaySpeed.
+// A relative play speed raised to kMinPlaySpeed, in the direction of its
+// sign, when it is slower. 0 has no direction and stays: the engine makes it
+// the slowest speed in the one the voice has. A fade raises its end and an
+// oscillation both its ends: a fade goes from the voice's speed to its end,
+// and an oscillation moves between its ends, so neither goes slower than
+// kMinPlaySpeed (through 0, to the other direction, the engine sees to it).
 static float playSpeed(float speed)
 {
-    return speed >= kMinPlaySpeed ? speed : kMinPlaySpeed;
+    if (speed == 0)
+        return speed;
+    return speed < 0 ? std::min(speed, -kMinPlaySpeed)
+                     : std::max(speed, kMinPlaySpeed);
 }
 
-void Player::setRelativePlaySpeed(unsigned int handle, float speed)
+// playSpeed() for the scale of a play, which raises it before it repeats the
+// sound with it (repeatEvery) or gives it to the engine. A voice that has not
+// started has no direction: 0 is forwards.
+static float playScale(float scale)
 {
-    soloud.setRelativePlaySpeed(handle, playSpeed(speed));
+    return scale == 0 ? kMinPlaySpeed : playSpeed(scale);
+}
+
+PlayerErrors Player::setRelativePlaySpeed(unsigned int handle, float speed)
+{
+    const PlayerErrors error =
+        fromSoLoudError(soloud.setRelativePlaySpeed(handle, playSpeed(speed)));
+    resumeReversed(handle);
+    return error;
+}
+
+PlayerErrors Player::setReverse(unsigned int handle, bool reverse)
+{
+    const PlayerErrors error = fromSoLoudError(soloud.setReverse(handle, reverse));
+    resumeReversed(handle);
+    return error;
+}
+
+unsigned int Player::voicesOf(SoLoud::handle handle,
+                              SoLoud::handle (&voices)[VOICE_COUNT])
+{
+    if (!soloud.isVoiceGroup(handle))
+    {
+        voices[0] = handle;
+        return 1;
+    }
+    unsigned int count = 0;
+    soloud.lockAudioMutex_internal();
+    const auto *group = soloud.voiceGroupHandleToArray_internal(handle);
+    while (group && count < VOICE_COUNT && group[count])
+    {
+        voices[count] = group[count];
+        ++count;
+    }
+    soloud.unlockAudioMutex_internal();
+    return count;
+}
+
+void Player::resumeReversed(SoLoud::handle handle)
+{
+    SoLoud::handle voices[VOICE_COUNT];
+    const unsigned int count = voicesOf(handle, voices);
+    for (unsigned int i = 0; i < count; ++i)
+    {
+        if (!soloud.getReverse(voices[i]))
+            continue;
+        const SoundUse sound = useSoundByHandle(voices[i]);
+        if (sound == nullptr || sound->soundType != SoundType::TYPE_BUFFER_STREAM)
+            continue;
+        auto *stream = static_cast<SoLoud::BufferStream *>(sound->sound.get());
+        // With all its data here no voice waits for any, and the check would
+        // resume one that schedulePause() has paused.
+        if (!stream->dataIsEnded)
+            stream->checkBuffering(0);
+    }
 }
 
 float Player::getRelativePlaySpeed(unsigned int handle)
@@ -2971,7 +3024,7 @@ PlayerErrors Player::play(
         *preservesPitch = false;
     if (!validPreservePitch(preservePitch))
         return PlayerErrors::invalidParameter;
-    scale = playSpeed(scale);
+    scale = playScale(scale);
 
     // With the render-ahead ring, a voice that starts now goes through
     // playScheduled() at time 0, which clamps to the playhead: it inserts,
@@ -3012,6 +3065,13 @@ PlayerErrors Player::play(
     const PlayerErrors fileError = checkStreamedFile(*sound);
     if (fileError != PlayerErrors::noError)
         return fileError;
+
+    // Refused here, before a voice of this sound is given up to make room for
+    // one that would not start.
+    const PlayerErrors reverseError =
+        checkReverse(*sound, scale, 0.0, preservePitch);
+    if (reverseError != PlayerErrors::noError)
+        return reverseError;
 
     // Check if playing this sound will exceed the maximum number of voice counts. If true, then
     // check if [soudHash] has other instances playing. If true remove the first and play the new one.
@@ -3057,7 +3117,7 @@ PlayerErrors Player::play(
 
     if (scale != 1.0f)
     {
-        setRelativePlaySpeed(newHandle, scale);
+        soloud.setRelativePlaySpeed(newHandle, fabsf(scale));
     }
 
     if (looping)
@@ -3083,6 +3143,18 @@ PlayerErrors Player::play(
             setLoopEndPoint(newHandle, loopingEndAt);
         }
         setLooping(newHandle, true);
+    }
+
+    // With its loop set: it starts from the end of the sound, or of the loop
+    // region.
+    if (scale < 0)
+    {
+        const PlayerErrors error = fromSoLoudError(soloud.startReversed(newHandle));
+        if (error != PlayerErrors::noError)
+        {
+            soloud.stop(newHandle);
+            return error;
+        }
     }
 
     // The voice is still paused: it starts from silence and fades in when
@@ -3111,6 +3183,16 @@ PlayerErrors Player::play(
         resumeEngine();
 
     return PlayerErrors::noError;
+}
+
+PlayerErrors Player::checkReverse(ActiveSound &sound, float scale,
+                                  double repeatEvery, int preservePitch)
+{
+    if (!(scale < 0))
+        return PlayerErrors::noError;
+    if (repeatEvery != 0.0 || preservePitch != PRESERVE_PITCH_OFF)
+        return PlayerErrors::notImplemented;
+    return fromSoLoudError(sound.sound->checkReverse());
 }
 
 PlayerErrors Player::checkRepeat(ActiveSound &sound, double repeatEvery,
@@ -3151,7 +3233,7 @@ PlayerErrors Player::playClocked(
         *preservesPitch = false;
     if (!validPreservePitch(preservePitch))
         return PlayerErrors::invalidParameter;
-    scale = playSpeed(scale);
+    scale = playScale(scale);
 
     // Pinned: a disposal on another thread waits for this play to be done
     // with the sound (see registerVoice()).
@@ -3172,8 +3254,12 @@ PlayerErrors Player::playClocked(
     if (fileError != PlayerErrors::noError)
         return fileError;
 
-    // A repetition is refused here, before a voice of this sound is given up
-    // to make room for one that would not start.
+    // Refused here, before a voice of this sound is given up to make room for
+    // one that would not start.
+    const PlayerErrors reverseError =
+        checkReverse(*sound, scale, repeatEvery, preservePitch);
+    if (reverseError != PlayerErrors::noError)
+        return reverseError;
     if (repeatEvery != 0.0)
     {
         const PlayerErrors repeatError = checkRepeat(*sound, repeatEvery, scale);
@@ -3303,7 +3389,7 @@ PlayerErrors Player::playScheduled(
         *preservesPitch = false;
     if (!validPreservePitch(preservePitch))
         return PlayerErrors::invalidParameter;
-    scale = playSpeed(scale);
+    scale = playScale(scale);
 
     // Pinned: a disposal on another thread waits for this play to be done
     // with the sound (see registerVoice()).
@@ -3324,8 +3410,12 @@ PlayerErrors Player::playScheduled(
     if (fileError != PlayerErrors::noError)
         return fileError;
 
-    // A repetition is refused here, before a voice of this sound is given up
-    // to make room for one that would not start.
+    // Refused here, before a voice of this sound is given up to make room for
+    // one that would not start.
+    const PlayerErrors reverseError =
+        checkReverse(*sound, scale, repeatEvery, preservePitch);
+    if (reverseError != PlayerErrors::noError)
+        return reverseError;
     if (repeatEvery != 0.0)
     {
         const PlayerErrors repeatError = checkRepeat(*sound, repeatEvery, scale);
@@ -4248,9 +4338,13 @@ void Player::fadePan(SoLoud::handle handle, float to, float time)
     soloud.fadePan(handle, to, time);
 }
 
-void Player::fadeRelativePlaySpeed(SoLoud::handle handle, float to, float time)
+PlayerErrors Player::fadeRelativePlaySpeed(SoLoud::handle handle, float to, float time)
 {
-    soloud.fadeRelativePlaySpeed(handle, playSpeed(to), time);
+    const PlayerErrors error =
+        fromSoLoudError(soloud.fadeRelativePlaySpeed(handle, playSpeed(to), time));
+    // Without a time it is set at once.
+    resumeReversed(handle);
+    return error;
 }
 
 void Player::schedulePause(SoLoud::handle handle, float time)
@@ -4273,9 +4367,13 @@ void Player::oscillatePan(SoLoud::handle handle, float from, float to, float tim
     soloud.oscillatePan(handle, from, to, time);
 }
 
-void Player::oscillateRelativePlaySpeed(SoLoud::handle handle, float from, float to, float time)
+PlayerErrors Player::oscillateRelativePlaySpeed(SoLoud::handle handle, float from, float to, float time)
 {
-    soloud.oscillateRelativePlaySpeed(handle, playSpeed(from), playSpeed(to), time);
+    const PlayerErrors error = fromSoLoudError(
+        soloud.oscillateRelativePlaySpeed(handle, playSpeed(from), playSpeed(to), time));
+    // Without a time it is set at once.
+    resumeReversed(handle);
+    return error;
 }
 
 void Player::oscillateGlobalVolume(float from, float to, float time)
@@ -4340,7 +4438,7 @@ PlayerErrors Player::play3d(
         *preservesPitch = false;
     if (!validPreservePitch(preservePitch))
         return PlayerErrors::invalidParameter;
-    scale = playSpeed(scale);
+    scale = playScale(scale);
 
     // As in play(): with the render-ahead ring, a voice that starts now goes
     // through play3dScheduled() at time 0, so it is placed at the playhead.
@@ -4376,6 +4474,13 @@ PlayerErrors Player::play3d(
     const PlayerErrors fileError = checkStreamedFile(*sound);
     if (fileError != PlayerErrors::noError)
         return fileError;
+
+    // Refused here, before a voice of this sound is given up to make room for
+    // one that would not start.
+    const PlayerErrors reverseError =
+        checkReverse(*sound, scale, 0.0, preservePitch);
+    if (reverseError != PlayerErrors::noError)
+        return reverseError;
 
     // Check if by playing this sound will exceed the maximum number of voice count. If true, then
     // check if [soudHash] has other instances playing. If true remove the first and play the new one.
@@ -4429,7 +4534,7 @@ PlayerErrors Player::play3d(
 
     if (scale != 1.0f)
     {
-        setRelativePlaySpeed(newHandle, scale);
+        soloud.setRelativePlaySpeed(newHandle, fabsf(scale));
     }
 
     if (looping)
@@ -4455,6 +4560,18 @@ PlayerErrors Player::play3d(
             setLoopEndPoint(newHandle, loopingEndAt);
         }
         setLooping(newHandle, true);
+    }
+
+    // With its loop set: it starts from the end of the sound, or of the loop
+    // region.
+    if (scale < 0)
+    {
+        const PlayerErrors error = fromSoLoudError(soloud.startReversed(newHandle));
+        if (error != PlayerErrors::noError)
+        {
+            soloud.stop(newHandle);
+            return error;
+        }
     }
 
     // The voice is still paused: it starts from silence and fades in when
@@ -4512,7 +4629,7 @@ PlayerErrors Player::play3dClocked(
         *preservesPitch = false;
     if (!validPreservePitch(preservePitch))
         return PlayerErrors::invalidParameter;
-    scale = playSpeed(scale);
+    scale = playScale(scale);
 
     // Pinned: a disposal on another thread waits for this play to be done
     // with the sound (see registerVoice()).
@@ -4532,8 +4649,12 @@ PlayerErrors Player::play3dClocked(
     if (fileError != PlayerErrors::noError)
         return fileError;
 
-    // A repetition is refused here, before a voice of this sound is given up
-    // to make room for one that would not start.
+    // Refused here, before a voice of this sound is given up to make room for
+    // one that would not start.
+    const PlayerErrors reverseError =
+        checkReverse(*sound, scale, repeatEvery, preservePitch);
+    if (reverseError != PlayerErrors::noError)
+        return reverseError;
     if (repeatEvery != 0.0)
     {
         const PlayerErrors repeatError = checkRepeat(*sound, repeatEvery, scale);
@@ -4647,7 +4768,7 @@ PlayerErrors Player::play3dScheduled(
         *preservesPitch = false;
     if (!validPreservePitch(preservePitch))
         return PlayerErrors::invalidParameter;
-    scale = playSpeed(scale);
+    scale = playScale(scale);
 
     // Pinned: a disposal on another thread waits for this play to be done
     // with the sound (see registerVoice()).
@@ -4667,8 +4788,12 @@ PlayerErrors Player::play3dScheduled(
     if (fileError != PlayerErrors::noError)
         return fileError;
 
-    // A repetition is refused here, before a voice of this sound is given up
-    // to make room for one that would not start.
+    // Refused here, before a voice of this sound is given up to make room for
+    // one that would not start.
+    const PlayerErrors reverseError =
+        checkReverse(*sound, scale, repeatEvery, preservePitch);
+    if (reverseError != PlayerErrors::noError)
+        return reverseError;
     if (repeatEvery != 0.0)
     {
         const PlayerErrors repeatError = checkRepeat(*sound, repeatEvery, scale);

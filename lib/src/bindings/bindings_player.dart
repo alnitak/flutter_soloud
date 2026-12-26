@@ -651,7 +651,9 @@ abstract class FlutterSoLoud {
   bool getPause(SoundHandle handle);
 
   /// Set a sound's relative play speed.
-  /// A speed below 0.05, 0 and negative values included, is raised to 0.05.
+  /// A negative speed plays the sound backwards from where it is, at that
+  /// speed. A speed slower than 0.05 in either direction is raised to 0.05,
+  /// and 0 is 0.05 in the direction the sound has.
   /// Change the relative play speed of a sample. This changes the effective
   /// sample rate while leaving the base sample rate alone.
   ///
@@ -660,12 +662,23 @@ abstract class FlutterSoLoud {
   /// memory and more processing power. Playing at a slower sample
   /// rate is cheaper.
   ///
-  /// [handle] the sound handle.
+  /// [handle] the sound handle; a voice group applies it to each sound.
   /// [speed] the new speed.
+  /// Returns [PlayerErrors.noError], [PlayerErrors.backendNotInited],
+  /// [PlayerErrors.soundHandleNotFound], [PlayerErrors.invalidParameter] for
+  /// a speed that is not finite or [PlayerErrors.notImplemented], with the
+  /// sound left as it is, for a negative speed on a sound that cannot play
+  /// backwards: its audio is not held decoded in memory, it repeats or it
+  /// keeps its pitch.
   @mustBeOverridden
-  void setRelativePlaySpeed(SoundHandle handle, double speed);
+  PlayerErrors setRelativePlaySpeed(SoundHandle handle, double speed);
 
-  /// Return the current play speed.
+  /// Plays a sound backwards, or forwards again, from where it is and at the
+  /// speed it has. Returns the errors of [setRelativePlaySpeed].
+  @mustBeOverridden
+  PlayerErrors setReverse(SoundHandle handle, bool reverse);
+
+  /// Return the current play speed: negative when the sound plays backwards.
   ///
   /// [handle] the sound handle.
   @mustBeOverridden
