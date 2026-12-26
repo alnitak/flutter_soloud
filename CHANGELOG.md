@@ -14,6 +14,7 @@
 - **Oscillations from a higher to a lower value**: `oscillateVolume`, `oscillatePan`, `oscillateRelativePlaySpeed`, `oscillateGlobalVolume` and `oscillateFilterParameter` now stay between the two values. Before, from 1 to 0 moved between 1 and 2, so a volume became twice as loud.
 - **`schedulePause` on a stream**: the sound now stays paused when more data arrives, and the pause also comes when the stream has had to wait for data before it. Before, the next data resumed the sound, and a wait for data cancelled the pause.
 - **`setPause` with a `fade`** now cancels a pause set with `schedulePause`, as it does without the `fade`.
+- **Buffer streams with `BufferingType.released`** play the end of their data whole. Before, when the buffer was full while the last data was still being decoded, parts of it were skipped.
 - **`repeatEvery` on a buffer stream**: a sound started right after `setDataIsEnded` now repeats whole. Before, with compressed data, every repetition could be cut short, because the end of the sound was still being decoded.
 - **`getPosition` of a looping sound** stays with what is heard when the loop restarts. Before, it could be up to 50 ms behind after the first restart, 100 ms at double speed.
 - **`getPosition` with `PreservePitchMode.speech`** no longer drifts from what is heard when the speed changes often, or `setPreservePitch` is turned off and on again. Before, each change could add some milliseconds: up to 80 ms after 20 of them.

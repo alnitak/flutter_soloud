@@ -49,6 +49,10 @@
 //                 still has most of the sound to decode. Once it has decoded
 //                 it, a pass must play the whole sound, also the last one of a
 //                 voice that was told to stop repeating meanwhile.
+//   released-drain
+//                 The input ends with more in the decoder than a RELEASED
+//                 buffer has room for. The decode thread must wait for the
+//                 room the voice makes, and the voice play all of it.
 //
 // A scenario that deadlocks cannot be cleaned up after: the run then prints
 // its counts and exits with failure.
@@ -600,6 +604,55 @@ void fullPreservedDrain() {
     disposeSound(hash);
 }
 
+/// The input ends with more pending in the decoder than a released buffer has
+/// room for. It frees room as it plays, so the drain waits for it: what it
+/// has decoded and has no room for yet must play too, with nothing skipped.
+void fullReleasedDrain() {
+    std::printf("released-drain: the input ends with more pending than a "
+                "released buffer holds\n");
+    unsigned int hash = 0;
+    // Two and a half of the decoder's blocks of 0.1 s.
+    const unsigned int capacity = kSampleRate * kChannels * sizeof(float) / 4;
+    EXPECT(setBufferStream(&hash, capacity, kReleased, 0.05, kSampleRate,
+                           kChannels, kAuto, onBuffering, nullptr) == noError,
+           "stream setup");
+    ActiveSound *sound = player->findByHash(hash);
+    if (sound == nullptr) {
+        EXPECT(false, "no stream to give the decoder to");
+        return;
+    }
+    static_cast<SoLoud::BufferStream *>(sound->sound.get())
+        ->streamDecoder->useWrapperForTest(std::make_unique<PlentifulDecoder>(9));
+    const std::vector<unsigned char> bytes(8192, 0x55);
+    EXPECT(addAudioDataStream(hash, bytes.data(), bytes.size()) == noError,
+           "delivery");
+
+    // The test is the only mixer (see repeatDuringDecode()).
+    SoLoud::Soloud &soloud = player->soloud;
+    soloud.mEngineReady.store(0);
+    const auto voice = playVoice(hash);
+    EXPECT(voice != 0, "play");
+    EXPECT(stopAudioDevice(1) == noError, "device stop");
+    EXPECT(setDataIsEnded(hash) == noError, "ending the input");
+
+    // At the pace of a device: the drain looks for room every 20 ms.
+    constexpr unsigned int kBlock = 512;
+    std::vector<float> out(kBlock * kChannels);
+    unsigned int heard = 0;
+    for (int i = 0; i < 400 && getIsValidVoiceHandle(voice); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(11));
+        soloud.mix(out.data(), kBlock);
+        for (unsigned int j = 0; j < kBlock; ++j)
+            if (std::fabs(out[j * kChannels]) > 1e-5f) ++heard;
+    }
+    EXPECT(!getIsValidVoiceHandle(voice), "the voice should have ended");
+    EXPECT(std::fabs(static_cast<double>(heard) / kSampleRate - 1.0) < 0.02,
+           "1 s of audio was decoded, %.3f s of it played",
+           static_cast<double>(heard) / kSampleRate);
+    disposeSound(hash);
+    soloud.mEngineReady.store(1);
+}
+
 /// The decode thread parks right before a buffering check that will unpause
 /// a voice, while a reset of the stream holds sounds_mutex and waits for the
 /// thread to stop. The check pauses and unpauses voices through the Player,
@@ -1085,6 +1138,7 @@ int main(int argc, char **argv) {
     if (want("end-during-decode")) endDuringDecode();
     if (want("stuck-decoder")) stuckDecoder();
     if (want("full-drain")) fullPreservedDrain();
+    if (want("released-drain")) fullReleasedDrain();
     if (want("play-during-delivery")) playDuringDelivery();
     if (want("repeat-during-decode"))
         for (bool stops : {false, true}) repeatDuringDecode(stops);

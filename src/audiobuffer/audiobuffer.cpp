@@ -827,7 +827,35 @@ void BufferStream::setDataIsEnded() {
   // so Flutter's main UI thread is NEVER blocked!
   if (mDecodePending) {
     stopBackgroundDecode();
-    auto drain = [this]() {
+    // Adds what a pass has decoded. Returns false when the drain ends there.
+    auto add = [this](const std::vector<float> &decoded) {
+      size_t added = 0;
+      while (true) {
+        bool allDataAdded = false;
+        size_t written = 0;
+        {
+          std::lock_guard<std::recursive_mutex> lock(mBuffer.bufferMutex);
+          written = mBuffer.addData(BufferType::PCM_F32LE,
+                                    decoded.data() + added,
+                                    decoded.size() - added, &allDataAdded);
+        }
+        added += written;
+        SOLOUD_TEST_BARRIER(bufferStreamBackgroundDecoded);
+        if (written > 0 &&
+            !checkBufferingAndCountFromDecodeThread(written * sizeof(float)))
+          return false;
+        if (allDataAdded) return true;
+        // A preserved buffer keeps what it holds: playing it frees no room,
+        // and what is left to decode would only be dropped while the voices
+        // wait for this drain to end.
+        if (mBuffer.bufferingType == BufferingType::PRESERVED) return false;
+        // Buffer capacity reached; the rest waits for playback to read and
+        // free space.
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        if (mIsDestroyed.load() || mStopBackgroundDecode.load()) return false;
+      }
+    };
+    auto drain = [this, add]() {
       // The voices wait for this drain to end (mDecodePending), so it gives
       // up on a decoder that fails, or that keeps reporting pending data
       // and yields none for this many passes in a row: 500 waits of 2 ms,
@@ -845,27 +873,8 @@ void BufferStream::setDataIsEnded() {
 
         if (!decoded.empty()) {
           emptyPasses = 0;
-          bool allDataAdded = false;
-          size_t bytesWritten = 0;
-          {
-            std::lock_guard<std::recursive_mutex> lock(mBuffer.bufferMutex);
-            bytesWritten = mBuffer.addData(BufferType::PCM_F32LE, decoded.data(),
-                                           decoded.size(), &allDataAdded) *
-                           sizeof(float);
-          }
-          SOLOUD_TEST_BARRIER(bufferStreamBackgroundDecoded);
-          if (!checkBufferingAndCountFromDecodeThread(bytesWritten))
+          if (!add(decoded))
             break;
-
-          if (!allDataAdded) {
-            // A preserved buffer keeps what it holds: playing it frees no
-            // room, and what is left to decode would only be dropped while
-            // the voices wait for this drain to end.
-            if (mBuffer.bufferingType == BufferingType::PRESERVED)
-              break;
-            // Buffer capacity reached; wait for playback to read and free space
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
-          }
         }
         // What a failing decoder returned with its error still plays.
         if (error != DecoderError::NoError)
