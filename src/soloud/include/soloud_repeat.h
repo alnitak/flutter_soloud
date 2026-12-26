@@ -37,7 +37,8 @@ namespace SoLoud
 		unsigned long long mPos;
 		// No pass starts at or after mStop, and the voice has ended at mEnd,
 		// where the last pass ends (see stop()). Both are positions on this
-		// timeline, set once, and are not part of a source snapshot: a
+		// timeline, set once (mEnd moves on only with a sound that still
+		// grows, see setLength()), and are not part of a source snapshot: a
 		// rollback of the render-ahead ring mixes the same passes again.
 		unsigned long long mStop;
 		unsigned long long mEnd;
@@ -82,6 +83,15 @@ namespace SoLoud
 			if (!isRepeating() || mStop != NEVER)
 				return;
 			mStop = mPos;
+			setLength(aLength);
+		}
+
+		// The sound has grown to aLength frames since stop(), whose last pass
+		// ends later then. Nothing before a stop.
+		void setLength(unsigned long long aLength)
+		{
+			if (mStop == NEVER)
+				return;
 			if (mStop == 0)
 			{
 				// Not even the first pass has started.

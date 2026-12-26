@@ -81,9 +81,13 @@ private:
                                 unsigned int aBufferSize);
   // ###### flutter_soloud local patch (repeating voice) ######
   SoLoud::RepeatTimeline mRepeat;
-  /// The frames of the sound when the repetition started, which every pass
-  /// lasts: data decoded after that is not played.
+  /// The frames of the sound, which every pass lasts: those there when the
+  /// repetition started, and those decoded since while mRepeatDecoding.
   unsigned long long mRepeatLength{0};
+  /// The repetition started before the last data was all decoded
+  /// (BufferStream::mDecodePending), and it was not yet when the mixer last
+  /// read the sound.
+  bool mRepeatDecoding{false};
   unsigned int getRepeatedAudio(float *aBuffer, unsigned int aSamplesToRead,
                                 unsigned int aBufferSize);
 

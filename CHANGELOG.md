@@ -14,6 +14,7 @@
 - **Oscillations from a higher to a lower value**: `oscillateVolume`, `oscillatePan`, `oscillateRelativePlaySpeed`, `oscillateGlobalVolume` and `oscillateFilterParameter` now stay between the two values. Before, from 1 to 0 moved between 1 and 2, so a volume became twice as loud.
 - **`schedulePause` on a stream**: the sound now stays paused when more data arrives, and the pause also comes when the stream has had to wait for data before it. Before, the next data resumed the sound, and a wait for data cancelled the pause.
 - **`setPause` with a `fade`** now cancels a pause set with `schedulePause`, as it does without the `fade`.
+- **`repeatEvery` on a buffer stream**: a sound started right after `setDataIsEnded` now repeats whole. Before, with compressed data, every repetition could be cut short, because the end of the sound was still being decoded.
 
 ## 5.6.1 (19 Dec 2026)
 

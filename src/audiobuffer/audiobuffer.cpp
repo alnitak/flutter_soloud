@@ -187,6 +187,8 @@ result BufferStreamInstance::setRepeat(SoLoud::time aEvery) {
   // ###### flutter_soloud local patch (reverse) ######
   if (mReverse)
     return NOT_IMPLEMENTED;
+  // Read before the length: when it is not set, that is the whole sound.
+  const bool decoding = mParent->mDecodePending;
   float samplerate = 0;
   unsigned int channels = 0;
   unsigned long long frames = 0;
@@ -204,6 +206,7 @@ result BufferStreamInstance::setRepeat(SoLoud::time aEvery) {
   mRepeat.mPeriod = period;
   mRepeat.mPos = mOffset / channels;
   mRepeatLength = frames;
+  mRepeatDecoding = decoding;
   return SO_NO_ERROR;
 }
 
@@ -221,10 +224,23 @@ unsigned int BufferStreamInstance::getRepeatedAudio(float *aBuffer,
                                                     unsigned int aBufferSize) {
   clearPlanarBuffer(aBuffer, aSamplesToRead, aBufferSize, mChannels);
   const unsigned int channels = mChannels;
+  // Read before what the buffer holds, as in setRepeat().
+  const bool growing = mRepeatDecoding;
+  if (growing) mRepeatDecoding = mParent->mDecodePending;
   // The stream may hold less than when the repetition started (it was
   // reset): the passes keep their times and play what is there.
   const unsigned long long available =
       mParent->mBuffer.getFloatsBufferSize() / channels;
+  if (growing && available > mRepeatLength) {
+    // Not so long that more passes sound at once than a repetition may have
+    // (RepeatTimeline::periodFrames() refuses it to a sound that is all
+    // decoded).
+    const double most = mRepeat.mPeriod * SOLOUD_REPEAT_MAX_OVERLAP;
+    mRepeatLength = static_cast<double>(available) <= most
+                        ? available
+                        : static_cast<unsigned long long>(most);
+    mRepeat.setLength(mRepeatLength);
+  }
   const float *data =
       available == 0
           ? nullptr
@@ -569,9 +585,10 @@ bool BufferStreamInstance::hasEnded() {
   }
   // ###### flutter_soloud local patch (repeating voice) ######
   // A repeating voice plays until it is stopped, or, once told to start no
-  // further pass, until the last one has played.
+  // further pass, until the last one has played, which lasts as long as the
+  // sound does once it is all decoded.
   if (mRepeat.isRepeating()) {
-    return mRepeat.hasEnded();
+    return !mRepeatDecoding && mRepeat.hasEnded();
   }
   // ###### flutter_soloud local patch (reverse) ######
   // Backwards, the sound ends at its start, whether its data has all arrived

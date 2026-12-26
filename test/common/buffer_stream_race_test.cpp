@@ -44,6 +44,11 @@
 //                 length; a play() is made meanwhile. Once the delivery has
 //                 returned, the new voice must be playing, not paused to
 //                 buffer with nothing left to wake it.
+//   repeat-during-decode
+//                 A repeating voice starts while the decode thread, parked,
+//                 still has most of the sound to decode. Once it has decoded
+//                 it, a pass must play the whole sound, also the last one of a
+//                 voice that was told to stop repeating meanwhile.
 //
 // A scenario that deadlocks cannot be cleaned up after: the run then prints
 // its counts and exits with failure.
@@ -65,6 +70,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -933,6 +939,75 @@ void playDuringDelivery() {
     disposeSound(hash);
 }
 
+/// A voice with repeatEvery started right after setDataIsEnded(), with most
+/// of the sound still in the decoder. Its passes must play the whole sound
+/// once that is decoded, not what the buffer held when the voice started.
+/// With [stops] the voice is told to stop repeating before that: it ends
+/// with its first pass.
+void repeatDuringDecode(bool stops) {
+    std::printf("repeat-during-decode: a repeating voice started while the "
+                "end of its sound is decoded%s\n",
+                stops ? ", and told to stop repeating" : "");
+    unsigned int hash = 0;
+    EXPECT(setBufferStream(&hash, 64u << 20, kPreserved, 0, kSampleRate,
+                           kChannels, kAuto, onBuffering, nullptr) == noError,
+           "stream setup");
+    ActiveSound *sound = player->findByHash(hash);
+    if (sound == nullptr) {
+        EXPECT(false, "no stream to give the decoder to");
+        return;
+    }
+    // 0.1 s with the delivery, and 0.9 s once the input has ended.
+    static_cast<SoLoud::BufferStream *>(sound->sound.get())
+        ->streamDecoder->useWrapperForTest(std::make_unique<PlentifulDecoder>(9));
+    const std::vector<unsigned char> bytes(8192, 0x55);
+    EXPECT(addAudioDataStream(hash, bytes.data(), bytes.size()) == noError,
+           "delivery");
+
+    // The device mixes nothing while the engine is not marked ready (see
+    // Soloud::mEngineReady), which mix() does not look at: from here the test
+    // is the only mixer.
+    SoLoud::Soloud &soloud = player->soloud;
+    soloud.mEngineReady.store(0);
+    constexpr unsigned int kBlock = 512;
+    std::vector<float> out(kBlock * kChannels);
+    unsigned int mixed = 0, last = 0;
+    const auto mixBlock = [&] {
+        soloud.mix(out.data(), kBlock);
+        for (unsigned int i = 0; i < kBlock; ++i)
+            if (std::fabs(out[i * kChannels]) > 1e-4f) last = mixed + i + 1;
+        mixed += kBlock;
+    };
+
+    const auto barrier = DeviceBarrier::bufferStreamBackgroundDecoded;
+    soloud_test::armBarrier(barrier);
+    EXPECT(setDataIsEnded(hash) == noError, "ending the input");
+    if (!barrierReached(barrier, 3000)) deadlocked("no background chunk");
+    // The second pass starts after 10 s: the test hears the first one.
+    unsigned int voice = 0;
+    EXPECT(playRepeating(hash, false, 0.0, 0.0, 10.0, 0, 0.5f, 0.0f, 1.0f,
+                         &voice) == noError && voice != 0,
+           "a repeating play");
+    EXPECT(stopAudioDevice(1) == noError, "device stop");
+    mixBlock();
+    if (stops) stopRepeating(voice);
+    soloud_test::releaseBarrier(barrier);
+    for (int i = 0; i < 1000 && getLength(hash) < 0.99; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    const double length = getLength(hash);
+    EXPECT(length > 0.99, "the sound should last 1 s, it lasts %.3f s", length);
+
+    while (mixed < 2 * kSampleRate) mixBlock();
+    const double heard = static_cast<double>(last) / kSampleRate;
+    EXPECT(std::fabs(heard - length) < 0.03,
+           "a pass plays %.3f s of a sound of %.3f s", heard, length);
+    EXPECT((getIsValidVoiceHandle(voice) == 0) == stops, "the voice %s",
+           stops ? "should have ended" : "should still repeat");
+    stop(voice);
+    disposeSound(hash);
+    soloud.mEngineReady.store(1);
+}
+
 /// Stops [voice] from this thread while a delivery is parked at
 /// bufferingPauseTaken, holding the audio mutex: its end is queued, as the
 /// mixer queues one, and is dispatched on the delivery's thread as it
@@ -1011,6 +1086,8 @@ int main(int argc, char **argv) {
     if (want("stuck-decoder")) stuckDecoder();
     if (want("full-drain")) fullPreservedDrain();
     if (want("play-during-delivery")) playDuringDelivery();
+    if (want("repeat-during-decode"))
+        for (bool stops : {false, true}) repeatDuringDecode(stops);
     if (want("end-in-check")) endDuringCheck();
     if (want("stress")) stress();
 
