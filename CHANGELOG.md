@@ -12,6 +12,8 @@
 - fix(filters): clamp automated parameters in Limiter and Compressor. Thanks to @vefose #668
 - **Filter fades stay in range**: a filter parameter faded or oscillated past its range now stops at its limit. Before, it could make the sound very loud or distorted (a biquad with its resonance faded to 0), or even crash the app (a pitch shift faded far out of range). The parameters of a custom filter still go to the value you give.
 - **Oscillations from a higher to a lower value**: `oscillateVolume`, `oscillatePan`, `oscillateRelativePlaySpeed`, `oscillateGlobalVolume` and `oscillateFilterParameter` now stay between the two values. Before, from 1 to 0 moved between 1 and 2, so a volume became twice as loud.
+- **`schedulePause` on a stream**: the sound now stays paused when more data arrives, and the pause also comes when the stream has had to wait for data before it. Before, the next data resumed the sound, and a wait for data cancelled the pause.
+- **`setPause` with a `fade`** now cancels a pause set with `schedulePause`, as it does without the `fade`.
 
 ## 5.6.1 (19 Dec 2026)
 

@@ -425,9 +425,8 @@ unsigned int BufferStreamInstance::getAudio(float *aBuffer,
         // The mixer leaves the sound's handle list alone: sounds_mutex
         // guards it, and the mixer must not wait for that. The handle comes
         // from SoLoud's voice table instead, whose audio mutex it holds, and
-        // the list's user-paused flag, which a user pause can leave set on a
-        // voice unpaused through its group, is cleared by the next buffering
-        // check (BufferStream::takeBufferingPause()).
+        // the next buffering check notes the pause in the list
+        // (BufferStream::takeBufferingPause()).
         if (!pausing)
           mPausedForBuffering.store(true);
         mParent->callOnBufferingCallback(true, findOwnHandleLocked(),
@@ -1122,12 +1121,12 @@ void BufferStream::checkBufferingHoldingSoundsLock(
 
   for (const SoLoud::handle handle : handles) {
     if (!mThePlayer->isValidHandle(handle)) continue;
-    // Paused by the mixer for running out of data, so it was playing: a
-    // pause by the user no longer holds it.
+    // Paused by the mixer for running out of data.
     const bool pauseTaken = takeBufferingPause(handle);
     ActiveHandle *entry = entryOf(handle);
     if (entry == nullptr) continue; // Ended meanwhile.
-    if (pauseTaken) entry->isUserPaused = false;
+    if (pauseTaken) entry->isBufferingPaused = true;
+    const SoLoud::time pauseDueAt = entry->pauseDueAt;
 
     SOLOUD_TEST_BARRIER(bufferCheckReadingPosition);
     // Under the audio mutex, as the pause below: getPosition() returns the
@@ -1153,8 +1152,13 @@ void BufferStream::checkBufferingHoldingSoundsLock(
     // Nor does one that is scratched, wherever the finger takes it.
     const bool reversed = mThePlayer->soloud.getReverse(handle) ||
                           mThePlayer->soloud.isScratched(handle);
+    // A pause set with schedulePause() can come due as the voice pauses to
+    // wait for data, and then it holds the voice.
+    const bool pauseIsDue = pauseDueAt != MAX_DOUBLE &&
+                            pauseDueAt <= mThePlayer->getStreamTime(handle);
     entry = entryOf(handle);
     if (entry == nullptr) continue;
+    if (pauseIsDue) entry->isBufferingPaused = false;
     SoLoud::time availableAhead =
         reversed ? MAX_DOUBLE
                  : totalDataTime >= pos ? (totalDataTime - pos) : 0.0;
@@ -1172,9 +1176,6 @@ void BufferStream::checkBufferingHoldingSoundsLock(
 
     if (needsBuffering && !isPaused) {
       entry->bufferingTime = totalDataTime;
-      // This is an automatic buffering pause, so the user-paused flag should
-      // not prevent a future buffering unpause.
-      entry->isUserPaused = false;
       mThePlayer->setPause(handle, true, false);
       isPaused = true;
       mIsBuffering = true;
@@ -1182,15 +1183,15 @@ void BufferStream::checkBufferingHoldingSoundsLock(
     } else if (availableAhead >= mBufferingTimeNeeds) {
       // This handle has reached [mBufferingTimeNeeds]. Unpause it if it was
       // paused by the buffering mechanism.
-      // Also respect a user-initiated pause: if the user pressed pause, do not
+      // Also respect a pause of the user, made now or scheduled: do not
       // automatically resume even when enough data is buffered.
-      if (isPaused && !entry->isUserPaused) {
+      if (isPaused && entry->isBufferingPaused) {
         entry->bufferingTime = totalDataTime;
         mThePlayer->setPause(handle, false, false);
         isPaused = false;
         mIsBuffering = false;
         callOnBufferingCallback(false, handle, totalDataTime);
-      } else if (isPaused && entry->isUserPaused) {
+      } else if (isPaused) {
         if (mIsBuffering) {
           entry->bufferingTime = totalDataTime;
           mIsBuffering = false;
@@ -1201,13 +1202,12 @@ void BufferStream::checkBufferingHoldingSoundsLock(
       }
     }
 
-    // If data is ended and the handle is paused, unpause it to listen to the
-    // rest of the data. This also clears the user-paused flag so that a
-    // user-paused stream drains its remaining buffer when the stream ends.
+    // If data is ended and the handle is paused to wait for more, unpause it
+    // to listen to the rest of the data. One the user paused stays paused.
     // The pauses above take the audio mutex.
     entry = entryOf(handle);
     if (entry == nullptr) continue;
-    if (dataIsEnded && isPaused && !entry->isUserPaused) {
+    if (dataIsEnded && isPaused && entry->isBufferingPaused) {
       entry->bufferingTime = MAX_DOUBLE;
       mThePlayer->setPause(handle, false, false);
       isPaused = false;

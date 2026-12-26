@@ -1739,9 +1739,8 @@ void PullBufferStream::checkBuffering() {
   if (!isValid()) return;
   if (mParent == nullptr || mParent->handle.empty()) return;
 
-  // Paused by the mixer for running out of data, so it was playing: a pause
-  // by the user no longer holds it (see mPausedForBuffering).
-  if (takeBufferingPause()) mParent->handle[0].isUserPaused = false;
+  // Paused by the mixer for running out of data (see mPausedForBuffering).
+  if (takeBufferingPause()) mParent->handle[0].isBufferingPaused = true;
 
   // The figures the decision needs, read under the decode mutex; the Player
   // calls below run without it (see its declaration).
@@ -1793,6 +1792,7 @@ void PullBufferStream::checkBuffering() {
                          mDataIsEnded.load();
 
   SoLoud::handle handle = mParent->handle[0].handle;
+  const SoLoud::time pauseDueAt = mParent->handle[0].pauseDueAt;
   // Under the audio mutex, not the state getPause() returns, which is from
   // before the mix block under way: in that block the mixer may have found
   // the buffer empty and be about to pause the voice to wait for data
@@ -1801,11 +1801,16 @@ void PullBufferStream::checkBuffering() {
   // buffer this delivery filled, it would ask for no more data and wait for
   // ever. Read once the block has ended, the pause is seen and resumed.
   const bool isPaused = mThePlayer->getPauseLocked(handle);
+  // A pause set with schedulePause() can come due as the voice pauses to wait
+  // for data, and then it holds the voice.
+  const bool pauseIsDue = pauseDueAt != MAX_DOUBLE &&
+                          pauseDueAt <= mThePlayer->getStreamTime(handle);
   // Releasing the audio mutex can dispatch the voice's end on this thread,
   // and the removeHandle() of that takes it out of mParent->handle (see
   // BufferStream::checkBufferingHoldingSoundsLock()). An ended voice needs
   // nothing more.
   if (mParent->handle.empty() || mParent->handle[0].handle != handle) return;
+  if (pauseIsDue) mParent->handle[0].isBufferingPaused = false;
 
   if (!mDataIsEnded.load() && availableTime < kBufferingPauseTime &&
       !isPaused &&
@@ -1820,7 +1825,7 @@ void PullBufferStream::checkBuffering() {
     if (!mIsBuffering.exchange(true))
       callOnBufferingCallback(true, handle, availableTime);
     requestMoreDataIfNeeded();
-  } else if (canResume && isPaused && !mParent->handle[0].isUserPaused) {
+  } else if (canResume && isPaused && mParent->handle[0].isBufferingPaused) {
     mThePlayer->setPause(handle, false, false, kBufferingFadeTime);
     mIsBuffering.store(false);
     callOnBufferingCallback(false, handle, availableTime);

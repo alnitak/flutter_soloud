@@ -2,7 +2,8 @@
 // generated in memory (ports of example/tests/tests/pull_buffer_*.dart,
 // which use asset files): the first request, the duration, playback to the
 // end, the buffered time range and the trigger position, seeking inside and
-// outside the buffer, tiny chunks, resetPullBufferStream and raw PCM.
+// outside the buffer, tiny chunks, resetPullBufferStream, raw PCM and
+// schedulePause.
 @Tags(['device'])
 library;
 
@@ -27,6 +28,7 @@ class _PullFeeder {
     BufferType format = BufferType.auto,
     int sampleRate = 44100,
     Channels channels = Channels.stereo,
+    void Function()? onWait,
   }) {
     source = SoLoud.instance.setPullBufferStream(
       bufferSizeBytes: bufferSizeBytes,
@@ -40,6 +42,9 @@ class _PullFeeder {
         if (!duration.isCompleted) duration.complete(d);
       },
       onMoreDataIsNeeded: _onMoreData,
+      onBuffering: (isBuffering, handle, time) {
+        if (isBuffering) onWait?.call();
+      },
     );
   }
 
@@ -419,6 +424,54 @@ void main() {
     final elapsed = await playToEnd(feeder.source, handle);
     expect(_seconds(elapsed), greaterThan(1));
     expect(feeder.reachedEnd, isTrue);
+  });
+
+  test('new data does not resume a voice paused by schedulePause', () async {
+    final bytes = _wav(4);
+    final half = bytes.length ~/ 2;
+    final feeder = _PullFeeder(bytes)..feeding = false;
+    soloud.addPullBufferDataStream(feeder.source, bytes.sublist(0, half));
+    final handle = soloud.play(feeder.source);
+    soloud.schedulePause(handle, const Duration(milliseconds: 200));
+    expect(await waitUntil(() => soloud.getPause(handle)), isTrue);
+
+    soloud.addPullBufferDataStream(feeder.source, bytes.sublist(half));
+    expect(soloud.getPause(handle), isTrue);
+  });
+
+  test('a wait for data does not cancel a pause set by schedulePause, and '
+      'without a delay it holds the voice that waits', () async {
+    for (final delay in const [Duration(milliseconds: 800), Duration.zero]) {
+      final bytes = _wav(4);
+      final some = bytes.length ~/ 8;
+      final waits = Completer<void>();
+      final feeder = _PullFeeder(
+        bytes,
+        onWait: () {
+          if (!waits.isCompleted) waits.complete();
+        },
+      )..feeding = false;
+      // 0.5 s: the voice waits for data before 0.8 s have played.
+      soloud.addPullBufferDataStream(feeder.source, bytes.sublist(0, some));
+      final handle = soloud.play(feeder.source);
+      if (delay > Duration.zero) soloud.schedulePause(handle, delay);
+      await waits.future.timeout(const Duration(seconds: 3));
+      if (delay == Duration.zero) soloud.schedulePause(handle, delay);
+      expect(await waitUntil(() => soloud.getPause(handle)), isTrue);
+
+      soloud.addPullBufferDataStream(feeder.source, bytes.sublist(some));
+      expect(soloud.getPause(handle), delay == Duration.zero);
+      expect(
+        await waitUntil(() => soloud.getPause(handle)),
+        isTrue,
+        reason: 'the scheduled pause did not come',
+      );
+      expect(
+        _seconds(soloud.getPosition(handle)),
+        closeTo(delay == Duration.zero ? 0.5 : 0.8, 0.15),
+      );
+      await soloud.disposeSource(feeder.source);
+    }
   });
 
   group('the offset of addPullBufferDataStream', () {

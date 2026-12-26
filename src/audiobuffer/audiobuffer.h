@@ -169,8 +169,8 @@ public:
   bool checkBufferingAndCountFromDecodeThread(size_t bytesWritten);
   /// Whether the mixer paused voice [aHandle] for running out of data since
   /// this was last asked, clearing the mark. Each buffering check asks: the
-  /// voice was then playing, so a user pause no longer holds it, but the
-  /// mixer leaves the sound's handle list, and its user-paused flag, alone.
+  /// voice waits for data, but the mixer leaves the sound's handle list, and
+  /// its ActiveHandle::isBufferingPaused, alone.
   /// A pause or an unpause by the user asks too, and discards the mark, since
   /// it decides over a buffering pause made before it. Takes SoLoud's audio
   /// mutex.

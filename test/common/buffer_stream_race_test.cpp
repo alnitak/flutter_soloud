@@ -634,11 +634,10 @@ void decodeThreadAgainstReset() {
         deadlocked("the stream's decode thread never decoded a chunk; the "
                    "scenario needs it to");
 
-    // setDataIsEnded() unpaused the voice. Pause it through the engine, which
-    // leaves its user-paused flag clear, so the decode thread's check will
-    // unpause it again.
-    schedulePause(voice, 0.0f);
-    EXPECT(getPause(voice) != 0, "schedulePause(0) should pause the voice");
+    // setDataIsEnded() unpaused the voice. Pause it as the buffering does, so
+    // the decode thread's check will unpause it again.
+    player->setPause(voice, true, false);
+    EXPECT(getPause(voice) != 0, "the voice should be paused");
 
     // The reset holds sounds_mutex while it stops and joins the decode thread.
     auto reset = std::make_shared<std::atomic<bool>>(false);

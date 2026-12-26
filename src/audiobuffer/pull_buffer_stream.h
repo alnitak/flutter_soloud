@@ -308,9 +308,7 @@ private:
   /// Set by the mixer when it pauses the voice for running out of data
   /// (PullBufferStreamInstance::pauseForBuffering()). The mixer cannot touch
   /// the sound's handle list, so the next buffering check takes this and
-  /// clears the handle's user-paused flag, which a user pause can leave set
-  /// on a voice unpaused through its group: the voice was playing, so only a
-  /// later pause by the user holds it.
+  /// notes the pause there (ActiveHandle::isBufferingPaused).
   std::atomic<bool> mPausedForBuffering{false};
   std::atomic<bool> mWaitingForData{false};
   /// The offset of the last request made (requestMoreDataIfNeeded()). A

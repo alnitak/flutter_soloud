@@ -181,13 +181,13 @@ add_library(soloud_shared_objs_02 OBJECT
 target_compile_definitions(soloud_shared_objs_02 PRIVATE WITH_NULL)
 target_include_directories(soloud_shared_objs_02 PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/src/soloud/include)
 
-# 1 source, 35 tests
+# 1 source, 36 tests
 add_library(soloud_shared_objs_03 OBJECT
   ${REPO_ROOT}/src/pffft/pffft.c
 )
 target_include_directories(soloud_shared_objs_03 PRIVATE ${REPO_ROOT}/src/pffft)
 
-# 108 sources, 4 tests
+# 108 sources, 5 tests
 add_library(soloud_shared_objs_04 OBJECT
   ${REPO_ROOT}/src/soloud_common.cpp
   ${REPO_ROOT}/src/device_lifecycle_test_hooks.cpp
@@ -2561,6 +2561,18 @@ target_include_directories(reverse_test PRIVATE ${REPO_ROOT}/src ${REPO_ROOT}/sr
 target_link_libraries(reverse_test PRIVATE Threads::Threads ${SOLOUD_PLATFORM_LIBS})
 add_test(NAME reverse_test COMMAND reverse_test WORKING_DIRECTORY ${REPO_ROOT})
 set_tests_properties(reverse_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
+
+# ---- test/common/schedule_pause_test.sh
+add_executable(schedule_pause_test
+  ${REPO_ROOT}/test/common/schedule_pause_test.cpp
+  $<TARGET_OBJECTS:soloud_shared_objs_04>
+  $<TARGET_OBJECTS:soloud_shared_objs_03>
+)
+target_compile_definitions(schedule_pause_test PRIVATE MA_ENABLE_NULL MA_ENABLE_ONLY_SPECIFIC_BACKENDS NO_XIPH_LIBS WITH_MINIAUDIO)
+target_include_directories(schedule_pause_test PRIVATE ${REPO_ROOT}/src/soloud/include ${REPO_ROOT}/src/soloud/src ${REPO_ROOT}/src/pffft ${REPO_ROOT}/src ${REPO_ROOT}/src/native_decoder)
+target_link_libraries(schedule_pause_test PRIVATE ${CMAKE_DL_LIBS} ${SOLOUD_M_LIB} Threads::Threads ${SOLOUD_PLATFORM_LIBS})
+add_test(NAME schedule_pause_test COMMAND schedule_pause_test WORKING_DIRECTORY ${REPO_ROOT})
+set_tests_properties(schedule_pause_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
 
 # ---- test/common/scratch_test.sh
 add_executable(scratch_test

@@ -5977,6 +5977,10 @@ interface class SoLoud {
   ///
   /// The sound instance is provided via its [handle].
   ///
+  /// [time] counts while the sound plays: not while it is paused, nor while a
+  /// stream waits for data. Pausing or resuming the sound with [setPause] or
+  /// [pauseSwitch] before then cancels the scheduled pause.
+  ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
   ///
   /// Does nothing if [handle] is not a playing voice (for example a voice

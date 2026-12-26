@@ -1843,64 +1843,93 @@ void Player::setWaveformSuperwave(unsigned int soundHash, bool superwave)
     static_cast<Basicwave *>(s->sound.get())->setSuperWave(superwave);
 }
 
-void Player::applyPauseState(unsigned int handle, bool pause, bool isUserAction,
-                             double fadeTime)
+template <typename Change, typename Record>
+void Player::changePause(SoLoud::handle handle, Change change, Record record)
 {
-    // A delivery checks the engine pause and the user's flag under
-    // sounds_mutex. Do not let it see a user pause as a buffering pause
-    // between the two updates. Pin before locking, as disposal may race us.
-    const bool groupPause = soloud.isVoiceGroup(handle);
-    const SoundUse sound = groupPause ? SoundUse() : useSoundByHandle(handle);
+    // A delivery checks the engine pause and its record under sounds_mutex.
+    // Do not let it see a user pause as a buffering pause between the two
+    // updates. Pin before locking, as disposal may race us.
+    const bool group = soloud.isVoiceGroup(handle);
+    const SoundUse sound = group ? SoundUse() : useSoundByHandle(handle);
     std::unique_lock<std::recursive_mutex> streams(sounds_mutex, std::defer_lock);
-    if (groupPause || (sound != nullptr &&
-                       (sound->soundType == SoundType::TYPE_BUFFER_STREAM ||
-                        sound->soundType == SoundType::TYPE_PULL_BUFFER_STREAM)))
+    if (group || (sound != nullptr &&
+                  (sound->soundType == SoundType::TYPE_BUFFER_STREAM ||
+                   sound->soundType == SoundType::TYPE_PULL_BUFFER_STREAM)))
         streams.lock();
 
-    // A fade out is the work of the mixer: while the audio device is not
-    // running it would not advance, and the pause at its end would wait for
-    // the device. Nothing is heard then, so the voice can be paused at once.
-    // A fade in waits for the mixer by itself.
-    if (fadeTime > 0 &&
-        (!pause || getAudioDeviceState() == audioDeviceStarted))
-        soloud.setPauseWithFade(handle, pause, fadeTime);
-    else
-        soloud.setPause(handle, pause);
+    change();
+    if (!streams.owns_lock())
+        return;
 
-    auto recordPause = [&](SoLoud::handle member, ActiveSound *s) {
+    // A group has no ActiveSound of its own. Copy its members while the
+    // array is stable, then use the same pause bookkeeping as for individual
+    // handles without nesting the audio mutex.
+    SoLoud::handle members[VOICE_COUNT];
+    const unsigned int count = voicesOf(handle, members);
+    for (unsigned int i = 0; i < count; ++i)
+    {
+        ActiveSound *s = sound;
+        if (group)
+            s = findByHandle(members[i]);
         if (s == nullptr)
-            return;
+            continue;
         for (auto &voice : s->handle)
         {
-            if (voice.handle == member)
+            if (voice.handle == members[i])
             {
-                voice.isUserPaused = pause && isUserAction;
+                record(voice, *s);
                 break;
             }
         }
-        // A mixer pause made before the user action no longer applies.
-        if (isUserAction && s->soundType == SoundType::TYPE_BUFFER_STREAM)
-            static_cast<SoLoud::BufferStream *>(s->sound.get())
-                ->takeBufferingPause(member);
-        if (isUserAction && s->soundType == SoundType::TYPE_PULL_BUFFER_STREAM)
-            static_cast<SoLoud::PullBufferStream *>(s->sound.get())
-                ->takeBufferingPause();
-    };
-
-    if (groupPause)
-    {
-        // A group has no ActiveSound of its own. Copy its members while
-        // the array is stable, then use the same pause bookkeeping as for
-        // individual handles without nesting the audio mutex.
-        SoLoud::handle members[VOICE_COUNT];
-        const unsigned int count = voicesOf(handle, members);
-        for (unsigned int i = 0; i < count; ++i)
-            recordPause(members[i], findByHandle(members[i]));
     }
-    else if (streams.owns_lock())
-        recordPause(handle, sound);
-    if (streams.owns_lock())
-        streams.unlock();
+}
+
+void Player::takeOverPause(ActiveHandle &voice, ActiveSound &sound)
+{
+    voice.isBufferingPaused = false;
+    voice.pauseDueAt = MAX_DOUBLE;
+    // A mixer pause made before the user action no longer applies.
+    if (sound.soundType == SoundType::TYPE_BUFFER_STREAM)
+        static_cast<SoLoud::BufferStream *>(sound.sound.get())
+            ->takeBufferingPause(voice.handle);
+    if (sound.soundType == SoundType::TYPE_PULL_BUFFER_STREAM)
+        static_cast<SoLoud::PullBufferStream *>(sound.sound.get())
+            ->takeBufferingPause();
+}
+
+void Player::applyPauseState(unsigned int handle, bool pause, bool isUserAction,
+                             double fadeTime)
+{
+    changePause(
+        handle,
+        [&]
+        {
+            // A fade out is the work of the mixer: while the audio device is
+            // not running it would not advance, and the pause at its end
+            // would wait for the device. Nothing is heard then, so the voice
+            // can be paused at once. A fade in waits for the mixer by itself.
+            if (fadeTime > 0 &&
+                (!pause || getAudioDeviceState() == audioDeviceStarted))
+                soloud.setPauseWithFade(handle, pause, fadeTime);
+            else
+                soloud.setPause(handle, pause);
+        },
+        [&](ActiveHandle &voice, ActiveSound &sound)
+        {
+            if (isUserAction)
+            {
+                takeOverPause(voice, sound);
+                return;
+            }
+            voice.isBufferingPaused = pause;
+            // The voice goes on, and so does the time to its scheduled pause.
+            if (!pause && voice.pauseDueAt != MAX_DOUBLE)
+            {
+                const SoLoud::handle resumed = voice.handle;
+                const SoLoud::time due = voice.pauseDueAt;
+                soloud.schedulePause(resumed, due - soloud.getStreamTime(resumed));
+            }
+        });
 
     if (!pause)
     {
@@ -2832,8 +2861,7 @@ void Player::resumeReversed(SoLoud::handle handle)
         if (sound == nullptr || sound->soundType != SoundType::TYPE_BUFFER_STREAM)
             continue;
         auto *stream = static_cast<SoLoud::BufferStream *>(sound->sound.get());
-        // With all its data here no voice waits for any, and the check would
-        // resume one that schedulePause() has paused.
+        // With all its data here no voice waits for any.
         if (!stream->dataIsEnded)
             stream->checkBuffering(0);
     }
@@ -2974,8 +3002,7 @@ bool Player::makeRoomForVoice(ActiveSound &sound)
     return false;
 }
 
-bool Player::registerVoice(ActiveSound &sound, SoLoud::handle handle,
-                           bool userPaused)
+bool Player::registerVoice(ActiveSound &sound, SoLoud::handle handle)
 {
     SOLOUD_TEST_BARRIER(voiceBeforeRegistration);
     try
@@ -2995,7 +3022,7 @@ bool Player::registerVoice(ActiveSound &sound, SoLoud::handle handle,
         // already gone, or its callback will see the entry we add here.
         if (!soloud.isValidVoiceHandle(handle))
             return true;
-        sound.handle.push_back({handle, MAX_DOUBLE, userPaused});
+        sound.handle.push_back({handle, MAX_DOUBLE});
         mSoundByHandle[handle] = &sound;
         // A filter of the sound faded out or back in since the voice was
         // created missed it, not in the list until now.
@@ -3129,10 +3156,7 @@ PlayerErrors Player::play(
     if (newHandle == 0)
         return failedPlay(asked);
 
-    // A voice the caller asked to start paused is user-paused: the
-    // BufferStream buffering logic must not silently unpause it once
-    // enough data has arrived.
-    if (!registerVoice(*sound, newHandle, paused))
+    if (!registerVoice(*sound, newHandle))
         return soundHashNotFound;
 
     if (scale != 1.0f)
@@ -3322,7 +3346,7 @@ PlayerErrors Player::playClocked(
     if (newHandle == 0)
         return failedPlay(asked);
 
-    if (!registerVoice(*sound, newHandle, false))
+    if (!registerVoice(*sound, newHandle))
         return soundHashNotFound;
     // Check if this buffer has enough data to be played
     if (sound->soundType == SoundType::TYPE_BUFFER_STREAM)
@@ -3482,7 +3506,7 @@ PlayerErrors Player::playScheduled(
 
     if (soloud.isValidVoiceHandle(newHandle))
     {
-        if (!registerVoice(*sound, newHandle, false))
+        if (!registerVoice(*sound, newHandle))
             return soundHashNotFound;
         if (duration > 0.0)
         {
@@ -3988,7 +4012,7 @@ PlayerErrors Player::textToSpeech(const std::string &textToSpeech, unsigned int 
         activeSpeech->soundType = TYPE_TEXT_TO_SPEECH;
         activeSpeech->filters = std::make_unique<Filters>(
             &soloud, activeSpeech.get(), nullptr);
-        activeSpeech->handle.push_back({newHandle, MAX_DOUBLE, false});
+        activeSpeech->handle.push_back({newHandle, MAX_DOUBLE});
         mSoundByHash[newHandle] = activeSpeech.get();
         mSoundByHandle[newHandle] = activeSpeech.get();
         sounds.push_back(std::move(activeSpeech));
@@ -4369,7 +4393,33 @@ PlayerErrors Player::fadeRelativePlaySpeed(SoLoud::handle handle, float to, floa
 
 void Player::schedulePause(SoLoud::handle handle, float time)
 {
-    soloud.schedulePause(handle, time);
+    changePause(
+        handle,
+        [&] { soloud.schedulePause(handle, time); },
+        [&](ActiveHandle &voice, ActiveSound &sound)
+        {
+            // Without a time it pauses the voice now, as setPause() does.
+            if (!(time > 0))
+            {
+                takeOverPause(voice, sound);
+                return;
+            }
+            // Where the engine has set it: from what is heard now, which with
+            // the render-ahead ring is behind the time of the voice. When the
+            // mixer has met it already, the voice is paused, and stays so
+            // until the user resumes it; when the voice has just run out of
+            // data, the engine has forgotten it.
+            soloud.lockAudioMutex_internal();
+            const int slot = soloud.getVoiceFromHandle_internal(voice.handle);
+            if (slot >= 0)
+            {
+                const SoLoud::AudioSourceInstance *v = soloud.mVoice[slot];
+                voice.pauseDueAt = v->mPauseScheduler.mActive != 0
+                                       ? v->mPauseScheduler.mEndTime
+                                       : v->mStreamTime + time;
+            }
+            soloud.unlockAudioMutex_internal();
+        });
 }
 
 void Player::scheduleStop(SoLoud::handle handle, double time, double fadeTime)
@@ -4546,10 +4596,7 @@ PlayerErrors Player::play3d(
     if (newHandle == 0)
         return failedPlay(asked);
 
-    // A voice the caller asked to start paused is user-paused: the
-    // BufferStream buffering logic must not silently unpause it once
-    // enough data has arrived.
-    if (!registerVoice(*sound, newHandle, paused))
+    if (!registerVoice(*sound, newHandle))
         return soundHashNotFound;
 
     if (scale != 1.0f)
@@ -4736,7 +4783,7 @@ PlayerErrors Player::play3dClocked(
     if (newHandle == 0)
         return failedPlay(asked);
 
-    if (!registerVoice(*sound, newHandle, false))
+    if (!registerVoice(*sound, newHandle))
         return soundHashNotFound;
     // Check if this buffer has enough data to be played
     if (sound->soundType == SoundType::TYPE_BUFFER_STREAM)
@@ -4878,7 +4925,7 @@ PlayerErrors Player::play3dScheduled(
     if (soloud.isValidVoiceHandle(newHandle))
     {
         std::lock_guard<std::recursive_mutex> lock(sounds_mutex);
-        if (!registerVoice(*sound, newHandle, false))
+        if (!registerVoice(*sound, newHandle))
             return soundHashNotFound;
         if (duration > 0.0)
         {

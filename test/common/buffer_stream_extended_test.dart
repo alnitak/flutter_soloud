@@ -1,8 +1,9 @@
-// Buffer streams with the real engine: buffer size, reset, time consumed, in
-// the preserved and released buffering modes.
+// Buffer streams with the real engine: buffer size, reset, time consumed,
+// schedulePause, in the preserved and released buffering modes.
 @Tags(['device'])
 library;
 
+import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -79,5 +80,111 @@ void main() {
     SoLoud.instance.setDataIsEnded(stream);
     expect(SoLoud.instance.getIsValidVoiceHandle(handle), isTrue);
     await SoLoud.instance.disposeSource(stream);
+  });
+
+  group('schedulePause on a stream that still gets data', () {
+    for (final type in BufferingType.values) {
+      AudioSource newStream([void Function()? onWait]) =>
+          SoLoud.instance.setBufferStream(
+            format: BufferType.f32le,
+            sampleRate: 44100,
+            channels: Channels.stereo,
+            bufferingTimeNeeds: 0.1,
+            bufferingType: type,
+            onBuffering: (isBuffering, handle, time) {
+              if (isBuffering) onWait?.call();
+            },
+          );
+
+      test('${type.name}: new data does not resume the voice', () async {
+        final pcm = _noise();
+        final stream = newStream();
+        SoLoud.instance.addAudioDataStream(stream, pcm);
+        final handle = SoLoud.instance.play(stream);
+        SoLoud.instance.schedulePause(
+          handle,
+          const Duration(milliseconds: 200),
+        );
+        expect(
+          await waitUntil(() => SoLoud.instance.getPause(handle)),
+          isTrue,
+          reason: 'the voice was not paused',
+        );
+
+        SoLoud.instance.addAudioDataStream(stream, pcm);
+        expect(SoLoud.instance.getPause(handle), isTrue);
+        SoLoud.instance.setDataIsEnded(stream);
+        expect(SoLoud.instance.getPause(handle), isTrue);
+      });
+
+      test('${type.name}: a wait for data does not cancel it', () async {
+        final pcm = _noise();
+        final waits = Completer<void>();
+        final stream = newStream(() {
+          if (!waits.isCompleted) waits.complete();
+        });
+        // 0.3 s: the voice waits for data before the pause is due.
+        SoLoud.instance.addAudioDataStream(
+          stream,
+          Uint8List.sublistView(pcm, 0, 44100 * 2 * 4 * 3 ~/ 10),
+        );
+        final handle = SoLoud.instance.play(stream);
+        SoLoud.instance.schedulePause(
+          handle,
+          const Duration(milliseconds: 800),
+        );
+        await waits.future.timeout(const Duration(seconds: 3));
+        expect(
+          await waitUntil(() => SoLoud.instance.getPause(handle)),
+          isTrue,
+          reason: 'the voice does not wait for data',
+        );
+
+        for (var i = 0; i < 4; i++) {
+          SoLoud.instance.addAudioDataStream(stream, pcm);
+        }
+        expect(
+          SoLoud.instance.getPause(handle),
+          isFalse,
+          reason: 'the voice does not play its new data',
+        );
+        expect(
+          await waitUntil(() => SoLoud.instance.getPause(handle)),
+          isTrue,
+          reason: 'the scheduled pause did not come',
+        );
+      });
+
+      test('${type.name}: without a delay it holds a voice that waits for '
+          'data', () async {
+        final pcm = _noise();
+        final waits = Completer<void>();
+        final stream = newStream(() {
+          if (!waits.isCompleted) waits.complete();
+        });
+        SoLoud.instance.addAudioDataStream(
+          stream,
+          Uint8List.sublistView(pcm, 0, 44100 * 2 * 4 * 3 ~/ 10),
+        );
+        final handle = SoLoud.instance.play(stream);
+        await waits.future.timeout(const Duration(seconds: 3));
+        SoLoud.instance.schedulePause(handle, Duration.zero);
+
+        for (var i = 0; i < 2; i++) {
+          SoLoud.instance.addAudioDataStream(stream, pcm);
+        }
+        expect(SoLoud.instance.getPause(handle), isTrue);
+        final played = SoLoud.instance.getStreamTime(handle);
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        expect(SoLoud.instance.getStreamTime(handle), played);
+
+        SoLoud.instance.setPause(handle, false);
+        expect(
+          await waitUntil(() => SoLoud.instance.getStreamTime(handle) > played),
+          isTrue,
+          reason: 'the user resumes it',
+        );
+      });
+    }
   });
 }

@@ -425,8 +425,8 @@ public:
   /// @param handle the sound handle.
   /// @param pause whether this sound should be paused or not.
   /// @param isUserAction true if this pause/unpause comes from the user
-  /// (Dart setPause/pauseSwitch). Automatic buffering pauses pass false so
-  /// they do not flip the user-paused flag.
+  /// (Dart setPause/pauseSwitch). Automatic buffering pauses pass false:
+  /// data ends them, and they leave a pause set with schedulePause() alone.
   /// @param fadeTime if greater than 0, a voice that is being heard fades to
   /// silence over that many seconds before it is paused, and a paused one
   /// fades in from silence when it resumes (see
@@ -652,8 +652,7 @@ public:
   /// @return false, with the voice stopped, if [sound] was disposed after
   /// the caller looked it up (the caller pins it, see SoundUse): the
   /// disposal did not see the voice to stop it.
-  bool registerVoice(ActiveSound &sound, SoLoud::handle handle,
-                     bool userPaused);
+  bool registerVoice(ActiveSound &sound, SoLoud::handle handle);
 
   /// @brief Play already loaded sound identified by [soundHash].
   /// @param soundHash the unique hash of the sound to play.
@@ -1280,7 +1279,9 @@ public:
   /// @return as [setRelativePlaySpeed].
   PlayerErrors fadeRelativePlaySpeed(SoLoud::handle handle, float to, float time);
 
-  /// @brief After specified time, pause the channel.
+  /// @brief After specified time, pause the channel. The time counts while
+  /// the channel plays: not while it is paused, nor while a stream waits for
+  /// data. Pausing or resuming it (setPause) takes the pause back.
   /// @param handle the sound handle.
   /// @param time the time in seconds to pause.
   void schedulePause(SoLoud::handle handle, float time);
@@ -1697,9 +1698,19 @@ private:
   void pauseEngineScheduler();
   /// Apply a pause/unpause to [handle] and post the matching device
   /// lifecycle request. [isUserAction] is false for automatic buffering
-  /// pauses, which must not flip the user-paused flag.
+  /// pauses (see setPause()).
   void applyPauseState(unsigned int handle, bool pause, bool isUserAction,
                        double fadeTime = 0);
+  /// Runs [change], which pauses or resumes [handle], a voice or a group, now
+  /// or later, then [record](voice, sound) for the ActiveHandle of each of
+  /// the voices. The two are one for the buffering checks of the streams,
+  /// which read both the pause and its record. A voice that is not of a
+  /// stream has no record that matters: outside of a group it gets none.
+  template <typename Change, typename Record>
+  void changePause(SoLoud::handle handle, Change change, Record record);
+  /// The user decides over the pause of [voice], of [sound], from now on:
+  /// not a wait for data, nor a pause set with schedulePause() before.
+  static void takeOverPause(ActiveHandle &voice, ActiveSound &sound);
   /// Writes the voices of the group [handle] in [voices], or [handle] itself
   /// when it is not a group, and returns how many they are.
   unsigned int voicesOf(SoLoud::handle handle,

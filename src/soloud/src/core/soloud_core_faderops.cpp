@@ -537,7 +537,9 @@ namespace SoLoud
 			aVoice->mDeclickAction == AudioSourceInstance::DECLICK_STARVED ||
 			aVoice->mDeclickAction == AudioSourceInstance::DECLICK_STOP)
 			return false;
-		// A pause scheduled for later would only add a second one.
+		// A pause scheduled for later would only add a second one while the
+		// voice waits. Who resumes it with the data sets it again
+		// (Player::applyPauseState()).
 		aVoice->mPauseScheduler.mActive = 0;
 
 		time held = 0;
@@ -652,7 +654,9 @@ namespace SoLoud
 	//
 	// Resume: a paused voice starts from silence and fades in when it is
 	// mixed again, and a voice still fading to its pause turns back from
-	// where it is. Any other voice is left alone: it is not paused.
+	// where it is. Any other voice plays on: it is not paused.
+	//
+	// Both take back a pause scheduled for later, as setPause() does.
 	//
 	// A voice that is fading out to be stopped is left to end.
 	void Soloud::setPauseWithFade(handle aVoiceHandle, bool aPause, time aFadeTime)
@@ -665,9 +669,17 @@ namespace SoLoud
 		FOR_ALL_VOICES_PRE
 			AudioSourceInstance *voice = mVoice[ch];
 			const bool paused = (voice->mFlags & AudioSourceInstance::PAUSED) != 0;
-			if (voice->mDeclickAction == AudioSourceInstance::DECLICK_STOP)
+			const bool ending = voice->mDeclickAction == AudioSourceInstance::DECLICK_STOP;
+			// Now, not when a fade ends and pauses the voice: a resume can
+			// come before.
+			if (!ending && voice->mPauseScheduler.mActive != 0)
 			{
-				// Ending.
+				voice->mPauseScheduler.mActive = 0;
+				voiceStateChanged_internal(ch);
+			}
+			if (ending)
+			{
+				// Left alone.
 			}
 			else if (aPause && !paused)
 			{
