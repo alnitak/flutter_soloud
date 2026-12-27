@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-scheduling
-version: 9
+version: 10
 description: Teaches sample-accurate audio scheduling and ultra-low-latency playback in flutter_soloud with playScheduled (absolute engine-time scheduling, sample-accurate auto-stop, and retroactive render-ahead remixing for lowest possible latency) and playClocked (sounds anchored to a running "physics time" clock without buffer-clumping), their repeatEvery argument (one voice that repeats a sound at a fixed period, placed by the engine on the exact sample, ended with stop or stopRepeating), plus clock helpers getEngineTime/getPlayheadTime/getOutputLatency/getHardwareOutputLatency/resetStreamTime and stopScheduled/fadeScheduled. Use when the user asks for the same sound repeated on a cadence in a game (automatic gunfire, gunshots, footsteps, engine ticks) or plays sounds from Timer.periodic or the game loop, for lowest possible latency on click/tap/button press, a metronome, step sequencer, rhythm game, pre-computed music timeline/score, visuals synced to audio, or complains that sounds have latency or periodic play() calls clump or drift.
 ---
 
@@ -317,7 +317,7 @@ When `init(renderAheadFrames: >0)` is passed on native platforms, the engine pre
 
 - Reactive `play()` and `playScheduled()` calls are retroactively remixed into the unconsumed section of the ring, achieving hardware-level latency (~11 ms with `devicePeriodFrames: 512`) even when `bufferSize` is set to 2048 or 4096.
 - `renderAheadFrames` is how far ahead the engine mixes; `devicePeriodFrames` (default 512 when omitted) is the device period used with the ring. Both are ignored on web.
-- Limits: after a change the engine cannot replay on a playing voice (a seek, unpausing it, its loop region, its filters or their parameters, the global volume), new sounds in the next `renderAheadFrames` are placed at the end of the ring instead of at the playhead. With the ring, the global volume is applied before the global filters (audible only with a limiter or compressor).
+- Limits: after a change the engine cannot replay on a playing voice (a seek, unpausing it, its loop region, its filters or their parameters), after `oscillateGlobalVolume`, and after `setMaxActiveVoiceCount` while sounds play, new sounds in the next `renderAheadFrames` are placed at the end of the ring instead of at the playhead. With the ring, the global volume is applied before the global filters (audible only with a limiter or compressor).
 - `SoLoud.instance.isRenderAheadEnabled`: checks if the ring buffer is active.
 - `SoLoud.instance.getPlayheadTime()`: engine time of the sample currently reaching the device (use this to sync UI/animations to what the listener hears right now).
 - `SoLoud.instance.getOutputLatency()`: internal software mix cushion (render-ahead ring depth plus one device period; `Duration.zero` when disabled or on web).

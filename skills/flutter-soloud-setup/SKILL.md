@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-setup
-version: 17
+version: 18
 description: Teaches how to add flutter_soloud to a Flutter app, configure each platform (web script tag and COOP/COEP headers, Linux audio backends ALSA/PulseAudio/JACK, Android/iOS/macOS minimum versions), initialize and deinitialize the engine, configure ultra-low-latency playback (renderAheadFrames, devicePeriodFrames, lowLatency set to true), shrink binaries by excluding the Xiph libs, enable opt-in desktop VST3 plugin hosting (enable_vst3), set up logging, and enumerate/switch output devices or Linux audio backends. Use when a user asks to install flutter_soloud, initialize SoLoud, choose init() settings for a game, instrument, music player or voice-chat app, configure low-latency playback or audio buffer settings, fix Android crackling or silent screen recordings, set up web/background-audio prerequisites, configure Linux audio backends, reduce binary size, enable VST3 hosting, or switch the audio output device.
 ---
 
@@ -100,7 +100,7 @@ await SoLoud.instance.init(
   - `Duration getPlayheadTime()` — true playhead time reaching the speaker right now (equals `getEngineTime()` when disabled or on web).
   - `Duration getOutputLatency()` — internal software mix cushion (render-ahead ring depth + one device period; `Duration.zero` when disabled or on web).
   - `Duration getHardwareOutputLatency()` — external OS/HAL/DAC presentation delay from the device callback to the physical transducer (Android AAudio timestamp, iOS `AVAudioSession`, macOS CoreAudio device latency + safety offset, Windows WASAPI, Web Audio `outputLatency + baseLatency`; `Duration.zero` during warm-up or when unsupported). Works regardless of whether the render-ahead ring is enabled. Total delay from mix quantum to ear is `getOutputLatency() + getHardwareOutputLatency()`.
-- **Caveats**: Ignored on web. Ended-voice callbacks may fire up to `renderAheadFrames` earlier than without the ring. Changing a playing voice in a way the engine cannot replay (its loop region, a seek, unpausing it, its filters or their parameters, or the global volume) makes events in the next `renderAheadFrames` fall back to the end of the ring instead of the playhead; so does the end of a voice of a streamed sound (`LoadMode.disk`, a buffer stream). The global volume is applied before the global filters instead of after them (audible only with non-linear filters such as a limiter or compressor).
+- **Caveats**: Ignored on web. Ended-voice callbacks may fire up to `renderAheadFrames` earlier than without the ring. Changing a playing voice in a way the engine cannot replay (its loop region, a seek, unpausing it, its filters or their parameters) makes events in the next `renderAheadFrames` fall back to the end of the ring instead of the playhead; so do `oscillateGlobalVolume`, `setMaxActiveVoiceCount` while sounds play, and the end of a voice of a streamed sound (`LoadMode.disk`, a buffer stream). The global volume is applied before the global filters instead of after them (audible only with non-linear filters such as a limiter or compressor).
 
 ## Proactively recommend
 
