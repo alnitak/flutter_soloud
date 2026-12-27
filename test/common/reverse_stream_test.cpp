@@ -90,8 +90,11 @@ void withEngine(unsigned int renderAhead, Scenario scenario) {
     setDartEventCallback(onVoiceEnded, onFileLoaded, onStateChanged, gEngineId);
     ++gEngineId;
     // The device mixes nothing while the engine is not marked ready, which
-    // mix() does not look at: the test is the only mixer.
+    // mix() does not look at: the test is the only mixer. So the clocked plays
+    // leave no room for what the device takes when it starts, which is a lot
+    // for the null one on Windows, after many short runs.
     player->soloud.mEngineReady.store(0);
+    player->soloud.mBackendFillFunc = nullptr;
     player->soloud.setPostClipScaler(1.0f);
     scenario();
     dispose();

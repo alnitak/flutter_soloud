@@ -19,7 +19,7 @@
 # (/MD).
 #
 # Platform: Windows, Windows PowerShell 5.1 or PowerShell 7.
-# Verification: NOT YET VERIFIED ON WINDOWS (written on macOS, no Windows host).
+# Verification: Windows 11 ARM64 (a virtual machine), MSVC 19.44.
 
 Set-StrictMode -Version 2.0
 
@@ -59,6 +59,26 @@ function Initialize-Msvc {
     return [bool](Get-Command cl.exe -ErrorAction SilentlyContinue)
 }
 
+# Whether cl.exe has AddressSanitizer for the architecture it compiles for.
+# Where it has none, as for ARM64 in Visual Studio 2022, it only warns that it
+# ignores the option, and the tests would run without it. (Building them for
+# x64 is no way out on such a machine: under its emulation even an empty
+# program crashes in the start-up of AddressSanitizer.)
+function Test-MsvcAsan {
+    # Not 'Stop', which would take the warning, on stderr, for an error.
+    $ErrorActionPreference = 'Continue'
+    $dir = Join-Path ([IO.Path]::GetTempPath()) ('soloud_asan_' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    try {
+        $src = Join-Path $dir 'empty.cpp'
+        'int main() { return 0; }' | Set-Content -Encoding ASCII $src
+        $out = & cl.exe /nologo /c /MD /fsanitize=address "/Fo$(Join-Path $dir 'empty.obj')" $src 2>&1
+        return ($LASTEXITCODE -eq 0) -and -not ("$out" -match 'D9002')
+    } finally {
+        Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
+    }
+}
+
 # Expands wildcards in repo-relative source paths, in a stable order.
 function Expand-Sources([string[]]$Sources) {
     $result = New-Object System.Collections.Generic.List[string]
@@ -89,6 +109,7 @@ function Invoke-NativeBuild {
         [switch]$Dll,
         [switch]$Asan
     )
+    if ($Asan -and -not (Test-MsvcAsan)) { Skip 'this compiler has no AddressSanitizer for this architecture' }
     $objDir = Join-Path ([IO.Path]::GetTempPath()) ('soloud_obj_' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $objDir | Out-Null
     try {
@@ -114,7 +135,9 @@ function Invoke-NativeBuild {
             $obj = Join-Path $objDir ('{0:D3}_{1}.obj' -f $index, [IO.Path]::GetFileNameWithoutExtension($src))
             $index++
             $isC = [IO.Path]::GetExtension($src) -eq '.c'
-            $langFlags = if ($isC) { @('/TC') } else { @('/TP', '/std:c++17') + $CxxFlags }
+            # @() around the if: it returns an array of one string as a string,
+            # which @langFlags would pass one character at a time.
+            $langFlags = @(if ($isC) { '/TC' } else { @('/TP', '/std:c++17') + $CxxFlags })
             & cl.exe @flags @langFlags "/Fo$obj" $src | Where-Object { $_ -notmatch '^\S+\.(c|cpp)$' }
             if ($LASTEXITCODE -ne 0) { throw "compile failed: $src" }
             $objects.Add($obj)

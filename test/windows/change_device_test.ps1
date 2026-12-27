@@ -9,8 +9,7 @@
 # workload, and an output device: without one (Windows Server or CI with no
 # audio endpoint) the test prints SKIPPED and exits 0. No assets.
 #   -Asan  build with /fsanitize=address.
-# Verification: NOT YET VERIFIED ON WINDOWS (written on macOS; the source runs
-# there through test/macos/change_device_test.sh).
+# Verification: Windows 11 ARM64 (a virtual machine), MSVC 19.44.
 
 param([switch]$Asan)
 $ErrorActionPreference = 'Stop'

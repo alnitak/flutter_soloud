@@ -5,7 +5,7 @@
 # editor helper in test\support\, laid out as Windows .vst3 bundles
 # (Contents\<arch>-win\<name>.vst3).
 #
-#   powershell -ExecutionPolicy Bypass -File test\windows\vst3_host_test.ps1 [-Asan] [-Test <name>]
+#   powershell -ExecutionPolicy Bypass -File test\windows\vst3_host_test.ps1 [-Asan] [-Strict] [-Test <name>]
 #   tests: params instrument editor remote-editor exit
 #
 # Platform: Windows x64/arm64. Needs: Visual Studio or Build Tools with the C++
@@ -14,12 +14,13 @@
 # .dart_tool\flutter_soloud\vst3\prebuild\{include,windows\<x64|arm64>\vst3_hosting.lib},
 # or $env:VST3_PREBUILD_DIR. Prints SKIPPED without either. No audio device,
 # no assets.
-#   -Asan  build with /fsanitize=address.
-# Verification: NOT YET VERIFIED ON WINDOWS (written on macOS, where the same
-# test source passes against the macOS host; the test, mock and helper
-# sources were syntax-checked with mingw-w64).
+#   -Asan    build with /fsanitize=address.
+#   -Strict  fail when the known bug M13 (test\KNOWN_BUGS.md) prevents the
+#            link, instead of reporting SKIPPED.
+# Verification: Windows 11 ARM64 (a virtual machine), MSVC 19.44: it passes
+# built for x64 and emulated; built for ARM64 it does not link (bug M13).
 
-param([switch]$Asan, [string]$Test = '')
+param([switch]$Asan, [switch]$Strict, [string]$Test = '')
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\support\native_build.ps1')
 $RepoRoot = Get-RepoRoot
@@ -66,14 +67,22 @@ $defines = Join-Path $work 'vst3_test_defines.h'
 "#define SOLOUD_VST3_HELPER_PATH `"$($helper -replace '\\', '/')`"" | Set-Content -Encoding ASCII $defines
 
 $exe = Join-Path $work 'vst3_host_test.exe'
-Invoke-NativeBuild -Out $exe -Asan:$Asan -Runtime 'MT' `
-    -Defines @('SOLOUD_ENABLE_VST3') -ForceIncludes @($defines) `
-    -Includes @('src', 'test\support', $sdkInclude) `
-    -Sources @(
-        'test\common\vst3_host_test.cpp',
-        'src\vst3\vst3_host.cpp',
-        'src\vst3\vst3_editor_windows.cpp') `
-    -Libs @($sdkLib, 'ole32.lib', 'user32.lib', 'gdi32.lib', 'shell32.lib')
+$buildLog = Join-Path $work 'build.log'
+try {
+    Invoke-NativeBuild -Out $exe -Asan:$Asan -Runtime 'MT' `
+        -Defines @('SOLOUD_ENABLE_VST3') -ForceIncludes @($defines) `
+        -Includes @('src', 'test\support', $sdkInclude) `
+        -Sources @(
+            'test\common\vst3_host_test.cpp',
+            'src\vst3\vst3_host.cpp',
+            'src\vst3\vst3_editor_windows.cpp') `
+        -Libs @($sdkLib, 'ole32.lib', 'user32.lib', 'gdi32.lib', 'shell32.lib') |
+        Tee-Object -FilePath $buildLog
+} catch {
+    # Functions of a C++ library newer than this compiler's.
+    if ($Strict -or -not (Select-String -Quiet -Path $buildLog -Pattern 'vst3_hosting\.lib.*LNK2019.* __std_')) { throw }
+    Skip "KNOWN BUG M13 (vst3_hosting.lib for $arch was built with a newer compiler, and does not link with this one)"
+}
 
 $testArgs = @($work)
 if ($Test) { $testArgs += $Test }

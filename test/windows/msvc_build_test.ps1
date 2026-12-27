@@ -10,15 +10,16 @@
 #   powershell -ExecutionPolicy Bypass -File test\windows\msvc_build_test.ps1 [-SkipCMake] [-WarningLevel 3|4]
 #
 # Platform: Windows 10/11 x64/arm64. Needs: Visual Studio or Build Tools with
-# the C++ workload (prints SKIPPED without it), CMake >= 3.16 for the second
-# part (reported as not run without it). No audio device for the first part;
-# the ctest part has the device-free suite only.
+# the C++ workload (prints SKIPPED without it), CMake >= 3.16 and a compiler
+# with AddressSanitizer for the second part (reported as not run without them:
+# Visual Studio 2022 has no AddressSanitizer for ARM64). No audio device for
+# the first part; the ctest part has the device-free suite only.
 #   -SkipCMake     only the /WX compile of the plugin sources.
 #   -WarningLevel  /W3 (default, what the build hook gets from cl's default)
 #                  or /W4.
 # Logs: $env:NATIVE_TEST_LOG_DIR, default a temp dir.
-# Verification: NOT VERIFIED ON WINDOWS (written on macOS; MSVC cannot run in
-# the Docker images, which use mingw-w64).
+# Verification: Windows 11 ARM64 (a virtual machine), MSVC 19.44: the first
+# part; the second one is not run there, for lack of AddressSanitizer.
 
 param([switch]$SkipCMake, [ValidateSet(3, 4)][int]$WarningLevel = 3)
 $ErrorActionPreference = 'Continue'
@@ -80,6 +81,8 @@ if (-not $SkipCMake) {
         Write-Output 'CMake suite with /fsanitize=address: not run (cmake not found)'
     } elseif (-not (Test-Path (Join-Path $RepoRoot 'test\CMakeLists.txt'))) {
         Write-Output 'CMake suite with /fsanitize=address: not run (no test\CMakeLists.txt)'
+    } elseif (-not (Test-MsvcAsan)) {
+        Write-Output 'CMake suite with /fsanitize=address: not run (this compiler has no AddressSanitizer for this architecture)'
     } else {
         $build = Join-Path ([IO.Path]::GetTempPath()) 'flutter_soloud_tests_msvc_asan'
         $cmakeLog = Join-Path $logDir 'cmake_asan.log'

@@ -8,8 +8,10 @@
 //      miniaudio follows the default device, so playback keeps going: the
 //      voice stays valid and the engine clock keeps advancing.
 //   2. Exclusive device busy: another client opens the default endpoint in
-//      exclusive mode. Initializing the engine then must not hang, and once
-//      the other client lets go, startAudioDevice() / changeDevice() bring
+//      exclusive mode. Initializing the engine then must not hang. miniaudio
+//      falls back to DirectSound, which starts, takes some audio and stops by
+//      itself: the engine must tell so (its state, and an event). Once the
+//      other client lets go, startAudioDevice() / changeDevice() bring
 //      playback back.
 //   3. No render device at all: initEngine() must not crash or hang; it
 //      either fails with an error or comes up on miniaudio's null backend,
@@ -80,9 +82,11 @@ static void onFileLoaded(enum PlayerErrors *e, char *n, unsigned int *h, uint64_
     std::free(c);
 }
 static std::atomic<int> gRerouted{0};
+static std::atomic<int> gStopped{0};
 static void onStateChanged(enum PlayerStateEvents *s)
 {
     if (s != nullptr && *s == event_rerouted) gRerouted++;
+    if (s != nullptr && *s == event_stopped) gStopped++;
     std::free(s);
 }
 
@@ -401,16 +405,20 @@ static void testExclusiveBusy()
     unsigned h = 0;
     if (up)
     {
+        const int stopsBefore = gStopped.load();
         h = playTone();
-        const bool runs = engineClockRuns(0.1, 1000);
-        std::printf("  clock %s while the device is busy\n", runs ? "advancing (?)" : "stopped");
         PlayerErrors s;
         {
             Guarded g("startAudioDevice with the device busy", 15000);
             s = startAudioDevice();
         }
-        std::printf("  startAudioDevice() -> %d\n", s);
-        CHECK(s != noError || runs, "startAudioDevice() with the device busy must report it or really run");
+        // Half a second is more than the device takes before it stops.
+        const bool runs = engineClockRuns(0.5, 3000);
+        const int state = getAudioDeviceState();
+        std::printf("  startAudioDevice() with the device busy -> %d, clock %s, state %d, %d stop event(s)\n", s,
+                    runs ? "advancing (?)" : "stopped", state, gStopped.load() - stopsBefore);
+        CHECK(s != noError || runs || (state == audioDeviceStopped && gStopped.load() > stopsBefore),
+              "a device that does not run must be reported as stopped");
     }
     holder->Stop();
     holder->Release();

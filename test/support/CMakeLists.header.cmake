@@ -40,9 +40,21 @@ if(MSVC)
   # The floating-point options of the plugin (hook/build.dart).
   add_compile_options(/W0 /bigobj /utf-8 /fp:precise /fp:contract)
   add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX)
+  # The 8 MB main-thread stack of Linux and macOS: the tests keep a
+  # SoLoud::Soloud (about 200 KB) on the stack, or several of them once their
+  # functions are inlined, and Windows' default is 1 MB.
+  add_link_options(/STACK:8388608)
 else()
   add_compile_options(-w)
 endif()
+
+# -ffp-contract=off of a script, for MSVC: cl has no option that takes
+# /fp:contract back.
+function(soloud_no_fp_contract target)
+  get_target_property(options ${target} COMPILE_OPTIONS)
+  list(REMOVE_ITEM options /fp:contract)
+  set_target_properties(${target} PROPERTIES COMPILE_OPTIONS "${options}")
+endfunction()
 
 set(SOLOUD_TEST_SANITIZE "" CACHE STRING "address, thread or empty")
 # The time limit of each test with a sanitizer, in seconds (900 without):
@@ -53,11 +65,20 @@ if(SOLOUD_TEST_SANITIZE)
 endif()
 if(SOLOUD_TEST_SANITIZE STREQUAL "address")
   if(MSVC)
+    # Where cl has no AddressSanitizer, as for ARM64 in Visual Studio 2022, it
+    # only warns that it ignores the option: the suite would run without it.
+    # (Release: the /RTC1 of Debug does not go with the option.)
+    include(CheckCXXCompilerFlag)
+    set(CMAKE_TRY_COMPILE_CONFIGURATION Release)
+    set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+    check_cxx_compiler_flag(/fsanitize=address SOLOUD_HAS_ASAN)
+    unset(CMAKE_TRY_COMPILE_TARGET_TYPE)
+    unset(CMAKE_TRY_COMPILE_CONFIGURATION)
+    if(NOT SOLOUD_HAS_ASAN)
+      message(FATAL_ERROR
+        "This compiler has no AddressSanitizer for ${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}")
+    endif()
     add_compile_options(/fsanitize=address)
-    # The 8 MB main-thread stack of Linux and macOS: with ASan's redzones a
-    # test that keeps a SoLoud::Soloud (about 200 KB) on the stack overflows
-    # Windows' default 1 MB.
-    add_link_options(/STACK:8388608)
   else()
     add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
     add_link_options(-fsanitize=address,undefined)

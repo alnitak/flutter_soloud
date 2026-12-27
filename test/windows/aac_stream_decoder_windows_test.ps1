@@ -14,9 +14,9 @@
 #   -Asan  build with /fsanitize=address.
 # Known src/ bugs are reported as KNOWN BUG and do not fail the run; set
 # OSDEC_STRICT=1 to count them.
-# Verification: NOT VERIFIED ON WINDOWS. Cross-compiled with mingw-w64 and run
-# under Wine (test/docker/windows_native.sh); the test logic was also run
-# against the Linux (FFmpeg) implementation of the same interface.
+# Verification: Windows 11 ARM64 (a virtual machine), MSVC 19.44. Also
+# cross-compiled with mingw-w64 and run under Wine
+# (test/docker/windows_native.sh).
 
 param([switch]$Asan)
 $ErrorActionPreference = 'Stop'

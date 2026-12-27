@@ -15,8 +15,8 @@
 #   -Asan  build with /fsanitize=address.
 # Known src/ bugs are reported as KNOWN BUG and do not fail the run; set
 # OSDEC_STRICT=1 to count them.
-# Verification: NOT YET VERIFIED ON WINDOWS (written on macOS; cross-compiled
-# with mingw-w64 there, never run).
+# Verification: Windows 11 ARM64 (a virtual machine), MSVC 19.44. The AC-3 and
+# E-AC-3 files are skipped there: it has no decoder for them.
 
 param([switch]$Asan)
 $ErrorActionPreference = 'Stop'
