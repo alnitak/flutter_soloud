@@ -1197,14 +1197,11 @@ namespace SoLoud
 		// targets: they take the new flags, so a rollback keeps the change.
 		// Caller must hold the audio mutex.
 		void voiceFlagsChanged_internal(unsigned int aVoice, unsigned int aMask);
-		// Same for engine-wide state a checkpoint restores (global volume):
-		// no retained checkpoint may be rolled back to.
-		void engineStateChanged_internal();
 		// ###### flutter_soloud local patch (global volume rollback) ######
-		// The global volume has just been set, or starts to fade at the write
-		// head. The retained checkpoints take the change, so that a rollback
-		// keeps it; those that cannot hold it stop being rollback targets.
-		// Caller must hold the audio mutex.
+		// The global volume has just been set, or starts to fade or to
+		// oscillate at the write head. The retained checkpoints take the
+		// change, so that a rollback keeps it. Caller must hold the audio
+		// mutex.
 		void globalVolumeChanged_internal();
 		// 3d processing state is owned by the API, not the mix, so rollbacks
 		// keep the live values: re-applies what update3dAudio() derived for

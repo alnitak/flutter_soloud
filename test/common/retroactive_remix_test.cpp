@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -292,11 +293,12 @@ void testAStartRightAfterTheVoiceLimitIsSet()
 }
 
 // A constant sound of level 0.25 plays, the global volume is changed inside
-// the window by `change`, and a pulse of 64 frames may start right after it.
-// Returns what is heard from there on.
-std::vector<float> mixAcrossAVolumeChange(
+// the window by `changes`, a quantum after the other, and a pulse of 64 frames
+// may start right after the last one. Returns what is heard from there on.
+std::vector<float> mixAcrossVolumeChanges(
     const std::function<void(SoLoud::Soloud&)>& before,
-    const std::function<void(SoLoud::Soloud&)>& change, bool withPulse)
+    const std::vector<std::function<void(SoLoud::Soloud&)>>& changes,
+    bool withPulse)
 {
     Rig rig;
     PulseSource constant(1u << 30, 0.25f);
@@ -305,8 +307,12 @@ std::vector<float> mixAcrossAVolumeChange(
         before(rig.engine);
     EXPECT(rig.engine.play(constant) != 0, "play of the constant failed");
     rig.topUp();
-    rig.discard(2048);
-    change(rig.engine);
+    for (size_t i = 0; i < changes.size(); ++i) {
+        if (i > 0)
+            rig.topUp();
+        rig.discard(i + 1 < changes.size() ? kQuantum : 2048);
+        changes[i](rig.engine);
+    }
     if (withPulse)
         EXPECT(rig.engine.play(pulse) != 0, "play of the pulse failed");
     std::vector<float> out;
@@ -344,9 +350,9 @@ void testAStartRightAfterTheGlobalVolumeChanges()
     // Set: the volume is the new one from the start on, for good.
     {
         const std::vector<float> plain =
-            mixAcrossAVolumeChange(nullptr, half, false);
+            mixAcrossVolumeChanges(nullptr, {half}, false);
         const std::vector<float> out =
-            mixAcrossAVolumeChange(nullptr, half, true);
+            mixAcrossVolumeChanges(nullptr, {half}, true);
         // Level of the constant sound past the write head, at half volume.
         const float level = plain[2 * (kWindow + 100)];
         EXPECT(std::fabs(plain[0] - 2 * level) < 1e-6f,
@@ -365,9 +371,9 @@ void testAStartRightAfterTheGlobalVolumeChanges()
     const auto fadeOut = [](SoLoud::Soloud& e) { e.fadeGlobalVolume(0.0f, 0.1); };
     {
         const std::vector<float> plain =
-            mixAcrossAVolumeChange(nullptr, fadeOut, false);
+            mixAcrossVolumeChanges(nullptr, {fadeOut}, false);
         const std::vector<float> out =
-            mixAcrossAVolumeChange(nullptr, fadeOut, true);
+            mixAcrossVolumeChanges(nullptr, {fadeOut}, true);
         EXPECT(std::fabs(plain[2 * (kWindow - 1)] - plain[0]) < 1e-6f &&
                    std::fabs(plain[plain.size() - 2]) < 1e-6f,
                "no fade out from the write head: %f, %f, %f", plain[0],
@@ -382,16 +388,168 @@ void testAStartRightAfterTheGlobalVolumeChanges()
                changed.second);
     }
 
-    // A fade that takes the place of one that runs: both are in the window, and
-    // a checkpoint holds one. The start does not go back, and nothing jumps.
-    {
-        const auto fadeRuns = [](SoLoud::Soloud& e) { e.fadeGlobalVolume(0.5f, 1.0); };
+    // Other changes in the window, one after the other: the start changes
+    // nothing of them, and is heard at once.
+    const auto fade = [](float to, double seconds) {
+        return [=](SoLoud::Soloud& e) { e.fadeGlobalVolume(to, seconds); };
+    };
+    const auto oscillate = [](SoLoud::Soloud& e) {
+        e.oscillateGlobalVolume(0.2f, 1.0f, 0.05);
+    };
+    const auto nothing = [](SoLoud::Soloud&) {};
+    const struct {
+        const char* name;
+        std::function<void(SoLoud::Soloud&)> before;
+        std::vector<std::function<void(SoLoud::Soloud&)>> changes;
+    } cases[] = {
+        {"a fade in place of one that runs", fade(0.5f, 1.0), {fadeOut}},
+        {"an oscillation", nullptr, {oscillate}},
+        {"an oscillation in place of a fade", fade(0.5f, 1.0), {oscillate}},
+        {"a fade in place of an oscillation", oscillate, {fadeOut}},
+        {"a fade every quantum", nullptr,
+         {fade(0.2f, 0.05), fade(1.0f, 0.03), fade(0.5f, 0.001)}},
+        {"two fades at once", nullptr, {[=](SoLoud::Soloud& e) {
+             fade(0.0f, 0.02)(e);
+             fade(0.7f, 0.02)(e);
+         }}},
+        {"a fade, then a while", nullptr, {fade(0.2f, 0.04), nothing, nothing}},
+        {"an oscillation, a fade, then a while", nullptr,
+         {oscillate, fade(0.2f, 0.04), nothing}},
+    };
+    // Where the rewrite does not start on a quantum boundary, the start waits
+    // for the crossfade from what was there.
+    constexpr long long kLatest = RETRO_REWRITE_CROSSFADE_FRAMES + 4;
+    for (const auto& c : cases) {
+        const std::vector<float> plain =
+            mixAcrossVolumeChanges(c.before, c.changes, false);
         const std::pair<long long, long long> changed = differentFrames(
-            mixAcrossAVolumeChange(fadeRuns, fadeOut, false),
-            mixAcrossAVolumeChange(fadeRuns, fadeOut, true));
-        EXPECT(changed.first >= 0 && changed.second - changed.first <= 64 + 8,
-               "a start after a second fade changed frames %lld to %lld",
-               changed.first, changed.second);
+            plain, mixAcrossVolumeChanges(c.before, c.changes, true));
+        EXPECT(changed.first >= 0 && changed.first <= kLatest,
+               "%s: onset at frame %lld, expected ~0", c.name, changed.first);
+        EXPECT(changed.second <= kLatest + 64 + 4,
+               "%s: a start changed the volume up to frame %lld", c.name,
+               changed.second);
+    }
+
+    // A volume that is set ends what came before it, also for the start.
+    {
+        const std::vector<float> out = mixAcrossVolumeChanges(
+            nullptr, {fade(0.0f, 0.05), oscillate, half}, true);
+        const float level = out[out.size() - 2];
+        bool kept = true;
+        for (size_t i = kLatest + 64 + 4; i < out.size() / 2; ++i)
+            kept = kept && std::fabs(out[2 * i] - level) < 1e-6f;
+        EXPECT(level > 0.01f && kept,
+               "a start after setGlobalVolume brought an earlier fade back");
+    }
+}
+
+// A sine at half the engine's rate: its voices are resampled, so what is left
+// of their blocks is heard, and a frame lost or played twice shows.
+class SineInstance final : public SoLoud::AudioSourceInstance {
+public:
+    explicit SineInstance(double step) : step_(step) {}
+
+    unsigned int getAudio(float* buffer, unsigned int samplesToRead,
+                          unsigned int bufferSize) override {
+        for (unsigned int ch = 0; ch < mChannels; ++ch)
+            for (unsigned int i = 0; i < samplesToRead; ++i)
+                buffer[ch * bufferSize + i] =
+                    0.1f * (float)std::sin((offset_ + i) * step_);
+        offset_ += samplesToRead;
+        return samplesToRead;
+    }
+
+    bool hasEnded() override { return false; }
+
+    SoLoud::SourceStateSnapshot* captureSourceState() override {
+        auto* s = new PulseSnapshot();
+        s->offset = offset_;
+        return s;
+    }
+
+    void restoreSourceState(SoLoud::SourceStateSnapshot* state) override {
+        offset_ = static_cast<PulseSnapshot*>(state)->offset;
+    }
+
+private:
+    double step_;
+    unsigned int offset_ = 0;
+};
+
+class SineSource final : public SoLoud::AudioSource {
+public:
+    explicit SineSource(double step) : step_(step) {
+        mBaseSamplerate = kSampleRate / 2.0f;
+        mChannels = 1;
+    }
+    SoLoud::AudioSourceInstance* createInstance() override {
+        return new SineInstance(step_);
+    }
+
+private:
+    double step_;
+};
+
+// The voice limit can also be set while sounds play. A checkpoint finds the
+// blocks of its voices in the new pool, larger or smaller, whichever places
+// they had in the old one, as long as there is room for them.
+void testAStartRightAfterTheVoiceLimitIsSetWhilePlaying()
+{
+    constexpr unsigned int kStarted = 5;
+    constexpr unsigned int kPlaying = 3;
+    for (const unsigned int limit : {64u, 8u, kPlaying}) {
+        std::vector<float> heard[2];
+        for (const bool withPulse : {false, true}) {
+            Rig rig;
+            std::vector<std::unique_ptr<SineSource>> sines;
+            SoLoud::handle handles[kStarted];
+            for (unsigned int i = 0; i < kStarted; ++i) {
+                sines.emplace_back(new SineSource(0.05 + 0.02 * i));
+                handles[i] = rig.engine.play(*sines.back());
+                EXPECT(handles[i] != 0, "play failed");
+            }
+            rig.topUp();
+            rig.discard(kQuantum);
+            // The first and the third place of the pool are free again, and no
+            // checkpoint knows of those voices any more.
+            rig.engine.stop(handles[0]);
+            rig.engine.stop(handles[2]);
+            for (int i = 0; i < 6; ++i) {
+                rig.topUp();
+                rig.discard(kQuantum);
+            }
+            rig.topUp();
+            rig.discard(2048);
+
+            EXPECT(rig.engine.setMaxActiveVoiceCount(limit) ==
+                       SoLoud::SO_NO_ERROR,
+                   "the voice limit was not set");
+            PulseSource pulse(64, 0.5f);
+            if (withPulse)
+                EXPECT(rig.engine.play(pulse) != 0, "play failed");
+            std::vector<float>& out = heard[withPulse ? 1 : 0];
+            for (int i = 0; i < 4; ++i) {
+                const std::vector<float> part = rig.readAll();
+                out.insert(out.end(), part.begin(), part.end());
+                rig.topUp();
+            }
+            rig.engine.stopAll();
+        }
+        const std::pair<long long, long long> changed =
+            differentFrames(heard[0], heard[1]);
+        if (limit > kPlaying) {
+            constexpr long long kLatest = RETRO_REWRITE_CROSSFADE_FRAMES + 4;
+            EXPECT(changed.first >= 0 && changed.first <= kLatest,
+                   "limit %u: onset at frame %lld, expected ~0", limit,
+                   changed.first);
+            EXPECT(changed.second <= kLatest + 64 + 4,
+                   "limit %u: a start changed the sounds up to frame %lld",
+                   limit, changed.second);
+        } else {
+            // The pulse takes the place of a sound, or is not heard.
+            EXPECT(!heard[1].empty(), "nothing was mixed");
+        }
     }
 }
 
@@ -3212,6 +3370,7 @@ void runAll()
 {
     testRetroactivePlayInsertion();
     testAStartRightAfterTheVoiceLimitIsSet();
+    testAStartRightAfterTheVoiceLimitIsSetWhilePlaying();
     testAStartRightAfterTheGlobalVolumeChanges();
     testChordJournalReplay();
     testScheduledInWindow();

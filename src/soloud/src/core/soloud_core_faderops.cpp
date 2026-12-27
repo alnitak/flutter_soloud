@@ -1041,10 +1041,10 @@ namespace SoLoud
 			setGlobalVolume(aTo);
 			return;
 		}
-		// ###### flutter_soloud local patch (retroactive re-mix) ######
 		lockAudioMutex_internal();
 		mGlobalVolumeFader.setLFO(aFrom, aTo, aTime, mStreamTime);
-		engineStateChanged_internal();
+		// ###### flutter_soloud local patch (global volume rollback) ######
+		globalVolumeChanged_internal();
 		unlockAudioMutex_internal();
 	}
 }

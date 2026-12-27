@@ -723,6 +723,49 @@ namespace SoLoud
 		FOR_ALL_VOICES_POST
 	}
 
+	// ###### flutter_soloud local patch (mix checkpoints) ######
+	// Moves the resample blocks that aCheckpoint refers to, a pair for each voice
+	// that had them, to the first pairs of a pool of aPairs. False if they are
+	// more than that: the checkpoint is as it was.
+	static bool moveCheckpointBlocks(MixCheckpoint &aCheckpoint, unsigned int aPairs)
+	{
+		int place[VOICE_COUNT];
+		memset(place, -1, sizeof(place));
+		unsigned int used = 0;
+		size_t b;
+		for (b = 0; b < aCheckpoint.mResampleBlocks.size(); b++)
+		{
+			const int block = aCheckpoint.mResampleBlocks[b].mBlock;
+			if (block < 0)
+				break;
+			if (place[block / 2] < 0)
+				place[block / 2] = (int)used++;
+		}
+		if (used > aPairs)
+			return false;
+		const auto moved = [&place](int aBlock)
+		{
+			return aBlock < 0 || place[aBlock / 2] < 0 ? -1 : place[aBlock / 2] * 2 + aBlock % 2;
+		};
+		for (b = 0; b < aCheckpoint.mResampleBlocks.size(); b++)
+		{
+			CheckpointResampleBlock &block = aCheckpoint.mResampleBlocks[b];
+			if (block.mBlock < 0)
+				break;
+			block.mBlock = moved(block.mBlock);
+		}
+		size_t v;
+		for (v = 0; v < aCheckpoint.mVoices.size(); v++)
+		{
+			CheckpointVoice &voice = aCheckpoint.mVoices[v];
+			voice.mResampleBlock[0] = moved(voice.mResampleBlock[0]);
+			voice.mResampleBlock[1] = moved(voice.mResampleBlock[1]);
+		}
+		// The new limit is the one of a re-mix from here on.
+		aCheckpoint.mActiveVoiceDirty = true;
+		return true;
+	}
+
 	result Soloud::setMaxActiveVoiceCount(unsigned int aVoiceCount)
 	{
 		if (aVoiceCount == 0 || aVoiceCount >= VOICE_COUNT)
@@ -832,19 +875,12 @@ namespace SoLoud
 		for (i = 0; i < mCheckpointPool.size(); i++)
 		{
 			// ###### flutter_soloud local patch (mix checkpoints) ######
-			// A checkpoint refers to the old resample pool by block index.
-			// Restoring one that holds any would index the new, possibly
-			// smaller, arrays with stale indices, so it may not be used again.
-			// One taken while no voice had a block holds none and stays good.
-			// The limit is usually set right after init(): with no checkpoint
-			// to go back to, the first sounds would start at the write head of
-			// the render-ahead ring, as late as the ring is deep.
-			MixCheckpoint &cp = mCheckpointPool[i];
-			bool holdsBlocks = !cp.mResampleBlocks.empty() && cp.mResampleBlocks[0].mBlock >= 0;
-			for (size_t v = 0; v < cp.mVoices.size() && !holdsBlocks; v++)
-				holdsBlocks = cp.mVoices[v].mResampleBlock[0] >= 0 || cp.mVoices[v].mResampleBlock[1] >= 0;
-			if (holdsBlocks)
-				cp.mRestorable = false;
+			// A checkpoint refers to the resample pool by block index. The new
+			// one is as good for it, as long as it has room for all the voices
+			// that had blocks then: they move to its first places. With fewer
+			// voices than were playing, the mix cannot be made again.
+			if (!moveCheckpointBlocks(mCheckpointPool[i], aVoiceCount))
+				mCheckpointPool[i].mRestorable = false;
 		}
 
 		mActiveVoiceDirty = true;

@@ -1040,8 +1040,20 @@ namespace SoLoud
 		}
 
 		// Engine-level POD state.
-		cp.mGlobalVolume = mGlobalVolume;
-		cp.mGlobalVolumeFader = mGlobalVolumeFader;
+		// ###### flutter_soloud local patch (global volume rollback) ######
+		// What the re-mixed quantum has left is not what the next one starts
+		// from, if the volume was changed in between: the checkpoint has it.
+		if (foundExisting)
+		{
+			// ###### flutter_soloud local patch (worklet global volume) ######
+			storeGlobalVolume_internal(cp.mGlobalVolume);
+			mGlobalVolumeFader = cp.mGlobalVolumeFader;
+		}
+		else
+		{
+			cp.mGlobalVolume = mGlobalVolume;
+			cp.mGlobalVolumeFader = mGlobalVolumeFader;
+		}
 		cp.mHighestVoice = mHighestVoice;
 		cp.mPlayIndex = mPlayIndex;
 		cp.mAudioSourceID = mAudioSourceID;
@@ -1838,49 +1850,27 @@ namespace SoLoud
 		}
 	}
 
-	void Soloud::engineStateChanged_internal()
-	{
-		SOLOUD_ASSERT(mInsideAudioThreadMutex);
-		if (mRemixing)
-			return;
-		unsigned int i;
-		for (i = 0; i < mCheckpointPool.size(); i++)
-			mCheckpointPool[i].mRestorable = false;
-	}
-
 	// ###### flutter_soloud local patch (global volume rollback) ######
-	// Apps set the volume right after init(), or while a slider moves.
-	// Retiring every checkpoint there (see engineStateChanged_internal()) sent
-	// the sounds started next to the write head, as late as the ring is deep.
+	// Apps set the volume right after init(), or while a slider moves, and the
+	// sounds started next must not wait for the write head, as late as the ring
+	// is deep: a re-mix has to know the global volume that the mix had. The
+	// checkpoint of every quantum boundary holds the one that the next quantum
+	// starts from, and a re-mix takes it again at each of them (see
+	// captureMixCheckpoint_internal()).
 	void Soloud::globalVolumeChanged_internal()
 	{
 		SOLOUD_ASSERT(mInsideAudioThreadMutex);
-		if (mRemixing)
-			return;
-		const Fader &fader = mGlobalVolumeFader;
+		const bool set = mGlobalVolumeFader.mActive == 0;
 		unsigned int i;
 		for (i = 0; i < mCheckpointPool.size(); i++)
 		{
 			MixCheckpoint &cp = mCheckpointPool[i];
-			if (fader.mActive == 0)
+			// A fade or an oscillation starts here, at the write head. A volume
+			// that is set is the volume of a re-mix from where that starts.
+			if (set || fabs(cp.mTime - mStreamTime) < 1e-6)
 			{
-				// Set: a re-mix has the new volume from where it starts.
 				cp.mGlobalVolume = mGlobalVolume;
-				cp.mGlobalVolumeFader = fader;
-			}
-			else if (fader.mActive == 1 && cp.mGlobalVolumeFader.mActive <= 0 &&
-				cp.mGlobalVolume == mGlobalVolume)
-			{
-				// A fade, from the volume the checkpoint is at rest at: a
-				// re-mix holds it up to the write head, where the fade starts.
-				cp.mGlobalVolumeFader.setScheduled(fader.mFrom, fader.mTo,
-					fader.mTime, fader.mStartTime);
-			}
-			else
-			{
-				// An oscillation, or a fade that follows another one in the
-				// window: the checkpoint has room for one.
-				cp.mRestorable = false;
+				cp.mGlobalVolumeFader = mGlobalVolumeFader;
 			}
 		}
 	}
