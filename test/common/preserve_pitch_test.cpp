@@ -2009,7 +2009,6 @@ void testRecount()
 // up. A RAMP tells the frame heard at the end, at speed 1 with the switch off.
 void testDrift()
 {
-    Sound sound(RAMP, (float)kRate, 2, 20.0);
     for (bool switching : {false, true})
     {
         double least = 0, most = 0;
@@ -2019,6 +2018,7 @@ void testDrift()
             unsigned int calls = 0;
             const auto random = [&]() { return (noiseSample(1000 * seed + calls++) - 0.2f) / 0.3f; };
             Engine e;
+            Sound sound(RAMP, (float)kRate, 2, 20.0);
             const SoLoud::handle h = start(e.s, sound, true, 1.5f);
             for (int i = 0; i < 40; i++)
             {
