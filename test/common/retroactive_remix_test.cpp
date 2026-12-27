@@ -260,6 +260,36 @@ void testRetroactivePlayInsertion()
                "pulse longer than expected");
 }
 
+// The voice limit is usually set right after init(), with a full ring of
+// silence already mixed. Changing it reallocates the resampler blocks that a
+// checkpoint refers to by index, but those checkpoints hold no voice: a start
+// can still go back to them, and is heard at the playhead like any other.
+void testAStartRightAfterTheVoiceLimitIsSet()
+{
+    for (const unsigned int limit : {64u, 4u}) {
+        for (const bool pausedVoice : {false, true}) {
+            Rig rig;
+            PulseSource a(64, 1.0f);
+            PulseSource waiting(64, 1.0f);
+
+            if (pausedVoice)
+                EXPECT(rig.engine.play(waiting, 1.0f, 0.0f, true) != 0,
+                       "play of the paused voice failed");
+            rig.topUp();
+            EXPECT(rig.engine.setMaxActiveVoiceCount(limit) ==
+                       SoLoud::SO_NO_ERROR,
+                   "the voice limit was not set");
+            rig.discard(2048);
+
+            EXPECT(rig.engine.play(a) != 0, "play failed");
+            const long long onset = firstAudibleFrame(rig.readAll(), 0.02f);
+            EXPECT(onset >= 0 && onset <= 4,
+                   "limit %u, paused voice %d: onset at frame %lld, expected ~0",
+                   limit, pausedVoice, onset);
+        }
+    }
+}
+
 // A second retroactive play must not erase the first one's audio from the
 // window: the journal replay re-applies the earlier birth on the rolled-back
 // state.
@@ -3076,6 +3106,7 @@ void testAStartPlacedAgainKeepsItsPitch()
 void runAll()
 {
     testRetroactivePlayInsertion();
+    testAStartRightAfterTheVoiceLimitIsSet();
     testChordJournalReplay();
     testScheduledInWindow();
     testFallbackNonRestorable();

@@ -831,10 +831,19 @@ namespace SoLoud
 		for (i = 0; i < mCheckpointPool.size(); i++)
 		{
 			// ###### flutter_soloud local patch (mix checkpoints) ######
-			// Every existing checkpoint refers to the old resample pool by
-			// block index. Restoring one would index the new, possibly smaller,
-			// arrays with stale indices, so none of them may be used again.
-			mCheckpointPool[i].mRestorable = false;
+			// A checkpoint refers to the old resample pool by block index.
+			// Restoring one that holds any would index the new, possibly
+			// smaller, arrays with stale indices, so it may not be used again.
+			// One taken while no voice had a block holds none and stays good.
+			// The limit is usually set right after init(): with no checkpoint
+			// to go back to, the first sounds would start at the write head of
+			// the render-ahead ring, as late as the ring is deep.
+			MixCheckpoint &cp = mCheckpointPool[i];
+			bool holdsBlocks = !cp.mResampleBlocks.empty() && cp.mResampleBlocks[0].mBlock >= 0;
+			for (size_t v = 0; v < cp.mVoices.size() && !holdsBlocks; v++)
+				holdsBlocks = cp.mVoices[v].mResampleBlock[0] >= 0 || cp.mVoices[v].mResampleBlock[1] >= 0;
+			if (holdsBlocks)
+				cp.mRestorable = false;
 		}
 
 		mActiveVoiceDirty = true;
