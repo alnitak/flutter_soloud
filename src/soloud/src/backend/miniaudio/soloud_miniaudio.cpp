@@ -1442,24 +1442,44 @@ namespace SoLoud
 #endif
 
 #if defined(__EMSCRIPTEN__) && defined(MA_SUPPORT_WEBAUDIO)
-    /// miniaudio starts its device with AudioContext.resume() and drops the
-    /// promise. When the device is closed while that resume is pending (a
-    /// deinit a few milliseconds after the init), the browser rejects it and
-    /// reports "Uncaught (in promise) InvalidStateError: AudioContext is
-    /// closed." in the console. miniaudio.h is not ours to change, so this
-    /// gives the resume() of the device's own context a handler for the
-    /// rejection; callers still get the promise as it is.
+    /// Works around two problems of the way miniaudio, which is not ours to
+    /// change, starts and stops its device with the resume() and suspend() of
+    /// an AudioContext. It wraps both, for the device's own context only.
+    ///
+    /// miniaudio drops the promise of resume(). When the device is closed
+    /// while that resume is pending (a deinit a few milliseconds after the
+    /// init), the browser rejects it and reports "Uncaught (in promise)
+    /// InvalidStateError: AudioContext is closed." in the console: the
+    /// rejection gets a handler. Callers still get the promise as it is.
+    ///
+    /// In Chrome, a suspend() that comes while the context is still starting
+    /// stops it, but the news of the start gets there later and sets its state
+    /// to "running" all the same. From then on resume() does nothing, since
+    /// the context runs already as far as Chrome knows, and the device stays
+    /// silent for good. A context that has been suspended and says that it
+    /// runs is suspended again, which sets its state right, before it is
+    /// resumed.
+    ///
     /// Call after every successful ma_device_init() of gDevice, before it is
     /// started.
-    static void handleWebAudioResumeRejection()
+    static void wrapWebAudioContext()
     {
         EM_ASM({
             var device = window.miniaudio && window.miniaudio.get_device_by_index($0);
             var context = device && device.webaudio;
-            if (!context || context.soloudHandlesResume) return;
-            context.soloudHandlesResume = true;
+            if (!context || context.soloudWrapped) return;
+            context.soloudWrapped = true;
             var resume = context.resume;
+            var suspend = context.suspend;
+            var suspended = false;
+            context.suspend = function () {
+                suspended = true;
+                return suspend.apply(context, arguments);
+            };
             context.resume = function () {
+                if (suspended && context.state === 'running')
+                    suspend.apply(context).catch(function () {});
+                suspended = false;
                 var promise = resume.apply(context, arguments);
                 promise.catch(function () {});
                 return promise;
@@ -1473,7 +1493,7 @@ namespace SoLoud
     [[maybe_unused]] static void installDeviceLossHooks()
     {
 #if defined(__EMSCRIPTEN__) && defined(MA_SUPPORT_WEBAUDIO)
-        handleWebAudioResumeRejection();
+        wrapWebAudioContext();
 #endif
 #if defined(MA_APPLE_MOBILE)
         // TODO(miniaudio#1210): remove with detachMiniaudioRouteChangeHandler().
