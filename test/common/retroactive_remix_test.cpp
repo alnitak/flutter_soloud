@@ -197,6 +197,12 @@ struct Rig {
         engine.mRenderRing.read(tmp.data(), frames);
     }
 
+    // Silence, and an empty ring: as after init(), at a later engine time.
+    void startOver() {
+        engine.stopAll();
+        discard(available());
+    }
+
     // Consume the whole unread window into a fresh buffer.
     std::vector<float> readAll() {
         const unsigned int n = available();
@@ -3002,6 +3008,9 @@ void deviceReadsDuringRemix(SoLoud::Soloud* engine)
     engine->mRenderRing.read(tmp.data(), kPeriodFrames);
 }
 
+std::atomic<int> gEndedEvents{0};
+void countEndedVoice(unsigned int*, double) { gEndedEvents.fetch_add(1); }
+
 // The absolute sum of the left channel: how much of a pulse reached the ring.
 double energy(const std::vector<float>& buf)
 {
@@ -3070,6 +3079,330 @@ void testShortSoundSurvivesADeviceReadDuringTheRemix()
            "heard %f of the sound after two device reads, undisturbed %f",
            heard, whole);
     EXPECT(gRemixCount == 3, "%d re-mixes, expected 3", gRemixCount);
+}
+
+// A device that reads while the windows are re-mixed, and what is heard of it:
+// `frames` in one go while a quantum is mixed, for each bit set in `reads`,
+// from the lowest on.
+struct ListeningDevice {
+    unsigned int reads = 0;
+    unsigned int frames = kPeriodFrames;
+    unsigned int taken = 0;  // frames, while quanta were mixed
+    std::vector<float> heard;
+
+    void read(SoLoud::Soloud& engine, unsigned int count) {
+        std::vector<float> buf(count * 2);
+        const unsigned int got = engine.mRenderRing.read(buf.data(), count);
+        heard.insert(heard.end(), buf.begin(), buf.begin() + got * 2);
+    }
+
+    // Reads all there is, and then some more of what is mixed next.
+    void readOn(Rig& rig) {
+        for (int i = 0; i < 3; ++i) {
+            read(rig.engine, rig.available());
+            rig.topUp();
+        }
+        read(rig.engine, rig.available());
+    }
+} gDevice;
+
+void deviceListensDuringRemix(SoLoud::Soloud* engine)
+{
+    const bool reads = (gDevice.reads & 1) != 0;
+    gDevice.reads >>= 1;
+    if (!reads)
+        return;
+    const size_t before = gDevice.heard.size();
+    gDevice.read(*engine, gDevice.frames);
+    gDevice.taken += (unsigned int)(gDevice.heard.size() - before) / 2;
+}
+
+// What a backend tells of it.
+void clockOfTheDevice(SoLoud::Soloud*, SoLoud::DeviceClockState& state)
+{
+    state = SoLoud::DeviceClockState();
+    state.mAtOnce = gDevice.frames;
+}
+
+// How often a sound is heard, and how many frames of it in all.
+struct Heard {
+    unsigned int times = 0;
+    unsigned int frames = 0;
+};
+
+Heard heardOf(const std::vector<float>& buf, float threshold)
+{
+    Heard h;
+    bool sounding = false;
+    for (size_t i = 0; 2 * i < buf.size(); ++i) {
+        const bool audible = std::fabs(buf[2 * i]) > threshold;
+        h.frames += audible ? 1 : 0;
+        h.times += audible && !sounding ? 1 : 0;
+        sounding = audible;
+    }
+    return h;
+}
+
+// What the device reads while a start is being placed is heard too. Whenever
+// it reads, the sound is heard once, from its first frame to its last: not a
+// part of it and then all of it when it is placed again, not from its middle
+// when it is placed past a checkpoint that has it playing already, and not with
+// a hole where the device goes on into a quantum that is not mixed yet. It starts
+// at the playhead, or as late as what the device takes meanwhile makes it.
+void testAStartIsHeardOnceWheneverTheDeviceReads()
+{
+    struct Case {
+        const char* name;
+        unsigned int quantum, ahead, frames;  // `frames`: in one go
+        std::vector<unsigned int> playheads;
+        long scheduled;  // frames after the playhead, or -1: play()
+        unsigned int pulse;
+        bool finite;
+    };
+    const Case cases[] = {
+        {"play", 1024, 4096, 256, {2048, 2304, 2772, 2972}, -1, 600, false},
+        {"play, a short sound", 1024, 4096, 256, {2304, 2972}, -1, 64, true},
+        {"playScheduled", 1024, 4096, 256, {2304, 2772}, 100, 600, true},
+        {"play, a device that takes a quantum at once", 1024, 4096, 1024,
+         {2304, 2972}, -1, 600, false},
+        {"play, a device that takes two quanta at once", 512, 4096, 1024,
+         {2048, 2448}, -1, 600, false},
+    };
+    // The device reads or not in each of the first quanta that are mixed.
+    constexpr unsigned int kReads = 8;
+    for (const Case& c : cases) {
+        for (const unsigned int playhead : c.playheads) {
+            unsigned int ways = 0, twice = 0, holes = 0, cut = 0, ends = 0,
+                         late = 0, first = ~0u;
+            // One engine for all the ways: on Windows an engine takes about
+            // 20 ms to start and stop.
+            Rig rig(c.quantum, c.ahead, kPeriodFrames);
+            rig.engine.setVoiceEndedCallback(countEndedVoice);
+            rig.engine.mBackendClockFunc = clockOfTheDevice;
+            for (unsigned int reads = 0; reads < (1u << kReads); ++reads) {
+                // Not faster than the engine mixes.
+                if (c.frames > c.quantum && (reads & (reads >> 1)) != 0)
+                    continue;
+                ++ways;
+                PulseSource a(c.pulse, 1.0f, c.finite);
+                rig.startOver();
+                rig.topUp();
+                rig.discard(playhead);
+                gEndedEvents = 0;
+                gDevice = ListeningDevice();
+                gDevice.reads = reads;
+                gDevice.frames = c.frames;
+                rig.engine.mRemixTestHook = deviceListensDuringRemix;
+                const SoLoud::handle h = c.scheduled < 0
+                    ? rig.engine.play(a)
+                    : rig.engine.playScheduled(rig.engine.getPlayheadTime() +
+                                                   (double)c.scheduled / kSampleRate,
+                                               a);
+                rig.engine.mRemixTestHook = nullptr;
+                EXPECT(h != 0, "%s: play failed", c.name);
+                gDevice.readOn(rig);
+
+                const Heard heard = heardOf(gDevice.heard, 0.02f);
+                const bool isTwice = heard.times > 1 && heard.frames > c.pulse + 4;
+                const bool isHole = heard.times > 1 && !isTwice;
+                const bool isCut = heard.times < 2 && heard.frames + 4 < c.pulse;
+                const bool isEnd = c.finite && gEndedEvents.load() != 1;
+                // The last time that it is placed it leaves the device as much
+                // to take as it took before.
+                const bool isLate =
+                    firstAudibleFrame(gDevice.heard, 0.02f) >
+                    std::max(c.scheduled, 0L) + 2 * (long)gDevice.taken + kFadeFrames + 4;
+                twice += isTwice ? 1 : 0;
+                holes += isHole ? 1 : 0;
+                cut += isCut ? 1 : 0;
+                ends += isEnd ? 1 : 0;
+                late += isLate ? 1 : 0;
+                if ((isTwice || isHole || isCut || isEnd || isLate) && first == ~0u)
+                    first = reads;
+            }
+            EXPECT(first == ~0u,
+                   "%s, playhead %u: of %u ways the device can read, the sound "
+                   "is heard twice in %u, with a hole in %u, cut in %u, late in "
+                   "%u, and its end is not reported once in %u (the first: "
+                   "0x%02x)", c.name, playhead, ways, twice, holes, cut, late,
+                   ends, first);
+        }
+    }
+}
+
+// The same of a sound that plays, when it is silenced: it does not come back,
+// and it goes as smoothly as when the device does not read meanwhile.
+void testAChangeIsHeardOnceWheneverTheDeviceReads()
+{
+    struct Change {
+        const char* name;
+        std::function<void(SoLoud::Soloud&, SoLoud::handle)> make;
+    };
+    const Change changes[] = {
+        {"setVolume", [](SoLoud::Soloud& e, SoLoud::handle h) { e.setVolume(h, 0); }},
+        {"stop", [](SoLoud::Soloud& e, SoLoud::handle h) { e.stop(h); }},
+        {"setPause", [](SoLoud::Soloud& e, SoLoud::handle h) { e.setPause(h, true); }},
+    };
+    for (const Change& change : changes) {
+        for (const unsigned int offset : {256u, 768u, 924u}) {
+            float undisturbed = 0;
+            Rig rig;
+            PulseSource constant(1u << 30, 0.5f);
+            // As many quanta as the window can have.
+            for (unsigned int reads = 0; reads < 16; ++reads) {
+                rig.startOver();
+                gDevice = ListeningDevice();
+                gDevice.reads = reads;
+                const SoLoud::handle h = rig.engine.play(constant);
+                rig.topUp();
+                rig.discard(1024 + offset - 64);
+                gDevice.read(rig.engine, 64);
+                rig.engine.mRemixTestHook = deviceListensDuringRemix;
+                change.make(rig.engine, h);
+                rig.engine.mRemixTestHook = nullptr;
+                gDevice.readOn(rig);
+
+                float step = 0, rise = 0;
+                for (size_t i = 2; i < gDevice.heard.size(); i += 2) {
+                    const float d = gDevice.heard[i] - gDevice.heard[i - 2];
+                    step = std::max(step, std::fabs(d));
+                    rise = std::max(rise, d);
+                }
+                if (reads == 0)
+                    undisturbed = step;
+                EXPECT(gDevice.heard.front() > 0.35f &&
+                           std::fabs(gDevice.heard.back()) < 1e-6f,
+                       "%s: from %f to %f", change.name, gDevice.heard.front(),
+                       gDevice.heard.back());
+                EXPECT(rise < 1e-4f,
+                       "%s %u frames after a boundary, device reads 0x%x: the "
+                       "sound comes back by %f", change.name, offset, reads,
+                       rise);
+                // The change crossfades over 32 frames, wherever it starts.
+                EXPECT(step <= std::max(undisturbed, 0.36f / 32),
+                       "%s %u frames after a boundary, device reads 0x%x: a "
+                       "step of %f, undisturbed %f", change.name, offset, reads,
+                       step, undisturbed);
+            }
+        }
+    }
+}
+
+// When the device reads on until the ring has no room left for a start, or takes
+// the start each time that it is placed, the sound starts at the write head,
+// from its first frame, and is a voice like any other: its position counts from
+// there, it can be set up, and what is played next rolls back over the places
+// it was not heard at.
+void testAStartTheRingCannotTake()
+{
+    // Sounds that go on past the end of the window, and one that ends in it
+    // wherever it is placed.
+    const std::pair<unsigned int, bool> sounds[] = {
+        {600, false}, {600, true}, {64, true}};
+    for (const auto& [kFrames, finite] : sounds) {
+        for (const bool toTheEnd : {false, true}) {
+            Rig rig(kQuantum, 2 * kRenderAhead);
+            PulseSource a(kFrames, 1.0f, finite);
+            PulseSource b(64, 0.25f);
+            gEndedEvents = 0;
+            rig.engine.setVoiceEndedCallback(countEndedVoice);
+            rig.topUp();
+            const unsigned long long writeHead = 2 * kRenderAhead;
+            rig.discard(toTheEnd ? writeHead - kQuantum - 100 : 2048 + 300);
+            gDevice = ListeningDevice();
+            resetRemixHook(0);
+            if (toTheEnd) {
+                // In every quantum, until it leaves 100 frames.
+                rig.engine.mRemixTestHook = [](SoLoud::Soloud* engine) {
+                    if (engine->mRenderRing.availableToRead() >= kPeriodFrames + 100)
+                        gDevice.read(*engine, kPeriodFrames);
+                };
+            } else {
+                // In the first quantum of each re-mix, the last time more than
+                // before.
+                rig.engine.mRemixTestHook = [](SoLoud::Soloud* engine) {
+                    const bool first = engine->mRemixStartPos <= gRemixLastStartPos;
+                    gRemixLastStartPos = engine->mRemixStartPos;
+                    if (first)
+                        gDevice.read(*engine, ++gRemixCount > RETRO_START_ATTEMPTS
+                                                  ? 4 * kPeriodFrames
+                                                  : kPeriodFrames);
+                };
+            }
+            const SoLoud::handle h = rig.engine.play(a);
+            rig.engine.mRemixTestHook = nullptr;
+            EXPECT(h != 0 && rig.engine.isValidVoiceHandle(h), "play failed");
+            EXPECT(toTheEnd || gRemixCount == 1 + RETRO_START_ATTEMPTS,
+                   "%d re-mixes", gRemixCount);
+            EXPECT(rig.engine.getStreamPosition(h) == 0, "the sound is at %f",
+                   rig.engine.getStreamPosition(h));
+            EXPECT(gEndedEvents.load() == 0 && rig.engine.mRetiredVoiceCount == 0,
+                   "%d ended events, %u voices kept", gEndedEvents.load(),
+                   rig.engine.mRetiredVoiceCount);
+
+            // Set up right after its start, as an app does. The second change
+            // is one that no checkpoint with the voice in it can be used after,
+            // and only the sound that ended in the window is in none.
+            rig.engine.setInaudibleBehavior(h, true, false);
+            if (kFrames == 64)
+                rig.engine.setPanAbsolute(h, 0.8f, 0.8f);
+            // Rolls back to a checkpoint from before the write head.
+            if (!toTheEnd)
+                gDevice.read(rig.engine, kQuantum);
+            const long long ahead = (long long)rig.available();
+            const long long playhead = (long long)gDevice.heard.size() / 2;
+            EXPECT(rig.engine.play(b) != 0, "play of the second sound failed");
+            gDevice.readOn(rig);
+
+            std::vector<float>& heard = gDevice.heard;
+            const long long second = firstAudibleFrame(heard, 0.02f);
+            EXPECT(toTheEnd || (second >= playhead && second <= playhead + kFadeFrames + 4),
+                   "%u frames: the second sound starts at frame %lld, the "
+                   "playhead was at %lld", kFrames, second, playhead);
+            const Heard first = heardOf(heard, 0.4f);
+            EXPECT(first.times == 1 && first.frames + 4 >= kFrames &&
+                       first.frames <= kFrames + 4,
+                   "heard %u times, %u frames of a sound of %u", first.times,
+                   first.frames, kFrames);
+            const long long onset = firstAudibleFrame(heard, 0.4f);
+            EXPECT(onset >= playhead + ahead && onset <= playhead + ahead + 4,
+                   "%u frames: the sound starts at frame %lld, the write head "
+                   "is at %lld", kFrames, onset, playhead + ahead);
+            EXPECT(gEndedEvents.load() == (finite ? 1 : 0), "%d ended events",
+                   gEndedEvents.load());
+        }
+    }
+}
+
+// A voice that ends in the window is kept while its start is being placed, also
+// when as many others are kept already as there can be.
+void testAStartIsPlacedAgainWhenManyVoicesAreKept()
+{
+    Rig rig;
+    // They end after the sound does, so all of them are back in the re-mix.
+    PulseSource silent(1200, 0.0f, true, true);
+    PulseSource a(64, 1.0f, true);
+    rig.engine.setMaxActiveVoiceCount(128);
+    rig.topUp();
+    rig.discard(2048);
+    for (int i = 0; i < RETRO_RETIRED_CAPACITY; ++i)
+        EXPECT(rig.engine.play(silent) != 0, "play %d failed", i);
+    EXPECT(rig.engine.mRetiredVoiceCount == RETRO_RETIRED_CAPACITY,
+           "%u voices kept", rig.engine.mRetiredVoiceCount);
+
+    gDevice = ListeningDevice();
+    gDevice.reads = 1;
+    rig.engine.mRemixTestHook = deviceListensDuringRemix;
+    const SoLoud::handle h = rig.engine.play(a);
+    rig.engine.mRemixTestHook = nullptr;
+    EXPECT(h != 0, "play failed");
+    EXPECT(rig.engine.mRetiredVoiceCount <= RETRO_RETIRED_CAPACITY,
+           "%u voices kept", rig.engine.mRetiredVoiceCount);
+    gDevice.readOn(rig);
+    const Heard heard = heardOf(gDevice.heard, 0.02f);
+    EXPECT(heard.times == 1 && heard.frames >= 60 && heard.frames <= 68,
+           "heard %u times, %u frames of a sound of 64", heard.times,
+           heard.frames);
 }
 
 // A start placed again after a device read can land past the next quantum
@@ -3146,12 +3479,9 @@ void testScheduledStartsAndTheCrossfade()
     }
 }
 
-// The device keeps reading during every re-mix: the start gives up after
-// RETRO_START_ATTEMPTS and the voice ends exactly once, with no leak and no
-// second ended event.
-std::atomic<int> gEndedEvents{0};
-void countEndedVoice(unsigned int*, double) { gEndedEvents.fetch_add(1); }
-
+// The device keeps reading during every re-mix: the start is placed again
+// RETRO_START_ATTEMPTS times at most, and the voice ends exactly once, with no
+// leak and no second ended event.
 void testAStartThatKeepsMissingEndsTheVoiceOnce()
 {
     Rig rig;
@@ -3169,9 +3499,18 @@ void testAStartThatKeepsMissingEndsTheVoiceOnce()
     EXPECT(gRemixCount == 1 + RETRO_START_ATTEMPTS,
            "%d re-mixes, expected %d", gRemixCount, 1 + RETRO_START_ATTEMPTS);
 
+    // The last time it leaves the device as much to read as it took: the sound
+    // is heard then, whole, and not only from the write head on.
+    const std::vector<float> buf = rig.readAll();
+    const long long onset = firstAudibleFrame(buf, 0.02f);
+    EXPECT(onset >= 0 && onset <= (long)kPeriodFrames + kFadeFrames + 4,
+           "onset at %lld, expected at most %ld", onset,
+           (long)kPeriodFrames + kFadeFrames);
+    EXPECT(std::fabs(energy(buf) - 64 * 0.70710678) < 0.01,
+           "heard %f of the sound", energy(buf));
+
     // Whatever was placed, the engine is consistent: the finite voice ends
     // once the window has been mixed past it.
-    rig.readAll();
     for (int i = 0; i < 8; ++i) {
         rig.topUp();
         rig.readAll();
@@ -3413,6 +3752,10 @@ void runAll()
 #if defined(SOLOUD_RETRO_TEST_HOOKS)
     testRetroactivePlayWhileTheDeviceReads();
     testShortSoundSurvivesADeviceReadDuringTheRemix();
+    testAStartIsHeardOnceWheneverTheDeviceReads();
+    testAChangeIsHeardOnceWheneverTheDeviceReads();
+    testAStartTheRingCannotTake();
+    testAStartIsPlacedAgainWhenManyVoicesAreKept();
     testAStartPlacedAgainPastAQuantumBoundary();
     testAVoiceStartsAfterTheCrossfade();
     testScheduledStartsAndTheCrossfade();

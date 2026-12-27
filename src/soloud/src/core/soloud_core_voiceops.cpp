@@ -239,8 +239,8 @@ namespace SoLoud
 					}
 					return;
 				}
-				// No room to keep it: it ends like any voice, and the start
-				// is not placed again.
+				// Not expected, as a place is kept for it: it ends like any
+				// voice, and the start is not placed again.
 				mRemixHeldSlot = VOICE_COUNT;
 			}
 		}

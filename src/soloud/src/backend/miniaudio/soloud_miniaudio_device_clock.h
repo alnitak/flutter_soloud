@@ -23,6 +23,11 @@
 //   up to a period early or late, so it is the average of some seconds of them
 //   against the average of the seconds before.
 //
+// The requests also tell, with atOnce(), how much the device takes in one go. They
+// are as long as the engine wants them, and a device whose own period is longer
+// makes several in a row: seven every 19 ms on that phone, if they are of 128
+// frames. A re-mix of the render-ahead ring has to know how far the next ones get.
+//
 // A browser asks for audio on a thread that has no clock but the one of the day,
 // which is put right now and then. There the clocked plays look() at the clock of
 // the audio context, and only gained() tells anything.
@@ -50,6 +55,7 @@ namespace soloud_device_clock
             mPhase.store(stopped, std::memory_order_release);
             mFill.store(kUnknown, std::memory_order_relaxed);
             mAhead.store(kUnknown, std::memory_order_relaxed);
+            mAtOnce.store(0, std::memory_order_relaxed);
         }
 
         /// The device, that works at [rate], is about to start.
@@ -84,6 +90,7 @@ namespace soloud_device_clock
             if (phase != filling && phase != steady)
                 return;
 
+            countAtOnce(frames, nowNs);
             const int64_t taken = mTaken.load(std::memory_order_relaxed) + frames;
             mTaken.store(taken, std::memory_order_relaxed);
             const int64_t firstNs = mFirstNs.load(std::memory_order_relaxed);
@@ -171,6 +178,9 @@ namespace soloud_device_clock
         /// before if it has lost some.
         int64_t gained() const { return mGained.load(std::memory_order_relaxed); }
 
+        /// How many frames the device takes in one go. 0 if it is not known.
+        unsigned int atOnce() const { return mAtOnce.load(std::memory_order_relaxed); }
+
     private:
         enum Phase
         {
@@ -232,6 +242,30 @@ namespace soloud_device_clock
                 known.store(seen - (seen - before) / 2, std::memory_order_relaxed);
             else if (whole)
                 known.store(before - (before - seen) / 8, std::memory_order_relaxed);
+        }
+
+        // A request made before half of its frames have been played belongs to
+        // the ones before it. The most of them counts at once, and goes slowly
+        // when they get fewer: a device takes more only when it starts, or now
+        // and then a request less.
+        void countAtOnce(unsigned int frames, int64_t nowNs)
+        {
+            const unsigned int known = mAtOnce.load(std::memory_order_relaxed);
+            unsigned int run = mRun.load(std::memory_order_relaxed);
+            if (framesIn(nowNs - mLastNs.load(std::memory_order_relaxed)) < frames * 0.5)
+            {
+                run += frames;
+            }
+            else
+            {
+                if (run < known)
+                    mAtOnce.store(known - (known - run + 7) / 8, std::memory_order_relaxed);
+                run = frames;
+            }
+            mLastNs.store(nowNs, std::memory_order_relaxed);
+            mRun.store(run, std::memory_order_relaxed);
+            if (run > mAtOnce.load(std::memory_order_relaxed))
+                mAtOnce.store(run, std::memory_order_relaxed);
         }
 
         void startAverage(int64_t nowNs)
@@ -298,6 +332,11 @@ namespace soloud_device_clock
         std::atomic<int64_t> mTaken{0};
         std::atomic<int> mMostFill{kUnknown};
         std::atomic<int> mMostAhead{kUnknown};
+        // The most frames that it takes in one go, those of the last requests
+        // that came together, and when the last of them came.
+        std::atomic<unsigned int> mAtOnce{0};
+        std::atomic<unsigned int> mRun{0};
+        std::atomic<int64_t> mLastNs{0};
         // The requests that are being averaged, from when, and the averages of
         // the ones before them. Only the data callback uses these, but another
         // thread calls it after each start.

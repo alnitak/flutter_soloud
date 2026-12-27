@@ -871,7 +871,11 @@ namespace SoLoud
 				mRenderAheadFrames + aBufferSize + 4 * mDevicePeriodFrames;
 			mRenderRing.init(capacity, aChannels);
 			mRenderRingTimeOrigin.store(mStreamTime, std::memory_order_release);
-			mRenderRingStaging.init(aBufferSize * aChannels);
+			// ###### flutter_soloud local patch (retroactive start) ######
+			// Room for all that a re-mix can mix, from the checkpoint before
+			// the playhead to the write head.
+			mRenderRingStaging.init(aBufferSize * aChannels *
+				((mRenderAheadFrames + aBufferSize - 1) / aBufferSize + 2));
 			mPostRingScratch.init(mScratchSize * MAX_CHANNELS);
 			// ###### flutter_soloud local patch (filter fade) ######
 			mPostRingFilterFadeScratch.init(mScratchSize * MAX_CHANNELS);

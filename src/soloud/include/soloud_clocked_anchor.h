@@ -46,14 +46,17 @@ namespace SoLoud
 	struct DeviceClockState
 	{
 		// The time, in seconds of a clock that runs evenly, from any moment.
-		double mNow;
+		double mNow = 0;
 		// How many samples ahead of the time the device is about to get. One
 		// that starts takes at once what fills its own buffers. 0 when it runs
 		// already, or when nothing is known of its starts.
-		unsigned int mFill;
+		unsigned int mFill = 0;
 		// How many samples the device has gained on the time, from any moment:
 		// less than before if it has lost some.
-		long long mGained;
+		long long mGained = 0;
+		// How many samples the device takes in one go: its own period can be
+		// longer than the one it was asked for. 0 when it is not known.
+		unsigned int mAtOnce = 0;
 	};
 
 	class ClockedAnchor

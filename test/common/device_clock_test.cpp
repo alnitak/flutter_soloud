@@ -327,6 +327,53 @@ void testWhatTheDeviceGainsIsMeasured()
     }
 }
 
+// A device whose own period is longer than the requests makes several of them in
+// a row, and one that starts makes more. How many frames it takes in one go is
+// known from the first of those, and soon after the start.
+void testWhatTheDeviceTakesAtOnceIsMeasured()
+{
+    struct Case {
+        const char *name;
+        unsigned int period;
+        double burstMs;  // the period of the device
+        std::vector<double> at;
+        unsigned int frames;
+    };
+    const Case cases[] = {
+        // Seven requests at once, or six now and then, and all of its buffers at
+        // the start.
+        {"Galaxy S22, 128 frames", 128, 890 / 44.1, std::vector<double>(28, 0.0), 896},
+        // Two, or one.
+        {"Linux, 512 frames", 512, 950 / 44.1, {0, 0, 0, 0}, 1024},
+        {"Mac, 512 frames", 512, 0, {0, 0}, 512},
+        {"2048 frames", 2048, 0, {0, 0, 0}, 2048},
+    };
+    for (const Case &c : cases)
+    {
+        Model model = {c.name, 2048, c.period, 20, c.at};
+        model.burstMs = c.burstMs;
+        DeviceClock clock;
+        EXPECT(clock.atOnce() == 0, "%s: %u frames before it has started", c.name, clock.atOnce());
+        run(clock, model, 0, 21);
+        EXPECT(clock.atOnce() == c.at.size() * c.period, "%s: %u frames at once as it starts",
+               c.name, clock.atOnce());
+        clock.forget();
+        EXPECT(clock.atOnce() == 0, "%s: %u frames of another device", c.name, clock.atOnce());
+
+        for (const double seconds : {3.0, 60.0})
+        {
+            run(clock, model, 100000 * seconds, seconds * 1000);
+            EXPECT(clock.atOnce() >= c.frames && clock.atOnce() <= c.frames + c.period / 4,
+                   "%s: %u frames at once after %.0f s, expected %u", c.name, clock.atOnce(),
+                   seconds, c.frames);
+            // It is the same device after a stop.
+            clock.stop();
+            EXPECT(clock.atOnce() >= c.frames, "%s: %u frames once stopped", c.name,
+                   clock.atOnce());
+        }
+    }
+}
+
 // In a browser the clocked plays look at the clock of the audio context instead:
 // at any moment of a buffer, and with the 10 ms or so that it mixes at once. The
 // engine can have missed some buffers, that the context has played.
@@ -401,6 +448,7 @@ void clockOf(SoLoud::Soloud *, SoLoud::DeviceClockState &state)
     state.mNow = gNowMs / 1000;
     state.mFill = gClock->fill(nsOf(gNowMs));
     state.mGained = gClock->gained();
+    state.mAtOnce = gClock->atOnce();
 }
 
 // A sound that an app plays: its time on the clock of the app, and when the app
@@ -888,6 +936,7 @@ int main()
     testAStartThatDoesNotTellIsIgnored();
     testTheRoomIsLimited();
     testWhatTheDeviceGainsIsMeasured();
+    testWhatTheDeviceTakesAtOnceIsMeasured();
     testWhatABrowserGainsIsMeasured();
     testTheSoundsThatStartTheDeviceKeepTheirSpacing();
     testTheFirstStartOfADeviceRecovers();

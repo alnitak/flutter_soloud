@@ -855,6 +855,7 @@ namespace SoLoud
         aState.mNow = (double)now * 1e-9;
         aState.mFill = gDeviceClock.fill(now);
         aState.mGained = gDeviceClock.gained();
+        aState.mAtOnce = gDeviceClock.atOnce();
     }
 
     // gDevice is about to start.

@@ -1139,7 +1139,16 @@ namespace SoLoud
 		int retroactiveBegin_internal(time aEventTime);
 		// Re-mix from the restored checkpoint to the saved write head,
 		// overwriting the ring, and clear mRemixing.
-		void retroactiveEnd_internal(int aPoolIndex);
+		// ###### flutter_soloud local patch (retroactive start) ######
+		// aPlacedAgain: when this re-mix misses the start it is made for (see
+		// mRemixMissedFrames), the caller places it again, and nothing of it
+		// goes into the ring.
+		void retroactiveEnd_internal(int aPoolIndex, bool aPlacedAgain = false);
+		// For the voice that retroactiveVoiceStart_internal is placing, when
+		// the ring cannot take its start any more: it starts at the write
+		// head, from its first sample, like a voice started without a
+		// rollback.
+		void startHeldVoiceAtWriteHead_internal();
 		// ###### flutter_soloud local patch (retired voices) ######
 		// Keeps the instance of a voice that was just taken out of slot
 		// aSlot, which ended at aEndTime, for a rollback. Returns false when
@@ -1548,6 +1557,9 @@ namespace SoLoud
 		// mixed into and then appended to mRenderRing by
 		// renderRingTopUp_internal(). Allocated in postinit_internal when the
 		// ring is enabled.
+		// ###### flutter_soloud local patch (retroactive start) ######
+		// With room for the quanta that a re-mix copies together (see
+		// retroactiveEnd_internal()).
 		AlignedFloatBuffer mRenderRingStaging;
 		// Scratch buffer for de-interleaving frames read from mRenderRing
 		// when applying global filters and clipping post-ring at the playhead.
@@ -1661,7 +1673,9 @@ namespace SoLoud
 		// The voices that ended and are kept for a rollback (see
 		// RetiredVoice), in no particular order. Only used under the audio
 		// mutex.
-		RetiredVoice mRetiredVoice[RETRO_RETIRED_CAPACITY];
+		// ###### flutter_soloud local patch (retroactive start) ######
+		// The last place is for the one a retroactive start is placing.
+		RetiredVoice mRetiredVoice[RETRO_RETIRED_CAPACITY + 1];
 		unsigned int mRetiredVoiceCount;
 		// Flags; see Soloud::FLAGS
 		unsigned int mFlags;
