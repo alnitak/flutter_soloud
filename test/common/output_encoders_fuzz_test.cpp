@@ -18,7 +18,8 @@
 //
 //   fuzz          random sessions per encoder (fixed seeds);
 //   specials      whole blocks of NaN, +Inf, -Inf, 1e30, subnormals;
-//   nan_in_tone   a sine with sparse NaN samples (Vorbis, Opus);
+//   nan_in_tone   a sine with sparse NaN samples (Vorbis, Opus): it must
+//                 still be there, at its level;
 //   zero_blocks   encode() with 0 samples / null input is refused and
 //                 changes nothing;
 //   limits        1 and 8 channels (Opus 1 and 2) at 8000 and 192000 Hz;
@@ -320,7 +321,22 @@ size_t opusFramesTolerance(int rate) {
   return rate == 48000 ? 0 : (size_t)std::ceil(48000.0 / rate) + 1;
 }
 
-void runSession(const Session &s, const char *label, float maxPeak = 4.0f) {
+/// The lowest level (RMS) of the 20 ms windows of [d], all its channels
+/// together, but for the first one and the last two (the encoder's edges).
+float lowestLevel(const Decoded &d) {
+  const size_t window = (size_t)(d.rate / 50) * d.channels;
+  float lowest = std::numeric_limits<float>::max();
+  for (size_t at = window; at + 3 * window <= d.floats.size(); at += window) {
+    double sum = 0;
+    for (size_t i = 0; i < window; i++)
+      sum += (double)d.floats[at + i] * d.floats[at + i];
+    lowest = std::min(lowest, (float)std::sqrt(sum / window));
+  }
+  return lowest;
+}
+
+void runSession(const Session &s, const char *label, float maxPeak = 4.0f,
+                float minLevel = 0.0f) {
   auto enc = make(s.kind);
   if (!enc->initialize(s.rate, s.channels)) {
     CHECK(false, "%s %s: initialize(%d, %d) failed", kName[s.kind], label,
@@ -401,6 +417,13 @@ void runSession(const Session &s, const char *label, float maxPeak = 4.0f) {
         "%s %s (%d Hz, %d ch): decoded audio has %zu non-finite samples, "
         "peak %g",
         kName[s.kind], label, s.rate, s.channels, nonFinite, worst);
+  if (minLevel > 0) {
+    const float lowest = lowestLevel(d);
+    CHECK(lowest >= minLevel,
+          "%s %s (%d Hz, %d ch): the sound falls to a level of %g, "
+          "expected %g at least",
+          kName[s.kind], label, s.rate, s.channels, lowest, minLevel);
+  }
 }
 
 /// Random sample. The encoders' contract is input in [-1, 1]
@@ -484,8 +507,9 @@ void nanInTone() {
         v[i] = (i % 400 < 3) ? std::numeric_limits<float>::quiet_NaN()
                              : 0.5f * (float)std::sin(i * 0.05);
       Session s{k, rate, 1, {v}};
-      // A 0.5 sine (NaN as 0) never decodes anywhere near 1.0.
-      runSession(s, "nan-in-tone", 1.0f);
+      // A 0.5 sine (NaN as 0) never decodes anywhere near 1.0, and its level
+      // is 0.35: libopus silences a whole packet for one NaN.
+      runSession(s, "nan-in-tone", 1.0f, 0.28f);
     }
 }
 

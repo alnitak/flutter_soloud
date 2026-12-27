@@ -1,5 +1,7 @@
 #include "opus_output_encoder.h"
 
+#include "../simd/soloud_simd.h"
+
 #include <algorithm>
 #include <cstring>
 #include <random>
@@ -29,6 +31,17 @@ void writeLE32(uint8_t *dst, uint32_t value) {
   dst[1] = static_cast<uint8_t>((value >> 8) & 0xFF);
   dst[2] = static_cast<uint8_t>((value >> 16) & 0xFF);
   dst[3] = static_cast<uint8_t>((value >> 24) & 0xFF);
+}
+
+/// NaN samples become 0, as in the other encoders. The resampler would spread
+/// a NaN, and libopus silences the whole packet that holds one, or turns it
+/// into noise when it is a fixed-point build.
+void zeroNaNs(float *samples, size_t count) {
+  for (size_t i = 0; i < count; ++i) {
+    if (soloud_simd::isNanBits(samples[i])) {
+      samples[i] = 0.0f;
+    }
+  }
 }
 
 }  // namespace
@@ -312,6 +325,7 @@ bool OpusOutputEncoder::finalize(std::vector<uint8_t> &output) {
 bool OpusOutputEncoder::resampleTo48k(const float *input, size_t samples) {
   if (m_engineSampleRate == m_sampleRate) {
     m_resampledBuffer.assign(input, input + samples);
+    zeroNaNs(m_resampledBuffer.data(), samples);
     return true;
   }
 
@@ -328,10 +342,12 @@ bool OpusOutputEncoder::resampleTo48k(const float *input, size_t samples) {
                             m_resamplerLastFrame.end());
   }
   m_combineScratch.insert(m_combineScratch.end(), input, input + samples);
+  zeroNaNs(m_combineScratch.data() + m_combineScratch.size() - samples,
+           samples);
 
   const size_t combinedFrames = m_combineScratch.size() / m_channels;
   if (combinedFrames < 2) {
-    m_resamplerLastFrame.assign(input, input + samples);
+    m_resamplerLastFrame = m_combineScratch;
     m_resampledBuffer.clear();
     return true;
   }
