@@ -26,6 +26,7 @@
 #include <cstdio>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -287,6 +288,110 @@ void testAStartRightAfterTheVoiceLimitIsSet()
                    "limit %u, paused voice %d: onset at frame %lld, expected ~0",
                    limit, pausedVoice, onset);
         }
+    }
+}
+
+// A constant sound of level 0.25 plays, the global volume is changed inside
+// the window by `change`, and a pulse of 64 frames may start right after it.
+// Returns what is heard from there on.
+std::vector<float> mixAcrossAVolumeChange(
+    const std::function<void(SoLoud::Soloud&)>& before,
+    const std::function<void(SoLoud::Soloud&)>& change, bool withPulse)
+{
+    Rig rig;
+    PulseSource constant(1u << 30, 0.25f);
+    PulseSource pulse(64, 0.5f);
+    if (before)
+        before(rig.engine);
+    EXPECT(rig.engine.play(constant) != 0, "play of the constant failed");
+    rig.topUp();
+    rig.discard(2048);
+    change(rig.engine);
+    if (withPulse)
+        EXPECT(rig.engine.play(pulse) != 0, "play of the pulse failed");
+    std::vector<float> out;
+    for (int i = 0; i < 4; ++i) {
+        const std::vector<float> part = rig.readAll();
+        out.insert(out.end(), part.begin(), part.end());
+        rig.topUp();
+    }
+    return out;
+}
+
+// First and last frame where two mixes differ, or -1 and -1.
+std::pair<long long, long long> differentFrames(const std::vector<float>& a,
+                                                const std::vector<float>& b)
+{
+    std::pair<long long, long long> frames(-1, -1);
+    for (size_t i = 0; i < a.size() && i < b.size(); ++i) {
+        if (std::fabs(a[i] - b[i]) <= 1e-6f)
+            continue;
+        if (frames.first < 0)
+            frames.first = (long long)(i / 2);
+        frames.second = (long long)(i / 2);
+    }
+    return frames;
+}
+
+// The global volume is mixed into the ring, and a checkpoint restores it. A
+// change of it must be neither undone by a start that goes back to one, nor
+// send that start to the write head.
+void testAStartRightAfterTheGlobalVolumeChanges()
+{
+    constexpr unsigned int kWindow = kRenderAhead - 2048;
+    const auto half = [](SoLoud::Soloud& e) { e.setGlobalVolume(0.5f); };
+
+    // Set: the volume is the new one from the start on, for good.
+    {
+        const std::vector<float> plain =
+            mixAcrossAVolumeChange(nullptr, half, false);
+        const std::vector<float> out =
+            mixAcrossAVolumeChange(nullptr, half, true);
+        // Level of the constant sound past the write head, at half volume.
+        const float level = plain[2 * (kWindow + 100)];
+        EXPECT(std::fabs(plain[0] - 2 * level) < 1e-6f,
+               "the volume was not halved: %f, then %f", plain[0], level);
+        // The pulse and the constant together are three times that.
+        const long long onset = firstAudibleFrame(out, 2.5f * level);
+        EXPECT(onset >= 0 && onset <= 4,
+               "after setGlobalVolume: onset at frame %lld, expected ~0", onset);
+        bool kept = true;
+        for (size_t i = 64 + 8; i < out.size() / 2; ++i)
+            kept = kept && std::fabs(out[2 * i] - level) < 1e-6f;
+        EXPECT(kept, "a start after setGlobalVolume brought the old volume back");
+    }
+
+    // Fade: it starts at the write head, with or without the pulse.
+    const auto fadeOut = [](SoLoud::Soloud& e) { e.fadeGlobalVolume(0.0f, 0.1); };
+    {
+        const std::vector<float> plain =
+            mixAcrossAVolumeChange(nullptr, fadeOut, false);
+        const std::vector<float> out =
+            mixAcrossAVolumeChange(nullptr, fadeOut, true);
+        EXPECT(std::fabs(plain[2 * (kWindow - 1)] - plain[0]) < 1e-6f &&
+                   std::fabs(plain[plain.size() - 2]) < 1e-6f,
+               "no fade out from the write head: %f, %f, %f", plain[0],
+               plain[2 * (kWindow - 1)], plain[plain.size() - 2]);
+        const std::pair<long long, long long> changed =
+            differentFrames(plain, out);
+        EXPECT(changed.first >= 0 && changed.first <= 4,
+               "after fadeGlobalVolume: onset at frame %lld, expected ~0",
+               changed.first);
+        EXPECT(changed.second <= 64 + 8,
+               "a start after fadeGlobalVolume changed the fade up to frame %lld",
+               changed.second);
+    }
+
+    // A fade that takes the place of one that runs: both are in the window, and
+    // a checkpoint holds one. The start does not go back, and nothing jumps.
+    {
+        const auto fadeRuns = [](SoLoud::Soloud& e) { e.fadeGlobalVolume(0.5f, 1.0); };
+        const std::pair<long long, long long> changed = differentFrames(
+            mixAcrossAVolumeChange(fadeRuns, fadeOut, false),
+            mixAcrossAVolumeChange(fadeRuns, fadeOut, true));
+        EXPECT(changed.first >= 0 && changed.second - changed.first <= 64 + 8,
+               "a start after a second fade changed frames %lld to %lld",
+               changed.first, changed.second);
     }
 }
 
@@ -3107,6 +3212,7 @@ void runAll()
 {
     testRetroactivePlayInsertion();
     testAStartRightAfterTheVoiceLimitIsSet();
+    testAStartRightAfterTheGlobalVolumeChanges();
     testChordJournalReplay();
     testScheduledInWindow();
     testFallbackNonRestorable();

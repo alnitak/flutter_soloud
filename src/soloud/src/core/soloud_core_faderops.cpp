@@ -964,7 +964,8 @@ namespace SoLoud
 		{
 			mGlobalVolumeFader.set(from, aTo, aTime, mStreamTime);
 		}
-		engineStateChanged_internal();
+		// ###### flutter_soloud local patch (global volume rollback) ######
+		globalVolumeChanged_internal();
 		unlockAudioMutex_internal();
 	}
 

@@ -588,9 +588,10 @@ interface class SoLoud {
   /// the device callback only reads the ring, so a slow mix or a busy engine
   /// call does not interrupt the output. Changing a playing voice in a way
   /// the engine cannot replay (its loop region, a seek, unpausing it, its
-  /// filters or their parameters, or the global volume) makes events in the
-  /// next [renderAheadFrames] fall back to being placed at the end of the
-  /// ring instead of at the playhead. So does the end of a voice of a
+  /// filters or their parameters) makes events in the next
+  /// [renderAheadFrames] fall back to being placed at the end of the ring
+  /// instead of at the playhead. So do [oscillateGlobalVolume],
+  /// [setMaxActiveVoiceCount] while sounds play, and the end of a voice of a
   /// streamed sound ([LoadMode.disk], a buffer stream).
   /// With the ring enabled, global filters run at the device playhead on the
   /// frames read from the ring, and the output is clipped after them, as

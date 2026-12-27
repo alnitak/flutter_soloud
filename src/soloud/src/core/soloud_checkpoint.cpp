@@ -1848,6 +1848,43 @@ namespace SoLoud
 			mCheckpointPool[i].mRestorable = false;
 	}
 
+	// ###### flutter_soloud local patch (global volume rollback) ######
+	// Apps set the volume right after init(), or while a slider moves.
+	// Retiring every checkpoint there (see engineStateChanged_internal()) sent
+	// the sounds started next to the write head, as late as the ring is deep.
+	void Soloud::globalVolumeChanged_internal()
+	{
+		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+		if (mRemixing)
+			return;
+		const Fader &fader = mGlobalVolumeFader;
+		unsigned int i;
+		for (i = 0; i < mCheckpointPool.size(); i++)
+		{
+			MixCheckpoint &cp = mCheckpointPool[i];
+			if (fader.mActive == 0)
+			{
+				// Set: a re-mix has the new volume from where it starts.
+				cp.mGlobalVolume = mGlobalVolume;
+				cp.mGlobalVolumeFader = fader;
+			}
+			else if (fader.mActive == 1 && cp.mGlobalVolumeFader.mActive <= 0 &&
+				cp.mGlobalVolume == mGlobalVolume)
+			{
+				// A fade, from the volume the checkpoint is at rest at: a
+				// re-mix holds it up to the write head, where the fade starts.
+				cp.mGlobalVolumeFader.setScheduled(fader.mFrom, fader.mTo,
+					fader.mTime, fader.mStartTime);
+			}
+			else
+			{
+				// An oscillation, or a fade that follows another one in the
+				// window: the checkpoint has room for one.
+				cp.mRestorable = false;
+			}
+		}
+	}
+
 	void Soloud::reapply3dVoices_internal()
 	{
 		// Same locking as restoreMixCheckpoint_internal(), its caller.
