@@ -28,7 +28,8 @@ import 'common.dart';
 /// 8192-frame buffer window to complete.
 ///
 /// The test captures the output in memory via [SoLoud.startMixerOutputStream],
-/// and checks there that every sound comes the same time after its call.
+/// and checks there that every sound comes right after the place where the
+/// output device was at its call.
 Future<OutputBuffer> testLatency() async {
   final output = OutputBuffer();
   if (kIsWeb) {
@@ -98,18 +99,18 @@ Future<OutputBuffer> testLatency() async {
         .writeln('Playing $playCount sounds spaced $intervalMs ms apart using '
             'playScheduled(sound, Duration.zero)...');
 
-    final playedAtMs = <double>[];
-    final stopwatch = Stopwatch()..start();
+    final playheadsMs = <double>[];
+    // In a debug build the first call of a method can take more than 100 ms:
+    // not between a play and the time read after it.
+    SoLoud.instance.getPlayheadTime();
 
     for (var i = 0; i < playCount; i++) {
-      final engineTime = SoLoud.instance.getEngineTime();
       final handle = SoLoud.instance.playScheduled(sound, Duration.zero);
-      // Read right after the play: in a debug build the first call of a method,
-      // such as getEngineTime(), can take more than 100 ms.
-      playedAtMs.add(stopwatch.elapsedMicroseconds / 1000);
+      final playhead = SoLoud.instance.getPlayheadTime();
+      playheadsMs.add(playhead.inMicroseconds / 1000);
       output.writeln(
-        'Iteration $i: played at ${playedAtMs[i].toStringAsFixed(1)} ms, '
-        'engineTime=${engineTime.inMilliseconds}ms, handle=$handle',
+        'Iteration $i: played with the device at '
+        '${playheadsMs[i].toStringAsFixed(1)} ms, handle=$handle',
       );
       assert(!handle.isError, 'playScheduled failed on iteration $i');
 
@@ -165,18 +166,21 @@ Future<OutputBuffer> testLatency() async {
       'Detected ${peaks.length} peaks, but expected $playCount',
     );
 
-    // 6. How long after its call each sound comes. The capture did not begin
-    // with the stopwatch, so only the differences between the sounds count.
+    // 6. How far each sound comes from where the device was at its call. The
+    // capture did not begin with the engine's clock, so only the differences
+    // between the sounds count.
     //
-    // A sound is heard with the next audio the device takes. That is a period
-    // (11.6 ms) at a time, but not one every 11.6 ms: a device that runs at
-    // another sample rate skips one now and then, and two may come together.
-    // On an iPhone the wait varies by up to 30 ms. A sound that is not placed
-    // at the playhead waits for the rest of the ring, 186 ms or more, and in
-    // the list of peaks it takes the place of another, 60 ms off.
+    // Both are places in the audio that the device takes, not times of a
+    // stopwatch: no device takes it at an even pace, and the sound card of a
+    // virtual machine can run 10% faster than the time for a second.
+    //
+    // A sound is heard with the next audio the device takes, a period (11.6 ms)
+    // or two at a time. One that is not placed at the playhead waits for the
+    // rest of the ring, 186 ms or more, and in the list of peaks it takes the
+    // place of another, 60 ms off.
     const maxAllowedSpreadMs = 40.0;
     final delaysMs = [
-      for (var i = 0; i < playCount; i++) peaks[i].timeMs - playedAtMs[i],
+      for (var i = 0; i < playCount; i++) peaks[i].timeMs - playheadsMs[i],
     ];
     final earliest = delaysMs.reduce(math.min);
     final spread = delaysMs.reduce(math.max) - earliest;
@@ -193,14 +197,14 @@ Future<OutputBuffer> testLatency() async {
 
     assert(
       spread <= maxAllowedSpreadMs,
-      'The time from a call to its sound varies by '
+      'The delay of a sound from its call varies by '
       '${spread.toStringAsFixed(2)} ms, more than the tolerance '
       '(${maxAllowedSpreadMs.toStringAsFixed(2)} ms). '
       'Retroactive re-mixing latency test failed!',
     );
 
     output.writeln(
-      'SUCCESS: every sound comes the same time after its call!',
+      'SUCCESS: every sound comes right after its call!',
     );
     // ignore: avoid_print
     print(output);
