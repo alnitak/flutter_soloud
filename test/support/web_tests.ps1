@@ -8,7 +8,10 @@
 # options to flutter test, e.g. -FlutterArgs '--name','voice'.
 #
 # Needs: Flutter and Google Chrome (or $env:CHROME_EXECUTABLE).
-# Verification: NOT YET VERIFIED ON WINDOWS (written on macOS, no Windows host).
+# Verification: NOT YET VERIFIED WITH CHROME ON WINDOWS. Run on Windows 11 ARM64
+# (a virtual machine) with Edge as $env:CHROME_EXECUTABLE and Flutter 3.50.2:
+# the tests are built and the browser opens, then flutter's runner stalls while
+# it loads the first file, as it does there for a project with one empty test.
 
 param(
     [switch]$Wasm,
@@ -79,12 +82,13 @@ try {
         Write-Warning 'Chrome not found: the audio tests will fail without the autoplay flag.'
     }
 
-    $flutterArgs = @('test', '--platform', 'chrome')
-    if ($Wasm) { $flutterArgs += '--wasm' }
-    if ($ForceSingleThreaded) { $flutterArgs += '--dart-define=SOLOUD_FORCE_ST=true' }
-    $flutterArgs += $FlutterArgs
-    $flutterArgs += $files
-    & flutter @flutterArgs
+    # Not $flutterArgs: names have no case, and it would be the parameter.
+    $testArgs = @('test', '--platform', 'chrome')
+    if ($Wasm) { $testArgs += '--wasm' }
+    if ($ForceSingleThreaded) { $testArgs += '--dart-define=SOLOUD_FORCE_ST=true' }
+    $testArgs += $FlutterArgs
+    $testArgs += $files
+    & flutter @testArgs
     $exitCode = $LASTEXITCODE
 }
 finally {
@@ -102,7 +106,7 @@ finally {
         Remove-Item -Force $wrapper -ErrorAction SilentlyContinue
         # flutter test stops the .cmd wrapper, which may leave its Chrome
         # running: close the instances started with the autoplay flag.
-        Get-CimInstance Win32_Process -Filter "Name = 'chrome.exe'" -ErrorAction SilentlyContinue |
+        Get-CimInstance Win32_Process -Filter "Name = '$(Split-Path $chrome -Leaf)'" -ErrorAction SilentlyContinue |
             Where-Object { $_.CommandLine -like '*--autoplay-policy=no-user-gesture-required*' } |
             ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     }
