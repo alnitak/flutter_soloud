@@ -18,6 +18,8 @@
 //   * a burst of disconnects ends with one working stream;
 //   * a disconnect immediately followed by deinit neither crashes nor hangs,
 //     and the engine initializes again;
+//   * of a stream that has never started, after a change of device or a
+//     disconnect, the engine knows how much audio it will take at once;
 //   * the same with low latency enabled.
 // test/android/aaudio_reroute_race_test.cpp and aaudio_close_race_test.cpp
 // stress the races underneath; this one checks the observable outcome.
@@ -26,10 +28,14 @@
 
 #include "../support/engine_ffi.h"
 
+#include "player.h"
 #include "soloud.h"
 #include "backend/miniaudio/miniaudio.h"
 
 using namespace enginetest;
+
+// The engine behind the FFI entry points (src/bindings.cpp).
+extern "C" std::unique_ptr<Player> &player;
 
 struct ma_AAudioStream_t;
 typedef ma_AAudioStream_t *ma_AAudioStream;
@@ -86,6 +92,28 @@ static bool waitStreamReplaced(int closes, int opens, int ms = 5000) {
         sleepMs(10);
     }
     return false;
+}
+
+/// The clocked plays leave room for the audio that a stream takes at once when
+/// it starts: checks that the engine knows it of one that has never started.
+static void checkExpectedStart(const char *when) {
+    SoLoud::DeviceClockState clock;
+    player->soloud.mBackendClockFunc(&player->soloud, clock);
+    const unsigned int request = SoLoud::gDevice.playback.intermediaryBufferCap;
+    const unsigned int rate = SoLoud::gDevice.sampleRate;
+    ET_CHECK(request > 0 && clock.mFill > request && clock.mFill < rate / 2,
+             "%s: the stream should take %u frames at its start, %u a request", when, clock.mFill, request);
+}
+
+static void changedCase(bool lowLatency) {
+    std::printf("[case] a device that replaces a stopped one (lowLatency %d)\n", lowLatency ? 1 : 0);
+    ET_CHECK(initLikeDart(lowLatency) == noError, "init");
+    ET_CHECK(stopAudioDevice(1) == noError && waitDeviceState(audioDeviceStopped), "device stopped");
+    ET_CHECK(changeDevice(-1) == noError, "changeDevice");
+    ET_CHECK(getAudioDeviceState() == audioDeviceStopped, "the new device is stopped (state %d)",
+             static_cast<int>(getAudioDeviceState()));
+    checkExpectedStart("after the change");
+    dispose();
 }
 
 static void playingCase(bool lowLatency) {
@@ -159,6 +187,7 @@ static void stoppedCase() {
                  static_cast<int>(getAudioDeviceState()));
         ET_CHECK(gState.count(event_started) == startedBefore, "no 'started' from the reroute (%s)",
                  gState.describe().c_str());
+        checkExpectedStart("after the reroute");
     }
     h = playSine();
     ET_CHECK(h != 0 && waitDeviceState(audioDeviceStarted), "play starts the device again");
@@ -216,6 +245,8 @@ int main(int argc, char **argv) {
     playingCase(false);
     playingCase(true);
     stoppedCase();
+    changedCase(false);
+    changedCase(true);
     burstCase();
     disconnectThenDeinitCase();
     return finish("AAudio disconnect");

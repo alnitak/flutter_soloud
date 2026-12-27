@@ -67,6 +67,8 @@ struct Model {
     double stoppedMs = 0;    // it takes nothing for this long
     unsigned int more = 0;   // or takes this many requests more, at once
     unsigned int ahead = 0;  // frames that the engine mixes ahead (the ring)
+    unsigned int expected = 0; // frames that the backend expects it to take when
+                             // it starts, before it ever has
 };
 
 const Model kModels[] = {
@@ -225,6 +227,34 @@ void testTheStartsDiffer()
     }
     EXPECT(above >= count - 3, "only %d of %d starts are within 10 ms of what was known", above,
            count - 2);
+}
+
+// Of a device that has never started is known what its backend expects of it, for
+// one second at the most. Its starts correct that, and what is expected of it
+// does not count any more.
+void testTheFirstStartIsExpected()
+{
+    const Model less = startOf(60 * 44.1);
+    DeviceClock clock;
+    clock.expect(4000, kRate);
+    EXPECT(clock.fill(nsOf(0)) == 4000, "%u frames known, not the 4000 expected",
+           clock.fill(nsOf(0)));
+    run(clock, less, 1000, 500);
+    clock.stop();
+    const unsigned int known = clock.fill(nsOf(2000));
+    EXPECT(known < 4000 && known > mostAhead(less) + 500,
+           "%u frames known after a start of %.0f, 4000 expected", known, mostAhead(less));
+    clock.expect(20000, kRate);
+    EXPECT(clock.fill(nsOf(3000)) == known, "%u frames known, not %u: what is expected still counts",
+           clock.fill(nsOf(3000)), known);
+
+    clock.forget();
+    clock.expect(0, kRate); // the backend cannot tell
+    EXPECT(clock.fill(nsOf(4000)) == 0, "%u frames known of another device",
+           clock.fill(nsOf(4000)));
+    clock.expect(0xffffffffu, kRate);
+    EXPECT(clock.fill(nsOf(5000)) == kRate, "%u frames known, not one second",
+           clock.fill(nsOf(5000)));
 }
 
 // A start that fails, or that is stopped before the device asks for anything,
@@ -497,6 +527,7 @@ public:
                          model.buffer, 2);
         EXPECT(result == SoLoud::SO_NO_ERROR, "%s: init %u", model.name, result);
         engine_.mBackendClockFunc = clockOf;
+        clock_.expect(model.expected, kRate);
     }
 
     ~Session() { gClock = nullptr; }
@@ -668,6 +699,63 @@ void testTheFirstStartOfADeviceRecovers()
             const double moved = msOf((double)(onsets.back() - onsets[0])) - sounds.back().timeMs;
             EXPECT(moved > -0.1 && moved <= needed, "%s: the sounds move by %.1f ms, %.1f needed",
                    model.name, moved, needed);
+        }
+    }
+}
+
+// The first start of a phone, in init(), can take less than the others, and tells
+// too little of them: what fills the buffers of the phone tells more. These are
+// the starts of a Galaxy S22 with the default settings, and how late an app was with
+// its calls. The second sound after the first init() was 6.76 ms off on the phone,
+// and is here if nothing is expected.
+void testTheStartsAfterInitAreExpected()
+{
+    const auto start = [](double firstMs, std::vector<double> at) {
+        Model model = {"Galaxy S22, default", 1764, 2048, firstMs, at};
+        model.expected = 1764 + 2048;
+        return model;
+    };
+    struct Start {
+        Model model;
+        std::vector<double> lateMs; // of each sound; none in init()
+    };
+    const std::vector<Start> inits[] = {
+        {{start(12.0, {0, 26, 75, 120, 183, 223, 263}), {}},
+         {start(2.7, {0, 13, 53, 93, 153, 193, 233, 293}), {0, 6, 6, 6, 6, 7, 8, 7, 7, 7, 6, 6}},
+         {start(14.6, {0, 35, 58, 98, 158, 199, 238, 298}), {0, 3, 3, 3, 3, 3, 3, 3, 3, 2, 3, 3}},
+         {start(13.3, {0, 30, 54, 94, 154, 194, 235, 293}), {0, 3, 2, 1, 2, 2, 2, 2, 2, 2, 2, 2}}},
+        {{start(1.7, {0, 21, 59, 100, 160, 200, 240, 300}), {}},
+         {start(21.2, {0, 13, 43, 83, 143, 184, 224, 283}), {0, 2, 2, 3, 2, 2, 2, 3, 2, 3, 2, 3}},
+         {start(18.7, {0, 20, 47, 87, 147, 186, 227, 287}), {0, 3, 3, 3, 4, 2, 2, 3, 3, 3, 2, 4}}}};
+    for (const std::vector<Start> &starts : inits)
+    {
+        // The device goes idle after init(), and after each sequence.
+        Session session(starts[0].model);
+        session.play(starts[0].model, 1, 100, 400);
+        for (size_t k = 1; k < starts.size(); ++k)
+        {
+            std::vector<Sound> sounds = ticks(12, 100);
+            for (size_t n = 0; n < sounds.size(); ++n)
+                sounds[n].calledMs = sounds[n].timeMs + starts[k].lateMs[n];
+            const Model &model = starts[k].model;
+            const Onsets onsets = session.play(model, sounds, 0);
+            expectSpacing("after init()", model, onsets, sounds);
+            // No later than for the longest of those starts.
+            EXPECT(!onsets.empty() && msOf((double)onsets[0]) <= 100.5,
+                   "the first sound starts after %.1f ms", msOf((double)onsets[0]));
+        }
+        // The app does not wait for the first start to end, or it is what starts a
+        // device that has replaced another.
+        for (const Start &first : starts)
+        {
+            for (const double playedMs : {0.0, 5.0, 20.0, 60.0, 100.0, 180.0, 300.0})
+            {
+                Session early(first.model);
+                char what[64];
+                std::snprintf(what, sizeof(what), "%.0f ms after init()", playedMs);
+                expectSpacing(what, first.model, early.play(first.model, 12, 100, playedMs), 12,
+                              100);
+            }
         }
     }
 }
@@ -933,6 +1021,7 @@ int main()
 {
     testTheStartIsMeasured();
     testTheStartsDiffer();
+    testTheFirstStartIsExpected();
     testAStartThatDoesNotTellIsIgnored();
     testTheRoomIsLimited();
     testWhatTheDeviceGainsIsMeasured();
@@ -940,6 +1029,7 @@ int main()
     testWhatABrowserGainsIsMeasured();
     testTheSoundsThatStartTheDeviceKeepTheirSpacing();
     testTheFirstStartOfADeviceRecovers();
+    testTheStartsAfterInitAreExpected();
     testTheRoomIsNotMoreThanNeeded();
     testALongerStartMovesOnlyWhatIsLate();
     testASoundPlayedLateIsAlone();

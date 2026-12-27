@@ -526,10 +526,29 @@ namespace SoLoud
         gMiniaudioErrorCallback(pStream, pUserData, error);
     }
 
+    // Not among the entry points that miniaudio loads.
+    typedef int32_t (*GetAAudioBufferSize)(ma_AAudioStream *);
+    static GetAAudioBufferSize gGetAAudioBufferSize = nullptr;
+
+    // How much audio fills the buffer of the last device stream opened, in
+    // microseconds. 0 if AAudio does not tell. See expect_device_fill().
+    static std::atomic<unsigned int> gAAudioBufferUs{0};
+
+    static unsigned int aaudioBufferUs(ma_AAudioStream *pStream)
+    {
+        const int64_t frames = gGetAAudioBufferSize != nullptr ? gGetAAudioBufferSize(pStream) : 0;
+        const int64_t sampleRate =
+            ((MA_PFN_AAudioStream_getSampleRate)
+                 context.aaudio.AAudioStream_getSampleRate)(pStream);
+        return frames > 0 && sampleRate > 0 ? (unsigned int)(frames * 1000000 / sampleRate) : 0;
+    }
+
     static ma_aaudio_result_t openAAudioStream(ma_AAudioStreamBuilder *pBuilder,
                                                ma_AAudioStream **ppStream)
     {
         const ma_aaudio_result_t result = gOpenAAudioStream(pBuilder, ppStream);
+        // Not under the lock: a callback of the stream may be waiting for it.
+        const unsigned int bufferUs = result == MA_AAUDIO_OK ? aaudioBufferUs(*ppStream) : 0;
         std::lock_guard<std::mutex> lock(gAAudioStreamGate);
         const auto builder = std::find(gDeviceStreamBuilders.begin(),
                                        gDeviceStreamBuilders.end(), pBuilder);
@@ -541,7 +560,10 @@ namespace SoLoud
         // refuses to start it, as it would one that disconnected before it
         // was opened.
         if (result == MA_AAUDIO_OK)
+        {
             gOpenDeviceStreams.push_back(*ppStream);
+            gAAudioBufferUs.store(bufferUs, std::memory_order_relaxed);
+        }
         return result;
     }
 
@@ -746,6 +768,8 @@ namespace SoLoud
         gSetAAudioPerformanceMode =
             (MA_PFN_AAudioStreamBuilder_setPerformanceMode)
                 context.aaudio.AAudioStreamBuilder_setPerformanceMode;
+        gGetAAudioBufferSize = (GetAAudioBufferSize)dlsym(context.aaudio.hAAudio,
+                                                          "AAudioStream_getBufferSizeInFrames");
         context.aaudio.AAudioStreamBuilder_openStream = (ma_proc)openAAudioStream;
         context.aaudio.AAudioStream_close = (ma_proc)closeAAudioStream;
         context.aaudio.AAudioStreamBuilder_setErrorCallback =
@@ -858,9 +882,27 @@ namespace SoLoud
         aState.mAtOnce = gDeviceClock.atOnce();
     }
 
+    // Tells gDeviceClock what gDevice, that is open, should take at its starts.
+    //
+    // On Android they are not all the same, and the first one, in miniaudio_init(),
+    // tells little of the others: a Galaxy S22 can take 67 ms of audio at once then,
+    // and 86 to 103 ms later. That is about what fills the buffer of its stream, and
+    // one request more.
+    static void expect_device_fill()
+    {
+#if defined(MA_HAS_AAUDIO)
+        const unsigned int bufferUs = gAAudioBufferUs.load(std::memory_order_relaxed);
+        if (context.backend == ma_backend_aaudio && bufferUs > 0)
+            gDeviceClock.expect((unsigned int)(bufferUs * 1e-6 * gDevice.sampleRate) +
+                                    gDevice.playback.intermediaryBufferCap,
+                                gDevice.sampleRate);
+#endif
+    }
+
     // gDevice is about to start.
     static void measure_device_clock()
     {
+        expect_device_fill();
         gDeviceClock.start(steady_ns(), gDevice.sampleRate);
     }
 
@@ -2775,6 +2817,7 @@ namespace SoLoud
         installDeviceLossHooks();
         gDeviceInitialized.store(true, std::memory_order_release);
         gDeviceStopped.store(true, std::memory_order_release);
+        expect_device_fill();
         // Leave the replacement device stopped. Player's serialized lifecycle
         // coordinator decides whether active playback, an in-flight timeout,
         // or indefinite keep-alive policy requires it to be started.

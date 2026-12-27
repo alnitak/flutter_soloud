@@ -18,7 +18,9 @@
 // - fill() tells how far ahead of the time the device is about to get. It is what
 //   it has got to at its starts, mostly the last ones, and counts from when it is
 //   asked to start: the time that it needs before it asks for audio (70 ms on a
-//   Mac, 10 to 25 ms on that phone) passes for the caller of a clocked play too.
+//   Mac, 2 to 25 ms on that phone) passes for the caller of a clocked play too.
+//   Of a device that has never started it is what the backend expects, if that
+//   can tell.
 // - gained() tells what it has gained on the time once started. A request comes
 //   up to a period early or late, so it is the average of some seconds of them
 //   against the average of the seconds before.
@@ -32,9 +34,9 @@
 // which is put right now and then. There the clocked plays look() at the clock of
 // the audio context, and only gained() tells anything.
 //
-// start(), stop() and forget() are for the operations on the device, one at a
-// time; take() is for the data callback; look() for one thread; the others for
-// any, and none of them waits.
+// forget(), expect(), start() and stop() are for the operations on the device, one
+// at a time; take() is for the data callback; look() for one thread; the others
+// for any, and none of them waits.
 
 #pragma once
 
@@ -56,6 +58,17 @@ namespace soloud_device_clock
             mFill.store(kUnknown, std::memory_order_relaxed);
             mAhead.store(kUnknown, std::memory_order_relaxed);
             mAtOnce.store(0, std::memory_order_relaxed);
+        }
+
+        /// The device, that works at [rate], should get [frames] ahead of the time
+        /// when it starts. Counts only as long as nothing else is known of it.
+        void expect(unsigned int frames, unsigned int rate)
+        {
+            if (frames == 0 || mFill.load(std::memory_order_relaxed) != kUnknown)
+                return;
+            const int limited = (int)std::min(frames, rate);
+            mFill.store(limited, std::memory_order_relaxed);
+            mAhead.store(limited, std::memory_order_relaxed);
         }
 
         /// The device, that works at [rate], is about to start.
