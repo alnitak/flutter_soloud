@@ -32,6 +32,12 @@
 //
 //   ./test/common/device_stop_test.sh [--asan|--tsan]
 
+// miniaudio's asserts are left out, as in the plugin's builds (NDEBUG in
+// hook/build.dart). One of them, that the device ma_device_stop() is about to
+// stop is started, is inside the window that the last case hits: a device that
+// stops by itself right before it would abort the test.
+#define MA_ASSERT(condition) ((void)0)
+
 #define MINIAUDIO_IMPLEMENTATION
 #define MA_ENABLE_ONLY_SPECIFIC_BACKENDS
 #define MA_ENABLE_CUSTOM
