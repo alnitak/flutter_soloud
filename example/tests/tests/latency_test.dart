@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_soloud/flutter_soloud.dart';
 
@@ -29,6 +30,10 @@ import 'common.dart';
 /// and validates the peak timings directly in memory.
 Future<OutputBuffer> testLatency() async {
   final output = OutputBuffer();
+  if (kIsWeb) {
+    output.writeln('Skipped on the web: the render-ahead ring is native only.');
+    return output;
+  }
 
   const bufferSize = 8192;
   const renderAhead = 8192;
