@@ -2961,18 +2961,29 @@ interface class SoLoud {
   /// audio output clock, leading by two output buffers to keep at least one
   /// buffer of scheduling slack at any phase and absorb the jitter of the
   /// caller's clock. When the output device is stopped, the play starts it
-  /// too, and leads by more on the devices that take a lot of audio at once
-  /// to start: by some tens of milliseconds on some Android phones.
+  /// too, and leads by more only if the device takes more than that at once
+  /// to start.
   /// Subsequent calls are then scheduled with sample accuracy relative to
   /// that anchor, so the spacing between sounds matches the spacing of the
   /// given times even when several calls land inside the same output buffer
-  /// or the buffer size is large.
+  /// or the buffer size is large. The clock of an output device never runs
+  /// exactly like the one of the app: the anchor follows it in steps too small
+  /// to be heard, so that the sounds stay in time for hours.
   ///
   /// **Note**: the given times must be monotonically increasing. If the
   /// engine detects the clock going backwards (eg a new session with its own
   /// time base) or a jump of more than 2 seconds, it re-anchors to the new
   /// time. A call whose scheduled time is already in the past plays as soon
-  /// as possible, so make sure to call slightly ahead of time.
+  /// as possible, so make sure to call slightly ahead of time. When all the
+  /// calls are late, as after the physics clock has stood still for a moment,
+  /// the engine moves the anchor within a second or two, and the spacing is
+  /// exact again.
+  ///
+  /// **Note**: the output device stops half a second after the last sound (see
+  /// [setAudioDeviceIdleTimeout]). Sounds that leave a longer silence between
+  /// them start it each time, and cannot be spaced more exactly than it starts.
+  /// For a slow metronome, use [repeatEvery], which keeps it running, or a
+  /// longer timeout.
   ///
   /// **Pros vs [play]:** sample-accurate spacing between sounds (sub-ms),
   /// independent of the engine buffer size; no clumping of rapidly launched
@@ -3195,9 +3206,9 @@ interface class SoLoud {
   /// audio clock again (leading by two output buffers). This is useful when
   /// starting a new scheduling session or when resuming a clock that was
   /// paused for a while: without a reset, the first calls after the pause
-  /// would still be placed against the old anchor (playing as soon as
-  /// possible until the gap exceeds ~2 seconds and the engine re-anchors by
-  /// itself).
+  /// would play as soon as possible, for a second or two, until the engine
+  /// anchors their clock again by itself (at once after a pause of more than
+  /// 2 seconds).
   ///
   /// Throws [SoLoudNotInitializedException] if the engine is not initialized.
   void resetStreamTime() {

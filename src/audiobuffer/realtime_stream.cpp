@@ -542,6 +542,19 @@ unsigned int RealtimeStream::placeLocked(Soloud &engine, PushTiming timing,
   // start leaves a gap, recorded as a marker in front of the new frames.
   const time queuedEnd =
       queuedAudioEndTimeLocked(engine, *inst, writeBefore, voiceSr);
+  // When the frames before these end on the caller's clock.
+  double clockedEnd = timeValue;
+  if (timing == PushTiming::Clocked &&
+      std::fabs(timeValue - inst->mClockedEnd) * voiceSr <= 1.0) {
+    // These go on from the last clocked ones, as the same sound: no gap between
+    // them while there is audio to go on from. The place of the clocked sounds
+    // moves by a few frames now and then, to follow the clock of the output
+    // device (see ClockedAnchor).
+    clockedEnd = inst->mClockedEnd;
+    if (queuedEnd >= playhead) {
+      target = queuedEnd;
+    }
+  }
   const time start = std::max(target, queuedEnd);
   uint64_t gapFrames = 0;
   if (target > queuedEnd) {
@@ -569,6 +582,9 @@ unsigned int RealtimeStream::placeLocked(Soloud &engine, PushTiming timing,
       --mMarkerCount;
     }
     return 0;
+  }
+  if (timing == PushTiming::Clocked) {
+    inst->mClockedEnd = clockedEnd + static_cast<double>(written) / voiceSr;
   }
 
   // If the frames start inside the already rendered render-ahead window,
@@ -761,6 +777,9 @@ void RealtimeStream::discardUnreadLocked() {
   mRingBuffer.reset();
   mReadHighWater = std::max(mReadHighWater, mRingBuffer.getReadFrame());
   if (inst != nullptr) {
+    if (!remixing) {
+      inst->mClockedEnd = std::numeric_limits<double>::quiet_NaN();
+    }
     inst->mSubQuantumDelayFrames = 0;
     inst->mSilentFramesSinceUnderrun = 0;
     inst->mWasUnderrun = true;

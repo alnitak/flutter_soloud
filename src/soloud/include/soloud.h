@@ -114,8 +114,9 @@ namespace SoLoud
 	typedef void (*soloudCallFunction)(Soloud *aSoloud);
 	typedef unsigned int result;
 	typedef result (*soloudResultFunction)(Soloud *aSoloud);
-	// ###### flutter_soloud local patch (clocked play at a start) ######
-	typedef unsigned int (*soloudFramesFunction)(Soloud *aSoloud);
+	// ###### flutter_soloud local patch (clocked plays and the device) ######
+	struct DeviceClockState;
+	typedef void (*soloudDeviceClockFunction)(Soloud *aSoloud, DeviceClockState &aState);
 	typedef unsigned int handle;
 	typedef double time;
 
@@ -176,6 +177,7 @@ namespace SoLoud
 #include "soloud_queue.h"
 #include "soloud_error.h"
 #include "soloud_render_ring.h"
+#include "soloud_clocked_anchor.h"
 #include "soloud_checkpoint.h"
 
 // ###### flutter_soloud local patch (published voice state) ######
@@ -272,8 +274,8 @@ namespace SoLoud
 		// How many times the engine's clock has parted from the time: the
 		// output device has stopped, or another one has taken its place, and
 		// the clock stood still, while the one that the callers of the clocked
-		// plays follow went on. The anchor between the two
-		// (mClockedAnchorSample) does not outlive that.
+		// plays follow went on. The anchor between the two (mClockedAnchor)
+		// does not outlive that.
 		// Atomic: counted by the backend, on whatever thread sees it.
 		std::atomic<unsigned int> mClockJumps{0};
 		// Flag for when we're inside the mutex, used for debugging.
@@ -285,17 +287,12 @@ namespace SoLoud
 		soloudResultFunction mBackendPauseFunc;
 		soloudResultFunction mBackendResumeFunc;
 
-		// ###### flutter_soloud local patch (clocked play at a start) ######
-		// How many samples the output device is about to take at once, when it
-		// starts, ahead of the time that they last. The clocked play that sets
-		// the anchor leaves room for them. Called with the audio mutex held:
-		// it must not wait. If NULL, none. Should be set by back-end.
-		soloudFramesFunction mBackendFillFunc;
-		// How many samples further than that the device has got, since the
-		// anchor was set: it takes more than it did before. A clocked play
-		// that finds its time past moves the anchor by as many, once.
-		// Atomic: counted by the backend, while it asks for audio.
-		std::atomic<int> mClockGain{0};
+		// ###### flutter_soloud local patch (clocked plays and the device) ######
+		// Tells how the clock of the output device stands against the time, for
+		// the clocked plays (see ClockedAnchor). Called with the audio mutex
+		// held: it must not wait. If NULL, they do without. Should be set by
+		// back-end.
+		soloudDeviceClockFunction mBackendClockFunc;
 
 		// Set the callback to call when a voice is ended/stopped.
 		//
@@ -1089,11 +1086,6 @@ namespace SoLoud
 		// audio mutex already held by the caller.
 		unsigned int getScheduledDelaySamplesLocked_internal(time aEngineTime);
 		unsigned int getClockedDelaySamplesLocked_internal(time aSoundTime);
-		// ###### flutter_soloud local patch (clocked play at a start) ######
-		// Anchors the caller's clock, now at aSoundTime, to the audio clock,
-		// now at the sample aNow. Returns the delay of the sound that is
-		// played, in samples.
-		long long setClockedAnchor_internal(time aSoundTime, long long aNow);
 		// ###### flutter_soloud local patch (repeating voice) ######
 		// Checks a play call that asks for a repetition (aRepeatEvery > 0): false when aSound cannot repeat at that period, so nothing must be played. Clears aLooping, as a repeating voice does not loop.
 		bool checkRepeat_internal(AudioSource &aSound, time aRepeatEvery, float aScale, bool &aLooping);
@@ -1705,16 +1697,8 @@ namespace SoLoud
 		// Global stream time, for the global volume fader.
 		time mStreamTime;
 		// Anchor for the playClocked calls: maps the "physics time" given by
-		// the caller to the output sample timeline. A negative
-		// mClockedAnchorSample means the anchor has not been set yet.
-		time mClockedAnchorTime;
-		long long mClockedAnchorSample;
-		// Last "physics time" seen by a clocked play call. Used to detect
-		// when the caller's clock is restarted (time going backwards).
-		time mClockedLastTime;
-		// ###### flutter_soloud local patch (clocked play after a stop) ######
-		// mClockJumps at the last clocked play call.
-		unsigned int mClockedJumps;
+		// the caller to the output sample timeline.
+		ClockedAnchor mClockedAnchor;
 		// Global filter
 		Filter *mFilter[FILTERS_PER_STREAM];
 		// Global filter instance

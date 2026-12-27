@@ -587,6 +587,155 @@ static void testImmediatePushResumesAtPlayhead() {
            "nothing should play after the pushed audio");
 }
 
+// An output device whose clock parts from the time, which goes by as the test
+// tells.
+static double gDeviceNow = 0;
+static double gDeviceGained = 0;
+static void deviceClock(SoLoud::Soloud *, SoLoud::DeviceClockState &state) {
+    state.mNow = gDeviceNow;
+    state.mFill = 0;
+    state.mGained = std::llround(gDeviceGained);
+}
+
+struct Gaps {
+    unsigned int count = 0;
+    unsigned int frames = 0;
+};
+
+// Pushes a steady level for `seconds`, in chunks that follow one another on the
+// caller's clock, each when that clock gets to it. The device runs faster by
+// `ppm`. Gives the gaps in what is heard.
+static Gaps pushClockedChunks(double seconds, double ppm, unsigned int chunkFrames) {
+    Gaps gaps;
+    SoLoud::Soloud engine;
+    const SoLoud::result r = engine.init(SoLoud::Soloud::CLIP_ROUNDOFF,
+                                         SoLoud::Soloud::NULLDRIVER,
+                                         kSampleRate, kQuantum, 2);
+    EXPECT(r == SoLoud::SO_NO_ERROR, "engine init failed (%d)", r);
+    engine.mBackendClockFunc = deviceClock;
+    SoLoud::RealtimeStream stream;
+    EXPECT(stream.init(&engine, kSampleRate, 1, BufferType::PCM_F32LE, 8192) ==
+               PlayerErrors::noError,
+           "init failed");
+    EXPECT(engine.play(stream) != 0, "play failed");
+
+    const double deviceRate = kSampleRate * (1.0 + ppm * 1e-6);
+    const std::vector<float> chunk(chunkFrames, kLevel);
+    std::vector<float> out(kQuantum * 2);
+    unsigned long long mixed = 0;
+    unsigned long long pushed = 0;
+    float level = 0;
+    bool inGap = false;
+    for (;;) {
+        const double mixAt = static_cast<double>(mixed) / deviceRate;
+        const double pushAt = frameTime(1) * static_cast<double>(pushed);
+        const double now = std::min(mixAt, pushAt);
+        if (now > seconds) {
+            break;
+        }
+        gDeviceNow = now;
+        gDeviceGained = now * (deviceRate - kSampleRate);
+        if (pushAt <= mixAt) {
+            EXPECT(stream.pushDataClockedFloat32(pushAt, chunk.data(), chunkFrames) ==
+                       chunkFrames,
+                   "push at %f failed", pushAt);
+            pushed += chunkFrames;
+            continue;
+        }
+        engine.mix(out.data(), kQuantum);
+        mixed += kQuantum;
+        for (unsigned int i = 0; i < kQuantum; ++i) {
+            const float v = left(out, i);
+            if (level == 0) {
+                // The middle of the first chunk.
+                level = v > kThreshold && i > 0 && v == left(out, i - 1) ? v : 0;
+                continue;
+            }
+            const bool gap = std::fabs(v - level) > 0.01f * level;
+            gaps.count += gap && !inGap ? 1 : 0;
+            gaps.frames += gap ? 1 : 0;
+            inGap = gap;
+        }
+    }
+    EXPECT(level > 0, "nothing was heard");
+    engine.deinit();
+    return gaps;
+}
+
+// Clocked chunks that follow one another on the caller's clock are one sound:
+// the clocked sounds move to follow the clock of the device, a few frames at a
+// time, but these must not part from one another for that.
+static void testClockedChunksStayJoined() {
+    std::printf("Test: RealtimeStream clocked chunks stay joined on a device that drifts\n");
+
+    for (const unsigned int chunk : {441u, 1024u}) {
+        for (const double ppm : {-2000.0, 0.0, 200.0, 2000.0}) {
+            const Gaps gaps = pushClockedChunks(8, ppm, chunk);
+            EXPECT(gaps.count == 0, "%u gaps, %u frames, at %+.0f ppm in chunks of %u",
+                   gaps.count, gaps.frames, ppm, chunk);
+        }
+        // A device that is that fast consumes 120 ms in a minute more than the
+        // caller pushes: what is queued runs out, but each time the chunks have
+        // room for a while again.
+        const Gaps gaps = pushClockedChunks(60, 2000, chunk);
+        EXPECT(gaps.count >= 1 && gaps.count <= 6, "%u gaps in a minute, chunks of %u",
+               gaps.count, chunk);
+        EXPECT(gaps.frames <= 0.12 * kSampleRate + 2 * kQuantum,
+               "%u frames of silence in a minute, chunks of %u", gaps.frames, chunk);
+    }
+}
+
+// Chunks that do not follow one another keep the gap between them, also when
+// the first attempt to push the second one found no room for it.
+static void testClockedChunkKeepsItsGap() {
+    std::printf("Test: RealtimeStream clocked chunk after a gap keeps its place\n");
+
+    SoLoud::Soloud engine;
+    const SoLoud::result r = engine.init(SoLoud::Soloud::CLIP_ROUNDOFF,
+                                         SoLoud::Soloud::NULLDRIVER,
+                                         kSampleRate, kQuantum, 2);
+    EXPECT(r == SoLoud::SO_NO_ERROR, "engine init failed (%d)", r);
+    SoLoud::RealtimeStream stream;
+    EXPECT(stream.init(&engine, kSampleRate, 1, BufferType::PCM_F32LE, 4096) ==
+               PlayerErrors::noError,
+           "init failed");
+    EXPECT(engine.play(stream) != 0, "play failed");
+
+    const unsigned int first = stream.getAvailableToWrite();
+    const std::vector<float> chunk(first, kLevel);
+    EXPECT(stream.pushDataClockedFloat32(0, chunk.data(), first) == first,
+           "push A failed");
+    const double next = frameTime(first + 1000);
+    EXPECT(stream.pushDataClockedFloat32(next, chunk.data(), 500) == 0,
+           "the ring should be full");
+
+    std::vector<float> out;
+    const auto mix = [&]() {
+        std::vector<float> quantum(kQuantum * 2);
+        engine.mix(quantum.data(), kQuantum);
+        out.insert(out.end(), quantum.begin(), quantum.end());
+    };
+    for (int i = 0; i < 4; ++i) {
+        mix();
+    }
+    EXPECT(stream.pushDataClockedFloat32(next, chunk.data(), 500) == 500,
+           "push B failed");
+    for (int i = 0; i < 8; ++i) {
+        mix();
+    }
+    const long long onsetA = firstAudible(out, 0);
+    EXPECT(onsetA >= 0, "A is not heard");
+    const unsigned int endA = static_cast<unsigned int>(onsetA) + first;
+    EXPECT(audible(out, static_cast<unsigned int>(onsetA) + 4, endA - 4),
+           "A should play for its length");
+    EXPECT(silent(out, endA + 70, endA + 996), "gap before B should be silent");
+    const long long onsetB = firstAudible(out, endA + 70);
+    EXPECT(onsetB >= endA + 996 && onsetB <= endA + 1004,
+           "B starts %lld frames after A, want 1000", onsetB - endA);
+
+    engine.deinit();
+}
+
 // Re-mix the render-ahead window from the checkpoint at or before `when`, as
 // any retroactive event would. Returns false if no re-mix was possible.
 static bool remixFrom(RingRig &rig, double when) {
@@ -1667,6 +1816,8 @@ int main() {
     rt_engine::testScheduledAfterQueuedAudio();
     rt_engine::testScheduledInWindowKeepsEarlierAudio();
     rt_engine::testImmediatePushResumesAtPlayhead();
+    rt_engine::testClockedChunksStayJoined();
+    rt_engine::testClockedChunkKeepsItsGap();
     rt_engine::testResetSurvivesRemix();
     rt_engine::testResetDuringScheduledGap();
     rt_engine::testRenderAheadGlobalFilterThenClip();

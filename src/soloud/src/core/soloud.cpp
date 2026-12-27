@@ -153,7 +153,7 @@ namespace SoLoud
 		mBackendCleanupFunc = NULL;
 		mBackendPauseFunc = NULL;
 		mBackendResumeFunc = NULL;
-		mBackendFillFunc = NULL;
+		mBackendClockFunc = NULL;
 		mChannels = 2;		
 		mStreamTime = 0;
 		mDevicePeriodFrames = 0;
@@ -177,10 +177,6 @@ namespace SoLoud
 		mRemixHeldSlot = VOICE_COUNT;
 		mRemixHeldPlayIndex = 0;
 		mRetiredVoiceCount = 0;
-		mClockedAnchorTime = 0;
-		mClockedAnchorSample = -1;
-		mClockedLastTime = 0;
-		mClockedJumps = 0;
 		mAudioSourceID = 1;
 		mBackendString = 0;
 		mBackendID = 0;
@@ -289,7 +285,7 @@ namespace SoLoud
 		if (mBackendCleanupFunc)
 			mBackendCleanupFunc(this);
 		mBackendCleanupFunc = 0;
-		mBackendFillFunc = NULL;
+		mBackendClockFunc = NULL;
 		// ###### flutter_soloud local patch (mix checkpoints) ######
 		// Free the checkpoint pool with the rest of the engine state. The
 		// ring itself is released on the next postinit (AlignedFloatBuffer
@@ -343,10 +339,7 @@ namespace SoLoud
 		deinit();
 
 		// Invalidate the playClocked anchor on (re)init.
-		mClockedAnchorTime = 0;
-		mClockedAnchorSample = -1;
-		mClockedLastTime = 0;
-		mClockedJumps = 0;
+		mClockedAnchor = ClockedAnchor();
 
 		mAudioThreadMutex = Thread::createMutex();
 		struct InitFailGuard

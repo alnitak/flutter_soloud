@@ -1539,6 +1539,17 @@ target_link_libraries(declick_test PRIVATE Threads::Threads ${SOLOUD_PLATFORM_LI
 add_test(NAME declick_test COMMAND declick_test WORKING_DIRECTORY ${REPO_ROOT})
 set_tests_properties(declick_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
 
+# ---- test/common/device_clock_test.sh
+add_executable(device_clock_test
+  ${REPO_ROOT}/test/common/device_clock_test.cpp
+  $<TARGET_OBJECTS:soloud_shared_objs_07>
+)
+target_compile_definitions(device_clock_test PRIVATE WITH_NULL)
+target_include_directories(device_clock_test PRIVATE ${REPO_ROOT}/src/soloud/include)
+target_link_libraries(device_clock_test PRIVATE Threads::Threads ${SOLOUD_PLATFORM_LIBS})
+add_test(NAME device_clock_test COMMAND device_clock_test WORKING_DIRECTORY ${REPO_ROOT})
+set_tests_properties(device_clock_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
+
 # ---- test/common/device_coordinator_test.sh
 add_executable(device_coordinator_test
   ${REPO_ROOT}/test/common/device_coordinator_test.cpp
@@ -1550,17 +1561,6 @@ target_include_directories(device_coordinator_test PRIVATE ${REPO_ROOT}/src/solo
 target_link_libraries(device_coordinator_test PRIVATE ${CMAKE_DL_LIBS} ${SOLOUD_M_LIB} Threads::Threads ${SOLOUD_PLATFORM_LIBS})
 add_test(NAME device_coordinator_test COMMAND device_coordinator_test WORKING_DIRECTORY ${REPO_ROOT})
 set_tests_properties(device_coordinator_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
-
-# ---- test/common/device_fill_test.sh
-add_executable(device_fill_test
-  ${REPO_ROOT}/test/common/device_fill_test.cpp
-  $<TARGET_OBJECTS:soloud_shared_objs_07>
-)
-target_compile_definitions(device_fill_test PRIVATE WITH_NULL)
-target_include_directories(device_fill_test PRIVATE ${REPO_ROOT}/src/soloud/include)
-target_link_libraries(device_fill_test PRIVATE Threads::Threads ${SOLOUD_PLATFORM_LIBS})
-add_test(NAME device_fill_test COMMAND device_fill_test WORKING_DIRECTORY ${REPO_ROOT})
-set_tests_properties(device_fill_test PROPERTIES LABELS "common" SKIP_REGULAR_EXPRESSION "^SKIPPED: ;\nSKIPPED: " TIMEOUT 900)
 
 # ---- test/common/device_list_test.sh
 add_executable(device_list_test

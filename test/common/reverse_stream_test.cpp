@@ -94,7 +94,7 @@ void withEngine(unsigned int renderAhead, Scenario scenario) {
     // leave no room for what the device takes when it starts, which is a lot
     // for the null one on Windows, after many short runs.
     player->soloud.mEngineReady.store(0);
-    player->soloud.mBackendFillFunc = nullptr;
+    player->soloud.mBackendClockFunc = nullptr;
     player->soloud.setPostClipScaler(1.0f);
     scenario();
     dispose();

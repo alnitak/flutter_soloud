@@ -238,28 +238,6 @@ namespace SoLoud
 		return r;
 	}
 
-	// ###### flutter_soloud local patch (clocked play at a start) ######
-	long long Soloud::setClockedAnchor_internal(time aSoundTime, long long aNow)
-	{
-		// The anchor leads by two output buffers: a voice can only be delayed,
-		// never advanced, so the effective scheduling slack of a clocked call
-		// is (lead - (elapsed % bufferSize)) which, with a lead of one buffer,
-		// would shrink to ~0 at unlucky phases of the schedule. A lead of two
-		// buffers guarantees at least one full buffer of slack at any phase,
-		// absorbing the jitter of the caller's clock, so that subsequent
-		// clocked plays can land exactly on their scheduled time.
-		long long lead = 2 * (long long)mBufferSize;
-		// A device that starts takes what fills its own buffers at once, and
-		// the audio clock gets ahead of the caller's by as much: that comes out
-		// of the slack.
-		if (mBackendFillFunc != NULL)
-			lead = std::max(lead, (long long)mBufferSize + (long long)mBackendFillFunc(this));
-		mClockGain.store(0, std::memory_order_release);
-		mClockedAnchorTime = aSoundTime;
-		mClockedAnchorSample = aNow + lead;
-		return lead;
-	}
-
 	// ###### flutter_soloud local patch (retroactive re-mix) ######
 	// Body of getClockedDelaySamples with the audio mutex already held by the
 	// caller (the ring-aware playClocked path does the whole operation in one
@@ -267,72 +245,46 @@ namespace SoLoud
 	unsigned int Soloud::getClockedDelaySamplesLocked_internal(time aSoundTime)
 	{
 		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+		ClockedAnchor::Call call;
+		call.mSoundTime = aSoundTime;
 		// A voice's delay starts counting down from the first sample of the
 		// next output buffer. Since the audio mutex is held by the audio
 		// thread while a buffer is being mixed, that position is exactly
 		// mStreamTime (advanced at the start of every mix).
-		long long now = (long long)floor(mStreamTime * mSamplerate + 0.5);
-		long long delay = 0;
-		// Detect the caller's clock being restarted (time going backwards).
-		bool restarted = aSoundTime < mClockedLastTime - 0.001;
-		mClockedLastTime = aSoundTime;
+		call.mNext = (long long)floor(mStreamTime * mSamplerate + 0.5);
+		call.mRate = mSamplerate;
+		call.mBuffer = mBufferSize;
 		// ###### flutter_soloud local patch (clocked play after a stop) ######
-		// The device has stopped since the last call, when idle, by the app or
-		// by the system: the audio clock stood still meanwhile. From the old
-		// anchor this sound, and every one after it, would come late by as
+		// When the device has stopped since the last call, when idle, by the
+		// app or by the system, the audio clock stood still meanwhile. From the
+		// old anchor this sound, and every one after it, would come late by as
 		// long as the device was stopped.
-		const unsigned int jumps = mClockJumps.load(std::memory_order_acquire);
-		const bool jumped = jumps != mClockedJumps;
-		mClockedJumps = jumps;
-		if (mClockedAnchorSample < 0 || restarted || jumped)
+		call.mJumps = mClockJumps.load(std::memory_order_acquire);
+		// ###### flutter_soloud local patch (clocked plays and the device) ######
+		DeviceClockState device;
+		call.mDevice = NULL;
+		if (mBackendClockFunc != NULL)
 		{
-			// First clocked play (or one of the clocks was restarted):
-			// anchor the caller's clock to the audio clock.
-			delay = setClockedAnchor_internal(aSoundTime, now);
-		}
-		else
-		{
-			// flutter_soloud: an offset out of the range of long long (or a
-			// NaN) is a jump like any other; converting it is undefined.
-			const double offset =
-				floor((aSoundTime - mClockedAnchorTime) * mSamplerate + 0.5);
-			const bool offsetInRange = offset > -1e15 && offset < 1e15;
-			if (offsetInRange)
-				delay = mClockedAnchorSample + (long long)offset - now;
-			if (!offsetInRange ||
-				delay < -2 * (long long)mSamplerate ||
-				delay > 2 * (long long)mSamplerate)
+			mBackendClockFunc(this, device);
+			call.mDevice = &device;
+			if (device.mFill > 0 && isRenderAheadEnabled() && mRenderRing.isInited())
 			{
-				// The caller's clock jumped (eg the app was paused):
-				// re-anchor instead of delaying by an absurd amount.
-				delay = setClockedAnchor_internal(aSoundTime, now);
-			}
-			// ###### flutter_soloud local patch (clocked play at a start) ######
-			// The device took more than expected when it started: the anchor
-			// leaves less slack than it should, for this sound and for the
-			// ones to come.
-			if (delay < 0)
-			{
-				const int gain = mClockGain.exchange(0, std::memory_order_acq_rel);
-				mClockedAnchorSample += gain;
-				delay += gain;
-			}
-			if (delay < 0)
-			{
-				// The scheduled time is already in the past: play as soon
-				// as possible.
-				delay = 0;
+				// The device takes its samples from the ring, which is filled
+				// again at once: a buffer at a time, so it gets up to one fuller
+				// than it has to be.
+				const unsigned int full = mRenderAheadFrames + mBufferSize;
+				const unsigned int ready = mRenderRing.availableToReadForObserver();
+				if (ready < full)
+					device.mFill += full - ready;
 			}
 		}
-		return (unsigned int)delay;
+		return (unsigned int)mClockedAnchor.delay(call);
 	}
 
 	void Soloud::resetClockedAnchor()
 	{
 		lockAudioMutex_internal();
-		mClockedAnchorTime = 0;
-		mClockedAnchorSample = -1;
-		mClockedLastTime = 0;
+		mClockedAnchor.reset();
 		unlockAudioMutex_internal();
 	}
 

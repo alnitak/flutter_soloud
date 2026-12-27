@@ -10,6 +10,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <limits>
 
 namespace SoLoud {
 
@@ -71,6 +72,10 @@ private:
   uint32_t mSubQuantumDelayFrames = 0;
   bool mWasUnderrun = true;
   std::array<float, MAX_CHANNELS> mLastSample{};
+  /// When the last clocked frames end on the caller's clock, in seconds. NaN
+  /// if there are none to go on from. Not part of what a re-mix replays: it is
+  /// about the frames pushed, not about the ones read.
+  double mClockedEnd = std::numeric_limits<double>::quiet_NaN();
 };
 
 /// Real-time PCM stream that feeds SoLoud's mixer directly and supports
@@ -122,7 +127,8 @@ public:
   unsigned int pushDataInt16(const int16_t *data, unsigned int numFrames);
 
   /// Push `numFrames` of float32 PCM clocked to `soundTime` (like
-  /// `playClocked`).
+  /// `playClocked`). Frames that start when the clocked ones before them end
+  /// follow them without a gap, unless these have already run out.
   unsigned int pushDataClockedFloat32(double soundTime, const float *data,
                                       unsigned int numFrames);
 
