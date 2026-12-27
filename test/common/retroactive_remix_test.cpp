@@ -2330,6 +2330,62 @@ void testSettingUpAVoiceAfterItsPlayKeepsTheSpacing()
     }
 }
 
+// The clocked plays are placed from the anchor that the first one sets between
+// the caller's clock and the engine's. An operation on any voice right after
+// one re-mixes the window, which takes the mix back and not the caller's
+// clock: the anchor used to go back with it, so every clocked play set its
+// own again and started on the buffer grid.
+void testClockedPlaysKeepTheirSpacingAfterARollback()
+{
+    const unsigned int period = 256;
+    const unsigned long long first = 3000;
+    const long long spacing = 4410;
+    const int shots = 10;
+    for (const unsigned int quantum : {1024u, 2048u, 4096u}) {
+        Rig rig(quantum, quantum, period);
+        std::vector<short> pcm(220, 8000);
+        SoLoud::Wav wav;
+        wav.loadRawWave16(pcm.data(), (unsigned int)pcm.size(), (float)kSampleRate, 1);
+        std::vector<short> silence(2 * kSampleRate, 0);
+        SoLoud::Wav background;
+        background.loadRawWave16(silence.data(), (unsigned int)silence.size(),
+                                 (float)kSampleRate, 1);
+        const SoLoud::handle playing = rig.engine.play(background);
+
+        std::vector<float> out;
+        std::vector<float> tmp(period * 2);
+        auto device = [&](unsigned long long until) {
+            while (out.size() < until) {
+                const unsigned int frames =
+                    (unsigned int)std::min<unsigned long long>(period, until - out.size());
+                rig.topUp();
+                rig.engine.mRenderRing.read(tmp.data(), frames);
+                for (unsigned int i = 0; i < frames; ++i)
+                    out.push_back(tmp[i * 2]);
+            }
+        };
+        for (int k = 0; k < shots; ++k) {
+            device(first + k * spacing);
+            EXPECT(rig.engine.playClocked(k * 0.1, wav) != 0, "playClocked failed");
+            rig.engine.setVolume(playing, k % 2 ? 1.0f : 0.5f);
+        }
+        device(first + shots * spacing + 4 * quantum);
+
+        std::vector<long long> onsets;
+        for (size_t i = 0; i < out.size(); ++i) {
+            if (std::fabs(out[i]) > 0.1f &&
+                (onsets.empty() || (long long)i - onsets.back() > 400))
+                onsets.push_back((long long)i);
+        }
+        EXPECT((int)onsets.size() == shots, "buffer %u: %zu sounds heard, expected %d",
+               quantum, onsets.size(), shots);
+        for (size_t k = 1; k < onsets.size(); ++k)
+            EXPECT(std::llabs(onsets[k] - onsets[k - 1] - spacing) <= 1,
+                   "buffer %u: sound %zu starts %lld frames after the one before, "
+                   "expected %lld", quantum, k, onsets[k] - onsets[k - 1], spacing);
+    }
+}
+
 // Those flags survive a rollback: the checkpoints and the journaled birth
 // take them, instead of restoring the voice without them.
 void testVoiceFlagsSurviveARollback()
@@ -3073,6 +3129,7 @@ void runAll()
     testAStartAfterAVoiceEndedInTheWindow();
     testSoundsPlayedInARowKeepTheirSpacing();
     testSettingUpAVoiceAfterItsPlayKeepsTheSpacing();
+    testClockedPlaysKeepTheirSpacingAfterARollback();
     testVoiceFlagsSurviveARollback();
     testAVoiceMovedToABusStaysThere();
     testAStartAfterAStop();

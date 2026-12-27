@@ -20,6 +20,7 @@
 - **`repeatEvery` on a buffer stream**: a sound started right after `setDataIsEnded` now repeats whole. Before, with compressed data, every repetition could be cut short, because the end of the sound was still being decoded.
 - **`getPosition` of a looping sound** stays with what is heard when the loop restarts. Before, it could be up to 50 ms behind after the first restart, 100 ms at double speed.
 - **`getPosition` with `PreservePitchMode.speech`** no longer drifts from what is heard when the speed changes often, or `setPreservePitch` is turned off and on again. Before, each change could add some milliseconds: up to 80 ms after 20 of them.
+- **`playClocked` with the render-ahead ring** keeps the exact spacing of the sounds also when another call, such as `setVolume`, follows a play. Before, that call moved the next sound to the start of a buffer.
 
 ## 5.6.1 (19 Dec 2026)
 

@@ -391,13 +391,12 @@ namespace SoLoud
 		unsigned int mActiveVoice[VOICE_COUNT];
 		unsigned int mActiveVoiceCount;
 		bool mActiveVoiceDirty;
-		time mClockedAnchorTime;
-		long long mClockedAnchorSample;
-		time mClockedLastTime;
 
 		// No 3d state: listener and source parameters are set through the
 		// API, never by the mix, so a rollback keeps their live values (see
-		// reapply3dVoices_internal).
+		// reapply3dVoices_internal). Nor the anchor of the clocked plays,
+		// for the same reason: taken back, it would leave the next clocked
+		// play to set another, away from the sounds placed with this one.
 
 		// Owned heap snapshots of the global filter instances; nullptr where
 		// the slot is empty or the filter cannot be re-mixed.

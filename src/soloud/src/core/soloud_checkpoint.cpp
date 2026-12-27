@@ -1049,9 +1049,6 @@ namespace SoLoud
 			memcpy(cp.mActiveVoice, mActiveVoice, sizeof(unsigned int) * mActiveVoiceCount);
 		cp.mActiveVoiceCount = mActiveVoiceCount;
 		cp.mActiveVoiceDirty = mActiveVoiceDirty;
-		cp.mClockedAnchorTime = mClockedAnchorTime;
-		cp.mClockedAnchorSample = mClockedAnchorSample;
-		cp.mClockedLastTime = mClockedLastTime;
 		unsigned int i;
 		bool restorable = true;
 		for (i = 0; i < FILTERS_PER_STREAM; i++)
@@ -1241,9 +1238,6 @@ namespace SoLoud
 		mHighestVoice = cp.mHighestVoice > mHighestVoice ? cp.mHighestVoice : mHighestVoice;
 		mPlayIndex = cp.mPlayIndex > mPlayIndex ? cp.mPlayIndex : mPlayIndex;
 		mAudioSourceID = cp.mAudioSourceID > mAudioSourceID ? cp.mAudioSourceID : mAudioSourceID;
-		mClockedAnchorTime = cp.mClockedAnchorTime;
-		mClockedAnchorSample = cp.mClockedAnchorSample;
-		mClockedLastTime = cp.mClockedLastTime;
 
 		// Global filters are never restored: they run after the ring, on the
 		// device's timeline (see captureMixCheckpoint_internal).
