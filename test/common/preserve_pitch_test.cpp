@@ -1282,7 +1282,7 @@ struct HeardTally
 {
     double worst = 0;        // of the bursts held to 1.5 ms
     double worstLate = 0;    // through a bus, within 120 ms of a change
-    int near[3] = {0, 0, 0}; // bursts within 75 ms after each kind of change
+    int soon[3] = {0, 0, 0}; // bursts within 75 ms after each kind of change
     int settled[3] = {0, 0, 0}; // through a bus, held to 1.5 ms after each
 };
 
@@ -1398,7 +1398,7 @@ void heardRun(float aRate, float aSpeed, double aLead, bool aByFader, bool aViaB
         if (!aViaBus)
             for (int c = 0; c < 3; c++)
                 if (want >= changes[c] && want < changes[c] + 0.075 * kRate)
-                    aTally.near[c]++;
+                    aTally.soon[c]++;
         if (limit == 1.5)
         {
             aTally.worst = std::max(aTally.worst, std::fabs(ms));
@@ -1453,16 +1453,16 @@ void testHeard()
             for (float speed : {0.5f, 0.8f, 1.5f, 2.0f})
                 for (double lead : {0.008, 0.025, 0.045})
                     heardRun(rate, speed, lead, variant == 1, variant == 2, tally);
-    EXPECT(tally.near[0] > 0 && tally.near[1] > 0 && tally.near[2] > 0,
+    EXPECT(tally.soon[0] > 0 && tally.soon[1] > 0 && tally.soon[2] > 0,
            "bursts within 75 ms after a change of speed: %d, after the switch turned off: %d, on: %d",
-           tally.near[0], tally.near[1], tally.near[2]);
+           tally.soon[0], tally.soon[1], tally.soon[2]);
     EXPECT(tally.settled[0] > 0 && tally.settled[1] > 0 && tally.settled[2] > 0,
            "through a bus, bursts held to 1.5 ms after a change of speed: %d, after the switch turned off: %d, "
            "on: %d", tally.settled[0], tally.settled[1], tally.settled[2]);
     std::printf("  a burst is heard up to %.2f ms from where the position reaches it (through a bus, up to "
                 "%.2f ms within 120 ms of a change); %d, %d and %d bursts within 75 ms after a change of speed, "
                 "the switch turned off and on\n",
-                tally.worst, tally.worstLate, tally.near[0], tally.near[1], tally.near[2]);
+                tally.worst, tally.worstLate, tally.soon[0], tally.soon[1], tally.soon[2]);
 }
 
 // How testSteady changes the speed: with a call between two passes; with
@@ -4537,22 +4537,22 @@ void testBirthKilled()
             Ring ring;
             Engine plain;
             SoLoud::Soloud &s = withRing ? ring.s : plain.s;
-            Sound far(TONE, 48000, 2, 3.0, 440);
-            far.mRestorable = true;
-            far.setInaudibleBehavior(false, true);
-            far.set3dAttenuation(SoLoud::AudioSource::LINEAR_DISTANCE, 1);
-            far.set3dMinMaxDistance(1, 10);
+            Sound distant(TONE, 48000, 2, 3.0, 440);
+            distant.mRestorable = true;
+            distant.setInaudibleBehavior(false, true);
+            distant.set3dAttenuation(SoLoud::AudioSource::LINEAR_DISTANCE, 1);
+            distant.set3dMinMaxDistance(1, 10);
             auto playFar = [&](SoLoud::PreservePitchRequest *aRequest) {
                 const SoLoud::time at = s.getPlayheadTime();
                 switch (play)
                 {
                 case Play::PLAY3D:
-                    return s.play3d(far, 1000, 0, 0, 0, 0, 0, 1, false, 0, 1.5f, false, 0, 0, -1, -1, aRequest);
+                    return s.play3d(distant, 1000, 0, 0, 0, 0, 0, 1, false, 0, 1.5f, false, 0, 0, -1, -1, aRequest);
                 case Play::CLOCKED3D:
-                    return s.play3dClocked(at, far, 1000, 0, 0, 0, 0, 0, 1, 0, 1.5f, false, 0, 0, -1, -1, 0,
+                    return s.play3dClocked(at, distant, 1000, 0, 0, 0, 0, 0, 1, 0, 1.5f, false, 0, 0, -1, -1, 0,
                                            aRequest);
                 default:
-                    return s.play3dScheduled(at, far, 1000, 0, 0, 0, 0, 0, 1, 0, 1.5f, false, 0, 0, -1, -1, 0, 0,
+                    return s.play3dScheduled(at, distant, 1000, 0, 0, 0, 0, 0, 1, 0, 1.5f, false, 0, 0, -1, -1, 0, 0,
                                              aRequest);
                 }
             };

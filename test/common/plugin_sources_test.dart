@@ -6,6 +6,8 @@
 // native benchmark (test/common/native_bench) take the engine from, lists its
 // sources one by one, so the same goes for it.
 //
+// Also here: a name in the sources that only the Windows compiler rejects.
+//
 // Not compared: pffft.c and the audio backends, which each test build picks
 // itself, and on Apple the Objective-C++ files, which the hook builds apart.
 @TestOn('vm')
@@ -94,5 +96,33 @@ void main() {
         .where((s) => !listed.contains(s))
         .toList();
     expect(missing, isEmpty, reason: 'add them to src/src.cmake');
+  });
+
+  test('nothing in the native sources is called near or far', () {
+    // The Windows headers define both as empty macros, so MSVC does not
+    // compile what clang and gcc do.
+    final notCode = RegExp(
+      r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"',
+      dotAll: true,
+    );
+    final name = RegExp(r'\b(near|far)\b');
+    final found = <String>[];
+    for (final folder in ['src', 'test']) {
+      for (final file in Directory(
+        folder,
+      ).listSync(recursive: true).whereType<File>()) {
+        if (!RegExp(r'\.(h|hpp|c|cpp|mm)$').hasMatch(file.path)) continue;
+        // Keeps the line breaks, for the line numbers.
+        final code = file.readAsStringSync().replaceAllMapped(
+          notCode,
+          (m) => '\n' * '\n'.allMatches(m[0]!).length,
+        );
+        for (final m in name.allMatches(code)) {
+          final line = '\n'.allMatches(code.substring(0, m.start)).length + 1;
+          found.add('${file.path}:$line: ${m[1]}');
+        }
+      }
+    }
+    expect(found, isEmpty, reason: 'give them another name');
   });
 }

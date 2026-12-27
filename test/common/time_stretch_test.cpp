@@ -509,7 +509,7 @@ void caseSame() {
 }
 
 void caseLength() {
-    double nearWorst = 0, farWorst = 0;
+    double mildWorst = 0, farWorst = 0;
     for (int r = 0; r < 1500; r++) {
         const int rate = kRates[gRng() % 8];
         const unsigned ch = r % 5 == 0 ? 1 + (unsigned)(gRng() % kMax) : 1;
@@ -520,15 +520,15 @@ void caseLength() {
         Output o = playAt(*ts, src, v);
         const double due = src.segs[0].frames / v;
         const double err = std::fabs((double)o.frames() - due) / rate * 1000;
-        const bool near = v > 0.5 && v < 2;
-        const double tol = near ? longestPeriod(rate) * 1000.0 / rate : 2.0;
-        double &worst = near ? nearWorst : farWorst;
+        const bool mild = v > 0.5 && v < 2;
+        const double tol = mild ? longestPeriod(rate) * 1000.0 / rate : 2.0;
+        double &worst = mild ? mildWorst : farWorst;
         worst = std::max(worst, err);
         CHECK(err <= tol, "%d Hz, %u channels, %.3fx, %u frames: %zu out, %.1f due (%.2f ms off)",
               rate, ch, v, src.segs[0].frames, o.frames(), due, err);
     }
     std::printf("    worst error of the length: %.1f ms between 0.5x and 2x, %.2f ms elsewhere\n",
-                nearWorst, farWorst);
+                mildWorst, farWorst);
 }
 
 void casePitch() {
@@ -1483,9 +1483,9 @@ double offNotes(const std::vector<float> &x, size_t from, size_t n, double rate,
     double total = 0, off = 0;
     for (size_t k = (size_t)(20 / bin); k < p.size(); k++) {
         total += p[k];
-        bool near = false;
-        for (double f : freqs) near = near || std::fabs((double)k - f / bin) <= 8;
-        if (!near) off += p[k];
+        bool wanted = false;
+        for (double f : freqs) wanted = wanted || std::fabs((double)k - f / bin) <= 8;
+        if (!wanted) off += p[k];
     }
     return 10 * std::log10(std::max(off, 1e-30) / std::max(total, 1e-30));
 }
@@ -1719,7 +1719,7 @@ double centre(const std::vector<float> &x, size_t from, size_t to) {
 }
 
 void caseMusicOnset() {
-    double worst = 0, worstNear = 0;
+    double worst = 0, worstMild = 0;
     for (int rate : {22050, 44100, 48000, 96000}) {
         const int lat = outputLatency((float)rate);
         for (double v : {0.25, 0.4, 0.5, 0.8, 1.0, 1.25, 1.6, 2.0, 3.0}) {
@@ -1747,14 +1747,14 @@ void caseMusicOnset() {
                 // output: beyond 0.5x to 2x a burst between two moves toward
                 // one of them, by up to 6.5 ms at 3x. (Over 4x a burst can
                 // fall between two windows and be lost.)
-                const bool near = v >= 0.5 && v <= 2;
-                (near ? worstNear : worst) = std::max(near ? worstNear : worst, std::fabs(ms));
-                CHECK(std::fabs(ms) <= (near ? 1.0 : 8.0), "%d Hz, %.2fx: the burst at frame %u heard "
+                const bool mild = v >= 0.5 && v <= 2;
+                (mild ? worstMild : worst) = std::max(mild ? worstMild : worst, std::fabs(ms));
+                CHECK(std::fabs(ms) <= (mild ? 1.0 : 8.0), "%d Hz, %.2fx: the burst at frame %u heard "
                       "%.2f ms from frame %.0f", rate, v, at[i], ms, want);
             }
         }
     }
-    std::printf("    worst time of a burst: %.2f ms from 0.5x to 2x, %.2f ms elsewhere\n", worstNear,
+    std::printf("    worst time of a burst: %.2f ms from 0.5x to 2x, %.2f ms elsewhere\n", worstMild,
                 worst);
 }
 

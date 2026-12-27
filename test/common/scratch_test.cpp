@@ -497,7 +497,7 @@ void testLongBlocks() {
 
 void testBackAndForth() {
     std::puts("Test: the sound goes back and forth with the finger");
-    constexpr double kPi = 3.14159265358979;
+    static constexpr double kPi = 3.14159265358979;
     for (double rate : {60.0, 120.0}) {
         for (double turns : {1.0, 2.5, 5.0}) {
             Rig rig;
@@ -715,7 +715,7 @@ void testLastBlock() {
 
 void testLoop() {
     std::puts("Test: a voice that loops goes round under the finger, both ways");
-    constexpr unsigned int kFrom = 60000, kTo = 90000;
+    static constexpr unsigned int kFrom = 60000, kTo = 90000;
     for (float speed : {1.0f, -1.0f}) {
         for (double finger : {3.0, -2.0}) {
             for (unsigned int fade : {0u, 480u}) {
@@ -747,9 +747,9 @@ void testLoop() {
                     lowest = std::min(lowest, heard[i].frame);
                     highest = std::max(highest, heard[i].frame);
                 }
-                const double near = 4 * std::fabs(finger) + (fade == 0 ? 0 : fade * 0.03);
-                EXPECT(lowest >= kFrom && lowest < kFrom + near &&
-                           highest < kTo && highest >= kTo - near,
+                const double margin = 4 * std::fabs(finger) + (fade == 0 ? 0 : fade * 0.03);
+                EXPECT(lowest >= kFrom && lowest < kFrom + margin &&
+                           highest < kTo && highest >= kTo - margin,
                        "speed %g, finger %g: heard from %g to %g", speed, finger,
                        lowest, highest);
                 if (fade == 0)
@@ -796,7 +796,7 @@ void testLoop() {
 
 void testLoopFade() {
     std::puts("Test: in the fade of its loop, a voice has the level of its place, under the finger and once it is left");
-    constexpr unsigned int kFrom = 60000, kTo = 90000, kFadeFrames = 7000;
+    static constexpr unsigned int kFrom = 60000, kTo = 90000, kFadeFrames = 7000;
     for (float speed : {1.0f, -1.0f}) {
         // The voice goes round the loop by itself first, or the finger takes it
         // round.
@@ -837,8 +837,8 @@ void testLoopFade() {
                             std::fabs(heard[i].frame - heard[i - 1].frame) > 100)
                             continue;
                         const double x = heard[i].frame;
-                        const double near = std::min(x - kFrom + 1, kTo - x);
-                        const double gain = std::min(1.0, near / (kFadeFrames + 1));
+                        const double toEdge = std::min(x - kFrom + 1, kTo - x);
+                        const double gain = std::min(1.0, toEdge / (kFadeFrames + 1));
                         ++compared;
                         if (std::fabs(heard[i].level - gain) > wrong) {
                             wrong = std::fabs(heard[i].level - gain);
@@ -860,7 +860,7 @@ void testLoopFade() {
 
 void testLoopFadeOfTheFirstTime() {
     std::puts("Test: a voice that comes to its loop region for the first time does not fade in there under the finger");
-    constexpr unsigned int kFrom = 60000, kTo = 90000, kFadeFrames = 7000;
+    static constexpr unsigned int kFrom = 60000, kTo = 90000, kFadeFrames = 7000;
     for (float speed : {1.0f, -1.0f}) {
         Rig rig;
         SoLoud::Wav sound;
@@ -896,7 +896,7 @@ void testLoopFadeOfTheFirstTime() {
 
 void testBeforeTheRegion() {
     std::puts("Test: before its loop region, a voice goes down to the start of the sound and on at the end of the region");
-    constexpr unsigned int kFrom = 60000, kTo = 90000;
+    static constexpr unsigned int kFrom = 60000, kTo = 90000;
     Rig rig;
     SoLoud::Wav sound;
     load(sound, places());
