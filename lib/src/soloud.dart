@@ -2959,10 +2959,13 @@ interface class SoLoud {
   /// idle, or after the physics clock is restarted) anchors that time to the
   /// audio output clock, leading by two output buffers to keep at least one
   /// buffer of scheduling slack at any phase and absorb the jitter of the
-  /// caller's clock. Subsequent calls are then scheduled with sample
-  /// accuracy relative to that anchor, so the spacing between sounds matches
-  /// the spacing of the given times even when several calls land inside the
-  /// same output buffer or the buffer size is large.
+  /// caller's clock. When the output device is stopped, the play starts it
+  /// too, and leads by more on the devices that take a lot of audio at once
+  /// to start: by some tens of milliseconds on some Android phones.
+  /// Subsequent calls are then scheduled with sample accuracy relative to
+  /// that anchor, so the spacing between sounds matches the spacing of the
+  /// given times even when several calls land inside the same output buffer
+  /// or the buffer size is large.
   ///
   /// **Note**: the given times must be monotonically increasing. If the
   /// engine detects the clock going backwards (eg a new session with its own
@@ -2977,8 +2980,8 @@ interface class SoLoud {
   /// **Cons vs [play]:** higher, constant latency (about two output buffers
   /// behind the given times, by design); the caller must provide a
   /// monotonically increasing time and call slightly ahead of the scheduled
-  /// time; no `paused` or looping parameters; all clocked calls share
-  /// a single anchor, so they must use the same time base.
+  /// time; no `paused` parameter; all clocked calls share a single anchor,
+  /// so they must use the same time base.
   ///
   /// Example of use for a metronome:
   /// ```dart
@@ -6448,7 +6451,7 @@ interface class SoLoud {
   /// The scheduling behavior and the pros/cons versus [play3d] are the same
   /// as for [playClocked] (see its documentation): sample-accurate spacing
   /// at the cost of a constant ~2 output buffers of latency, a monotonically
-  /// increasing time to provide, and no paused/looping parameters.
+  /// increasing time to provide, and no `paused` parameter.
   ///
   /// [busId] if not 0, the sound will be played on the mixing bus with this
   /// ID instead of the main engine. See [Bus.play3dClocked].

@@ -21,6 +21,7 @@
 - **`getPosition` of a looping sound** stays with what is heard when the loop restarts. Before, it could be up to 50 ms behind after the first restart, 100 ms at double speed.
 - **`getPosition` with `PreservePitchMode.speech`** no longer drifts from what is heard when the speed changes often, or `setPreservePitch` is turned off and on again. Before, each change could add some milliseconds: up to 80 ms after 20 of them.
 - **`playClocked` after a silence** is on time again. Before, when the output device had stopped meanwhile, as it does by itself after half a second without sounds, every following sound came as late as the device had been stopped, up to 2 seconds. The same for `play3dClocked` and `pushClockedFloat32`.
+- **`playClocked` while the output device starts**: the sounds after the first one keep their exact spacing also on the devices that take a lot of audio at once to start, such as some Android phones. Before, they could start with the next buffer, some milliseconds off. There, the sound that starts the device comes some tens of milliseconds later than before.
 - **`playClocked` with the render-ahead ring** keeps the exact spacing of the sounds also when another call, such as `setVolume`, follows a play. Before, that call moved the next sound to the start of a buffer.
 
 ## 5.6.1 (19 Dec 2026)

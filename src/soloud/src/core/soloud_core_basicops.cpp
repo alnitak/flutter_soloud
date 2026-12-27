@@ -22,6 +22,7 @@ freely, subject to the following restrictions:
    distribution.
 */
 
+#include <algorithm>
 #include <string.h>
 #include "soloud_internal.h"
 // ###### flutter_soloud local patch (time stretch) ######
@@ -237,6 +238,28 @@ namespace SoLoud
 		return r;
 	}
 
+	// ###### flutter_soloud local patch (clocked play at a start) ######
+	long long Soloud::setClockedAnchor_internal(time aSoundTime, long long aNow)
+	{
+		// The anchor leads by two output buffers: a voice can only be delayed,
+		// never advanced, so the effective scheduling slack of a clocked call
+		// is (lead - (elapsed % bufferSize)) which, with a lead of one buffer,
+		// would shrink to ~0 at unlucky phases of the schedule. A lead of two
+		// buffers guarantees at least one full buffer of slack at any phase,
+		// absorbing the jitter of the caller's clock, so that subsequent
+		// clocked plays can land exactly on their scheduled time.
+		long long lead = 2 * (long long)mBufferSize;
+		// A device that starts takes what fills its own buffers at once, and
+		// the audio clock gets ahead of the caller's by as much: that comes out
+		// of the slack.
+		if (mBackendFillFunc != NULL)
+			lead = std::max(lead, (long long)mBufferSize + (long long)mBackendFillFunc(this));
+		mClockGain.store(0, std::memory_order_release);
+		mClockedAnchorTime = aSoundTime;
+		mClockedAnchorSample = aNow + lead;
+		return lead;
+	}
+
 	// ###### flutter_soloud local patch (retroactive re-mix) ######
 	// Body of getClockedDelaySamples with the audio mutex already held by the
 	// caller (the ring-aware playClocked path does the whole operation in one
@@ -264,18 +287,8 @@ namespace SoLoud
 		if (mClockedAnchorSample < 0 || restarted || jumped)
 		{
 			// First clocked play (or one of the clocks was restarted):
-			// anchor the caller's clock to the audio clock. The anchor leads
-			// by two output buffers: a voice can only be delayed, never
-			// advanced, so the effective scheduling slack of a clocked call
-			// is (lead - (elapsed % bufferSize)) which, with a lead of one
-			// buffer, would shrink to ~0 at unlucky phases of the schedule.
-			// A lead of two buffers guarantees at least one full buffer of
-			// slack at any phase, absorbing the jitter of the caller's
-			// clock, so that subsequent clocked plays can land exactly on
-			// their scheduled time.
-			mClockedAnchorTime = aSoundTime;
-			mClockedAnchorSample = now + 2 * (long long)mBufferSize;
-			delay = 2 * (long long)mBufferSize;
+			// anchor the caller's clock to the audio clock.
+			delay = setClockedAnchor_internal(aSoundTime, now);
 		}
 		else
 		{
@@ -292,9 +305,17 @@ namespace SoLoud
 			{
 				// The caller's clock jumped (eg the app was paused):
 				// re-anchor instead of delaying by an absurd amount.
-				mClockedAnchorTime = aSoundTime;
-				mClockedAnchorSample = now + 2 * (long long)mBufferSize;
-				delay = 2 * (long long)mBufferSize;
+				delay = setClockedAnchor_internal(aSoundTime, now);
+			}
+			// ###### flutter_soloud local patch (clocked play at a start) ######
+			// The device took more than expected when it started: the anchor
+			// leaves less slack than it should, for this sound and for the
+			// ones to come.
+			if (delay < 0)
+			{
+				const int gain = mClockGain.exchange(0, std::memory_order_acq_rel);
+				mClockedAnchorSample += gain;
+				delay += gain;
 			}
 			if (delay < 0)
 			{

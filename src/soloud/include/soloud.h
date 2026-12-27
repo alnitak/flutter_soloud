@@ -114,6 +114,8 @@ namespace SoLoud
 	typedef void (*soloudCallFunction)(Soloud *aSoloud);
 	typedef unsigned int result;
 	typedef result (*soloudResultFunction)(Soloud *aSoloud);
+	// ###### flutter_soloud local patch (clocked play at a start) ######
+	typedef unsigned int (*soloudFramesFunction)(Soloud *aSoloud);
 	typedef unsigned int handle;
 	typedef double time;
 
@@ -282,6 +284,18 @@ namespace SoLoud
 		// Some backends like CoreAudio on iOS must be paused/resumed in some cases. On incoming call as instance.
 		soloudResultFunction mBackendPauseFunc;
 		soloudResultFunction mBackendResumeFunc;
+
+		// ###### flutter_soloud local patch (clocked play at a start) ######
+		// How many samples the output device is about to take at once, when it
+		// starts, ahead of the time that they last. The clocked play that sets
+		// the anchor leaves room for them. Called with the audio mutex held:
+		// it must not wait. If NULL, none. Should be set by back-end.
+		soloudFramesFunction mBackendFillFunc;
+		// How many samples further than that the device has got, since the
+		// anchor was set: it takes more than it did before. A clocked play
+		// that finds its time past moves the anchor by as many, once.
+		// Atomic: counted by the backend, while it asks for audio.
+		std::atomic<int> mClockGain{0};
 
 		// Set the callback to call when a voice is ended/stopped.
 		//
@@ -1075,6 +1089,11 @@ namespace SoLoud
 		// audio mutex already held by the caller.
 		unsigned int getScheduledDelaySamplesLocked_internal(time aEngineTime);
 		unsigned int getClockedDelaySamplesLocked_internal(time aSoundTime);
+		// ###### flutter_soloud local patch (clocked play at a start) ######
+		// Anchors the caller's clock, now at aSoundTime, to the audio clock,
+		// now at the sample aNow. Returns the delay of the sound that is
+		// played, in samples.
+		long long setClockedAnchor_internal(time aSoundTime, long long aNow);
 		// ###### flutter_soloud local patch (repeating voice) ######
 		// Checks a play call that asks for a repetition (aRepeatEvery > 0): false when aSound cannot repeat at that period, so nothing must be played. Clears aLooping, as a repeating voice does not loop.
 		bool checkRepeat_internal(AudioSource &aSound, time aRepeatEvery, float aScale, bool &aLooping);

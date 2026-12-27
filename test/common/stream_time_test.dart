@@ -163,6 +163,42 @@ void main() {
         );
       });
     }, skip: kIsWeb ? 'the web does not stop the device when idle' : null);
+
+    // A device that starts takes what fills its own buffers at once, so the
+    // engine's clock gets ahead of the time. The sounds played meanwhile used
+    // to find theirs past, and start with the next buffer.
+    test('the sounds that start it again keep their spacing', () async {
+      final sound = await loadSine(duration: _ms * 10);
+      final clock = Stopwatch()..start();
+      for (var start = 0; start < 4; start++) {
+        await soloud.stopAudioDevice();
+        expect(soloud.getAudioDeviceState(), AudioDeviceState.stopped);
+        await Future<void>.delayed(_ms * 300);
+
+        final output = OutputRecorder();
+        final times = <Duration>[];
+        while (times.length < 8) {
+          times.add(clock.elapsed);
+          soloud.playClocked(sound, times.last);
+          await Future<void>.delayed(_ms * 70);
+        }
+        await output.more(8820);
+        final onsets = onsetsOf(await output.finish());
+        // How far a device gets ahead is only known once it has started.
+        if (start == 0) continue;
+        expect(onsets, hasLength(times.length), reason: 'heard at $onsets');
+        for (var i = 1; i < times.length; i++) {
+          final asked = (times[i] - times[i - 1]).inMicroseconds * 0.0441;
+          expect(
+            onsets[i] - onsets[i - 1],
+            closeTo(asked, 2),
+            reason:
+                'sound $i of start $start: played at $times, '
+                'heard at $onsets',
+          );
+        }
+      }
+    });
   });
 
   group('loop point', () {

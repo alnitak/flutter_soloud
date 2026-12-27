@@ -74,6 +74,8 @@ namespace SoLoud
 // Starts and stops of the device that survive a stop it made by itself
 // (https://github.com/mackron/miniaudio/issues/1223).
 #include "soloud_miniaudio_device_stop.h"
+// How far the device gets ahead of the time when it starts.
+#include "soloud_miniaudio_device_fill.h"
 #ifdef __ANDROID__
 #include <android/api-level.h>
 #include "aaudio_timestamp_latency.h"
@@ -826,6 +828,32 @@ namespace SoLoud
     // Set while stop_device_and_wait() stops the device.
     static std::atomic<bool> gStoppingDevice{false};
 
+#if !defined(__EMSCRIPTEN__)
+    // What gDevice takes at once when it starts, for the clocked plays
+    // (Soloud::mBackendFillFunc). Not on the web, where the browser asks for
+    // the audio a block at a time.
+    static soloud_device_fill::DeviceFill gDeviceFill;
+
+    static int64_t steady_ns()
+    {
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(
+                   std::chrono::steady_clock::now().time_since_epoch())
+            .count();
+    }
+
+    static unsigned int soloud_miniaudio_fill(SoLoud::Soloud *)
+    {
+        return gDeviceFill.left(steady_ns());
+    }
+
+    // gDevice is about to start.
+    static void measure_device_fill(SoLoud::Soloud *aSoloud)
+    {
+        gDeviceFill.start(steady_ns(), gDevice.sampleRate,
+                          aSoloud != nullptr ? aSoloud->mBufferSize : 0);
+    }
+#endif
+
     // Whether [type] tells that the device has mixed nothing for a while (see
     // Soloud::mClockJumps): it has stopped by itself, it has moved to another
     // output, the interruption that kept it silent has ended, or the browser
@@ -871,7 +899,21 @@ namespace SoLoud
         SoLoud::Soloud *currentSoloud = pass.pass.soloud;
 
         if (tellsOfAStop(pNotification->type))
+        {
             currentSoloud->mClockJumps.fetch_add(1, std::memory_order_acq_rel);
+#if !defined(__EMSCRIPTEN__)
+            if (pNotification->type == ma_device_notification_type_stopped)
+            {
+                gDeviceFill.stop();
+            }
+            else if (pNotification->type == ma_device_notification_type_rerouted)
+            {
+                // Another output, that miniaudio starts by itself.
+                gDeviceFill.forget();
+                measure_device_fill(currentSoloud);
+            }
+#endif
+        }
 
         switch (pNotification->type)
         {
@@ -1704,9 +1746,15 @@ namespace SoLoud
         // ended-voice queue is drained with correct bookkeeping.
         soloud->unlockAudioMutex_internal();
 #else
-        if (soloud == nullptr ||
-            soloud != gSoloud.load(std::memory_order_acquire) ||
-            soloud->mEngineReady.load(std::memory_order_acquire) == 0)
+        const bool current =
+            soloud != nullptr && soloud == gSoloud.load(std::memory_order_acquire);
+        if (current)
+        {
+            const int gain = gDeviceFill.take(frameCount, steady_ns());
+            if (gain > 0)
+                soloud->mClockGain.fetch_add(gain, std::memory_order_acq_rel);
+        }
+        if (!current || soloud->mEngineReady.load(std::memory_order_acquire) == 0)
         {
             std::memset(pOutput, 0,
                         (size_t)frameCount * (outChannels != 0 ? outChannels : 1) *
@@ -1790,12 +1838,31 @@ namespace SoLoud
     {
         if (aSoloud != nullptr)
             aSoloud->mClockJumps.fetch_add(1, std::memory_order_acq_rel);
+#if !defined(__EMSCRIPTEN__)
+        gDeviceFill.stop();
+#endif
         gStoppingDevice.store(true, std::memory_order_release);
         bool stillStopping = false;
         const ma_result result = soloud_device_stop::stopDevice(&gDevice, &stillStopping);
         gStoppingDevice.store(false, std::memory_order_release);
         if (stillStopping)
             soloud_platform_log("wait_while_device_stopping: the device is still stopping after 2 s\n");
+        return result;
+    }
+
+    // Starts gDevice, that has stopped. Also takes off the signal that a stop
+    // the device made by itself left (TODO(miniaudio#1223): ma_device_start()
+    // alone, see soloud_miniaudio_device_stop.h).
+    static ma_result start_device(SoLoud::Soloud *aSoloud)
+    {
+#if !defined(__EMSCRIPTEN__)
+        measure_device_fill(aSoloud);
+#endif
+        const ma_result result = soloud_device_stop::startDevice(&gDevice);
+#if !defined(__EMSCRIPTEN__)
+        if (result != MA_SUCCESS)
+            gDeviceFill.stop();
+#endif
         return result;
     }
 
@@ -1977,10 +2044,7 @@ namespace SoLoud
 #if defined(SOLOUD_LIFECYCLE_TEST_HOOKS)
                 soloud_test::recordBackendDeviceStart();
 #endif
-                // Also takes off the signal a stop the device made by itself
-                // left (TODO(miniaudio#1223): ma_device_start() alone, see
-                // soloud_miniaudio_device_stop.h).
-                result = soloud_device_stop::startDevice(&gDevice);
+                result = start_device(aSoloud);
             }
         }
         return result == MA_SUCCESS ? 0 : UNKNOWN_ERROR;
@@ -2025,8 +2089,7 @@ namespace SoLoud
             return UNKNOWN_ERROR;
         if (ma_device_get_state(&gDevice) == ma_device_state_stopped)
         {
-            // As in soloud_miniaudio_resume().
-            ma_result res = soloud_device_stop::startDevice(&gDevice);
+            ma_result res = start_device(gSoloud.load(std::memory_order_acquire));
             if (res != MA_SUCCESS)
                 return UNKNOWN_ERROR;
         }
@@ -2272,6 +2335,7 @@ namespace SoLoud
         // Retired again by the guard on any failure return below.
         NotificationPublishGuard notificationGuard(aSoloud);
 #if !defined(__EMSCRIPTEN__)
+        gDeviceFill.forget();
         // A real device: with the render-ahead ring, Soloud::init() starts
         // the render worker once the engine is ready.
         aSoloud->mRenderWorkerWanted = true;
@@ -2341,7 +2405,7 @@ namespace SoLoud
         registerIosLifecycleObservers();
 #endif
         aSoloud->postinit_internal(gDevice.sampleRate, postinit_buffer_size(aSoloud, aBuffer, gDevice.playback.internalPeriodSizeInFrames), aFlags, gDevice.playback.channels);
-        ma_result startResult = ma_device_start(&gDevice);
+        ma_result startResult = start_device(aSoloud);
         if (startResult != MA_SUCCESS) {
             soloud_platform_log("miniaudio_init: ma_device_start failed with error %d\n", startResult);
             ma_device_uninit(&gDevice);
@@ -2384,7 +2448,7 @@ namespace SoLoud
             } else {
                 gDeviceInitialized = true;
                 aSoloud->postinit_internal(gDevice.sampleRate, postinit_buffer_size(aSoloud, aBuffer, gDevice.playback.internalPeriodSizeInFrames), aFlags, gDevice.playback.channels);
-                startResult = ma_device_start(&gDevice);
+                startResult = start_device(aSoloud);
                 if (startResult != MA_SUCCESS) {
                     soloud_platform_log("miniaudio_init: ma_device_start failed with error %d\n", startResult);
                     uninitDevice();
@@ -2412,7 +2476,7 @@ namespace SoLoud
         installDeviceLossHooks();
         gDeviceInitialized = true;
         aSoloud->postinit_internal(gDevice.sampleRate, postinit_buffer_size(aSoloud, aBuffer, gDevice.playback.internalPeriodSizeInFrames), aFlags, gDevice.playback.channels);
-        ma_result startResult = ma_device_start(&gDevice);
+        ma_result startResult = start_device(aSoloud);
         if (startResult != MA_SUCCESS) {
             soloud_platform_log("miniaudio_init: ma_device_start failed with error %d\n", startResult);
             ma_device_uninit(&gDevice);
@@ -2454,7 +2518,7 @@ namespace SoLoud
 #else
         aSoloud->postinit_internal(gDevice.sampleRate, postinit_buffer_size(aSoloud, aBuffer, gDevice.playback.internalPeriodSizeInFrames), aFlags, gDevice.playback.channels);
 #endif
-        ma_result startResult = ma_device_start(&gDevice);
+        ma_result startResult = start_device(aSoloud);
         if (startResult != MA_SUCCESS) {
             soloud_platform_log("miniaudio_init: ma_device_start failed with error %d\n", startResult);
             ma_device_uninit(&gDevice);
@@ -2471,6 +2535,9 @@ namespace SoLoud
         aSoloud->mBackendCleanupFunc = soloud_miniaudio_deinit;
         aSoloud->mBackendPauseFunc   = soloud_miniaudio_pause;
         aSoloud->mBackendResumeFunc  = soloud_miniaudio_resume;
+#if !defined(__EMSCRIPTEN__)
+        aSoloud->mBackendFillFunc    = soloud_miniaudio_fill;
+#endif
         aSoloud->mBackendString = "MiniAudio";
         return 0;
     }
@@ -2525,7 +2592,7 @@ namespace SoLoud
             // Start the device after initialization
             if (ma_device_get_state(&gDevice) != ma_device_state_started)
             {
-                ma_result startResult = ma_device_start(&gDevice);
+                ma_result startResult = start_device(gSoloud.load(std::memory_order_acquire));
                 if (startResult != MA_SUCCESS) {
                     soloud_platform_log("miniaudio_init_thread_func: ma_device_start failed with error %d\n", startResult);
                     ma_device_uninit(&gDevice);
@@ -2610,6 +2677,9 @@ namespace SoLoud
         // `ma_device_uninit()` then wait forever on the very callback the
         // caller is blocking. That deadlock is the Android ANR.
         uninitDevice();
+#if !defined(__EMSCRIPTEN__)
+        gDeviceFill.forget();
+#endif
         // No device exists between the uninit and the init below, so don't
         // leave `deinit()` polling for a "stopped" notification that can no
         // longer arrive.
@@ -2711,6 +2781,7 @@ namespace SoLoud
         }
 
         ma_device_uninit(&gDevice);
+        gDeviceFill.forget();
         gDeviceInitialized.store(false, std::memory_order_release);
         gDeviceStopped.store(true, std::memory_order_release);
 
