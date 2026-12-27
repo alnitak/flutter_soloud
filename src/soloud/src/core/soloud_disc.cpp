@@ -735,11 +735,11 @@ namespace SoLoud
 				double x = aFirst + place;
 				if (aInLoop || x < 0 || x >= aSound.mLoopEnd)
 					x = around(x, aSound.mLoopStart, aSound.mLoopEnd);
-				double near = mState.mFades || !aBackwards ? aSound.mLoopEnd - x : HUGE_VAL;
-				if ((mState.mFades || aBackwards) && x >= aSound.mLoopStart && x - aSound.mLoopStart + 1 < near)
-					near = x - aSound.mLoopStart + 1;
-				if (near < aSound.mLoopFade + 1)
-					gain[k] *= (float)(near / (aSound.mLoopFade + 1));
+				double toEdge = mState.mFades || !aBackwards ? aSound.mLoopEnd - x : HUGE_VAL;
+				if ((mState.mFades || aBackwards) && x >= aSound.mLoopStart && x - aSound.mLoopStart + 1 < toEdge)
+					toEdge = x - aSound.mLoopStart + 1;
+				if (toEdge < aSound.mLoopFade + 1)
+					gain[k] *= (float)(toEdge / (aSound.mLoopFade + 1));
 			}
 		}
 		for (unsigned int ch = 0; ch < aChannels; ch++)
