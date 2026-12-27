@@ -204,6 +204,9 @@ void testClockedPlaysAnchorAgain(SoLoud::Soloud &soloud)
 
 	Silence silence;
 	const SoLoud::handle handle = soloud.play(silence);
+	// The swaps before this leave the device stopped if the last operation was
+	// one of them, and a swap of a stopped device stops no clock.
+	check(soloud.resume() == SoLoud::SO_NO_ERROR, "the device runs");
 
 	// 1.5 s, below the 2 s from which a jump of the caller's clock sets a new
 	// anchor by itself.
