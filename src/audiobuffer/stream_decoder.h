@@ -488,7 +488,9 @@ public:
     onTrackChange = callback;
   }
 
-  DetectedType detectedType;
+  /// The format StreamDecoder found, set once this decoder has started: one
+  /// that cannot start keeps BUFFER_UNKNOWN.
+  DetectedType detectedType = BUFFER_UNKNOWN;
 
 protected:
   TrackChangeCallback onTrackChange;

@@ -26,6 +26,8 @@
 //   adpcm        IMA and Microsoft ADPCM, whose frames are in blocks of 4-bit
 //                samples: in pieces, and after a seek into a block, the same
 //                samples as the file decoded at once
+//   no type      a decoder has no type until StreamDecoder has started it: one
+//                that cannot start (AAC on Linux without FFmpeg) keeps none
 //
 // Needs no audio device and no assets. The script builds it with the whole
 // stream decoder set (so it needs the Xiph libraries too, and skips without).
@@ -602,8 +604,24 @@ static void testAdpcm() {
     }
 }
 
+// StreamDecoder::getWrapperType() of a decoder that could not start used to
+// be whatever its memory held.
+static void testNoTypeBeforeTheStart() {
+  std::printf("case: no type\n");
+  alignas(WavDecoderWrapper) unsigned char memory[sizeof(WavDecoderWrapper)];
+  volatile unsigned char *dirty = memory;
+  for (size_t i = 0; i < sizeof(memory); ++i)
+    dirty[i] = 0xBE;
+  auto *decoder = new (memory) WavDecoderWrapper();
+  int type = 0;
+  std::memcpy(&type, &decoder->detectedType, sizeof(type));
+  CHECK(type == BUFFER_UNKNOWN, "a new decoder has the type %d", type);
+  decoder->~WavDecoderWrapper();
+}
+
 int main(int argc, char **argv) {
   parseArgs(argc, argv);
+  testNoTypeBeforeTheStart();
   testFormats();
   testChunks();
   testPieces();
