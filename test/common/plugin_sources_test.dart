@@ -2,7 +2,9 @@
 // test/support/plugin_sources.txt. Every source that the build hook
 // (hook/build.dart) compiles for a platform must be in it, or a new source
 // file or directory leaves the native tests failing to link, or testing less
-// than the plugin ships.
+// than the plugin ships. src/src.cmake, which src/CMakeLists.txt and the
+// native benchmark (test/common/native_bench) take the engine from, lists its
+// sources one by one, so the same goes for it.
 //
 // Not compared: pffft.c and the audio backends, which each test build picks
 // itself, and on Apple the Objective-C++ files, which the hook builds apart.
@@ -73,4 +75,24 @@ void main() {
       });
     }
   }
+
+  test('src/src.cmake has every engine source the hook builds', () {
+    const folders = {
+      'CORE': 'src/soloud/src/core',
+      'AUDIOSOURCES': 'src/soloud/src/audiosource',
+      'FILTERS': 'src/soloud/src/filter',
+    };
+    final listed = {
+      for (final m in RegExp(
+        r'\$\{(\w+)_PATH\}/([\w/]+\.cp?p?)\b',
+      ).allMatches(File('src/src.cmake').readAsStringSync()))
+        '${folders[m.group(1)]}/${m.group(2)}',
+    };
+    final missing = hook
+        .collectSources(Directory.current.uri, OS.linux)
+        .where((s) => folders.values.any((f) => s.startsWith('$f/')))
+        .where((s) => !listed.contains(s))
+        .toList();
+    expect(missing, isEmpty, reason: 'add them to src/src.cmake');
+  });
 }
