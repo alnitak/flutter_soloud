@@ -253,9 +253,17 @@ namespace SoLoud
 		// Detect the caller's clock being restarted (time going backwards).
 		bool restarted = aSoundTime < mClockedLastTime - 0.001;
 		mClockedLastTime = aSoundTime;
-		if (mClockedAnchorSample < 0 || restarted)
+		// ###### flutter_soloud local patch (clocked play after a stop) ######
+		// The device has stopped since the last call, when idle, by the app or
+		// by the system: the audio clock stood still meanwhile. From the old
+		// anchor this sound, and every one after it, would come late by as
+		// long as the device was stopped.
+		const unsigned int jumps = mClockJumps.load(std::memory_order_acquire);
+		const bool jumped = jumps != mClockedJumps;
+		mClockedJumps = jumps;
+		if (mClockedAnchorSample < 0 || restarted || jumped)
 		{
-			// First clocked play (or the caller's clock was restarted):
+			// First clocked play (or one of the clocks was restarted):
 			// anchor the caller's clock to the audio clock. The anchor leads
 			// by two output buffers: a voice can only be delayed, never
 			// advanced, so the effective scheduling slack of a clocked call

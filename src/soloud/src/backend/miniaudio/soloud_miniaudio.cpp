@@ -823,6 +823,28 @@ namespace SoLoud
     static std::atomic<bool> gIosInterruptionActive{false};
 #endif
 
+    // Set while stop_device_and_wait() stops the device.
+    static std::atomic<bool> gStoppingDevice{false};
+
+    // Whether [type] tells that the device has mixed nothing for a while (see
+    // Soloud::mClockJumps): it has stopped by itself, it has moved to another
+    // output, the interruption that kept it silent has ended, or the browser
+    // lets it play at last. stop_device_and_wait() counts its own stops.
+    static bool tellsOfAStop(ma_device_notification_type type)
+    {
+        switch (type)
+        {
+            case ma_device_notification_type_stopped:
+                return !gStoppingDevice.load(std::memory_order_acquire);
+            case ma_device_notification_type_rerouted:
+            case ma_device_notification_type_interruption_ended:
+            case ma_device_notification_type_unlocked:
+                return true;
+            default:
+                return false;
+        }
+    }
+
     // Added by Marco Bavagnoli
     void on_notification(const ma_device_notification* pNotification)
     {
@@ -847,6 +869,9 @@ namespace SoLoud
         SOLOUD_TEST_BARRIER(deviceNotificationAdmitted);
 
         SoLoud::Soloud *currentSoloud = pass.pass.soloud;
+
+        if (tellsOfAStop(pNotification->type))
+            currentSoloud->mClockJumps.fetch_add(1, std::memory_order_acq_rel);
 
         switch (pNotification->type)
         {
@@ -1757,10 +1782,18 @@ namespace SoLoud
     //
     // TODO(miniaudio#1223): ma_device_stop(&gDevice) alone, once the vendored
     // miniaudio.h is fixed (see the top of soloud_miniaudio_device_stop.h).
-    static ma_result stop_device_and_wait()
+    //
+    // Counts the stop in [aSoloud] (Soloud::mClockJumps) as it begins, and not
+    // once the device has stopped: a clocked play that comes in between, which
+    // starts the device again, sets the anchor that the next ones keep.
+    static ma_result stop_device_and_wait(SoLoud::Soloud *aSoloud)
     {
+        if (aSoloud != nullptr)
+            aSoloud->mClockJumps.fetch_add(1, std::memory_order_acq_rel);
+        gStoppingDevice.store(true, std::memory_order_release);
         bool stillStopping = false;
         const ma_result result = soloud_device_stop::stopDevice(&gDevice, &stillStopping);
+        gStoppingDevice.store(false, std::memory_order_release);
         if (stillStopping)
             soloud_platform_log("wait_while_device_stopping: the device is still stopping after 2 s\n");
         return result;
@@ -1804,7 +1837,7 @@ namespace SoLoud
             // if the device is in an unknown state
             if (ma_device_get_state(&gDevice) != ma_device_state_stopped)
             {
-                stop_device_and_wait();
+                stop_device_and_wait(aSoloud);
 
                 // Wait for device to actually stop before uninitializing
                 // Timeout after 500ms to prevent infinite blocking
@@ -1862,7 +1895,7 @@ namespace SoLoud
             (void)aSoloud;
             return 0;
 #else
-            ma_result res = stop_device_and_wait();
+            ma_result res = stop_device_and_wait(aSoloud);
             if (res != MA_SUCCESS)
                 return UNKNOWN_ERROR;
 #endif
@@ -1967,7 +2000,7 @@ namespace SoLoud
         wait_while_device_stopping();
         if (ma_device_get_state(&gDevice) == ma_device_state_started)
         {
-            ma_result res = stop_device_and_wait();
+            ma_result res = stop_device_and_wait(gSoloud.load(std::memory_order_acquire));
             if (res != MA_SUCCESS)
                 return UNKNOWN_ERROR;
         }
@@ -2561,7 +2594,7 @@ namespace SoLoud
         // Stop the device before uninitializing to ensure clean shutdown
         if (ma_device_get_state(&gDevice) != ma_device_state_stopped)
         {
-            stop_device_and_wait();
+            stop_device_and_wait(currentSoloud);
         }
 
         // SoLoud's audio-thread mutex is deliberately NOT held across the swap
@@ -2674,7 +2707,7 @@ namespace SoLoud
 
         if (ma_device_get_state(&gDevice) != ma_device_state_stopped)
         {
-            stop_device_and_wait();
+            stop_device_and_wait(currentSoloud);
         }
 
         ma_device_uninit(&gDevice);

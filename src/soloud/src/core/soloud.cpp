@@ -179,6 +179,7 @@ namespace SoLoud
 		mClockedAnchorTime = 0;
 		mClockedAnchorSample = -1;
 		mClockedLastTime = 0;
+		mClockedJumps = 0;
 		mAudioSourceID = 1;
 		mBackendString = 0;
 		mBackendID = 0;
@@ -343,6 +344,7 @@ namespace SoLoud
 		mClockedAnchorTime = 0;
 		mClockedAnchorSample = -1;
 		mClockedLastTime = 0;
+		mClockedJumps = 0;
 
 		mAudioThreadMutex = Thread::createMutex();
 		struct InitFailGuard

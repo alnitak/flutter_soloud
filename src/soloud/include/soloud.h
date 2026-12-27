@@ -266,6 +266,14 @@ namespace SoLoud
 		// torn-down engine state (see soloud_miniaudio_audiomixer).
 		// Atomic: written on the API thread, read by the audio threads.
 		std::atomic<unsigned int> mEngineReady{0};
+		// ###### flutter_soloud local patch (clocked play after a stop) ######
+		// How many times the engine's clock has parted from the time: the
+		// output device has stopped, or another one has taken its place, and
+		// the clock stood still, while the one that the callers of the clocked
+		// plays follow went on. The anchor between the two
+		// (mClockedAnchorSample) does not outlive that.
+		// Atomic: counted by the backend, on whatever thread sees it.
+		std::atomic<unsigned int> mClockJumps{0};
 		// Flag for when we're inside the mutex, used for debugging.
 		bool mInsideAudioThreadMutex;
 		// Called by SoLoud to shut down the back-end. If NULL, not called. Should be set by back-end.
@@ -1682,6 +1690,9 @@ namespace SoLoud
 		// Last "physics time" seen by a clocked play call. Used to detect
 		// when the caller's clock is restarted (time going backwards).
 		time mClockedLastTime;
+		// ###### flutter_soloud local patch (clocked play after a stop) ######
+		// mClockJumps at the last clocked play call.
+		unsigned int mClockedJumps;
 		// Global filter
 		Filter *mFilter[FILTERS_PER_STREAM];
 		// Global filter instance

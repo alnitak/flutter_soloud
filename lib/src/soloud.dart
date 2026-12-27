@@ -2955,7 +2955,8 @@ interface class SoLoud {
   /// buffer.
   ///
   /// [soundTime] is your app's "physics time". The first clocked play (after
-  /// init, or after the physics clock is restarted) anchors that time to the
+  /// init, after the output device has stopped, as it does by itself when
+  /// idle, or after the physics clock is restarted) anchors that time to the
   /// audio output clock, leading by two output buffers to keep at least one
   /// buffer of scheduling slack at any phase and absorb the jitter of the
   /// caller's clock. Subsequent calls are then scheduled with sample

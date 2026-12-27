@@ -1,10 +1,12 @@
 // Voice stream time, loop point, approximate output volume and global volume
 // oscillation, with the real engine: getStreamTime while playing, paused,
-// looping and after a seek; resetStreamTime; setLoopPoint/getLoopPoint and
-// where a looping voice restarts; getApproximateVolume; oscillateGlobalVolume.
+// looping and after a seek; resetStreamTime; the clocked plays after the device
+// has stopped; setLoopPoint/getLoopPoint and where a looping voice restarts;
+// getApproximateVolume; oscillateGlobalVolume.
 @Tags(['device'])
 library;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -107,6 +109,60 @@ void main() {
       expect(out.peak(0), greaterThan(0.005), reason: 'it is heard at once');
       expect(soloud.getIsValidVoiceHandle(h), isTrue);
     });
+  });
+
+  group('playClocked once the device has stopped', () {
+    // The engine's clock stands still while the device is stopped, and the
+    // clock of the app goes on. A sound played then used to come as late as
+    // the device had been stopped, and so did the ones after it.
+    const tick = Duration(milliseconds: 50);
+
+    /// Where the sounds of [samples] start, in frames.
+    List<int> onsetsOf(Float32List samples) {
+      final onsets = <int>[];
+      var quiet = 441;
+      for (var i = 0; i < samples.length; i++) {
+        if (samples[i].abs() < 0.002) {
+          quiet++;
+          continue;
+        }
+        if (quiet >= 441) onsets.add(i);
+        quiet = 0;
+      }
+      return onsets;
+    }
+
+    Future<void> playAfter(Future<void> Function() stop) async {
+      final sound = await loadSine(duration: tick);
+      final clock = Stopwatch()..start();
+      soloud.playClocked(sound, clock.elapsed);
+      expect(await waitUntil(() => soloud.getActiveVoiceCount() == 0), isTrue);
+      await stop();
+      expect(soloud.getAudioDeviceState(), AudioDeviceState.stopped);
+      await Future<void>.delayed(const Duration(seconds: 1));
+
+      final now = clock.elapsed;
+      soloud
+        ..playClocked(sound, now)
+        ..playClocked(sound, now + _ms * 100);
+      final out = await captureOutput(frames: 22050, skipFrames: 0);
+      final onsets = onsetsOf(out.channel(0));
+      expect(onsets, hasLength(2), reason: 'heard at $onsets');
+      expect(onsets.first, lessThan(12000));
+      expect(onsets.last - onsets.first, 4410);
+    }
+
+    test('by stopAudioDevice', () async {
+      await playAfter(soloud.stopAudioDevice);
+    });
+
+    test('by itself, when idle', () async {
+      await playAfter(() async {
+        await waitUntil(
+          () => soloud.getAudioDeviceState() == AudioDeviceState.stopped,
+        );
+      });
+    }, skip: kIsWeb ? 'the web does not stop the device when idle' : null);
   });
 
   group('loop point', () {
