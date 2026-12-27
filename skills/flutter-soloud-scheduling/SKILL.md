@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-scheduling
-version: 8
+version: 9
 description: Teaches sample-accurate audio scheduling and ultra-low-latency playback in flutter_soloud with playScheduled (absolute engine-time scheduling, sample-accurate auto-stop, and retroactive render-ahead remixing for lowest possible latency) and playClocked (sounds anchored to a running "physics time" clock without buffer-clumping), their repeatEvery argument (one voice that repeats a sound at a fixed period, placed by the engine on the exact sample, ended with stop or stopRepeating), plus clock helpers getEngineTime/getPlayheadTime/getOutputLatency/getHardwareOutputLatency/resetStreamTime and stopScheduled/fadeScheduled. Use when the user asks for the same sound repeated on a cadence in a game (automatic gunfire, gunshots, footsteps, engine ticks) or plays sounds from Timer.periodic or the game loop, for lowest possible latency on click/tap/button press, a metronome, step sequencer, rhythm game, pre-computed music timeline/score, visuals synced to audio, or complains that sounds have latency or periodic play() calls clump or drift.
 ---
 
@@ -183,6 +183,7 @@ SoundHandle playClocked(
 
 - `soundTime` is **your** clock — any monotonically increasing `Duration` (accumulated ideal tick times, a game physics clock, ...). It is not engine time and not wall time.
 - First call after init/`resetStreamTime()` anchors your clock to the audio clock, leading by ~2 output buffers (2 × `bufferSize` frames: about 93 ms at the default 2048 frames / 44.1 kHz) — that is the constant latency, by design.
+- The first call after the output device has stopped (by itself, 500 ms after the last sound) anchors again too, so no `resetStreamTime()` is needed for a silence between sounds. It also starts the device, and on some Android phones that adds some tens of ms to the lead: `await startAudioDevice()` just before the sequence, or `setAudioDeviceIdleTimeout(null)`, avoids it.
 - If the clock goes backwards or jumps > ~2 s, the engine silently re-anchors. A time already in the past plays as soon as possible.
 - All clocked calls share one anchor — they must all use the same time base.
 - Divergence from other packages: no `paused` parameter (unlike `play()`), and you schedule by passing a time, not by pre-creating a paused player and calling `resume` later.
