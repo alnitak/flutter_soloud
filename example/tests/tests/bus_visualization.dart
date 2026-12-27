@@ -73,7 +73,11 @@ Future<OutputBuffer> testBusVisualization() async {
     ..writeln('Silent packets: ${packets.length}')
     // ======================================================================
     ..writeln('=== Sound through the bus ===');
-  bus.play(sound, looping: true);
+  // No smoothing while the spectrum is measured: it carries what played before
+  // the low-pass filter below into the packets that come after it.
+  bus
+    ..setFftSmoothing(0)
+    ..play(sound, looping: true);
   packets = await _collectAfterSettling(bus, 300);
   assert(packets.isNotEmpty, 'Packets should be emitted while playing');
   final packet = packets.last;
@@ -104,6 +108,7 @@ Future<OutputBuffer> testBusVisualization() async {
     '(treble $open without it, $filtered with it)',
   );
   await lowPass.deactivate();
+  bus.resetFftSmoothing();
   strBuf
     ..writeln('Treble without and with a low-pass: $open, $filtered')
     // ======================================================================
