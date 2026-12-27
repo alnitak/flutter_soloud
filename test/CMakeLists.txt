@@ -37,7 +37,8 @@ find_package(Threads REQUIRED)
 enable_testing()
 
 if(MSVC)
-  add_compile_options(/W0 /bigobj /utf-8)
+  # The floating-point options of the plugin (hook/build.dart).
+  add_compile_options(/W0 /bigobj /utf-8 /fp:precise /fp:contract)
   add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX)
 else()
   add_compile_options(-w)

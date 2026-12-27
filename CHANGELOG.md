@@ -24,6 +24,7 @@
 - **`playClocked` while the output device starts**: the sounds after the first one keep their exact spacing also on the devices that take a lot of audio at once to start, such as some Android phones. Before, they could start with the next buffer, some milliseconds off. There, the sound that starts the device comes some tens of milliseconds later than before.
 - **`playClocked` with the render-ahead ring** keeps the exact spacing of the sounds also when another call, such as `setVolume`, follows a play. Before, that call moved the next sound to the start of a buffer.
 - **Web, `stopAudioDevice` right after `init`**: the sounds played later are heard. Before, in Chrome, the output could stay silent for good.
+- **Windows on ARM**: the compressor and the parametric EQ have the right gain. Before, the gain of the compressor moved in steps of 6 dB, so a makeup gain of 3 dB did nothing.
 
 ## 5.6.1 (19 Dec 2026)
 

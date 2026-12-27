@@ -14,8 +14,9 @@
 # vswhere and imports vcvarsall.bat's environment for the host architecture
 # (x64 or arm64). Sources are compiled one by one into uniquely named objects
 # (several sources share a base name), C files as C, the rest as C++17, with
-# the plugin's MSVC flags (hook/build.dart): /O2 /Zc:inline /EHsc, NOMINMAX,
-# _CRT_SECURE_NO_WARNINGS, and the DLL runtime (/MD).
+# the plugin's MSVC flags (hook/build.dart): /O2 /Zc:inline /fp:precise
+# /fp:contract /EHsc, NOMINMAX, _CRT_SECURE_NO_WARNINGS, and the DLL runtime
+# (/MD).
 #
 # Platform: Windows, Windows PowerShell 5.1 or PowerShell 7.
 # Verification: NOT YET VERIFIED ON WINDOWS (written on macOS, no Windows host).
@@ -92,7 +93,7 @@ function Invoke-NativeBuild {
     New-Item -ItemType Directory -Path $objDir | Out-Null
     try {
         # Default /MD: the DLL runtime, as CMake uses.
-        $flags = @('/nologo', '/c', "/$Runtime", '/EHsc', '/utf-8', '/W3', '/Zc:inline', '/DNOMINMAX', '/D_CRT_SECURE_NO_WARNINGS')
+        $flags = @('/nologo', '/c', "/$Runtime", '/EHsc', '/utf-8', '/W3', '/Zc:inline', '/fp:precise', '/fp:contract', '/DNOMINMAX', '/D_CRT_SECURE_NO_WARNINGS')
         if ($Asan) { $flags += @('/fsanitize=address', '/Zi', '/Od') } else { $flags += @('/O2') }
         # The compiler's PDB (/Zi), which cl would otherwise write as vc140.pdb
         # in the current directory, usually the repository. The linker reads it

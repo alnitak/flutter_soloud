@@ -1,11 +1,11 @@
 # The plugin's own C/C++ sources compiled with MSVC the way the build hook
-# compiles them (hook/build.dart: /O2 /Zc:inline /fp:fast /EHsc, the same
-# defines) plus /W3 /WX: any warning in a plugin file fails. Vendored code
-# (src\soloud, src\pffft, miniaudio and the dr_* headers) is compiled with
-# warnings off, since it is not ours to change. Then, unless -SkipCMake, the
-# CMake suite (test\CMakeLists.txt) is configured, built and run with MSVC's
-# AddressSanitizer (-DSOLOUD_TEST_SANITIZE=address); the Docker/Linux CI
-# builds it only with mingw-w64 and clang/gcc.
+# compiles them (hook/build.dart: /O2 /Zc:inline /fp:precise /fp:contract
+# /EHsc, the same defines) plus /W3 /WX: any warning in a plugin file fails.
+# Vendored code (src\soloud, src\pffft, miniaudio and the dr_* headers) is
+# compiled with warnings off, since it is not ours to change. Then, unless
+# -SkipCMake, the CMake suite (test\CMakeLists.txt) is configured, built and
+# run with MSVC's AddressSanitizer (-DSOLOUD_TEST_SANITIZE=address); the
+# Docker/Linux CI builds it only with mingw-w64 and clang/gcc.
 #
 #   powershell -ExecutionPolicy Bypass -File test\windows\msvc_build_test.ps1 [-SkipCMake] [-WarningLevel 3|4]
 #
@@ -38,7 +38,7 @@ New-Item -ItemType Directory -Force -Path $objDir | Out-Null
 $defines = @('FLUTTER_PLUGIN_IMPL', 'SIGNALSMITH_USE_PFFFT', 'WITH_MINIAUDIO', 'WITH_NULL',
     'MA_NO_RESOURCE_MANAGER', 'MA_NO_NODE_GRAPH', 'MA_NO_ENGINE', 'MA_NO_GENERATION', 'NDEBUG',
     'NOMINMAX', '_CRT_SECURE_NO_WARNINGS', 'NO_XIPH_LIBS')
-$common = @('/nologo', '/c', '/MD', '/O2', '/Zc:inline', '/fp:fast', '/EHsc', '/utf-8', '/std:c++17')
+$common = @('/nologo', '/c', '/MD', '/O2', '/Zc:inline', '/fp:precise', '/fp:contract', '/EHsc', '/utf-8', '/std:c++17')
 foreach ($d in $defines) { $common += "/D$d" }
 foreach ($i in (Get-PluginIncludes)) { $common += ('/I' + (Join-Path $RepoRoot $i)) }
 

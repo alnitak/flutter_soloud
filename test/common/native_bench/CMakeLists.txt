@@ -91,7 +91,7 @@ target_compile_definitions(native_bench_test PRIVATE
 )
 
 if(MSVC)
-  target_compile_options(native_bench_test PRIVATE /O2 /Oi /Ot /fp:precise /EHsc)
+  target_compile_options(native_bench_test PRIVATE /O2 /Oi /Ot /fp:precise /fp:contract /EHsc)
   if(ENABLE_SANITIZERS)
     target_compile_options(native_bench_test PRIVATE /fsanitize=address)
   endif()
