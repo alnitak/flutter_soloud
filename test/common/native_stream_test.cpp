@@ -617,6 +617,40 @@ void testSyntheticSeekJustPastBuffer() {
     EXPECT(waitForWorkersToExit(), "workers still running");
 }
 
+void testSyntheticPausedSeekJustPastBuffer() {
+    std::printf("synthetic: a paused voice gets the frames of a seek just past the decoded ones\n");
+    SyntheticControl control;
+    const uint64_t total = 10 * kSampleRate;
+    SoLoud::Soloud soloud;
+    if (!initEngine(soloud)) return;
+    {
+        SoLoud::NativeStream stream;
+        stream.load("synthetic", syntheticFactory(control, total));
+        SoLoud::handle h = playUnityPaused(soloud, stream);
+        std::vector<float> block(kBufferSize * kChannels);
+        soloud.mix(block.data(), kBufferSize);
+        // A full ring: the worker waits for room in it.
+        soloud.seek(h, 1.0);
+        EXPECT(waitFor([&] { return buffered(soloud, h) >= kSampleRate * 9 / 10; }, 3000), "ring should fill");
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        // The worker gets to the target only if the seek makes that room: a
+        // paused voice reads nothing.
+        const uint64_t target = kSampleRate + buffered(soloud, h) + kSampleRate / 10;
+        soloud.seek(h, double(target) / kSampleRate);
+        EXPECT(waitFor([&] { return buffered(soloud, h) >= kSampleRate / 2; }, 3000),
+               "%llu frames buffered at the target of a paused voice",
+               static_cast<unsigned long long>(buffered(soloud, h)));
+        // So the voice starts at once, with a decoder that gives nothing more.
+        control.closeGate();
+        soloud.setPause(h, false);
+        std::vector<float> out = mixPaced(soloud, {h}, 8 * kBufferSize, 0);
+        control.openGate();
+        expectFrames(out, 0, target, 8 * kBufferSize, "a paused voice after a seek just past the buffer");
+    }
+    soloud.deinit();
+    EXPECT(waitForWorkersToExit(), "workers still running");
+}
+
 void testSyntheticUnderrun() {
     std::printf("synthetic: an underrun mid-playback plays silence and keeps time\n");
     SyntheticControl control;
@@ -1082,7 +1116,9 @@ void testSyntheticPausedVoiceHoldsNoDecoder() {
         // A seek starts decoding (to have the target ready on unpause).
         soloud.seek(seeked, 2.0);
         EXPECT(waitFor([&] { return control.opened == 2; }, 2000), "a seek should open the decoder");
-        EXPECT(waitFor([&] { return buffered(soloud, seeked) >= kSampleRate / 2; }, 3000), "seek target buffered");
+        // At least: the worker may have been about to get there, with what
+        // precedes the target in up to half of the ring.
+        EXPECT(waitFor([&] { return buffered(soloud, seeked) >= kSampleRate / 4; }, 3000), "seek target buffered");
 
         // So does playing; the head cache covers the codec start-up.
         soloud.setPause(paused, false);
@@ -1670,6 +1706,7 @@ int main(int argc, char **argv) {
     testSyntheticVoices();
     testSyntheticColdSeekWaits();
     testSyntheticSeekJustPastBuffer();
+    testSyntheticPausedSeekJustPastBuffer();
     testSyntheticUnderrun();
     testSyntheticRetroactiveRemix();
     testSyntheticHistoryBounds();

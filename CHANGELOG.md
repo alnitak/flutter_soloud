@@ -23,6 +23,7 @@
 - **`playClocked` after a silence** is on time again. Before, when the output device had stopped meanwhile, as it does by itself after half a second without sounds, every following sound came as late as the device had been stopped, up to 2 seconds. The same for `play3dClocked` and `pushClockedFloat32`.
 - **`playClocked` while the output device starts**: the sounds after the first one keep their exact spacing also on the devices that take a lot of audio at once to start, such as some Android phones. Before, they could start with the next buffer, some milliseconds off. There, the sound that starts the device comes some tens of milliseconds later than before.
 - **`playClocked` with the render-ahead ring** keeps the exact spacing of the sounds also when another call, such as `setVolume`, follows a play. Before, that call moved the next sound to the start of a buffer.
+- **`seek` of a paused M4A sound** loaded with `LoadMode.disk`, on Android, iOS and macOS: the sound starts at once when it resumes. Before, when the new position was a little ahead of the old one, it could start some milliseconds late.
 - **Web, `stopAudioDevice` right after `init`**: the sounds played later are heard. Before, in Chrome, the output could stay silent for good.
 - **Windows on ARM**: the compressor and the parametric EQ have the right gain. Before, the gain of the compressor moved in steps of 6 dB, so a makeup gain of 3 dB did nothing.
 

@@ -819,15 +819,21 @@ namespace SoLoud
 				// Not readable yet. A frame the current run reaches soon needs
 				// no new request, but either way the voice must wait for it:
 				// an underrun now would keep time and skip past the target.
+				bool stale = !coming;
 				if (coming)
 				{
 					mWaiting = true;
 					mWaitFrames = 0;
+					// What precedes it may fill the ring, and the worker gets
+					// no further then: drop it now, since a paused voice reads
+					// nothing.
+					bool endOfStream;
+					locate(needed, endOfStream, stale);
 				}
-				else
-				{
+				if (stale)
 					requestFrame(needed);
-				}
+				else
+					mChannel->notify();
 			}
 		}
 		return SO_NO_ERROR;
