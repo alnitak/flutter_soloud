@@ -3,9 +3,10 @@
 # output device (see test/common/device_fill_test.cpp). Uses the null backend
 # and a simulated device, so no audio hardware is needed.
 #
-#   ./test/common/device_fill_test.sh [--asan]
+#   ./test/common/device_fill_test.sh [--asan] [--strict]
 #
-# --asan builds with AddressSanitizer and UndefinedBehaviorSanitizer.
+# --asan builds with AddressSanitizer and UndefinedBehaviorSanitizer; --strict
+# makes the checks marked KNOWN BUG fail the run.
 #
 # Verified on macOS arm64 (plain and --asan).
 

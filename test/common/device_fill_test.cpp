@@ -14,6 +14,8 @@
 // Build and run from the flutter_soloud repository root with:
 //
 //   ./test/common/device_fill_test.sh
+//
+// --strict makes the checks marked KNOWN BUG fail the run.
 
 #include "soloud.h"
 #include "soloud_audiosource.h"
@@ -25,6 +27,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 
 namespace {
@@ -33,12 +36,26 @@ constexpr unsigned int kRate = 44100;
 
 int gFailures = 0;
 int gAssertions = 0;
+int gKnownBugs = 0;
+bool gStrict = false;
 
 #define EXPECT(condition, format, ...) do { \
     ++gAssertions; \
     if (!(condition)) { \
         ++gFailures; \
         std::fprintf(stderr, "  FAIL [%s:%d] " format "\n", \
+                     __FILE__, __LINE__, ##__VA_ARGS__); \
+    } \
+} while (0)
+
+// A check that fails because of a known bug in src/ (test/KNOWN_BUGS.md).
+// Reported, but fails the run only with --strict.
+#define KNOWN_BUG(id, condition, format, ...) do { \
+    ++gAssertions; \
+    if (!(condition)) { \
+        if (gStrict) ++gFailures; else ++gKnownBugs; \
+        std::fprintf(stderr, "  %s %s [%s:%d] " format "\n", \
+                     gStrict ? "FAIL" : "KNOWN BUG", id, \
                      __FILE__, __LINE__, ##__VA_ARGS__); \
     } \
 } while (0)
@@ -56,6 +73,8 @@ struct Model {
     double firstMs;          // the first request, from when it is asked to start
     std::vector<double> at;  // the first requests, in ms from the first one;
                              // then one comes every period
+    double ppm = 0;          // how much faster than the time its clock runs, in
+                             // parts per million
 };
 
 const Model kModels[] = {
@@ -78,8 +97,8 @@ const Model kLaterStart = {"Galaxy S22, later start", 1764, 1024, 3,
 double requestMs(const Model &model, size_t k)
 {
     const size_t last = model.at.size() - 1;
-    return model.firstMs +
-           (k <= last ? model.at[k] : model.at[last] + (k - last) * msOf(model.period));
+    const double periodMs = msOf(model.period) / (1 + model.ppm * 1e-6);
+    return model.firstMs + (k <= last ? model.at[k] : model.at[last] + (k - last) * periodMs);
 }
 
 // How far ahead of the time the device is, in frames, [ms] after it was asked
@@ -490,10 +509,40 @@ void testTheRoomIsNotMoreThanNeeded()
     }
 }
 
+// The clock of a sound card is not the one of the system, and may gain some tens
+// of parts per million on it: in half an hour as much as this one in two minutes.
+// The sounds should be as far apart as they were played all the same.
+//
+// KNOWN BUG P24: once the device has used up the room that the first sound left,
+// the others find their time past, and start with the next buffer.
+void testADeviceFasterThanTheTime()
+{
+    const Model fast = {"1000 ppm faster", 2048, 2048, 5, {0, 0}, 1000};
+    Session session(fast);
+    const std::vector<long long> onsets = session.play(fast, 1200, 100, 400);
+    EXPECT(onsets.size() == 1200, "%s: %zu sounds heard, not 1200", fast.name, onsets.size());
+    size_t firstOff = 0, off = 0;
+    double most = 0;
+    for (size_t k = 1; k < onsets.size(); ++k)
+    {
+        const double ms = std::fabs(msOf((double)(onsets[k] - onsets[k - 1])) - 100);
+        most = std::max(most, ms);
+        if (ms <= 1)
+            continue;
+        if (off++ == 0)
+            firstOff = k;
+    }
+    KNOWN_BUG("P24", off == 0, "%s: from sound %zu on, %zu are out of place, by up to %.0f ms",
+              fast.name, firstOff, off, most);
+}
+
 } // namespace
 
-int main()
+int main(int argc, char **argv)
 {
+    for (int i = 1; i < argc; ++i)
+        gStrict = gStrict || std::strcmp(argv[i], "--strict") == 0;
+
     testTheStartIsMeasured();
     testAStartTellsWhatWasNotExpected();
     testAStartThatDoesNotTellIsIgnored();
@@ -502,7 +551,11 @@ int main()
     testTheFirstStartOfADeviceRecovers();
     testALongerStartMovesOnlyWhatIsLate();
     testTheRoomIsNotMoreThanNeeded();
+    testADeviceFasterThanTheTime();
 
-    std::printf("%d assertions, %d failures\n", gAssertions, gFailures);
+    std::printf("%d assertions, %d failures", gAssertions, gFailures);
+    if (gKnownBugs > 0)
+        std::printf(" (%d KNOWN BUG)", gKnownBugs);
+    std::printf("\n");
     return gFailures == 0 ? 0 : 1;
 }
