@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-scheduling
-version: 10
+version: 11
 description: Teaches sample-accurate audio scheduling and ultra-low-latency playback in flutter_soloud with playScheduled (absolute engine-time scheduling, sample-accurate auto-stop, and retroactive render-ahead remixing for lowest possible latency) and playClocked (sounds anchored to a running "physics time" clock without buffer-clumping), their repeatEvery argument (one voice that repeats a sound at a fixed period, placed by the engine on the exact sample, ended with stop or stopRepeating), plus clock helpers getEngineTime/getPlayheadTime/getOutputLatency/getHardwareOutputLatency/resetStreamTime and stopScheduled/fadeScheduled. Use when the user asks for the same sound repeated on a cadence in a game (automatic gunfire, gunshots, footsteps, engine ticks) or plays sounds from Timer.periodic or the game loop, for lowest possible latency on click/tap/button press, a metronome, step sequencer, rhythm game, pre-computed music timeline/score, visuals synced to audio, or complains that sounds have latency or periodic play() calls clump or drift.
 ---
 
@@ -183,8 +183,9 @@ SoundHandle playClocked(
 
 - `soundTime` is **your** clock — any monotonically increasing `Duration` (accumulated ideal tick times, a game physics clock, ...). It is not engine time and not wall time.
 - First call after init/`resetStreamTime()` anchors your clock to the audio clock, leading by ~2 output buffers (2 × `bufferSize` frames: about 93 ms at the default 2048 frames / 44.1 kHz) — that is the constant latency, by design.
-- The first call after the output device has stopped (by itself, 500 ms after the last sound) anchors again too, so no `resetStreamTime()` is needed for a silence between sounds. It also starts the device, and on some Android phones that adds some tens of ms to the lead: `await startAudioDevice()` just before the sequence, or `setAudioDeviceIdleTimeout(null)`, avoids it.
-- If the clock goes backwards or jumps > ~2 s, the engine silently re-anchors. A time already in the past plays as soon as possible.
+- The anchor follows the clock of the output device, which never runs exactly like yours, in steps too small to hear: a sequence can go on for hours, with no `resetStreamTime()` now and then.
+- The first call after the output device has stopped (by itself, 500 ms after the last sound; never on web) starts it and anchors again, so no `resetStreamTime()` is needed for a silence between sounds. Sounds with a longer silence between them start the device each time, and their spacing is only as exact as its starts, which can differ by some tens of ms on some Android phones. For a slow metronome use `repeatEvery`, whose voice keeps the device running, or a longer `setAudioDeviceIdleTimeout`.
+- If the clock goes backwards or jumps > ~2 s, the engine silently re-anchors. A time already in the past plays as soon as possible. If your clock stood still for less than that (a game paused for a moment), all the calls that follow are late: they play as soon as possible for a second or two, then the engine moves the anchor by itself. `resetStreamTime()` on resume avoids that.
 - All clocked calls share one anchor — they must all use the same time base.
 - Divergence from other packages: no `paused` parameter (unlike `play()`), and you schedule by passing a time, not by pre-creating a paused player and calling `resume` later.
 - `volume`, `pan` or `scale` that is NaN or infinite throws `ArgumentError` (all `play*` variants).
@@ -317,7 +318,7 @@ When `init(renderAheadFrames: >0)` is passed on native platforms, the engine pre
 
 - Reactive `play()` and `playScheduled()` calls are retroactively remixed into the unconsumed section of the ring, achieving hardware-level latency (~11 ms with `devicePeriodFrames: 512`) even when `bufferSize` is set to 2048 or 4096.
 - `renderAheadFrames` is how far ahead the engine mixes; `devicePeriodFrames` (default 512 when omitted) is the device period used with the ring. Both are ignored on web.
-- Limits: after a change the engine cannot replay on a playing voice (a seek, unpausing it, its loop region, its filters or their parameters), after `oscillateGlobalVolume`, and after `setMaxActiveVoiceCount` while sounds play, new sounds in the next `renderAheadFrames` are placed at the end of the ring instead of at the playhead. With the ring, the global volume is applied before the global filters (audible only with a limiter or compressor).
+- Limits: after a change the engine cannot replay on a playing voice (a seek, unpausing it, its loop region, its filters or their parameters), and after `setMaxActiveVoiceCount` with fewer voices than are playing, new sounds in the next `renderAheadFrames` are placed at the end of the ring instead of at the playhead. With the ring, the global volume is applied before the global filters (audible only with a limiter or compressor).
 - `SoLoud.instance.isRenderAheadEnabled`: checks if the ring buffer is active.
 - `SoLoud.instance.getPlayheadTime()`: engine time of the sample currently reaching the device (use this to sync UI/animations to what the listener hears right now).
 - `SoLoud.instance.getOutputLatency()`: internal software mix cushion (render-ahead ring depth plus one device period; `Duration.zero` when disabled or on web).
