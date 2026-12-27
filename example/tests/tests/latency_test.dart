@@ -1,6 +1,7 @@
 // ignore_for_file: avoid_redundant_argument_values
 
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -27,7 +28,7 @@ import 'common.dart';
 /// 8192-frame buffer window to complete.
 ///
 /// The test captures the output in memory via [SoLoud.startMixerOutputStream],
-/// and validates the peak timings directly in memory.
+/// and checks there that every sound comes the same time after its call.
 Future<OutputBuffer> testLatency() async {
   final output = OutputBuffer();
   if (kIsWeb) {
@@ -88,34 +89,34 @@ Future<OutputBuffer> testLatency() async {
       onError: (Object e) => output.writeln('Mixer stream error: $e'),
     );
 
-    // Allow capture stream to stabilize
-    await delay(300);
+    // Let the output device start. The first sound is played soon after the
+    // engine is set up, as an app may do.
+    await delay(100);
 
     // 3. Play the sound multiple times with playScheduled(sound, Duration.zero)
     output
         .writeln('Playing $playCount sounds spaced $intervalMs ms apart using '
             'playScheduled(sound, Duration.zero)...');
 
-    final triggerTimes = <int>[];
+    final playedAtMs = <double>[];
     final stopwatch = Stopwatch()..start();
 
     for (var i = 0; i < playCount; i++) {
-      final elapsed = stopwatch.elapsedMilliseconds;
       final engineTime = SoLoud.instance.getEngineTime();
       final handle = SoLoud.instance.playScheduled(sound, Duration.zero);
+      // Read right after the play: in a debug build the first call of a method,
+      // such as getEngineTime(), can take more than 100 ms.
+      playedAtMs.add(stopwatch.elapsedMicroseconds / 1000);
       output.writeln(
-        'Iteration $i: elapsed=${elapsed}ms, '
+        'Iteration $i: played at ${playedAtMs[i].toStringAsFixed(1)} ms, '
         'engineTime=${engineTime.inMilliseconds}ms, handle=$handle',
       );
-      triggerTimes.add(elapsed);
       assert(!handle.isError, 'playScheduled failed on iteration $i');
 
       if (i < playCount - 1) {
         await delay(intervalMs);
       }
     }
-
-    output.writeln('Trigger times (ms): $triggerTimes');
 
     // Wait for the final sound to finish playing and be captured
     await delay(500);
@@ -147,7 +148,7 @@ Future<OutputBuffer> testLatency() async {
       '(${durationSec.toStringAsFixed(3)} s) from in-memory capture',
     );
 
-    // 5. In-memory peak detection and interval analysis
+    // 5. In-memory peak detection
     final peaks = _detectPeaks(floatSamples, sampleRate: sampleRate);
     output.writeln('Detected ${peaks.length} peak(s):');
     for (var idx = 0; idx < peaks.length; idx++) {
@@ -160,57 +161,46 @@ Future<OutputBuffer> testLatency() async {
     }
 
     assert(
-      peaks.length >= playCount,
-      'Detected ${peaks.length} peaks, but expected at least $playCount',
+      peaks.length == playCount,
+      'Detected ${peaks.length} peaks, but expected $playCount',
     );
 
-    // Evaluate intervals between the first playCount peaks
-    final firstPeaks = peaks.sublist(0, playCount);
-    final intervalsMs = <double>[];
-    final deviationsMs = <double>[];
-    const maxAllowedDeviationMs = 20.0;
-
-    output.writeln(
-      '\nEvaluating first $playCount peak intervals against trigger times:',
-    );
-    for (var idx = 1; idx < firstPeaks.length; idx++) {
-      final interval = firstPeaks[idx].timeMs - firstPeaks[idx - 1].timeMs;
-      final expectedInterval =
-          (triggerTimes[idx] - triggerTimes[idx - 1]).toDouble();
-      final deviation = (interval - expectedInterval).abs();
-      intervalsMs.add(interval);
-      deviationsMs.add(deviation);
+    // 6. How long after its call each sound comes. The capture did not begin
+    // with the stopwatch, so only the differences between the sounds count.
+    //
+    // A sound is heard with the next audio the device takes. That is a period
+    // (11.6 ms) at a time, but not one every 11.6 ms: a device that runs at
+    // another sample rate skips one now and then, and two may come together.
+    // On an iPhone the wait varies by up to 30 ms. A sound that is not placed
+    // at the playhead waits for the rest of the ring, 186 ms or more, and in
+    // the list of peaks it takes the place of another, 60 ms off.
+    const maxAllowedSpreadMs = 40.0;
+    final delaysMs = [
+      for (var i = 0; i < playCount; i++) peaks[i].timeMs - playedAtMs[i],
+    ];
+    final earliest = delaysMs.reduce(math.min);
+    final spread = delaysMs.reduce(math.max) - earliest;
+    output.writeln('\nDelay of each sound over the quickest one (ms):');
+    for (var i = 0; i < playCount; i++) {
       output.writeln(
-        '  Gap $idx -> ${idx + 1}: ${interval.toStringAsFixed(2)} ms '
-        '(trigger delta: ${expectedInterval.toStringAsFixed(1)} ms, '
-        'deviation: ${deviation.toStringAsFixed(2)} ms)',
+        '  Sound ${i + 1}: ${(delaysMs[i] - earliest).toStringAsFixed(2)}',
       );
     }
-
-    final maxDev = deviationsMs.isNotEmpty
-        ? deviationsMs.reduce((a, b) => a > b ? a : b)
-        : 0.0;
-    final avgInterval = intervalsMs.isNotEmpty
-        ? intervalsMs.reduce((a, b) => a + b) / intervalsMs.length
-        : 0.0;
-
-    output
-      ..writeln('\nSummary:')
-      ..writeln('  Average interval: ${avgInterval.toStringAsFixed(2)} ms')
-      ..writeln(
-        '  Maximum deviation: ${maxDev.toStringAsFixed(2)} ms '
-        '(threshold: ${maxAllowedDeviationMs.toStringAsFixed(2)} ms)',
-      );
+    output.writeln(
+      'Spread: ${spread.toStringAsFixed(2)} ms '
+      '(threshold: ${maxAllowedSpreadMs.toStringAsFixed(2)} ms)',
+    );
 
     assert(
-      maxDev <= maxAllowedDeviationMs,
-      'Maximum interval deviation (${maxDev.toStringAsFixed(2)} ms) '
-      'exceeds tolerance (${maxAllowedDeviationMs.toStringAsFixed(2)} ms). '
+      spread <= maxAllowedSpreadMs,
+      'The time from a call to its sound varies by '
+      '${spread.toStringAsFixed(2)} ms, more than the tolerance '
+      '(${maxAllowedSpreadMs.toStringAsFixed(2)} ms). '
       'Retroactive re-mixing latency test failed!',
     );
 
     output.writeln(
-      'SUCCESS: All peak intervals within expected low-latency bounds!',
+      'SUCCESS: every sound comes the same time after its call!',
     );
     // ignore: avoid_print
     print(output);
@@ -221,6 +211,8 @@ Future<OutputBuffer> testLatency() async {
     output.writeln('Latency test PASSED!');
     return output;
   } catch (e) {
+    // ignore: avoid_print
+    print(output);
     deinit();
     rethrow;
   }
