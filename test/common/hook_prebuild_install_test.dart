@@ -12,6 +12,11 @@
 // downloads must be kept, not replaced under a build that may be reading it.
 // An install gets the mode the umask gives a new directory. What builds
 // killed part-way staged is pruned once it has not changed for an hour.
+//
+// No file of the installed headers may look modified during the build:
+// CBuilder reports each one as a dependency, and hooks_runner answers one that
+// is newer than the start of the hook with "File modified during build. Build
+// must be rerun." and builds everything again the next time (#670).
 @TestOn('vm')
 library;
 
@@ -89,13 +94,23 @@ void main() {
       List<int>.generate(length, (_) => random.nextInt(256));
 
   /// [files] (relative path -> contents) packed, in order, into a .tar.gz.
-  Future<List<int>> tarGz(Map<String, List<int>> files) async {
+  /// With [aged], they are two hours old, as a release's are older than the
+  /// build that downloads it.
+  Future<List<int>> tarGz(
+    Map<String, List<int>> files, {
+    bool aged = false,
+  }) async {
     final source = Directory('${scratch.path}/archive${archiveCount++}')
       ..createSync();
     for (final entry in files.entries) {
       File('${source.path}/${entry.key}')
         ..parent.createSync(recursive: true)
         ..writeAsBytesSync(entry.value);
+      if (aged) {
+        File('${source.path}/${entry.key}').setLastModifiedSync(
+          DateTime.now().subtract(const Duration(hours: 2)),
+        );
+      }
     }
     final archive = File('${source.path}.tar.gz');
     final result = await Process.run(
@@ -122,6 +137,16 @@ void main() {
         .map((e) => e.path.substring(dir.path.length))
         .where((path) => path.contains('.staging-'));
     expect(left, isEmpty);
+  }
+
+  /// No file under [dir] was modified after [start], the start of a build.
+  void expectNothingNewerThan(Directory dir, DateTime start) {
+    final newer = dir
+        .listSync(recursive: true)
+        .whereType<File>()
+        .where((file) => file.lastModifiedSync().isAfter(start))
+        .map((file) => p.relative(file.path, from: dir.path));
+    expect(newer, isEmpty, reason: 'modified during the build');
   }
 
   /// [dir] has the mode the umask gives a new directory, as an extraction in
@@ -419,6 +444,23 @@ void main() {
       expectNoStagingLeft(prebuildDir('xiph'));
       expectNewDirectoryMode(dir);
     });
+
+    test('headers: none looks modified during the build', () async {
+      server.archives['xiph-include.tar.gz'] = await tarGz({
+        'ogg/ogg.h': '// ogg\n'.codeUnits,
+        'ogg/config_types.h': '// config\n'.codeUnits,
+        'vorbis/codec.h': '// vorbis\n'.codeUnits,
+        'opus/opus.h': '// opus\n'.codeUnits,
+        'FLAC/all.h': '// flac\n'.codeUnits,
+      }, aged: true);
+
+      final start = DateTime.now();
+      final dir = await hook.XiphLink.debugEnsurePrebuildInclude(
+        packageRoot.uri,
+        'latest',
+      );
+      expectNothingNewerThan(dir, start);
+    });
   });
 
   group('VST3', () {
@@ -479,6 +521,20 @@ void main() {
       expect(server.requests, hasLength(3));
       expectNoStagingLeft(prebuildDir('vst3'));
       expectNewDirectoryMode(dir);
+    });
+
+    test('headers: none looks modified during the build', () async {
+      server.archives['vst3-include.tar.gz'] = await tarGz({
+        'pluginterfaces/vst/ivstaudioprocessor.h': '// processor\n'.codeUnits,
+        'public.sdk/source/vst/hosting/module.h': '// module\n'.codeUnits,
+      }, aged: true);
+
+      final start = DateTime.now();
+      final dir = await hook.Vst3Link.debugEnsureVst3Include(
+        packageRoot.uri,
+        'latest',
+      );
+      expectNothingNewerThan(dir, start);
     });
   });
 }
