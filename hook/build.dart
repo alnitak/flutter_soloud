@@ -926,12 +926,16 @@ final class XiphLink {
     String? resolvedTag,
   }) {
     final installedTag = resolvedTag ?? tag;
-    File(
-      '${staged.path}/$_prebuildVersionFileName',
-    ).writeAsStringSync('$installedTag\n');
-    File(
-      '${staged.path}/$_installMarkerFileName',
-    ).writeAsStringSync('$installedTag\n');
+    // Dated in the past: CBuilder reports every file of an include directory as
+    // a dependency, these two as well, and hooks_runner takes one newer than
+    // the start of the hook for a source modified during the build: it logs an
+    // error and builds everything again the next time (#670). What tar
+    // extracts keeps the dates of the archive.
+    for (final name in [_prebuildVersionFileName, _installMarkerFileName]) {
+      File('${staged.path}/$name')
+        ..writeAsStringSync('$installedTag\n')
+        ..setLastModifiedSync(DateTime.utc(2000));
+    }
     FileSystemException? lastError;
     for (var attempt = 0; attempt < 5; attempt++) {
       if (_isInstalled(target, tag, validator)) return;
