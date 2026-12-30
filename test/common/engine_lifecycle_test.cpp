@@ -2607,6 +2607,14 @@ void testDisposeDoesNotWaitForADeviceSwapInTheBackend()
     EXPECT(isLoadedAndPlaying(target) && isLoadedAndPlaying(other),
            "the test sounds should load and play");
 
+    // miniaudio's worker reports the device as started once ma_device_start()
+    // may have returned already, and mixes after that. On a loaded machine the
+    // report could reach the barrier below before the interruption does, and
+    // park the worker there: the stop that the interruption asks for would
+    // then wait for the worker, and the device change for the stop, for good.
+    EXPECT(waitFor([&target] { return getPosition(target.voices[0]) > 0.0; }),
+           "the device should mix the test sounds");
+
     using soloud_test::DeviceBarrier;
     soloud_test::armBarrier(DeviceBarrier::deviceNotificationAdmitted);
     std::thread notifier([]

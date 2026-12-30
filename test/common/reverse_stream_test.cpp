@@ -94,6 +94,12 @@ void withEngine(unsigned int renderAhead, Scenario scenario) {
     // leave no room for what the device takes when it starts, which is a lot
     // for the null one on Windows, after many short runs.
     player->soloud.mEngineReady.store(0);
+    // A mix the device, or the ring's worker, had already begun is over once
+    // the device has stopped and the audio mutex has been free: the scenarios
+    // change what the mixer reads with no lock.
+    EXPECT(stopAudioDevice(1) == PlayerErrors::noError, "stopAudioDevice");
+    player->soloud.lockAudioMutex_internal();
+    player->soloud.unlockAudioMutex_internal();
     player->soloud.mBackendClockFunc = nullptr;
     player->soloud.setPostClipScaler(1.0f);
     scenario();

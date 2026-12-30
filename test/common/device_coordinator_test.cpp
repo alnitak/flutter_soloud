@@ -758,6 +758,12 @@ void testClockedPlayWhileTheDeviceStops()
     EXPECT(startAudioDevice() == noError, "the device should start");
 
     SoLoud::Soloud *engine = SoLoud::gSoloud.load(std::memory_order_acquire);
+    // A backend with a worker thread (ALSA, PulseAudio, the null one) can
+    // report its start once ma_device_start() has returned, and mixes after
+    // that. The report must not reach the barrier below before the stop's.
+    for (int i = 0; i < 2000 && engine->getPlayheadTime() <= 0.0; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    EXPECT(engine->getPlayheadTime() > 0.0, "the device should mix");
     engine->resetClockedAnchor();
     engine->getClockedDelaySamples(0.0);
 
