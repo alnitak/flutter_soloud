@@ -849,8 +849,11 @@ namespace SoLoud
     static std::atomic<bool> gIosInterruptionActive{false};
 #endif
 
-    // Set while stop_device_and_wait() stops the device.
-    static std::atomic<bool> gStoppingDevice{false};
+    // Set by stop_device_and_wait(), which counts its stop, until gDevice starts
+    // again: the "stopped" that comes meanwhile is of that stop. It can come
+    // after ma_device_stop() has returned: on Core Audio miniaudio waits for it
+    // on an event that the report of the start has already signaled.
+    static std::atomic<bool> gStopCounted{false};
 
     // How gDevice takes its audio, for the clocked plays
     // (Soloud::mBackendClockFunc).
@@ -915,7 +918,7 @@ namespace SoLoud
         switch (type)
         {
             case ma_device_notification_type_stopped:
-                return !gStoppingDevice.load(std::memory_order_acquire);
+                return !gStopCounted.load(std::memory_order_acquire);
             case ma_device_notification_type_rerouted:
             case ma_device_notification_type_interruption_ended:
             case ma_device_notification_type_unlocked:
@@ -1915,10 +1918,9 @@ namespace SoLoud
         if (aSoloud != nullptr)
             aSoloud->mClockJumps.fetch_add(1, std::memory_order_acq_rel);
         gDeviceClock.stop();
-        gStoppingDevice.store(true, std::memory_order_release);
+        gStopCounted.store(true, std::memory_order_release);
         bool stillStopping = false;
         const ma_result result = soloud_device_stop::stopDevice(&gDevice, &stillStopping);
-        gStoppingDevice.store(false, std::memory_order_release);
         if (stillStopping)
             soloud_platform_log("wait_while_device_stopping: the device is still stopping after 2 s\n");
         return result;
@@ -1929,6 +1931,7 @@ namespace SoLoud
     // alone, see soloud_miniaudio_device_stop.h).
     static ma_result start_device()
     {
+        gStopCounted.store(false, std::memory_order_release);
         measure_device_clock();
         const ma_result result = soloud_device_stop::startDevice(&gDevice);
         if (result != MA_SUCCESS)
@@ -2176,6 +2179,16 @@ namespace SoLoud
         if (gDeviceInitialized.load(std::memory_order_acquire) &&
             ma_device_get_state(&gDevice) == ma_device_state_stopped)
             ma_atomic_device_state_set(&gDevice.state, ma_device_state_stopping);
+    }
+
+    // Reports gDevice as stopped, as Core Audio can do once ma_device_stop()
+    // has already returned, and any backend for a device that stops by itself.
+    void miniaudio_testReportDeviceStopped()
+    {
+        ma_device_notification notification = {};
+        notification.pDevice = &gDevice;
+        notification.type = ma_device_notification_type_stopped;
+        on_notification(&notification);
     }
 #endif
 

@@ -132,6 +132,8 @@ namespace SoLoud
 {
     // Test-only hook of the miniaudio backend (SOLOUD_LIFECYCLE_TEST_HOOKS).
     void miniaudio_testLeaveDeviceStopping();
+    // Reports the device as stopped, as the backend does.
+    void miniaudio_testReportDeviceStopped();
     // The backend's engine.
     extern std::atomic<Soloud *> gSoloud;
 }
@@ -777,6 +779,45 @@ void testClockedPlayWhileTheDeviceStops()
     std::printf("  ok: the plays are placed from the one during the stop\n");
 }
 
+/// Core Audio can report a stop once ma_device_stop() has returned: miniaudio
+/// waits for the report, but takes the one of the start for it. That stop has
+/// been counted (Soloud::mClockJumps) as it began, and must not be again: the
+/// next clocked play would set another anchor, and lose the spacing from the
+/// one before. A stop the device makes by itself is only known by its report.
+void testLateStopReportIsNotCountedAgain()
+{
+    std::printf("a stop reported late is counted once\n");
+    if (!bringUpEngine())
+    {
+        std::printf("  skipped: no usable output device\n");
+        return;
+    }
+    setAudioDeviceIdleTimeout(kQuietIdleTimeoutMs);
+    EXPECT(startAudioDevice() == noError, "the device should start");
+
+    SoLoud::Soloud *engine = SoLoud::gSoloud.load(std::memory_order_acquire);
+    engine->resetClockedAnchor();
+    engine->getClockedDelaySamples(0.0);
+
+    EXPECT(stopAudioDevice(/*force*/ 1) == noError, "the device should stop");
+    const unsigned int first = engine->getClockedDelaySamples(1.0);
+    SoLoud::miniaudio_testReportDeviceStopped();
+    const unsigned int second = engine->getClockedDelaySamples(1.1);
+    EXPECT(second == first + 4410,
+           "the next play is placed %d frames after the first, not 4410",
+           (int)second - (int)first);
+
+    EXPECT(startAudioDevice() == noError, "the device should start again");
+    const unsigned int jumps = engine->mClockJumps.load();
+    SoLoud::miniaudio_testReportDeviceStopped();
+    EXPECT(engine->mClockJumps.load() == jumps + 1,
+           "a stop the device made by itself was counted %u times",
+           engine->mClockJumps.load() - jumps);
+
+    tearDownEngine();
+    std::printf("  ok: the plays keep their spacing\n");
+}
+
 
 /// Engine teardown must not start the audio device, even when the configured
 /// idle policy is the indefinite keep-alive.
@@ -1370,6 +1411,7 @@ int main()
     testStartReopensADeviceLeftStopping();
     testClockedPlaybackDoesNotStartDeviceInline();
     testClockedPlayWhileTheDeviceStops();
+    testLateStopReportIsNotCountedAgain();
     testTeardownDoesNotRestartDeviceUnderKeepAlive();
     testEngineOwnedTeardownDoesNotRestartDevice();
     testIdleTimeoutApplyIsCoalesced();
