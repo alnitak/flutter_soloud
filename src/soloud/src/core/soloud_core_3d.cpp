@@ -410,6 +410,9 @@ namespace SoLoud
 		// ###### flutter_soloud local patch (birth stretch) ######
 		if (!BirthStretch::accepts(aPreservePitch))
 			return 0;
+		// ###### flutter_soloud local patch (reverse) ######
+		if (!checkReverse_internal(aSound, aScale, 0, aPreservePitch))
+			return 0;
 
 		if (aSound.mFlags & AudioSource::SINGLE_INSTANCE)
 		{
@@ -438,11 +441,17 @@ namespace SoLoud
 			return 0;
 		}
 		handle h = getHandleFromVoice_internal(v);
-		if (aScale != 1.0f && aScale > 0.0f)
+		if (aScale != 1.0f && aScale != 0.0f)
 		{
-			setVoiceRelativePlaySpeed_internal(v, aScale);
+			setVoiceRelativePlaySpeed_internal(v, fabsf(aScale));
 		}
 		configureLoopingLocked_internal(mVoice[v], aLooping, aLoopPoint, aLoopEndPoint, aLoopStartOffset, aLoopEndOffset);
+		// ###### flutter_soloud local patch (reverse) ######
+		if (!setVoiceBackwards_internal(v, aScale))
+		{
+			unlockAudioMutex_internal();
+			return 0;
+		}
 
 		m3dData[v].mHandle = h;
 		mVoice[v]->mFlags |= AudioSourceInstance::PROCESS_3D;
@@ -528,6 +537,9 @@ namespace SoLoud
 		// ###### flutter_soloud local patch (repeating voice) ######
 		if (!checkRepeat_internal(aSound, aRepeatEvery, aScale, aLooping))
 			return 0;
+		// ###### flutter_soloud local patch (reverse) ######
+		if (!checkReverse_internal(aSound, aScale, aRepeatEvery, aPreservePitch))
+			return 0;
 
 		if (aSound.mFlags & AudioSource::SINGLE_INSTANCE)
 		{
@@ -556,9 +568,9 @@ namespace SoLoud
 			return 0;
 		}
 		handle h = getHandleFromVoice_internal(v);
-		if (aScale != 1.0f && aScale > 0.0f)
+		if (aScale != 1.0f && aScale != 0.0f)
 		{
-			setVoiceRelativePlaySpeed_internal(v, aScale);
+			setVoiceRelativePlaySpeed_internal(v, fabsf(aScale));
 		}
 		if (!setVoiceRepeat_internal(v, aRepeatEvery))
 		{
@@ -566,6 +578,12 @@ namespace SoLoud
 			return 0;
 		}
 		configureLoopingLocked_internal(mVoice[v], aLooping, aLoopPoint, aLoopEndPoint, aLoopStartOffset, aLoopEndOffset);
+		// ###### flutter_soloud local patch (reverse) ######
+		if (!setVoiceBackwards_internal(v, aScale))
+		{
+			unlockAudioMutex_internal();
+			return 0;
+		}
 
 		m3dData[v].mHandle = h;
 		mVoice[v]->mFlags |= AudioSourceInstance::PROCESS_3D;
@@ -645,6 +663,9 @@ namespace SoLoud
 		// ###### flutter_soloud local patch (repeating voice) ######
 		if (!checkRepeat_internal(aSound, aRepeatEvery, aScale, aLooping))
 			return 0;
+		// ###### flutter_soloud local patch (reverse) ######
+		if (!checkReverse_internal(aSound, aScale, aRepeatEvery, aPreservePitch))
+			return 0;
 
 		if (aSound.mFlags & AudioSource::SINGLE_INSTANCE)
 		{
@@ -673,9 +694,9 @@ namespace SoLoud
 			return 0;
 		}
 		handle h = getHandleFromVoice_internal(v);
-		if (aScale != 1.0f && aScale > 0.0f)
+		if (aScale != 1.0f && aScale != 0.0f)
 		{
-			setVoiceRelativePlaySpeed_internal(v, aScale);
+			setVoiceRelativePlaySpeed_internal(v, fabsf(aScale));
 		}
 		if (!setVoiceRepeat_internal(v, aRepeatEvery))
 		{
@@ -683,6 +704,12 @@ namespace SoLoud
 			return 0;
 		}
 		configureLoopingLocked_internal(mVoice[v], aLooping, aLoopPoint, aLoopEndPoint, aLoopStartOffset, aLoopEndOffset);
+		// ###### flutter_soloud local patch (reverse) ######
+		if (!setVoiceBackwards_internal(v, aScale))
+		{
+			unlockAudioMutex_internal();
+			return 0;
+		}
 
 		m3dData[v].mHandle = h;
 		mVoice[v]->mFlags |= AudioSourceInstance::PROCESS_3D;

@@ -1,4 +1,11 @@
-## 5.6.2 (unrelease)
+## 5.6.2 (31 Dec 2026)
+
+### Added
+- **Reverse playback**: a sound can play backwards. `play(sound, reverse: true)` starts it from its end, and `setReverse(handle, true)` turns it while it plays, from where it is. A negative speed does the same: `setRelativePlaySpeed(handle, -1.5)`, or `fadeRelativePlaySpeed(handle, -1, time)` to slow the sound down, turn it and speed it up again. Every play takes `reverse`, the 3D ones and those of a bus included. It works with the sounds loaded with `LoadMode.memory` and with the buffer streams that keep their data (`BufferingType.preserved`), not together with `repeatEvery` or `preservePitch`.
+- **Scratch like a DJ**: `scratchBegin(handle)` puts a finger on a sound, `scratchTo(handle, position, timeStamp: event.timeStamp)` moves it forwards and backwards, at the pitch of the movement, and `scratchEnd(handle)` lets it go back to its own speed, with the `inertia` of a turntable. It works with the sounds that can play backwards. Start the engine with a small `bufferSize`, such as 256, and the sound follows the finger closely. Try it in the new `reverse_scratch` example.
+
+### Behaviour changes
+- **Negative speeds play the sound backwards**: before, `setRelativePlaySpeed`, `fadeRelativePlaySpeed`, `oscillateRelativePlaySpeed` and `scale` raised them to 0.05. On a sound that cannot play backwards, such as a `LoadMode.disk` one, they throw a `SoLoudNotImplementedException`.
 
 ### Fixes
 - **Build**: no more `empty struct has size 0 in C, size 1 in C++` warning when the plugin is compiled with Clang. Thanks to @Aiuspaktyn #667
@@ -6,6 +13,23 @@
 - fix(filters): clamp automated parameters in Limiter and Compressor. Thanks to @vefose #668
 - **Filter fades stay in range**: a filter parameter faded or oscillated past its range now stops at its limit. Before, it could make the sound very loud or distorted (a biquad with its resonance faded to 0), or even crash the app (a pitch shift faded far out of range). The parameters of a custom filter still go to the value you give.
 - **Oscillations from a higher to a lower value**: `oscillateVolume`, `oscillatePan`, `oscillateRelativePlaySpeed`, `oscillateGlobalVolume` and `oscillateFilterParameter` now stay between the two values. Before, from 1 to 0 moved between 1 and 2, so a volume became twice as loud.
+- **AAC streams on the web** play to the end, both `setBufferStream` and `setPullBufferStream`. Before, the audio that the browser was still decoding when the data ended was lost: the last part of the sound, or all of it when its data came at once.
+- **`schedulePause` on a stream**: the sound now stays paused when more data arrives, and the pause also comes when the stream has had to wait for data before it. Before, the next data resumed the sound, and a wait for data cancelled the pause.
+- **`setPause` with a `fade`** now cancels a pause set with `schedulePause`, as it does without the `fade`.
+- **Buffer streams with `BufferingType.released`** play the end of their data whole. Before, when the buffer was full while the last data was still being decoded, parts of it were skipped.
+- **Buffer streams with `BufferType.auto`** no longer risk playing at the wrong speed when all their data comes at once, right before `setDataIsEnded`, and the decoder of the system has not answered yet, as can happen with AAC on Android.
+- **`repeatEvery` on a buffer stream**: a sound started right after `setDataIsEnded` now repeats whole. Before, with compressed data, every repetition could be cut short, because the end of the sound was still being decoded.
+- **`getPosition` of a looping sound** stays with what is heard when the loop restarts. Before, it could be up to 50 ms behind after the first restart, 100 ms at double speed.
+- **`getPosition` with `PreservePitchMode.speech`** no longer drifts from what is heard when the speed changes often, or `setPreservePitch` is turned off and on again. Before, each change could add some milliseconds: up to 80 ms after 20 of them.
+- **`playClocked` after a silence** is on time again. Before, when the output device had stopped meanwhile, as it does by itself after half a second without sounds, every following sound came as late as the device had been stopped, up to 2 seconds. The same for `play3dClocked` and `pushClockedFloat32`.
+- **`playClocked` stays in time for hours**: the sounds keep their exact spacing however long the sequence is. Before, as the clock of the output device never runs exactly like the system's, a metronome lost it after 15 to 30 minutes, with sounds up to 46 ms off. It also finds it again by itself, within a second or two, after the time you pass has stood still, as in a paused game. The same for `play3dClocked` and `pushClockedFloat32`.
+- **`playClocked` while the output device starts**: the sounds after the first one keep their exact spacing also on the devices that take a lot of audio at once to start, such as some Android phones. Before, they could start with the next buffer, some milliseconds off. The first one comes later than before only where the device needs it: by 10 to 20 ms on such a phone, by about 0.1 seconds on Linux with ALSA.
+- **`playClocked` with the render-ahead ring** keeps the exact spacing of the sounds also when another call, such as `setVolume`, follows a play. Before, that call moved the next sound to the start of a buffer.
+- **Sounds with the render-ahead ring** start at once also right after a change of the global volume (`setGlobalVolume`, `fadeGlobalVolume`, `oscillateGlobalVolume`) or of the voice limit (`setMaxActiveVoiceCount`). Before, they could come late by as much as the engine renders ahead: about 0.2 seconds with `renderAheadFrames: 8192`.
+- **Clean starts and changes with the render-ahead ring**: a sound started, stopped, paused or changed in volume just while the output device takes its audio is heard as it should. Before, now and then, the start of a sound could be heard twice or missing, and a change could come with a short gap or a click.
+- **`seek` of a paused M4A sound** loaded with `LoadMode.disk`, on Android, iOS and macOS: the sound starts at once when it resumes. Before, when the new position was a little ahead of the old one, it could start some milliseconds late.
+- **Web, `stopAudioDevice` right after `init`**: the sounds played later are heard. Before, in Chrome, the output could stay silent for good.
+- **Windows on ARM**: the compressor and the parametric EQ have the right gain. Before, the gain of the compressor moved in steps of 6 dB, so a makeup gain of 3 dB did nothing.
 
 ## 5.6.1 (19 Dec 2026)
 

@@ -22,6 +22,8 @@
 //   global          fadeGlobalVolume / oscillateGlobalVolume;
 //   pause_fade      schedulePause during a fade pauses the fade with the
 //                   voice, and it resumes where it was;
+//   pause_cancel    a pause or a resume of a voice takes back the pause
+//                   scheduled for later, with a fade as without;
 //   stop_fade       scheduleStop during or at the end of a fade stops the
 //                   voice on time and without a step;
 //   zero_negative   duration 0 and negative apply the target at once
@@ -359,6 +361,41 @@ void pauseFade() {
   CHECK(e.s.isValidVoiceHandle(h), "voice still alive");
 }
 
+void pauseCancel() {
+  for (double fade : {0.0, 0.02}) {
+    // Paused and resumed one block later: with the fade, before it has got
+    // to its end.
+    {
+      Engine e;
+      DcSource src;
+      SoLoud::handle h;
+      start(e, src, h);
+      e.s.schedulePause(h, 0.3);
+      e.mix(frames(0.1));
+      e.s.setPauseWithFade(h, true, fade);
+      e.mix(kBlock);
+      e.s.setPauseWithFade(h, false, fade);
+      e.mix(frames(0.5));
+      CHECK(!e.s.getPause(h),
+            "paused and resumed, fade %g: the scheduled pause still came", fade);
+    }
+    // Resumed while it plays.
+    {
+      Engine e;
+      DcSource src;
+      SoLoud::handle h;
+      start(e, src, h);
+      e.s.schedulePause(h, 0.3);
+      e.mix(frames(0.1));
+      e.s.setPauseWithFade(h, false, fade);
+      e.mix(frames(0.5));
+      CHECK(!e.s.getPause(h),
+            "resumed as it plays, fade %g: the scheduled pause still came",
+            fade);
+    }
+  }
+}
+
 void stopFade() {
   // Stop at the end of a fade-out: valid until then, gone after, no step.
   {
@@ -664,6 +701,7 @@ int main(int argc, char **argv) {
   if (ctest::selected("speed")) speed();
   if (ctest::selected("global")) global();
   if (ctest::selected("pause_fade")) pauseFade();
+  if (ctest::selected("pause_cancel")) pauseCancel();
   if (ctest::selected("stop_fade")) stopFade();
   if (ctest::selected("zero_negative")) zeroNegative();
   if (ctest::selected("stop_with_fade")) stopWithFade();

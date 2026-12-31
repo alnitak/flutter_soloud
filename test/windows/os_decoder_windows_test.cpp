@@ -13,10 +13,9 @@
 //
 //   os_decoder_windows_test.exe <asset dir> <tmp dir>
 //
-// NOT YET VERIFIED ON WINDOWS: written on macOS and only cross-compiled there
-// with mingw-w64. The expectations are the ones every other platform meets
-// (priming trimmed, exact lengths); a failure here may be a real Media
-// Foundation difference worth looking at, not a broken test.
+// The expectations are the ones every other platform meets (priming trimmed,
+// exact lengths); a failure here may be a real Media Foundation difference
+// worth looking at, not a broken test.
 
 #ifndef NOMINMAX
 #define NOMINMAX

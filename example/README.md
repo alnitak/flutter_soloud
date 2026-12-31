@@ -22,6 +22,9 @@ The flutter_soloud package includes several example projects demonstrating vario
 ### Audio Context & Background Playback
 - `lib/audio_context/audio_context.dart` - How to use `audio_session` and `audio_service` for background audio, notifications, and ducking
 
+### Reverse Playback & Scratch
+- `lib/reverse_scratch/reverse_scratch.dart` - Play a sound backwards, and scratch it like a DJ with a finger on a disc
+
 ### Audio Generation & Scheduling
 - `lib/waveform/waveform.dart` - Generate and control real-time synthesizer waveforms
 - `lib/metronome/metronome.dart` - Create a sample-accurate metronome using `playClocked()`

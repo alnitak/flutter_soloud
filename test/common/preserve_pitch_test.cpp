@@ -37,6 +37,8 @@
 //             before its delay ended; also for a voice or a bus inaudible
 //             and ticking, and for a voice moved to another bus, whose
 //             output the bus it left still plays
+//   drift     the position is on what is heard after many changes of speed,
+//             and after the switch has gone off and on again many times
 //   seek      no audio from before a seek after it
 //   loop      a loop without gaps, whose position does not drift from what
 //             is heard with the wraps; a loop fade still takes the click out
@@ -459,12 +461,14 @@ float noiseSample(unsigned int i)
     return 0.2f + 0.3f * (float)(x >> 8) / 16777216.0f;
 }
 
-enum Kind { NOISE, TONE, MARKED, BURSTS };
+enum Kind { NOISE, TONE, MARKED, BURSTS, RAMP };
 
 // A sound in memory, like a Wav: its frame i of channel c comes from
 // sample(). MARKED is a tone over +0.5 before mMark and over -0.5 after it.
 // BURSTS is silence with a burst every mFrequency seconds, half of that
-// after the start: 2 ms of a 3 kHz tone under a Hann window.
+// after the start: 2 ms of a 3 kHz tone under a Hann window. RAMP tells its
+// frames apart: the first channel goes from 0 to the constant level of the
+// second one over the sound.
 struct Sound;
 
 // What a checkpoint saves of a sound in memory: where it reads.
@@ -558,6 +562,8 @@ struct Sound : SoLoud::AudioSource
             const double w = 0.5 - 0.5 * std::cos(2 * kPi * (i + 0.5) / n);
             return (float)(0.8 * w * std::sin(2 * kPi * 3000.0 * i / mBaseSamplerate));
         }
+        case RAMP:
+            return aChannel == 0 ? (float)(0.5 * aFrame / mFrames) : 0.5f;
         }
         return 0;
     }
@@ -1276,7 +1282,7 @@ struct HeardTally
 {
     double worst = 0;        // of the bursts held to 1.5 ms
     double worstLate = 0;    // through a bus, within 120 ms of a change
-    int near[3] = {0, 0, 0}; // bursts within 75 ms after each kind of change
+    int soon[3] = {0, 0, 0}; // bursts within 75 ms after each kind of change
     int settled[3] = {0, 0, 0}; // through a bus, held to 1.5 ms after each
 };
 
@@ -1392,7 +1398,7 @@ void heardRun(float aRate, float aSpeed, double aLead, bool aByFader, bool aViaB
         if (!aViaBus)
             for (int c = 0; c < 3; c++)
                 if (want >= changes[c] && want < changes[c] + 0.075 * kRate)
-                    aTally.near[c]++;
+                    aTally.soon[c]++;
         if (limit == 1.5)
         {
             aTally.worst = std::max(aTally.worst, std::fabs(ms));
@@ -1447,16 +1453,16 @@ void testHeard()
             for (float speed : {0.5f, 0.8f, 1.5f, 2.0f})
                 for (double lead : {0.008, 0.025, 0.045})
                     heardRun(rate, speed, lead, variant == 1, variant == 2, tally);
-    EXPECT(tally.near[0] > 0 && tally.near[1] > 0 && tally.near[2] > 0,
+    EXPECT(tally.soon[0] > 0 && tally.soon[1] > 0 && tally.soon[2] > 0,
            "bursts within 75 ms after a change of speed: %d, after the switch turned off: %d, on: %d",
-           tally.near[0], tally.near[1], tally.near[2]);
+           tally.soon[0], tally.soon[1], tally.soon[2]);
     EXPECT(tally.settled[0] > 0 && tally.settled[1] > 0 && tally.settled[2] > 0,
            "through a bus, bursts held to 1.5 ms after a change of speed: %d, after the switch turned off: %d, "
            "on: %d", tally.settled[0], tally.settled[1], tally.settled[2]);
     std::printf("  a burst is heard up to %.2f ms from where the position reaches it (through a bus, up to "
                 "%.2f ms within 120 ms of a change); %d, %d and %d bursts within 75 ms after a change of speed, "
                 "the switch turned off and on\n",
-                tally.worst, tally.worstLate, tally.near[0], tally.near[1], tally.near[2]);
+                tally.worst, tally.worstLate, tally.soon[0], tally.soon[1], tally.soon[2]);
 }
 
 // How testSteady changes the speed: with a call between two passes; with
@@ -1998,6 +2004,46 @@ void testRecount()
     movedToBus("moved while it waits out a delay, ticking", true, true);
 }
 
+// The position is on what is heard after 40 changes of speed, and after the
+// switch has gone off and on again 20 times: what each leaves does not add
+// up. A RAMP tells the frame heard at the end, at speed 1 with the switch off.
+void testDrift()
+{
+    for (bool switching : {false, true})
+    {
+        double least = 0, most = 0;
+        for (unsigned int seed = 0; seed < 6; seed++)
+        {
+            // From 0 to 1, a new one at each call.
+            unsigned int calls = 0;
+            const auto random = [&]() { return (noiseSample(1000 * seed + calls++) - 0.2f) / 0.3f; };
+            Engine e;
+            Sound sound(RAMP, (float)kRate, 2, 20.0);
+            const SoLoud::handle h = start(e.s, sound, true, 1.5f);
+            for (int i = 0; i < 40; i++)
+            {
+                e.render(3000 + (unsigned int)(4000 * random()));
+                if (switching)
+                    e.s.setPreservePitch(h, i % 2 != 0, gMode);
+                else
+                    e.s.setRelativePlaySpeed(h, 0.5f + 1.5f * random());
+            }
+            e.s.setRelativePlaySpeed(h, 1);
+            e.s.setPreservePitch(h, false, gMode);
+            std::vector<float> right;
+            e.mRight = &right;
+            const std::vector<float> left = e.render(40 * kBlock);
+            // The next frame, whose place the position is.
+            const double heard = left.back() / right.back() * sound.mFrames + 1;
+            const double off = e.s.getStreamPosition(h) * 1000 - heard * 1000 / kRate;
+            least = std::min(least, off);
+            most = std::max(most, off);
+        }
+        EXPECT(least > -0.2 && most < 0.2, "%s: the position is from %.1f to %.1f ms off what is heard",
+               switching ? "20 times off and on again" : "40 changes of speed", least, most);
+    }
+}
+
 void testSeek()
 {
     for (float speed : {0.6f, 1.0f, 2.2f})
@@ -2046,12 +2092,9 @@ void testLoop()
         e.s.setRelativePlaySpeed(h, speed);
         e.s.setPause(h, false);
         // The position against what is heard (heardSeconds()), wrapped into
-        // the loop region. A wrap seeks the source, which sets the position to
-        // the point the stretch reads at: up to 31 ms of the source ahead of
-        // what is heard (it reads twice the longest period ahead), plus a
-        // block and a period, as the setPreservePitch dartdoc says; with the
-        // music algorithm up to musicLead(). It must not drift further with
-        // every wrap.
+        // the loop region. The stretch reads the source ahead, and wraps it
+        // up to 31 ms of the sound before the wrap is heard, with the music
+        // algorithm up to musicLead(): the position wraps when it is heard.
         const double length = sound.mFrames / 44100.0;
         const double region = length - loopPoint;
         double worst = 0;
@@ -2068,13 +2111,10 @@ void testLoop()
         const int gaps = silentFrames(out, (int)out.size() - 1);
         EXPECT(gaps == 0, "speed %.1f: %d silent frames in a loop", speed, gaps);
         EXPECT(e.s.isValidVoiceHandle(h), "speed %.1f: the loop plays on", speed);
-        const double limit =
-            music() ? musicLead(44100, speed) : 0.031 + (kBlock + kLongestPeriod) / kRate * speed;
         std::printf("  speed %.1f: the position is up to %.1f ms of the sound from what is heard\n",
                     speed, worst * 1000);
-        EXPECT(worst <= limit,
-               "speed %.1f: the position is up to %.1f ms from what is heard, more than %.1f ms",
-               speed, worst * 1000, limit * 1000);
+        EXPECT(worst <= 0.0015, "speed %.1f: the position is up to %.1f ms from what is heard",
+               speed, worst * 1000);
     }
     // A loop region whose ends are far apart in the cycle of a tone, with a
     // loop fade: the stretch gets the faded source, so the wraps do not click
@@ -4497,22 +4537,22 @@ void testBirthKilled()
             Ring ring;
             Engine plain;
             SoLoud::Soloud &s = withRing ? ring.s : plain.s;
-            Sound far(TONE, 48000, 2, 3.0, 440);
-            far.mRestorable = true;
-            far.setInaudibleBehavior(false, true);
-            far.set3dAttenuation(SoLoud::AudioSource::LINEAR_DISTANCE, 1);
-            far.set3dMinMaxDistance(1, 10);
+            Sound distant(TONE, 48000, 2, 3.0, 440);
+            distant.mRestorable = true;
+            distant.setInaudibleBehavior(false, true);
+            distant.set3dAttenuation(SoLoud::AudioSource::LINEAR_DISTANCE, 1);
+            distant.set3dMinMaxDistance(1, 10);
             auto playFar = [&](SoLoud::PreservePitchRequest *aRequest) {
                 const SoLoud::time at = s.getPlayheadTime();
                 switch (play)
                 {
                 case Play::PLAY3D:
-                    return s.play3d(far, 1000, 0, 0, 0, 0, 0, 1, false, 0, 1.5f, false, 0, 0, -1, -1, aRequest);
+                    return s.play3d(distant, 1000, 0, 0, 0, 0, 0, 1, false, 0, 1.5f, false, 0, 0, -1, -1, aRequest);
                 case Play::CLOCKED3D:
-                    return s.play3dClocked(at, far, 1000, 0, 0, 0, 0, 0, 1, 0, 1.5f, false, 0, 0, -1, -1, 0,
+                    return s.play3dClocked(at, distant, 1000, 0, 0, 0, 0, 0, 1, 0, 1.5f, false, 0, 0, -1, -1, 0,
                                            aRequest);
                 default:
-                    return s.play3dScheduled(at, far, 1000, 0, 0, 0, 0, 0, 1, 0, 1.5f, false, 0, 0, -1, -1, 0, 0,
+                    return s.play3dScheduled(at, distant, 1000, 0, 0, 0, 0, 0, 1, 0, 1.5f, false, 0, 0, -1, -1, 0, 0,
                                              aRequest);
                 }
             };
@@ -4715,7 +4755,7 @@ struct Case { const char *mName; void (*mRun)(); };
 const Case kCases[] = {
     {"api", testApi}, {"group", testGroup}, {"same", testSame}, {"duration", testDuration},
     {"pitch", testPitch}, {"doppler", testDoppler}, {"position", testPosition},
-    {"heard", testHeard}, {"steady", testSteady}, {"dropped", testDropped}, {"carry", testCarry}, {"recount", testRecount}, {"seek", testSeek}, {"loop", testLoop}, {"end", testEnd},
+    {"heard", testHeard}, {"steady", testSteady}, {"dropped", testDropped}, {"carry", testCarry}, {"recount", testRecount}, {"drift", testDrift}, {"seek", testSeek}, {"loop", testLoop}, {"end", testEnd},
     {"starved", testStarved}, {"starved-tail", testStarvedTail},
     {"stop", testStop}, {"switch", testSwitch},
     {"format", testFormat}, {"onset", testOnset}, {"data-gone", testDataGone}, {"alloc", testAlloc},

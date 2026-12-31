@@ -312,6 +312,14 @@ namespace SoLoud
 		return v;
 	}
 
+	// ###### flutter_soloud local patch (reverse) ######
+	// The position moves on by whole blocks: at its end, a voice that plays
+	// backwards is past the start of its source.
+	static double publicPosition(const AudioSourceInstance *aVoice)
+	{
+		return aVoice->mStreamPosition < 0 ? 0 : aVoice->mStreamPosition;
+	}
+
 	time Soloud::getStreamPosition(handle aVoiceHandle)
 	{
 		// ###### flutter_soloud local patch (published voice state) ######
@@ -334,7 +342,7 @@ namespace SoLoud
 			unlockAudioMutex_internal();
 			return 0;
 		}
-		double v = mVoice[ch]->mStreamPosition;
+		double v = publicPosition(mVoice[ch]);
 		unlockAudioMutex_internal();
 		return v;
 	}
@@ -348,9 +356,15 @@ namespace SoLoud
 			unlockAudioMutex_internal();
 			return 1;
 		}
-		float v = mVoice[ch]->mSetRelativePlaySpeed;
+		float v = lastSetSpeed_internal(ch);
 		unlockAudioMutex_internal();
 		return v;
+	}
+
+	// ###### flutter_soloud local patch (reverse) ######
+	bool Soloud::getReverse(handle aVoiceHandle)
+	{
+		return getRelativePlaySpeed(aVoiceHandle) < 0;
 	}
 
 	// ###### flutter_soloud local patch (time stretch) ######
@@ -588,7 +602,7 @@ namespace SoLoud
 			h = getHandleFromVoice_internal(aSlot);
 			volume = voice->mSetVolume;
 			pan = voice->mPan;
-			position = voice->mStreamPosition;
+			position = publicPosition(voice);
 			// As the locked getPause(): a voice fading to its pause is paused
 			// for the caller already.
 			paused = ((voice->mFlags & AudioSourceInstance::PAUSED) ||

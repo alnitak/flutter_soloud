@@ -19,10 +19,15 @@ struct ActiveHandle {
   // know when a handle reaches the end or when there is not enough data
   // in the buffer to resume playing. Used also to send the buffering events.
   SoLoud::time bufferingTime;
-  // true if the player was paused by the user (via setPause), as opposed to
-  // being paused automatically by the buffering logic. The BufferStream must
-  // not unpause a user-paused handle even when enough data is buffered.
-  bool isUserPaused;
+  // true while the voice of a stream is paused to wait for data: the only
+  // pause that data ends. One of the user (setPause, a play that starts
+  // paused, schedulePause) holds until the user resumes the voice.
+  bool isBufferingPaused = false;
+  // When the pause set with schedulePause() is due, in the voice's own time
+  // (Soloud::getStreamTime(), which stands still while the voice is paused),
+  // or MAX_DOUBLE without one. The engine forgets it when the voice pauses to
+  // wait for data: Player::applyPauseState() sets it again when it resumes.
+  SoLoud::time pauseDueAt = MAX_DOUBLE;
 };
 
 /// The default number of concurrent voices - maximum number of "streams" - is

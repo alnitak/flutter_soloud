@@ -306,6 +306,13 @@ public:
                                        unsigned int aDataLen,
                                        uint64_t offset);
 
+#ifdef __EMSCRIPTEN__
+  /// @brief The browser's decoder of a stream has audio to give, or has given
+  /// all of it (IDecoderWrapper::decodesLater()): the stream takes it.
+  /// @param hash the hash of the sound.
+  PlayerErrors takeStreamDecoderOutput(unsigned int hash);
+#endif
+
   /// @brief Get the current decoded buffer time range for a pull buffer stream.
   /// @param hash the hash of the sound.
   /// @param startTime returns the start time in seconds of the decoded buffer.
@@ -425,8 +432,8 @@ public:
   /// @param handle the sound handle.
   /// @param pause whether this sound should be paused or not.
   /// @param isUserAction true if this pause/unpause comes from the user
-  /// (Dart setPause/pauseSwitch). Automatic buffering pauses pass false so
-  /// they do not flip the user-paused flag.
+  /// (Dart setPause/pauseSwitch). Automatic buffering pauses pass false:
+  /// data ends them, and they leave a pause set with schedulePause() alone.
   /// @param fadeTime if greater than 0, a voice that is being heard fades to
   /// silence over that many seconds before it is paused, and a paused one
   /// fades in from silence when it resumes (see
@@ -540,7 +547,9 @@ public:
   bool getPauseLocked(unsigned int handle);
 
   /// @brief Set a sound's relative play speed.
-  /// A speed below 0.05, 0 and negative values included, is raised to 0.05.
+  /// A negative speed plays the sound backwards from where it is, at that
+  /// speed. A speed slower than 0.05 in either direction is raised to 0.05,
+  /// and 0 is 0.05 in the direction the sound has.
   /// Change the relative play speed of a sample. This changes the effective
   /// sample rate while leaving the base sample rate alone.
   ///
@@ -548,15 +557,59 @@ public:
   /// to request more samples from the sound source, which will require more
   /// memory and more processing power. Playing at a slower sample rate is
   /// cheaper.
-  /// @param handle the sound handle.
+  /// @param handle the sound handle; a voice group applies it to each sound.
   /// @param speed the new speed.
-  void setRelativePlaySpeed(unsigned int handle, float speed);
+  /// @return [noError], also for a sound that has ended meanwhile, or
+  /// [notImplemented], with the sound left as it is, for a negative speed on
+  /// one that cannot play backwards: it is not held decoded in memory (a disk
+  /// stream, a buffer stream that is not preserved, a waveform, a bus), it
+  /// repeats, or it keeps its pitch. In a group, the ones that can do it.
+  PlayerErrors setRelativePlaySpeed(unsigned int handle, float speed);
 
   /// @brief Get a sound's relative play speed.
   /// If an invalid handle is given to getRelativePlaySpeed, it will return 1.
   /// @param handle the sound handle.
-  /// @return the current play speed.
+  /// @return the current play speed: negative when the sound plays backwards.
   float getRelativePlaySpeed(unsigned int handle);
+
+  /// @brief Play a sound backwards, or forwards again, from where it is and
+  /// at the speed it has: [setRelativePlaySpeed] with the sign of the
+  /// direction. As that, it ends a fade of the speed.
+  /// @param handle the sound handle; a voice group applies it to each sound.
+  /// @param reverse whether the sound plays backwards.
+  /// @return as [setRelativePlaySpeed].
+  PlayerErrors setReverse(unsigned int handle, bool reverse);
+
+  /// @brief Put a finger on a sound, as on a record that plays: it stops, in
+  /// silence, and then goes where [scratchTo] says, forwards and backwards,
+  /// until [scratchEnd]. Not retroactive.
+  /// @param handle the sound handle; a voice group applies it to each sound.
+  /// @param position gets where the finger stops the sound, in seconds: the
+  /// positions of [scratchTo] count from there. Left as it is when no sound
+  /// is stopped.
+  /// @return noError; soundHandleNotFound for an invalid handle;
+  /// notImplemented, leaving the sound as it is, for one that cannot play
+  /// backwards (see [setRelativePlaySpeed]); outOfMemory.
+  PlayerErrors scratchBegin(unsigned int handle, double &position);
+
+  /// @brief Say where the finger on a sound is. Nothing for a sound without
+  /// one.
+  /// @param handle the sound handle; a voice group applies it to each sound.
+  /// @param position in seconds of the sound. It goes on past the end of a
+  /// loop region, and below its start, as the finger does.
+  /// @param timeStamp when it was there, in seconds of any clock that all the
+  /// calls share, or NaN.
+  /// @return noError; invalidParameter for values that are not finite.
+  PlayerErrors scratchTo(unsigned int handle, double position, double timeStamp);
+
+  /// @brief Take the finger off a sound: it goes from the speed it was moved
+  /// at back to its own. Nothing for a sound without one.
+  /// @param handle the sound handle; a voice group applies it to each sound.
+  /// @param inertia the seconds it takes to change its speed by 1. With 0 it
+  /// has its own at once.
+  /// @return noError; invalidParameter for an inertia that is negative or not
+  /// finite.
+  PlayerErrors scratchEnd(unsigned int handle, double inertia);
 
   /// @brief Makes the relative play speed of a sound change only its
   /// duration, and keep its pitch, or, with [preserve] false, change both
@@ -606,8 +659,7 @@ public:
   /// @return false, with the voice stopped, if [sound] was disposed after
   /// the caller looked it up (the caller pins it, see SoundUse): the
   /// disposal did not see the voice to stop it.
-  bool registerVoice(ActiveSound &sound, SoLoud::handle handle,
-                     bool userPaused);
+  bool registerVoice(ActiveSound &sound, SoLoud::handle handle);
 
   /// @brief Play already loaded sound identified by [soundHash].
   /// @param soundHash the unique hash of the sound to play.
@@ -620,6 +672,11 @@ public:
   /// this parameter.
   /// @param loopingEndAt If greater than zero, loop before this time. Zero
   /// uses the natural end of the stream.
+  /// @param scale relative playback speed multiplier (1.0f = normal speed),
+  /// as in [setRelativePlaySpeed]. Negative, the sound plays backwards from
+  /// its end, or from the end of its loop region; [notImplemented], with no
+  /// voice, for one that cannot (see [checkReverse]). 0 is the slowest speed,
+  /// forwards.
   /// @param preservePitch [PRESERVE_PITCH_OFF], or the PreservePitchMode of
   /// a voice that keeps its pitch when its speed changes, from its first
   /// sample, as with [setPreservePitch] right before it.
@@ -636,6 +693,16 @@ public:
                     long long loopingEndOffsetAt = -1, float scale = 1.0f,
                     double fadeIn = 0.0, int preservePitch = PRESERVE_PITCH_OFF,
                     bool *preservesPitch = nullptr);
+
+  /// @brief Whether a play can start [sound] backwards, which a negative
+  /// [scale] asks for: the check behind every play.
+  /// @return [noError], also for a [scale] that is not negative, or
+  /// [notImplemented] when the sound is not held decoded in memory (a disk
+  /// stream, a buffer stream that is not preserved or still receives data, a
+  /// waveform), or when the play also asks for a repetition or for the pitch
+  /// to be kept.
+  PlayerErrors checkReverse(ActiveSound &sound, float scale, double repeatEvery,
+                            int preservePitch);
 
   /// @brief Whether [sound] can repeat every [repeatEvery] seconds when
   /// played at speed [scale]: the check behind the `repeatEvery` argument of
@@ -664,6 +731,7 @@ public:
   /// @param volume 1.0f full volume.
   /// @param pan 0.0f centered.
   /// @param scale relative playback speed multiplier (1.0f = normal speed).
+  /// Negative, the sound plays backwards from its end (see [play]).
   /// @param looping whether the sound loops upon reaching the end.
   /// @param loopingStartAt time position in seconds to restart playback when looping.
   /// @param repeatEvery if greater than zero, the voice starts the sound
@@ -755,6 +823,7 @@ public:
   /// @param volume 1.0f full volume.
   /// @param pan 0.0f centered.
   /// @param scale relative playback speed multiplier (1.0f = normal speed).
+  /// Negative, the sound plays backwards from its end (see [play]).
   /// @param looping whether the sound loops upon reaching the end.
   /// @param loopingStartAt time position in seconds to restart playback when looping.
   /// @param repeatEvery if greater than zero, the voice starts the sound
@@ -1209,13 +1278,17 @@ public:
 
   /// @brief Smoothly change a channel's relative play speed over specified
   /// time.
-  /// A [to] below 0.05, 0 and negative values included, is raised to 0.05.
+  /// The speeds are those of [setRelativePlaySpeed]. A fade between the two
+  /// directions slows the sound down to 0.05, turns it and speeds it up again.
   /// @param handle the sound handle.
   /// @param to the speed value to fade to.
   /// @param time the time in seconds to change the speed.
-  void fadeRelativePlaySpeed(SoLoud::handle handle, float to, float time);
+  /// @return as [setRelativePlaySpeed].
+  PlayerErrors fadeRelativePlaySpeed(SoLoud::handle handle, float to, float time);
 
-  /// @brief After specified time, pause the channel.
+  /// @brief After specified time, pause the channel. The time counts while
+  /// the channel plays: not while it is paused, nor while a stream waits for
+  /// data. Pausing or resuming it (setPause) takes the pause back.
   /// @param handle the sound handle.
   /// @param time the time in seconds to pause.
   void schedulePause(SoLoud::handle handle, float time);
@@ -1245,14 +1318,16 @@ public:
 
   /// @brief Set fader to oscillate the relative play speed at specified
   /// frequency.
-  /// A [from] or [to] below 0.05, 0 and negative values included, is raised
-  /// to 0.05.
+  /// The speeds are those of [setRelativePlaySpeed]; an end at 0 is 0.05 in
+  /// the direction of the other one. Between two directions the sound turns
+  /// at 0.05, as in [fadeRelativePlaySpeed].
   /// @param handle the sound handle.
   /// @param from the lowest value for the oscillation.
   /// @param to the highest value for the oscillation.
   /// @param time the time in seconds to oscillate.
-  void oscillateRelativePlaySpeed(SoLoud::handle handle, float from, float to,
-                                  float time);
+  /// @return as [setRelativePlaySpeed].
+  PlayerErrors oscillateRelativePlaySpeed(SoLoud::handle handle, float from,
+                                          float to, float time);
 
   /// @brief Set fader to oscillate the global volume at specified frequency.
   /// @param from the lowest value for the oscillation.
@@ -1287,6 +1362,8 @@ public:
   /// this parameter.
   /// @param loopingEndAt If greater than zero, loop before this time. Zero
   /// uses the natural end of the stream.
+  /// @param scale relative playback speed multiplier (1.0f = normal speed).
+  /// Negative, the sound plays backwards from its end (see [play]).
   /// @param preservePitch [PRESERVE_PITCH_OFF], or the PreservePitchMode of
   /// a voice that keeps its pitch when its speed changes, from its first
   /// sample, as with [setPreservePitch] right before it.
@@ -1321,6 +1398,7 @@ public:
   /// @param velX, velY, velZ the audio source velocity.
   /// @param volume 1.0f full volume.
   /// @param scale relative playback speed multiplier (1.0f = normal speed).
+  /// Negative, the sound plays backwards from its end (see [play]).
   /// @param repeatEvery if greater than zero, the voice starts the sound
   /// again every that many seconds, without cutting the passes that still
   /// sound, until it is stopped; it then does not loop. Only a sound held
@@ -1364,6 +1442,7 @@ public:
   /// @param velX, velY, velZ the audio source velocity.
   /// @param volume 1.0f full volume.
   /// @param scale relative playback speed multiplier (1.0f = normal speed).
+  /// Negative, the sound plays backwards from its end (see [play]).
   /// @param looping whether the sound loops upon reaching the end.
   /// @param loopingStartAt time position in seconds to restart playback when looping.
   /// @param loopingEndAt optional exclusive end point for looping.
@@ -1626,9 +1705,29 @@ private:
   void pauseEngineScheduler();
   /// Apply a pause/unpause to [handle] and post the matching device
   /// lifecycle request. [isUserAction] is false for automatic buffering
-  /// pauses, which must not flip the user-paused flag.
+  /// pauses (see setPause()).
   void applyPauseState(unsigned int handle, bool pause, bool isUserAction,
                        double fadeTime = 0);
+  /// Runs [change], which pauses or resumes [handle], a voice or a group, now
+  /// or later, then [record](voice, sound) for the ActiveHandle of each of
+  /// the voices. The two are one for the buffering checks of the streams,
+  /// which read both the pause and its record. A voice that is not of a
+  /// stream has no record that matters: outside of a group it gets none.
+  template <typename Change, typename Record>
+  void changePause(SoLoud::handle handle, Change change, Record record);
+  /// The user decides over the pause of [voice], of [sound], from now on:
+  /// not a wait for data, nor a pause set with schedulePause() before.
+  static void takeOverPause(ActiveHandle &voice, ActiveSound &sound);
+  /// Writes the voices of the group [handle] in [voices], or [handle] itself
+  /// when it is not a group, and returns how many they are.
+  unsigned int voicesOf(SoLoud::handle handle,
+                        SoLoud::handle (&voices)[VOICE_COUNT]);
+  /// To be called once [handle], a voice or a group, may have been turned
+  /// backwards, or is scratched. A voice of a buffer stream that has paused
+  /// to wait for data needs none to play what it has played already: it goes
+  /// on now, instead of with the next delivery (see
+  /// BufferStream::checkBuffering()).
+  void resumeReversed(SoLoud::handle handle);
   PlayerErrors performAudioDeviceStart();
   PlayerErrors performAudioDeviceStop(bool explicitRequest);
 

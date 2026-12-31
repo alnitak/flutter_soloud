@@ -23,6 +23,7 @@ set (TARGET_HEADERS
 	${HEADER_PATH}/soloud_bus.h
 	${HEADER_PATH}/soloud_checkpoint.h
 	${HEADER_PATH}/soloud_dcremovalfilter.h
+	${HEADER_PATH}/soloud_disc.h
 	${HEADER_PATH}/soloud_duckfilter.h
 	${HEADER_PATH}/soloud_echofilter.h
 	${HEADER_PATH}/soloud_eqfilter.h
@@ -71,9 +72,11 @@ set (CORE_SOURCES
 	${CORE_PATH}/soloud_core_filterops.cpp
 	${CORE_PATH}/soloud_core_getters.cpp
 	${CORE_PATH}/soloud_core_looping.cpp
+	${CORE_PATH}/soloud_core_scratch.cpp
 	${CORE_PATH}/soloud_core_setters.cpp
 	${CORE_PATH}/soloud_core_voicegroup.cpp
 	${CORE_PATH}/soloud_core_voiceops.cpp
+	${CORE_PATH}/soloud_disc.cpp
 	${CORE_PATH}/soloud_fader.cpp
 	${CORE_PATH}/soloud_fft.cpp
 	${CORE_PATH}/soloud_fft_lut.cpp

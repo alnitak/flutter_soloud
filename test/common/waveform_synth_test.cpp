@@ -287,10 +287,16 @@ void testSettersWhileTheWaveformPlays() {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     EXPECT(getPosition(handle) > startedAt, "the device should render the waveform");
 
-    const auto deadline =
-        std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+    // For 1.5 s, or until there are enough of them: a sleep this short lasts
+    // 35 ms on some virtual machines, and a sanitizer reporting a race stalls
+    // the loop for a while.
+    constexpr unsigned int kEnough = 20;
+    const auto start = std::chrono::steady_clock::now();
+    const auto within = [start](int ms) {
+        return std::chrono::steady_clock::now() - start < std::chrono::milliseconds(ms);
+    };
     unsigned int rounds = 0;
-    while (std::chrono::steady_clock::now() < deadline) {
+    while (within(1500) || (rounds <= kEnough && within(15000))) {
         const float f = static_cast<float>(rounds % 100);
         setWaveformFreq(hash, 220.0f + f);
         setWaveformScale(hash, 0.01f * f);
@@ -301,8 +307,7 @@ void testSettersWhileTheWaveformPlays() {
         std::this_thread::sleep_for(std::chrono::microseconds(200));
     }
     std::printf("  %u rounds of parameter changes\n", rounds);
-    // A low bound: a sanitizer reporting a race stalls the loop for a while.
-    EXPECT(rounds > 20, "too few parameter changes: %u", rounds);
+    EXPECT(rounds > kEnough, "too few parameter changes: %u", rounds);
     EXPECT(getIsValidVoiceHandle(handle) != 0, "the waveform should still play");
 
     dispose();

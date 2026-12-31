@@ -39,6 +39,8 @@ namespace SoLoud
 	// ###### flutter_soloud local patch (time stretch) ######
 	class TimeStretch;
 	class MusicStretch;
+	// ###### flutter_soloud local patch (scratch) ######
+	class Disc;
 
 	class AudioCollider
 	{
@@ -202,12 +204,12 @@ namespace SoLoud
 		// what it still held. Soloud::pauseStarvedVoice_internal() counts
 		// them, as they play after the start of the block.
 		unsigned int mStretchDrained;
-		// The seconds the music algorithm's stretch moves the position by
-		// for the block in the resampler, not added yet
-		// (TimeStretch::takePositionShift()): the mixer adds them to
+		// The seconds the time stretch moves the position by for the block
+		// in the resampler, not added yet (TimeStretch::takePositionShift(),
+		// TimeStretch::recountShift()): the mixer adds them to
 		// mStreamPosition as the resampler plays the block, so that the
-		// position moves by what each frame played makes heard. 0 without
-		// the music algorithm.
+		// position moves by what each frame played makes heard. 0 without a
+		// time stretch.
 		double mHeardShift;
 		// Whether the source has set mStreamPosition in a read of this pass
 		// of the mixer (Soloud::readVoiceSamples_internal()): a later read
@@ -225,6 +227,15 @@ namespace SoLoud
 		// and off the next passes, by no more than the mixer moves the
 		// position on in each. 0 for a voice mixed directly.
 		double mHeardCarry;
+		// ###### flutter_soloud local patch (position in a loop) ######
+		// How many times the source has gone from frame mWrapFrom, the end
+		// of its loop region, to mWrapTo, the start of it, and that is not
+		// heard yet: the mixer reads it a block at a time, ahead. The
+		// position follows what is heard, so it still has to wrap as many
+		// times (Soloud::wrapPosition_internal()).
+		unsigned int mWraps;
+		uint64_t mWrapFrom;
+		uint64_t mWrapTo;
 		// The blocks of its resampler the mixer has read: the stream of a
 		// bus (the blocks it mixes its voices into, of SAMPLE_GRANULARITY
 		// frames) is that many blocks long.
@@ -242,6 +253,49 @@ namespace SoLoud
 		unsigned long long mBusRunStart;
 		unsigned long long mBusRunEnd;
 		unsigned int mBusRunOf;
+		// ###### flutter_soloud local patch (reverse) ######
+		// Whether the voice plays its source backwards: getAudio() gives the
+		// frames that come before the place it is at, the nearest one first,
+		// and moves back by them. All that follows (filters, resampler,
+		// fades, pan, buses) gets a stream like any other, so the speeds
+		// above stay positive whatever the direction is. Set only for a
+		// source with canReverse(), by Soloud::turnVoice_internal() and
+		// Soloud::startReversed_internal().
+		bool mReverse;
+		// The play speed with the direction as its sign, as it is set and
+		// read from outside the mixer, and as the speed fader moves it.
+		float signedPlaySpeed() const
+		{
+			return mReverse ? -mSetRelativePlaySpeed : mSetRelativePlaySpeed;
+		}
+		// How far the position moves, in seconds, for each second mixed.
+		double positionSpeed() const
+		{
+			return mReverse ? -(double)mOverallRelativePlaySpeed : (double)mOverallRelativePlaySpeed;
+		}
+		// The slowest a voice goes while its speed fades through zero to the
+		// other direction, and the speed that 0 stands for: a voice at speed
+		// 0 would never end.
+		static constexpr float MIN_PLAY_SPEED = 0.05f;
+		// Where in the source the block in the resampler starts, and the
+		// loop region it was read with, which may have changed since (from
+		// NO_FRAME when the voice did not loop, to NO_FRAME when only the
+		// end of the source ends it): with mSrcOffset they tell the frame
+		// that is heard, which a turn starts from. mBlockFrame is NO_FRAME
+		// for a block that came through the time stretch.
+		static constexpr uint64_t NO_FRAME = ~(uint64_t)0;
+		uint64_t mBlockFrame;
+		uint64_t mBlockLoopStart;
+		uint64_t mBlockLoopEnd;
+		// ###### flutter_soloud local patch (scratch) ######
+		// What moves the voice while it is scratched, or NULL for one that
+		// never was. Made by Soloud::scratchBegin(), deleted with the voice.
+		// While it is active the resampler plays what is left of its block,
+		// whose frames the filters have been given, and reads no other: then
+		// the disc reads the source, and the position is where it is.
+		Disc *mDisc;
+		// Whether it is active.
+		bool isScratched() const;
 		// How long this stream has played, in seconds.
 		time mStreamTime;
 		// Position of this stream, in seconds.
@@ -556,6 +610,26 @@ namespace SoLoud
 		// the passes that sound play to their end, and the voice ends with
 		// the last of them. The base implementation returns NOT_IMPLEMENTED.
 		virtual result stopRepeat();
+		// ###### flutter_soloud local patch (reverse) ######
+		// Whether getAudio() follows mReverse now: only a source that keeps
+		// all its frames in memory can be read backwards (Wav, a preserved
+		// BufferStream), and not while it repeats (see setRepeat).
+		virtual bool canReverse() { return false; }
+		// The frames of such a source: where a voice that plays backwards
+		// starts. Called under the audio mutex.
+		virtual uint64_t sourceFrames() { return 0; }
+		// ###### flutter_soloud local patch (scratch) ######
+		// Copies aCount frames of such a source from aFirst on, wherever the
+		// voice is, to aBuffer (a channel every aStride floats). Returns how
+		// many there were. Called under the audio mutex.
+		virtual unsigned int readFrames(uint64_t aFirst, float *aBuffer, unsigned int aCount, unsigned int aStride)
+		{
+			(void)aFirst;
+			(void)aBuffer;
+			(void)aCount;
+			(void)aStride;
+			return 0;
+		}
 	};
 
 	class Soloud;
@@ -677,6 +751,11 @@ namespace SoLoud
 		// SO_NO_ERROR, NOT_IMPLEMENTED for a source that cannot repeat, or
 		// INVALID_PARAMETER for a period this source cannot keep.
 		virtual result checkRepeat(time aEvery, float aSpeed);
+		// ###### flutter_soloud local patch (reverse) ######
+		// Whether an instance of this source can start backwards from its
+		// end (see AudioSourceInstance::canReverse): SO_NO_ERROR, or
+		// NOT_IMPLEMENTED for a source that does not hold all its frames.
+		virtual result checkReverse();
 		// Stop all instances of this audio source
 		void stop();
 	};

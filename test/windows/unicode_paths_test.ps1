@@ -14,9 +14,10 @@
 #   -Strict  known src/ bugs fail the run.
 # A plain (unprefixed) long path is reported, not required: it works only in
 # a long-path-aware process with LongPathsEnabled set.
-# Verification: NOT VERIFIED ON WINDOWS. Cross-compiled with mingw-w64 and run
-# under Wine (test/docker/windows_native.sh), whose path handling is more
-# lenient than Windows' (no MAX_PATH limit).
+# Verification: Windows 11 ARM64 (a virtual machine), MSVC 19.44. Also
+# cross-compiled with mingw-w64 and run under Wine
+# (test/docker/windows_native.sh), whose path handling is more lenient than
+# Windows' (no MAX_PATH limit).
 
 param([switch]$Asan, [switch]$Strict)
 $ErrorActionPreference = 'Stop'

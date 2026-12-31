@@ -147,7 +147,9 @@ echo "fuzzing for $SECONDS_BOX s (corpus $WORK/corpus)"
 # about once in three 30 s runs, also with an empty target). It then saves
 # the unit it holds, which is empty and was not run by the target. That unit
 # is dropped and fuzzing goes on for the rest of the time box. Crashes of the
-# target happen in the jobs, and are still saved and reported.
+# target happen in the jobs, and are still saved and reported: the process id
+# in the report tells the driver from them, also where there is no
+# llvm-symbolizer to name the function.
 : > "$WORK/fuzz.log"
 DEADLINE=$(( $(date +%s) + SECONDS_BOX ))
 DRIVER_CRASHES=0
@@ -158,12 +160,13 @@ while :; do
     "$FUZZER" -fork=2 -ignore_crashes=1 -ignore_timeouts=1 -ignore_ooms=1 \
         -max_total_time="$LEFT" -max_len=70000 -timeout=25 -rss_limit_mb=4096 \
         -detect_leaks=0 -print_final_stats=1 \
-        -artifact_prefix="$WORK/artifacts/" "$WORK/corpus" > "$WORK/fuzz_run.log" 2>&1
+        -artifact_prefix="$WORK/artifacts/" "$WORK/corpus" > "$WORK/fuzz_run.log" 2>&1 &
+    DRIVER=$!
+    wait $DRIVER
     STATUS=$?
     set -e
     cat "$WORK/fuzz_run.log" >> "$WORK/fuzz.log"
-    if [ $STATUS -ne 0 ] &&
-        grep -qE "^SUMMARY: AddressSanitizer: [A-Za-z-]+ fuzzer\.o in fuzzer::" "$WORK/fuzz_run.log"; then
+    if [ $STATUS -ne 0 ] && grep -qE "^==$DRIVER== ?ERROR: " "$WORK/fuzz_run.log"; then
         UNIT="$(sed -n 's/.*Test unit written to //p' "$WORK/fuzz_run.log" | tail -1)"
         if [ -n "$UNIT" ] && [ -f "$UNIT" ] && [ ! -s "$UNIT" ]; then
             rm -f "$UNIT"

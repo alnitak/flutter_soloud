@@ -690,7 +690,9 @@ extern "C"
   FFI_PLUGIN_EXPORT int getPause(unsigned int handle);
 
   /// Set a sound's relative play speed.
-  /// A speed below 0.05, 0 and negative values included, is raised to 0.05.
+  /// A negative speed plays the sound backwards from where it is, at that
+  /// speed. A speed slower than 0.05 in either direction is raised to 0.05,
+  /// and 0 is 0.05 in the direction the sound has.
   /// Change the relative play speed of a sample. This changes the effective
   /// sample rate while leaving the base sample rate alone.
   ///
@@ -699,16 +701,74 @@ extern "C"
   /// memory and more processing power. Playing at a slower sample rate
   /// is cheaper.
   ///
-  /// [handle] the sound handle
+  /// [handle] the sound handle; a voice group applies it to each sound.
   /// [speed] the new speed
-  FFI_PLUGIN_EXPORT void setRelativePlaySpeed(unsigned int handle,
-                                              float speed);
+  /// Returns noError; invalidParameter for a speed that is not finite;
+  /// soundHandleNotFound for an invalid handle; notImplemented, and leaves
+  /// the sound as it is, for a negative speed on a sound that cannot play
+  /// backwards: it is not held decoded in memory (a disk stream, a buffer
+  /// stream that is not preserved, a waveform, a bus), it repeats, or it
+  /// keeps its pitch. In a group the sounds that can do it do.
+  FFI_PLUGIN_EXPORT enum PlayerErrors setRelativePlaySpeed(unsigned int handle,
+                                                           float speed);
+
+  /// Play a sound backwards, or forwards again, from where it is and at the
+  /// speed it has: setRelativePlaySpeed with the sign of the direction. As
+  /// that, it ends a fade of the speed.
+  ///
+  /// [handle] the sound handle; a voice group applies it to each sound.
+  /// [reverse] whether the sound plays backwards.
+  /// Returns as setRelativePlaySpeed.
+  FFI_PLUGIN_EXPORT enum PlayerErrors setReverse(unsigned int handle,
+                                                 bool reverse);
+
+  /// Put a finger on a sound, as on a record that plays: the sound stops, in
+  /// silence, and then goes where scratchTo says, forwards and backwards, until
+  /// scratchEnd.
+  ///
+  /// [handle] the sound handle; a voice group applies it to each sound.
+  /// [position] gets the place, in seconds, where the finger stops the sound:
+  /// the positions given to scratchTo count from there. 0 when it stops none.
+  /// Must not be null.
+  /// Returns noError; nullPointer; soundHandleNotFound for an invalid handle;
+  /// notImplemented, and leaves the sound as it is, for one that cannot play
+  /// backwards (see setRelativePlaySpeed); outOfMemory. In a group the sounds
+  /// that can do it do.
+  FFI_PLUGIN_EXPORT enum PlayerErrors scratchBegin(unsigned int handle,
+                                                   double *position);
+
+  /// Say where the finger on a sound is (see scratchBegin). Does nothing to a
+  /// sound that has none on it.
+  ///
+  /// [handle] the sound handle; a voice group applies it to each sound.
+  /// [position] in seconds of the sound: where scratchBegin said, plus what the
+  /// finger has moved since. Of a sound that loops it goes on past the end of
+  /// the loop region, and below its start.
+  /// [timeStamp] when the finger was there, in seconds of any clock that all
+  /// the calls share, or NaN when it is not known.
+  /// Returns noError; soundHandleNotFound for an invalid handle;
+  /// invalidParameter for a value that is not finite.
+  FFI_PLUGIN_EXPORT enum PlayerErrors scratchTo(unsigned int handle,
+                                                double position,
+                                                double timeStamp);
+
+  /// Take the finger off a sound (see scratchBegin): the sound goes from the
+  /// speed it was moved at back to its own. Does nothing to a sound that has
+  /// none on it.
+  ///
+  /// [handle] the sound handle; a voice group applies it to each sound.
+  /// [inertia] the seconds the sound takes to change its speed by 1. With 0 it
+  /// has its own at once.
+  /// Returns noError; soundHandleNotFound for an invalid handle;
+  /// invalidParameter for an inertia that is negative or not finite.
+  FFI_PLUGIN_EXPORT enum PlayerErrors scratchEnd(unsigned int handle,
+                                                 double inertia);
 
   /// Get a sound's relative play speed.
   /// If an invalid handle is given to getRelativePlaySpeed, it will return 1.
   ///
   /// [handle] the sound handle
-  /// Return the current play speed.
+  /// Return the current play speed: negative when the sound plays backwards.
   FFI_PLUGIN_EXPORT float getRelativePlaySpeed(unsigned int handle);
 
   /// Makes the relative play speed of a sound change only its duration, and
@@ -758,7 +818,12 @@ extern "C"
   /// from (-1 = inactive).
   /// [loopingEndOffsetAt] Optional exact frame offset to loop before
   /// (-1 = inactive).
-  /// [scale] relative playback speed multiplier (1.0f = normal speed).
+  /// [scale] relative playback speed multiplier (1.0f = normal speed), as in
+  /// setRelativePlaySpeed. Negative, the sound plays backwards from its end,
+  /// or from the end of its loop region; notImplemented, with no sound
+  /// started, for one that cannot: also for a buffer stream that still
+  /// receives data, and together with [playRepeating] or with the pitch kept.
+  /// 0 is the slowest speed, forwards. The same in every play.
   /// [handle] pointer to the handle for this new sound
   /// Return the error if any and a new [handle] of this sound
   FFI_PLUGIN_EXPORT enum PlayerErrors play(
@@ -1380,7 +1445,9 @@ extern "C"
                                               float time);
 
   /// Smoothly change a channel's relative play speed over specified time.
-  /// A [to] below 0.05, 0 and negative values included, is raised to 0.05.
+  /// The speeds, and what it returns, are those of setRelativePlaySpeed. A
+  /// fade between the two directions slows the sound down to 0.05, turns it
+  /// and speeds it up again.
   FFI_PLUGIN_EXPORT enum PlayerErrors
   fadeRelativePlaySpeed(unsigned int handle, float to, float time);
 
@@ -1413,8 +1480,9 @@ extern "C"
   oscillatePan(unsigned int handle, float from, float to, float time);
 
   /// Set fader to oscillate the relative play speed at specified frequency.
-  /// A [from] or [to] below 0.05, 0 and negative values included, is raised
-  /// to 0.05.
+  /// The speeds, and what it returns, are those of setRelativePlaySpeed; an
+  /// end at 0 is 0.05 in the direction of the other one. Between the two
+  /// directions the sound turns at 0.05, as in fadeRelativePlaySpeed.
   FFI_PLUGIN_EXPORT enum PlayerErrors
   oscillateRelativePlaySpeed(unsigned int handle, float from, float to,
                              float time);

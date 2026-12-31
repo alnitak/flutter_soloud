@@ -61,6 +61,11 @@ namespace SoLoud
 		// ###### flutter_soloud local patch (repeating voice) ######
 		virtual result setRepeat(time aEvery);
 		virtual result stopRepeat();
+		// ###### flutter_soloud local patch (reverse) ######
+		virtual bool canReverse();
+		virtual uint64_t sourceFrames();
+		// ###### flutter_soloud local patch (scratch) ######
+		virtual unsigned int readFrames(uint64_t aFirst, float *aBuffer, unsigned int aCount, unsigned int aStride);
 	};
 
 	class Wav : public AudioSource
@@ -90,6 +95,8 @@ namespace SoLoud
 		time getLength();
 		// ###### flutter_soloud local patch (repeating voice) ######
 		virtual result checkRepeat(time aEvery, float aSpeed);
+		// ###### flutter_soloud local patch (reverse) ######
+		virtual result checkReverse();
 	};
 };
 

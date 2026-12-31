@@ -37,13 +37,21 @@ namespace SoLoud
 	{
 		SOLOUD_ASSERT(aVoice < VOICE_COUNT);
 		SOLOUD_ASSERT(mInsideAudioThreadMutex);
-		if (aSpeed <= 0.0f)
-		{
-			return INVALID_PARAMETER;
-		}
-
 		if (mVoice[aVoice])
 		{
+			// ###### flutter_soloud local patch (reverse) ######
+			// The sign is the direction, and turns the voice when it is not
+			// the one it has. The speed itself stays above 0.
+			const result speedCheck = checkSpeed_internal(aVoice, aSpeed, mVoice[aVoice]->mReverse);
+			if (speedCheck != SO_NO_ERROR)
+				return speedCheck;
+			if ((aSpeed < 0) != mVoice[aVoice]->mReverse)
+			{
+				const result turned = turnVoice_internal(aVoice);
+				if (turned != SO_NO_ERROR)
+					return turned;
+			}
+			aSpeed = fabsf(aSpeed);
 			// ###### flutter_soloud local patch (time stretch) ######
 			// What the time stretch has given and the resampler has not
 			// played yet was counted at the old speed: the mixer counts it
@@ -58,6 +66,18 @@ namespace SoLoud
 		}
 
 		return 0;
+	}
+
+	// ###### flutter_soloud local patch (reverse) ######
+	result Soloud::checkSpeed_internal(unsigned int aVoice, float &aSpeed, bool aBackwards) const
+	{
+		if (aSpeed == 0)
+			aSpeed = aBackwards ? -AudioSourceInstance::MIN_PLAY_SPEED : AudioSourceInstance::MIN_PLAY_SPEED;
+		if (aSpeed > 0)
+			return SO_NO_ERROR;
+		if (!(aSpeed < 0)) // NaN
+			return INVALID_PARAMETER;
+		return canReverse_internal(aVoice) ? SO_NO_ERROR : NOT_IMPLEMENTED;
 	}
 
 	void Soloud::setVoicePause_internal(unsigned int aVoice, int aPause)
@@ -219,8 +239,8 @@ namespace SoLoud
 					}
 					return;
 				}
-				// No room to keep it: it ends like any voice, and the start
-				// is not placed again.
+				// Not expected, as a place is kept for it: it ends like any
+				// voice, and the start is not placed again.
 				mRemixHeldSlot = VOICE_COUNT;
 			}
 		}

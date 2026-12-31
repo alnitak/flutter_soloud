@@ -14,11 +14,12 @@
 # vswhere and imports vcvarsall.bat's environment for the host architecture
 # (x64 or arm64). Sources are compiled one by one into uniquely named objects
 # (several sources share a base name), C files as C, the rest as C++17, with
-# the plugin's MSVC flags (hook/build.dart): /O2 /Zc:inline /EHsc, NOMINMAX,
-# _CRT_SECURE_NO_WARNINGS, and the DLL runtime (/MD).
+# the plugin's MSVC flags (hook/build.dart): /O2 /Zc:inline /fp:precise
+# /fp:contract /EHsc, NOMINMAX, _CRT_SECURE_NO_WARNINGS, and the DLL runtime
+# (/MD).
 #
 # Platform: Windows, Windows PowerShell 5.1 or PowerShell 7.
-# Verification: NOT YET VERIFIED ON WINDOWS (written on macOS, no Windows host).
+# Verification: Windows 11 ARM64 (a virtual machine), MSVC 19.44.
 
 Set-StrictMode -Version 2.0
 
@@ -58,6 +59,26 @@ function Initialize-Msvc {
     return [bool](Get-Command cl.exe -ErrorAction SilentlyContinue)
 }
 
+# Whether cl.exe has AddressSanitizer for the architecture it compiles for.
+# Where it has none, as for ARM64 in Visual Studio 2022, it only warns that it
+# ignores the option, and the tests would run without it. (Building them for
+# x64 is no way out on such a machine: under its emulation even an empty
+# program crashes in the start-up of AddressSanitizer.)
+function Test-MsvcAsan {
+    # Not 'Stop', which would take the warning, on stderr, for an error.
+    $ErrorActionPreference = 'Continue'
+    $dir = Join-Path ([IO.Path]::GetTempPath()) ('soloud_asan_' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    try {
+        $src = Join-Path $dir 'empty.cpp'
+        'int main() { return 0; }' | Set-Content -Encoding ASCII $src
+        $out = & cl.exe /nologo /c /MD /fsanitize=address "/Fo$(Join-Path $dir 'empty.obj')" $src 2>&1
+        return ($LASTEXITCODE -eq 0) -and -not ("$out" -match 'D9002')
+    } finally {
+        Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
+    }
+}
+
 # Expands wildcards in repo-relative source paths, in a stable order.
 function Expand-Sources([string[]]$Sources) {
     $result = New-Object System.Collections.Generic.List[string]
@@ -88,11 +109,12 @@ function Invoke-NativeBuild {
         [switch]$Dll,
         [switch]$Asan
     )
+    if ($Asan -and -not (Test-MsvcAsan)) { Skip 'this compiler has no AddressSanitizer for this architecture' }
     $objDir = Join-Path ([IO.Path]::GetTempPath()) ('soloud_obj_' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $objDir | Out-Null
     try {
         # Default /MD: the DLL runtime, as CMake uses.
-        $flags = @('/nologo', '/c', "/$Runtime", '/EHsc', '/utf-8', '/W3', '/Zc:inline', '/DNOMINMAX', '/D_CRT_SECURE_NO_WARNINGS')
+        $flags = @('/nologo', '/c', "/$Runtime", '/EHsc', '/utf-8', '/W3', '/Zc:inline', '/fp:precise', '/fp:contract', '/DNOMINMAX', '/D_CRT_SECURE_NO_WARNINGS')
         if ($Asan) { $flags += @('/fsanitize=address', '/Zi', '/Od') } else { $flags += @('/O2') }
         # The compiler's PDB (/Zi), which cl would otherwise write as vc140.pdb
         # in the current directory, usually the repository. The linker reads it
@@ -113,7 +135,9 @@ function Invoke-NativeBuild {
             $obj = Join-Path $objDir ('{0:D3}_{1}.obj' -f $index, [IO.Path]::GetFileNameWithoutExtension($src))
             $index++
             $isC = [IO.Path]::GetExtension($src) -eq '.c'
-            $langFlags = if ($isC) { @('/TC') } else { @('/TP', '/std:c++17') + $CxxFlags }
+            # @() around the if: it returns an array of one string as a string,
+            # which @langFlags would pass one character at a time.
+            $langFlags = @(if ($isC) { '/TC' } else { @('/TP', '/std:c++17') + $CxxFlags })
             & cl.exe @flags @langFlags "/Fo$obj" $src | Where-Object { $_ -notmatch '^\S+\.(c|cpp)$' }
             if ($LASTEXITCODE -ne 0) { throw "compile failed: $src" }
             $objects.Add($obj)

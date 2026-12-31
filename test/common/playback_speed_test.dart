@@ -86,8 +86,8 @@ void main() {
   // Each play of SoLoud and of a Bus, without the render-ahead ring and with
   // it, where a play that starts now goes through playScheduled.
   for (final ring in [false, true]) {
-    test('every play gives a scale below 0.05, 0 and negative ones '
-        'included, the speed that setRelativePlaySpeed gives it'
+    test('every play gives a scale slower than 0.05, 0 included, or a '
+        'negative one, the speed that setRelativePlaySpeed gives it'
         '${ring ? ', with the render-ahead ring' : ''}', () async {
       if (ring) {
         SoLoud.instance.deinit();
@@ -98,7 +98,12 @@ void main() {
       final bus = SoLoud.instance.createMixingBus(name: 'scale');
       addTearDown(bus.dispose);
       bus.playOnEngine();
-      for (final scale in [0.01, 0.0, -1.0]) {
+      for (final (scale, speed) in [
+        (0.01, 0.05),
+        (0.0, 0.05),
+        (-0.01, -0.05),
+        (-1.0, -1.0),
+      ]) {
         final reference = SoLoud.instance.play(sound, paused: true);
         SoLoud.instance.setRelativePlaySpeed(reference, scale);
         final want = SoLoud.instance.getRelativePlaySpeed(reference);
@@ -162,7 +167,7 @@ void main() {
         );
         expect(
           want,
-          closeTo(0.05, 1e-3),
+          closeTo(speed, 1e-3),
           reason: 'setRelativePlaySpeed($scale)',
         );
         expect(
@@ -179,7 +184,7 @@ void main() {
     });
 
     test('fadeRelativePlaySpeed and oscillateRelativePlaySpeed raise a speed '
-        'below 0.05, 0 and negative ones included, to 0.05'
+        'slower than 0.05, 0 included, to 0.05'
         '${ring ? ', with the render-ahead ring' : ''}', () async {
       if (ring) {
         SoLoud.instance.deinit();
@@ -189,7 +194,7 @@ void main() {
       final sound = await loadSine(duration: const Duration(seconds: 2));
       SoundHandle play() => SoLoud.instance.play(sound, looping: true);
       double speedOf(SoundHandle h) => SoLoud.instance.getRelativePlaySpeed(h);
-      const speeds = [0.01, 0.0, -1.0];
+      const speeds = [0.01, 0.0];
 
       // At once: a fade of no time, and an oscillation whose ends are both
       // below 0.05.

@@ -153,6 +153,7 @@ namespace SoLoud
 		mBackendCleanupFunc = NULL;
 		mBackendPauseFunc = NULL;
 		mBackendResumeFunc = NULL;
+		mBackendClockFunc = NULL;
 		mChannels = 2;		
 		mStreamTime = 0;
 		mDevicePeriodFrames = 0;
@@ -176,9 +177,6 @@ namespace SoLoud
 		mRemixHeldSlot = VOICE_COUNT;
 		mRemixHeldPlayIndex = 0;
 		mRetiredVoiceCount = 0;
-		mClockedAnchorTime = 0;
-		mClockedAnchorSample = -1;
-		mClockedLastTime = 0;
 		mAudioSourceID = 1;
 		mBackendString = 0;
 		mBackendID = 0;
@@ -287,6 +285,7 @@ namespace SoLoud
 		if (mBackendCleanupFunc)
 			mBackendCleanupFunc(this);
 		mBackendCleanupFunc = 0;
+		mBackendClockFunc = NULL;
 		// ###### flutter_soloud local patch (mix checkpoints) ######
 		// Free the checkpoint pool with the rest of the engine state. The
 		// ring itself is released on the next postinit (AlignedFloatBuffer
@@ -340,9 +339,7 @@ namespace SoLoud
 		deinit();
 
 		// Invalidate the playClocked anchor on (re)init.
-		mClockedAnchorTime = 0;
-		mClockedAnchorSample = -1;
-		mClockedLastTime = 0;
+		mClockedAnchor = ClockedAnchor();
 
 		mAudioThreadMutex = Thread::createMutex();
 		struct InitFailGuard
@@ -874,7 +871,11 @@ namespace SoLoud
 				mRenderAheadFrames + aBufferSize + 4 * mDevicePeriodFrames;
 			mRenderRing.init(capacity, aChannels);
 			mRenderRingTimeOrigin.store(mStreamTime, std::memory_order_release);
-			mRenderRingStaging.init(aBufferSize * aChannels);
+			// ###### flutter_soloud local patch (retroactive start) ######
+			// Room for all that a re-mix can mix, from the checkpoint before
+			// the playhead to the write head.
+			mRenderRingStaging.init(aBufferSize * aChannels *
+				((mRenderAheadFrames + aBufferSize - 1) / aBufferSize + 2));
 			mPostRingScratch.init(mScratchSize * MAX_CHANNELS);
 			// ###### flutter_soloud local patch (filter fade) ######
 			mPostRingFilterFadeScratch.init(mScratchSize * MAX_CHANNELS);
@@ -3203,7 +3204,13 @@ namespace SoLoud
 					}
 				}
 
+				// ###### flutter_soloud local patch (scratch) ######
+				// Moved by its disc: the resampler only plays what is left of
+				// its block.
+				const bool scratched = voice->isScratched();
+
 				if ((voice->mFlags & AudioSourceInstance::REALTIME_DIRECT) &&
+					!scratched &&
 					!(voice->mFlags & AudioSourceInstance::LOOPING) &&
 					step_fixed == FIXPOINT_FRAC_MUL &&
 					voice->mLeftoverSamples == 0 &&
@@ -3257,6 +3264,9 @@ namespace SoLoud
 
 				while (step_fixed != 0 && outofs < samplesToProduce)
 				{
+					// ###### flutter_soloud local patch (scratch) ######
+					if (scratched && voice->mLeftoverSamples == 0)
+						break;
 					if (voice->mLeftoverSamples == 0)
 					{
 						// Swap resample buffers (ping-pong)
@@ -3270,6 +3280,8 @@ namespace SoLoud
 						}
 						// ###### flutter_soloud local patch (time stretch) ######
 						voice->mBlocksRead++;
+						// ###### flutter_soloud local patch (reverse) ######
+						markBlock_internal(voice);
 
 						// Get a block of source data
 
@@ -3463,6 +3475,13 @@ namespace SoLoud
 					spendHeardShift(voice, offsetBefore);
 				}
 				
+				// ###### flutter_soloud local patch (scratch) ######
+				if (scratched && outofs < samplesToProduce)
+				{
+					mixDisc_internal(voice, aScratch + outofs, samplesToProduce - outofs, aBufferSize, aSamplerate);
+					outofs = samplesToProduce;
+				}
+
 				// If the resampler loop exited early (e.g. no resample buffer),
 				// zero the unwritten region of aScratch so panAndExpand never
 				// mixes stale scratch memory.
@@ -3503,8 +3522,11 @@ namespace SoLoud
 					voice->mStopSamplesLeft = -1;
 					// ###### flutter_soloud local patch (position of an ended voice) ######
 					// It has advanced by the whole block: back to the stop.
-					voice->mStreamPosition -= (time)(aSamplesToRead - samplesToProduce) /
-						(time)aSamplerate * (time)voice->mOverallRelativePlaySpeed;
+					// ###### flutter_soloud local patch (scratch) ######
+					// Not the one of a voice moved by its disc.
+					if (!scratched)
+						voice->mStreamPosition -= (time)(aSamplesToRead - samplesToProduce) /
+							(time)aSamplerate * voice->positionSpeed();
 					stopVoice_internal(mActiveVoice[i]);
 				}
 				// ###### flutter_soloud local patch (voice tail) ######
@@ -3520,7 +3542,9 @@ namespace SoLoud
 				// after that is output.
 				// ###### flutter_soloud local patch (filter tail) ######
 				// And after what the filters of the voice still hold.
-				else if (!(voice->mFlags & (AudioSourceInstance::LOOPING | AudioSourceInstance::DISABLE_AUTOSTOP)) && voice->hasEnded())
+				// ###### flutter_soloud local patch (scratch) ######
+				// A record under a finger does not end, wherever it is.
+				else if (!scratched && !(voice->mFlags & (AudioSourceInstance::LOOPING | AudioSourceInstance::DISABLE_AUTOSTOP)) && voice->hasEnded())
 				{
 					endVoice_internal(mActiveVoice[i], voice->mSourceDrained &&
 						!(firstEmptyRead && aResampler == RESAMPLER_CATMULLROM &&
@@ -3541,6 +3565,8 @@ namespace SoLoud
 				// ###### flutter_soloud local patch (voice tail) ######
 				// As in the audible branch.
 				bool firstEmptyRead = voice->mSourceDrained;
+				// ###### flutter_soloud local patch (scratch) ######
+				const bool scratched = voice->isScratched();
 
 				if (voice->mDelaySamples)
 				{
@@ -3569,8 +3595,9 @@ namespace SoLoud
 					{
 						// ###### flutter_soloud local patch (position of an ended voice) ######
 						// As in the audible branch.
-						voice->mStreamPosition -= (time)((long long)aSamplesToRead - voice->mStopSamplesLeft) /
-							(time)aSamplerate * (time)voice->mOverallRelativePlaySpeed;
+						if (!scratched)
+							voice->mStreamPosition -= (time)((long long)aSamplesToRead - voice->mStopSamplesLeft) /
+								(time)aSamplerate * voice->positionSpeed();
 						voice->mStopSamplesLeft = -1;
 						stopVoice_internal(mActiveVoice[i]);
 						continue;
@@ -3580,6 +3607,9 @@ namespace SoLoud
 
 				while (step_fixed != 0 && outofs < aSamplesToRead)
 				{
+					// ###### flutter_soloud local patch (scratch) ######
+					if (scratched && voice->mLeftoverSamples == 0)
+						break;
 					if (voice->mLeftoverSamples == 0)
 					{
 						// Swap resample buffers (ping-pong)
@@ -3593,6 +3623,8 @@ namespace SoLoud
 						}
 						// ###### flutter_soloud local patch (time stretch) ######
 						voice->mBlocksRead++;
+						// ###### flutter_soloud local patch (reverse) ######
+						markBlock_internal(voice);
 
 						// Get a block of source data
 
@@ -3690,10 +3722,15 @@ namespace SoLoud
 					spendHeardShift(voice, offsetBefore);
 				}
 
+				// ###### flutter_soloud local patch (scratch) ######
+				// It moves as if it were heard.
+				if (scratched && outofs < aSamplesToRead)
+					mixDisc_internal(voice, NULL, aSamplesToRead - outofs, aBufferSize, aSamplerate);
+
 				// clear voice if the sound is over
 				// ###### flutter_soloud local patch (voice tail) ######
 				// Once a read after the end came back empty, as above.
-				if (!(voice->mFlags & (AudioSourceInstance::LOOPING | AudioSourceInstance::DISABLE_AUTOSTOP)) && voice->hasEnded() && voice->mSourceDrained &&
+				if (!scratched && !(voice->mFlags & (AudioSourceInstance::LOOPING | AudioSourceInstance::DISABLE_AUTOSTOP)) && voice->hasEnded() && voice->mSourceDrained &&
 					!(firstEmptyRead && aResampler == RESAMPLER_CATMULLROM &&
 					  (unsigned long long)voice->mSrcOffset < (unsigned long long)FIXPOINT_FRAC_MUL + (unsigned int)step_fixed))
 				{
@@ -3739,6 +3776,58 @@ namespace SoLoud
 			for (k = SAMPLE_GRANULARITY - 3; k < SAMPLE_GRANULARITY; k++)
 				block[k] = frame;
 		}
+	}
+
+	// ###### flutter_soloud local patch (reverse) ######
+	unsigned int Soloud::resamplerLookBack_internal(const AudioSourceInstance *aVoice) const
+	{
+		unsigned int resampler = mResampler;
+		if (aVoice->mBusHandle != 0)
+		{
+			const int ch = getVoiceFromHandle_internal(aVoice->mBusHandle);
+			if (ch >= 0 && mVoice[ch] != NULL && mVoice[ch]->mIsBus)
+				resampler = static_cast<const BusInstance *>(mVoice[ch])->mParent->mResampler;
+		}
+		return resampler == RESAMPLER_POINT ? 0 : resampler == RESAMPLER_CATMULLROM ? 3 : 1;
+	}
+
+	// ###### flutter_soloud local patch (reverse) ######
+	// The resamplers interpolate symmetrically: among the same frames in the
+	// other order, the point as far from the other side of them gives the
+	// same value. So the first sample after a turn is the one that would have
+	// come next, and the sound goes back from there without a step, however
+	// slow it plays.
+	void Soloud::turnResampleBlock_internal(AudioSourceInstance *aVoice, uint64_t &aFrom, unsigned int &aCount, double &aRest)
+	{
+		const unsigned int blockEnd = (unsigned int)SAMPLE_GRANULARITY * FIXPOINT_FRAC_MUL;
+		unsigned int offset = aVoice->mSrcOffset;
+		if (aVoice->mLeftoverSamples != 0 && aVoice->mResampleData[0] != NULL)
+		{
+			aFrom = aVoice->mBlockFrame;
+		}
+		else
+		{
+			// Between two blocks: where the next one starts, and how far into
+			// it the resampler will be (see mixBus_internal()).
+			aFrom = aVoice->mSourceSamplePosition;
+			offset = offset < blockEnd ? 0 : offset - blockEnd;
+		}
+		const unsigned int part = offset & FIXPOINT_FRAC_MASK;
+		const unsigned int rest = part != 0 ? FIXPOINT_FRAC_MUL - part : 0;
+		aCount = (offset >> FIXPOINT_FRAC_BITS) + (part != 0 ? 1 : 0);
+		aRest = (double)rest / (double)FIXPOINT_FRAC_MUL;
+		aVoice->mLeftoverSamples = 0;
+		// A voice that has not been mixed yet has nothing to go on from.
+		aVoice->mSrcOffset = aVoice->mBlocksRead == 0 ? 0 :
+			blockEnd + resamplerLookBack_internal(aVoice) * FIXPOINT_FRAC_MUL + rest;
+	}
+
+	// ###### flutter_soloud local patch (scratch) ######
+	void Soloud::startResampleBlock_internal(AudioSourceInstance *aVoice, double aAhead)
+	{
+		aVoice->mLeftoverSamples = 0;
+		aVoice->mSrcOffset = (unsigned int)SAMPLE_GRANULARITY * FIXPOINT_FRAC_MUL +
+			(unsigned int)floor(aAhead * FIXPOINT_FRAC_MUL + 0.5);
 	}
 
 	void Soloud::mapResampleBuffers_internal()
@@ -4065,7 +4154,18 @@ namespace SoLoud
 				// play speed.
 				if (mVoice[i]->mRelativePlaySpeedFader.mActive > 0)
 				{
-					float speed = mVoice[i]->mRelativePlaySpeedFader.get(mVoice[i]->mStreamTime);
+					Fader &fader = mVoice[i]->mRelativePlaySpeedFader;
+					float speed = fader.get(mVoice[i]->mStreamTime);
+					// ###### flutter_soloud local patch (reverse) ######
+					// On its way through zero to the other direction, the voice
+					// turns at the slowest speed instead of standing still.
+					if ((fader.mFrom < 0) != (fader.mTo < 0))
+					{
+						if (speed >= 0 && speed < AudioSourceInstance::MIN_PLAY_SPEED)
+							speed = AudioSourceInstance::MIN_PLAY_SPEED;
+						else if (speed < 0 && speed > -AudioSourceInstance::MIN_PLAY_SPEED)
+							speed = -AudioSourceInstance::MIN_PLAY_SPEED;
+					}
 					setVoiceRelativePlaySpeed_internal(i, speed);
 				}
 
@@ -4077,8 +4177,11 @@ namespace SoLoud
 				// pass at it, as after a change made between two passes, and
 				// the time stretch counts the frames it gives in the pass at
 				// it too (TimeStretch::takePositionShift()).
-				if (mVoice[i]->mDeclickAction != AudioSourceInstance::DECLICK_STARVED)
-					positionStep[i] = (double)buffertime * (double)mVoice[i]->mOverallRelativePlaySpeed;
+				// ###### flutter_soloud local patch (scratch) ######
+				// The disc sets the position itself.
+				if (mVoice[i]->mDeclickAction != AudioSourceInstance::DECLICK_STARVED &&
+					!mVoice[i]->isScratched())
+					positionStep[i] = (double)buffertime * mVoice[i]->positionSpeed();
 
 				volume[0] = mVoice[i]->mOverallVolume;
 				if (mVoice[i]->mVolumeFader.mActive > 0)
@@ -4176,6 +4279,9 @@ namespace SoLoud
 		if (mActiveVoiceDirty)
 			calcActiveVoices_internal();
 
+		// ###### flutter_soloud local patch (scratch) ######
+		waitDiscs_internal(aSamples);
+
 		// ###### flutter_soloud local patch (voice tail) ######
 		// mixBus_internal stops a voice that read its last block only once a
 		// later read comes back empty, and only voices that are mixed read.
@@ -4202,7 +4308,7 @@ namespace SoLoud
 				// virtual voice or a paused bus prevents mixBus from running,
 				// undo that shift up to clock zero. Any requested start delay
 				// after insertion still waits until the voice can play.
-				else if (mRemixing && mVoice[i] && positionStep[i] > 0 &&
+				else if (mRemixing && mVoice[i] && positionStep[i] != 0 &&
 				         mVoice[i]->mStreamTime < 0.5 / mSamplerate)
 				{
 					stepPosition(mVoice[i], positionStep[i]);
@@ -4214,6 +4320,8 @@ namespace SoLoud
 			{
 				AudioSourceInstance *voice = mVoice[i];
 				if (voice && !mixed[i] &&
+					// ###### flutter_soloud local patch (scratch) ######
+					!voice->isScratched() &&
 					!(voice->mFlags & (AudioSourceInstance::PAUSED | AudioSourceInstance::LOOPING | AudioSourceInstance::DISABLE_AUTOSTOP)) &&
 					voice->hasEnded())
 				{
@@ -4315,6 +4423,14 @@ namespace SoLoud
 			? (long long)llround(mStreamTime * (time)mSamplerate) - (long long)aSamples
 			: 0;
 		mixBus_internal(mOutputScratch.mData, aSamples, aStride, mScratch.mData, 0, (float)mSamplerate, mChannels, mResampler);
+		// ###### flutter_soloud local patch (position in a loop) ######
+		// The buses have played their blocks too: what is heard of a voice
+		// is known now.
+		for (i = 0; i < (signed)mHighestVoice; i++)
+		{
+			if (mVoice[i] && mVoice[i]->mWraps > 0)
+				wrapPosition_internal(mVoice[i]);
+		}
 
 		// When mixing into mRenderRing (or re-mixing a rolled-back window),
 		// global filters are applied post-ring at the device playhead in

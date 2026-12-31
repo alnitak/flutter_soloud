@@ -119,12 +119,14 @@ Future<OutputBuffer> testInBufferSeek() async {
   );
   await doSeek(middle, 'middle');
 
-  // Seek to a point near the right edge of the *new* red bar.
+  // Seek to a point near the right edge of the *new* red bar. That is also the
+  // end of the sound: far enough from it that the sound still plays when
+  // doSeek() reads the position, 200 ms after the seek.
   range = SoLoud.instance.getPullBufferTimeRange(source);
   strBuf.writeln(
     'reported range after middle seek: ${range.startTime} - ${range.endTime}',
   );
-  final rightEdge = range.endTime - const Duration(milliseconds: 200);
+  final rightEdge = range.endTime - const Duration(milliseconds: 600);
   if (rightEdge > range.startTime) {
     await doSeek(rightEdge, 'rightEdge');
   }

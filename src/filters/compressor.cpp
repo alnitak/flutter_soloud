@@ -4,6 +4,44 @@
 #include <algorithm>
 #include <cmath>
 
+namespace {
+
+// How many samples are worked out at a time.
+constexpr unsigned int kLanes = 4;
+constexpr unsigned int kBlock = 64;
+static_assert(kBlock % kLanes == 0, "a block holds whole groups of samples");
+
+// Replaces the aCount levels of each channel with the envelopes that follow
+// them, from aEnvelopes on, which it brings up to date. aHighest gets the
+// highest ones.
+template <unsigned int kChannels>
+inline void followLevels(float (&aLevels)[2][kBlock], unsigned int aCount,
+                         float aAttack, float aRelease, float *aEnvelopes,
+                         float *aHighest)
+{
+    float env[kChannels];
+    float highest[kChannels];
+    for (unsigned int c = 0; c < kChannels; ++c) {
+        env[c] = aEnvelopes[c];
+        highest[c] = aHighest[c];
+    }
+    for (unsigned int i = 0; i < aCount; ++i) {
+        for (unsigned int c = 0; c < kChannels; ++c) {
+            const float level = aLevels[c][i];
+            const float coef = level > env[c] ? aAttack : aRelease;
+            env[c] = coef * (env[c] - level) + level;
+            aLevels[c][i] = env[c];
+            highest[c] = std::max(highest[c], env[c]);
+        }
+    }
+    for (unsigned int c = 0; c < kChannels; ++c) {
+        aEnvelopes[c] = env[c];
+        aHighest[c] = highest[c];
+    }
+}
+
+} // namespace
+
 CompressorInstance::CompressorInstance(Compressor *aParent)
 {
     mParent = aParent;
@@ -98,36 +136,82 @@ void CompressorInstance::filter(
     const float atk = attackCoef;
     const float rel = releaseCoef;
 
-    for (unsigned int ch = 0; ch < channels; ++ch) {
-        float *channelBuf = aBuffer + (size_t)ch * (size_t)aBufferSize;
-        float env = mEnvelope[ch];
-        for (unsigned int i = 0; i < aSamples; ++i) {
-            const float s = channelBuf[i];
-            const float inputLevel = fabsf(s);
-            const float inputLevelDb =
-                kLog2ToDb * soloud_simd::fast_log2(fmaxf(inputLevel, 1e-8f));
+    using soloud_simd::f32x4;
+    // The level of the samples, in dB. A sample that is not a number is silent.
+    const auto levelsOf = [&](f32x4 samples) {
+        const f32x4 level = soloud_simd::max(
+            soloud_simd::abs(soloud_simd::zero_nan(samples)), f32x4::splat(1e-8f));
+        return soloud_simd::mul(f32x4::splat(kLog2ToDb), soloud_simd::fast_log2(level));
+    };
+    // The gain for these envelopes, in dB. Up to the knee there is no
+    // reduction, in it a parabola, above it a line that goes on from there.
+    const auto gainsFor = [&](f32x4 envelopes) {
+        const f32x4 zero = f32x4::zero();
+        const f32x4 inKnee =
+            soloud_simd::clamp(soloud_simd::sub(envelopes, f32x4::splat(kneeLo)), zero,
+                               f32x4::splat(knee));
+        const f32x4 above =
+            soloud_simd::max(soloud_simd::sub(envelopes, f32x4::splat(kneeHi)), zero);
+        const f32x4 reductionDb = soloud_simd::fma(
+            soloud_simd::mul(soloud_simd::mul(inKnee, inKnee), f32x4::splat(softKneeScale)),
+            above, f32x4::splat(slope));
+        const f32x4 reduction = soloud_simd::fast_exp2(
+            soloud_simd::mul(reductionDb, f32x4::splat(kDbToLog2)));
+        return soloud_simd::fma(f32x4::splat(dry), f32x4::splat(wetMakeup), reduction);
+    };
 
-            const float coef = (inputLevelDb > env) ? atk : rel;
-            env = coef * (env - inputLevelDb) + inputLevelDb;
-
-            float gainReductionLin = 1.0f;
-            if (env > kneeLo) {
-                float gainReductionDb;
-                if (knee > 0.0f && env < kneeHi) {
-                    const float x = env - kneeLo;
-                    gainReductionDb = (x * x) * softKneeScale;
-                } else {
-                    gainReductionDb = (env - threshold) * slope;
-                }
-                if (gainReductionDb != 0.0f) {
-                    gainReductionLin =
-                        soloud_simd::fast_exp2(gainReductionDb * kDbToLog2);
+    // Only the envelope has to go one sample at a time. The levels and the gains
+    // are worked out for four, which costs a fraction of it, and the last ones
+    // of an odd number of samples in the same way, on a copy. The envelopes of
+    // two channels go together: a processor has time for the second one while it
+    // waits for the first.
+    for (unsigned int ch = 0; ch < channels; ch += 2) {
+        const unsigned int pair = std::min(channels - ch, 2u);
+        for (unsigned int done = 0; done < aSamples; done += kBlock) {
+            const unsigned int count = std::min(kBlock, aSamples - done);
+            const unsigned int whole = count - count % kLanes;
+            // The levels, then the envelopes that follow them.
+            float levels[2][kBlock];
+            for (unsigned int c = 0; c < pair; ++c) {
+                const float *samples = aBuffer + (size_t)(ch + c) * aBufferSize + done;
+                for (unsigned int i = 0; i < whole; i += kLanes)
+                    levelsOf(f32x4::loadu(samples + i)).storeu(levels[c] + i);
+                if (whole < count) {
+                    float rest[kLanes] = {};
+                    std::copy(samples + whole, samples + count, rest);
+                    levelsOf(f32x4::loadu(rest)).storeu(levels[c] + whole);
                 }
             }
 
-            channelBuf[i] = s * (dry + wetMakeup * gainReductionLin);
+            float highest[2] = {-160.0f, -160.0f};
+            if (pair == 2)
+                followLevels<2>(levels, count, atk, rel, mEnvelope + ch, highest);
+            else
+                followLevels<1>(levels, count, atk, rel, mEnvelope + ch, highest);
+
+            for (unsigned int c = 0; c < pair; ++c) {
+                float *samples = aBuffer + (size_t)(ch + c) * aBufferSize + done;
+                // Most signals are below the threshold for a good part of the
+                // time.
+                if (highest[c] <= kneeLo) {
+                    const float gain = dry + wetMakeup;
+                    for (unsigned int i = 0; i < count; ++i)
+                        samples[i] *= gain;
+                    continue;
+                }
+                for (unsigned int i = 0; i < whole; i += kLanes)
+                    soloud_simd::mul(f32x4::loadu(samples + i),
+                                     gainsFor(f32x4::loadu(levels[c] + i)))
+                        .storeu(samples + i);
+                if (whole < count) {
+                    float rest[kLanes];
+                    std::fill(levels[c] + count, levels[c] + whole + kLanes, 0.0f);
+                    gainsFor(f32x4::loadu(levels[c] + whole)).storeu(rest);
+                    for (unsigned int i = whole; i < count; ++i)
+                        samples[i] *= rest[i - whole];
+                }
+            }
         }
-        mEnvelope[ch] = env;
     }
 }
 

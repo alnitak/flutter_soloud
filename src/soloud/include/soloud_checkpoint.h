@@ -241,10 +241,22 @@ namespace SoLoud
 		bool mStretchLive;
 		double mHeardShift;
 		double mHeardCarry;
+		unsigned int mWraps;
+		uint64_t mWrapFrom;
+		uint64_t mWrapTo;
 		unsigned int mBlocksRead;
 		unsigned long long mBusRunStart;
 		unsigned long long mBusRunEnd;
 		unsigned int mBusRunOf;
+		// ###### flutter_soloud local patch (reverse) ######
+		bool mReverse;
+		uint64_t mBlockFrame;
+		uint64_t mBlockLoopStart;
+		uint64_t mBlockLoopEnd;
+		// ###### flutter_soloud local patch (scratch) ######
+		// The time of the state its disc kept (Disc::keep()), below 0 for a
+		// voice without a disc.
+		double mDiscTime;
 		time mStreamTime;
 		time mStreamPosition;
 		// Faders are POD and must be copied by value, never re-created:
@@ -379,13 +391,12 @@ namespace SoLoud
 		unsigned int mActiveVoice[VOICE_COUNT];
 		unsigned int mActiveVoiceCount;
 		bool mActiveVoiceDirty;
-		time mClockedAnchorTime;
-		long long mClockedAnchorSample;
-		time mClockedLastTime;
 
 		// No 3d state: listener and source parameters are set through the
 		// API, never by the mix, so a rollback keeps their live values (see
-		// reapply3dVoices_internal).
+		// reapply3dVoices_internal). Nor the anchor of the clocked plays,
+		// for the same reason: taken back, it would leave the next clocked
+		// play to set another, away from the sounds placed with this one.
 
 		// Owned heap snapshots of the global filter instances; nullptr where
 		// the slot is empty or the filter cannot be re-mixed.

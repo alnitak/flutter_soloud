@@ -57,9 +57,41 @@ result Wav::checkRepeat(time aEvery, float aSpeed) {
              : INVALID_PARAMETER;
 }
 
+// ###### flutter_soloud local patch (reverse) ######
+result Wav::checkReverse() {
+  return mData != NULL ? SO_NO_ERROR : NOT_IMPLEMENTED;
+}
+
+bool WavInstance::canReverse() {
+  // The passes of a repetition are laid out forwards on their timeline.
+  return mParent->mData != NULL && !mRepeat.isRepeating();
+}
+
+uint64_t WavInstance::sourceFrames() { return mParent->mActualSampleCount; }
+
+// ###### flutter_soloud local patch (scratch) ######
+unsigned int WavInstance::readFrames(uint64_t aFirst, float *aBuffer,
+                                     unsigned int aCount,
+                                     unsigned int aStride) {
+  if (mParent->mData == NULL || aFirst >= mParent->mActualSampleCount)
+    return 0;
+  const uint64_t left = mParent->mActualSampleCount - aFirst;
+  const unsigned int count =
+      left < aCount ? static_cast<unsigned int>(left) : aCount;
+  for (unsigned int i = 0; i < mChannels; i++) {
+    memcpy(aBuffer + (size_t)i * aStride,
+           mParent->mData + (size_t)i * mParent->mSampleCount + aFirst,
+           sizeof(float) * count);
+  }
+  return count;
+}
+
 result WavInstance::setRepeat(time aEvery) {
   if (mParent->mData == NULL)
     return INVALID_PARAMETER;
+  // ###### flutter_soloud local patch (reverse) ######
+  if (mReverse)
+    return NOT_IMPLEMENTED;
   // The period is given in output time. The voice reads the source at its
   // play speed, so that many source frames take aEvery seconds to play now;
   // a later change of speed (a Doppler shift included) changes the cadence
@@ -115,12 +147,28 @@ unsigned int WavInstance::getAudio(float *aBuffer, unsigned int aSamplesToRead,
   if (mRepeat.isRepeating())
     return getRepeatedAudio(aBuffer, aSamplesToRead, aBufferSize);
 
+  unsigned int i;
+  // ###### flutter_soloud local patch (reverse) ######
+  // mOffset is the place between what comes before and after it in the
+  // sound: backwards, the frames before it are the next to play.
+  if (mReverse) {
+    const unsigned int count = mOffset < aSamplesToRead ? mOffset : aSamplesToRead;
+    for (i = 0; i < mChannels; i++) {
+      float *dst = aBuffer + i * aBufferSize;
+      const float *src =
+          mParent->mData + (size_t)i * mParent->mSampleCount + mOffset;
+      for (unsigned int j = 0; j < count; j++)
+        dst[j] = *--src;
+    }
+    mOffset -= count;
+    return count;
+  }
+
   unsigned int dataleft = mParent->mActualSampleCount - mOffset;
   unsigned int copylen = dataleft;
   if (copylen > aSamplesToRead)
     copylen = aSamplesToRead;
 
-  unsigned int i;
   for (i = 0; i < mChannels; i++) {
     memcpy(aBuffer + i * aBufferSize,
            mParent->mData + mOffset + i * mParent->mSampleCount,
@@ -218,6 +266,9 @@ bool WavInstance::hasEnded() {
   // further pass, until the last one has played.
   if (mRepeat.isRepeating())
     return mRepeat.hasEnded();
+  // ###### flutter_soloud local patch (reverse) ######
+  if (mReverse)
+    return !(mFlags & AudioSourceInstance::LOOPING) && mOffset == 0;
   if (!(mFlags & AudioSourceInstance::LOOPING) &&
       mOffset >= mParent->mActualSampleCount) {
     return 1;

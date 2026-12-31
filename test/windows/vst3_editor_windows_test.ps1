@@ -14,8 +14,9 @@
 # or $env:VST3_PREBUILD_DIR, see vst3_host_test.ps1). Prints SKIPPED without
 # them. No audio device, no assets.
 #   -Asan  build with /fsanitize=address.
-# Verification: NOT VERIFIED ON WINDOWS. Cross-compiled with mingw-w64 and run
-# under Wine + Xvfb (test/docker/windows_native.sh, which links
+# Verification: Windows 11 ARM64 (a virtual machine), MSVC 19.44. Also
+# cross-compiled with mingw-w64 and run under Wine + Xvfb
+# (test/docker/windows_native.sh, which links
 # test\windows\vst3_sdk_mingw_stubs.cpp instead of the MSVC-only SDK library).
 
 param([switch]$Asan)

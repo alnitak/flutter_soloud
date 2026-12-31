@@ -415,6 +415,9 @@ def target_props(name, flags, ind):
     if opts:
         out.append(f"{ind}if(NOT MSVC)")
         out.append(f"{ind}  target_compile_options({name} PRIVATE {' '.join(opts)})")
+        if "-ffp-contract=off" in opts:
+            out.append(f"{ind}else()")
+            out.append(f"{ind}  soloud_no_fp_contract({name})")
         out.append(f"{ind}endif()")
     return out
 

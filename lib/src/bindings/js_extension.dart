@@ -381,7 +381,19 @@ external int wasmSetPauseWithFade(int handle, int pause, double fadeTime);
 external int wasmGetPause(int handle);
 
 @JS('Module_soloud._setRelativePlaySpeed')
-external void wasmSetRelativePlaySpeed(int handle, double speed);
+external int wasmSetRelativePlaySpeed(int handle, double speed);
+
+@JS('Module_soloud._setReverse')
+external int wasmSetReverse(int handle, int reverse);
+
+@JS('Module_soloud._scratchBegin')
+external int wasmScratchBegin(int handle, int positionPtr);
+
+@JS('Module_soloud._scratchTo')
+external int wasmScratchTo(int handle, double position, double timeStamp);
+
+@JS('Module_soloud._scratchEnd')
+external int wasmScratchEnd(int handle, double inertia);
 
 @JS('Module_soloud._getRelativePlaySpeed')
 external double wasmGetRelativePlaySpeed(int handle);

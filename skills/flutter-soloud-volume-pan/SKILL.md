@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-volume-pan
-version: 10
+version: 12
 description: Teaches volume, pan, fade, oscillator, and scheduled-stop control in the flutter_soloud package, including the handle-based model, setPanAbsolute, getApproximateVolume for VU meters, and the limiter filter as the anti-clipping tool. Use when the user asks to change a sound's volume, pan a sound left/right, fade music in or out, crossfade two tracks, duck music under dialogue, stop a sound without a click, add tremolo/auto-pan/siren effects, build a VU meter, or stop clipping when many sounds play at once, or when code changes volume from a Timer or animation ticks.
 ---
 
@@ -90,10 +90,12 @@ full period of one from→to→from cycle):
 - `void oscillateGlobalVolume(double from, double to, Duration time)`
 
 Scheduled actions (engine-clock, no Dart `Future.delayed` needed; `time` is
-measured from the call; nothing happens on a handle that is no longer
-playing):
+measured from the call and counts while the sound plays, not while it is
+paused or a stream waits for data; nothing happens on a handle that is no
+longer playing):
 
-- `void schedulePause(SoundHandle handle, Duration time)`
+- `void schedulePause(SoundHandle handle, Duration time)` — `setPause` and
+  `pauseSwitch` before then cancel it (they do not cancel a `scheduleStop`).
 - `void scheduleStop(SoundHandle handle, Duration time, {Duration fadeOut = Duration.zero})` —
   with `fadeOut` the sound fades to silence before the stop instead of being
   cut: the fade **ends** when `time` has passed (it starts `fadeOut`
@@ -176,9 +178,11 @@ rewrite working code, and do not propose it when the simpler call is enough.
   enabled — it reads the same analysis buffers as the waveform/FFT feature.
 - **The speed stops at `0.05`.** `setRelativePlaySpeed`,
   `fadeRelativePlaySpeed`, `oscillateRelativePlaySpeed` and the `scale` of
-  the `play*` methods silently raise a lower value, `0` and negative ones
-  included, to `0.05`. A fade to `0` (a "tape stop") ends with the voice
-  still playing at `0.05`: stop it (`scheduleStop`) when the fade ends.
+  the `play*` methods silently raise a slower speed to `0.05`. A fade to `0`
+  (a "tape stop") ends with the voice still playing at `0.05`: stop it
+  (`scheduleStop`) when the fade ends. A negative speed plays the sound
+  backwards, and throws `SoLoudNotImplementedException` on a sound that
+  cannot: see **flutter-soloud-playback**.
 - **Max voice count is 16 by default.** Extra `play()` calls steal the oldest
   unprotected voice of the same sound (or are dropped with a log warning — no
   exception),

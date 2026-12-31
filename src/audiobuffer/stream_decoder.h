@@ -420,6 +420,19 @@ public:
   /// Return true if the decoder still has internal unparsed or queued data to decode.
   virtual bool hasPendingData() const { return false; }
 
+  /// Return true for a decoder that gives the audio of the data it takes
+  /// later, on its own: the browser's one (aac_stream_decoder_web.cpp). Only
+  /// the main thread may use it. When it has audio to give, or has given it
+  /// all, it calls streamDecoderHasOutput() (bindings.cpp) for the sound set
+  /// with setSoundHash() before it was initialized. decode() gives all the
+  /// audio it has, whatever its limit says.
+  virtual bool decodesLater() const { return false; }
+  virtual void setSoundHash(unsigned int hash) { (void)hash; }
+
+  /// Return true while such a decoder has enough data to work on: what it
+  /// has taken and not given yet is more than half a second of audio.
+  virtual bool isBusy() const { return false; }
+
   /// Return true if this decoder can currently map a target time to a byte
   /// offset in the encoded stream. For compressed formats this may become
   /// true only after enough data/metadata has been seen.
@@ -475,7 +488,9 @@ public:
     onTrackChange = callback;
   }
 
-  DetectedType detectedType;
+  /// The format StreamDecoder found, set once this decoder has started: one
+  /// that cannot start keeps BUFFER_UNKNOWN.
+  DetectedType detectedType = BUFFER_UNKNOWN;
 
 protected:
   TrackChangeCallback onTrackChange;
@@ -515,6 +530,14 @@ public:
   bool hasPendingData() const {
     return mWrapper ? mWrapper->hasPendingData() : false;
   }
+
+  /// See IDecoderWrapper::decodesLater(). The sound is set before decode()
+  /// makes the decoder.
+  bool decodesLater() const {
+    return mWrapper ? mWrapper->decodesLater() : false;
+  }
+  bool isBusy() const { return mWrapper ? mWrapper->isBusy() : false; }
+  void setSoundHash(unsigned int hash) { mSoundHash = hash; }
 
 #if defined(SOLOUD_LIFECYCLE_TEST_HOOKS)
   /// Tests only: decode with [wrapper] from now on, as if its format had
@@ -560,6 +583,7 @@ private:
   bool isFormatDetected;
   int mIcyMetaInt;
   uint64_t mTotalAudioSizeBytes;
+  unsigned int mSoundHash = 0;
 
   /// Deferred end-of-stream flag. Set by setDataEnded() when the wrapper
   /// does not exist yet. Forwarded to the wrapper in decode() once created.

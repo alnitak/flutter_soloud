@@ -56,23 +56,73 @@ namespace SoLoud
 		mGlobalVolumeFader.mActive = 0;
 		// ###### flutter_soloud local patch (worklet global volume) ######
 		storeGlobalVolume_internal(aVolume);
-		engineStateChanged_internal();
+		// ###### flutter_soloud local patch (global volume rollback) ######
+		globalVolumeChanged_internal();
 		unlockAudioMutex_internal();
 	}		
 
 	result Soloud::setRelativePlaySpeed(handle aVoiceHandle, float aSpeed)
 	{
-		result retVal = 0;
+		result retVal = SO_NO_ERROR;
 		FOR_ALL_VOICES_PRE
-			// ###### flutter_soloud local patch (retroactive re-mix) ######
-			if (!retroactiveParam_internal(ch, RetroJournalEntry::PARAM_SPEED, aSpeed, 0, playheadTimeLocked_internal()))
-			{
-				mVoice[ch]->mRelativePlaySpeedFader.mActive = 0;
-				retVal = setVoiceRelativePlaySpeed_internal(ch, aSpeed);
-				if (retVal == SO_NO_ERROR)
-					journalParam_internal(ch, mVoice[ch]->mPlayIndex, RetroJournalEntry::PARAM_SPEED, aSpeed, mStreamTime, 0);
-			}
+			// ###### flutter_soloud local patch (reverse) ######
+			// The ones of a group that can take the speed do.
+			const result set = setPlaySpeed_internal(ch, aSpeed);
+			if (set != SO_NO_ERROR)
+				retVal = set;
 			FOR_ALL_VOICES_POST
+		return retVal;
+	}
+
+	// ###### flutter_soloud local patch (reverse) ######
+	result Soloud::setPlaySpeed_internal(unsigned int aVoice, float aSpeed)
+	{
+		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+		// Before anything is changed: the render-ahead ring sets the speed
+		// from inside the mixer, where nobody hears of an error.
+		const result checked = checkSpeed_internal(aVoice, aSpeed, lastSetSpeed_internal(aVoice) < 0);
+		if (checked != SO_NO_ERROR)
+			return checked;
+		// ###### flutter_soloud local patch (retroactive re-mix) ######
+		if (retroactiveParam_internal(aVoice, RetroJournalEntry::PARAM_SPEED, aSpeed, 0, playheadTimeLocked_internal()))
+			return SO_NO_ERROR;
+		mVoice[aVoice]->mRelativePlaySpeedFader.mActive = 0;
+		const result set = setVoiceRelativePlaySpeed_internal(aVoice, aSpeed);
+		if (set == SO_NO_ERROR)
+			journalParam_internal(aVoice, mVoice[aVoice]->mPlayIndex, RetroJournalEntry::PARAM_SPEED, aSpeed, mStreamTime, 0);
+		return set;
+	}
+
+	// ###### flutter_soloud local patch (reverse) ######
+	result Soloud::setReverse(handle aVoiceHandle, bool aReverse)
+	{
+		result retVal = SO_NO_ERROR;
+		FOR_ALL_VOICES_PRE
+			const float speed = fabsf(lastSetSpeed_internal(ch));
+			const result set = setPlaySpeed_internal(ch, aReverse ? -speed : speed);
+			if (set != SO_NO_ERROR)
+				retVal = set;
+		FOR_ALL_VOICES_POST
+		return retVal;
+	}
+
+	// ###### flutter_soloud local patch (reverse) ######
+	result Soloud::startReversed(handle aVoiceHandle)
+	{
+		result retVal = SO_NO_ERROR;
+		FOR_ALL_VOICES_PRE
+			const result started = startReversed_internal(ch);
+			if (started == SO_NO_ERROR)
+			{
+				// ###### flutter_soloud local patch (retroactive re-mix) ######
+				// A speed set before it is journaled without the direction.
+				journalParam_internal(ch, mVoice[ch]->mPlayIndex, RetroJournalEntry::PARAM_SPEED,
+					mVoice[ch]->signedPlaySpeed(), mStreamTime, 0);
+				voiceStateChanged_internal(ch);
+			}
+			else
+				retVal = started;
+		FOR_ALL_VOICES_POST
 		return retVal;
 	}
 
@@ -80,10 +130,18 @@ namespace SoLoud
 	// A bus mixes other voices, and a source that writes into the mix
 	// directly places its audio from the voice's rate: neither can be
 	// stretched.
+	// ###### flutter_soloud local patch (reverse) ######
+	// Nor can a voice that plays backwards, or that its speed fader takes
+	// there: the stretch counts the position forwards.
 	static bool canStretch(const AudioSourceInstance *aVoice)
 	{
+		const Fader &speed = aVoice->mRelativePlaySpeedFader;
 		return !aVoice->mIsBus &&
-			!(aVoice->mFlags & AudioSourceInstance::REALTIME_DIRECT);
+			!(aVoice->mFlags & AudioSourceInstance::REALTIME_DIRECT) &&
+			!aVoice->mReverse &&
+			// ###### flutter_soloud local patch (scratch) ######
+			!aVoice->isScratched() &&
+			!(speed.mActive > 0 && (speed.mFrom < 0 || speed.mTo < 0));
 	}
 
 	// ###### flutter_soloud local patch (time stretch) ######
@@ -665,6 +723,49 @@ namespace SoLoud
 		FOR_ALL_VOICES_POST
 	}
 
+	// ###### flutter_soloud local patch (mix checkpoints) ######
+	// Moves the resample blocks that aCheckpoint refers to, a pair for each voice
+	// that had them, to the first pairs of a pool of aPairs. False if they are
+	// more than that: the checkpoint is as it was.
+	static bool moveCheckpointBlocks(MixCheckpoint &aCheckpoint, unsigned int aPairs)
+	{
+		int place[VOICE_COUNT];
+		memset(place, -1, sizeof(place));
+		unsigned int used = 0;
+		size_t b;
+		for (b = 0; b < aCheckpoint.mResampleBlocks.size(); b++)
+		{
+			const int block = aCheckpoint.mResampleBlocks[b].mBlock;
+			if (block < 0)
+				break;
+			if (place[block / 2] < 0)
+				place[block / 2] = (int)used++;
+		}
+		if (used > aPairs)
+			return false;
+		const auto moved = [&place](int aBlock)
+		{
+			return aBlock < 0 || place[aBlock / 2] < 0 ? -1 : place[aBlock / 2] * 2 + aBlock % 2;
+		};
+		for (b = 0; b < aCheckpoint.mResampleBlocks.size(); b++)
+		{
+			CheckpointResampleBlock &block = aCheckpoint.mResampleBlocks[b];
+			if (block.mBlock < 0)
+				break;
+			block.mBlock = moved(block.mBlock);
+		}
+		size_t v;
+		for (v = 0; v < aCheckpoint.mVoices.size(); v++)
+		{
+			CheckpointVoice &voice = aCheckpoint.mVoices[v];
+			voice.mResampleBlock[0] = moved(voice.mResampleBlock[0]);
+			voice.mResampleBlock[1] = moved(voice.mResampleBlock[1]);
+		}
+		// The new limit is the one of a re-mix from here on.
+		aCheckpoint.mActiveVoiceDirty = true;
+		return true;
+	}
+
 	result Soloud::setMaxActiveVoiceCount(unsigned int aVoiceCount)
 	{
 		if (aVoiceCount == 0 || aVoiceCount >= VOICE_COUNT)
@@ -774,10 +875,12 @@ namespace SoLoud
 		for (i = 0; i < mCheckpointPool.size(); i++)
 		{
 			// ###### flutter_soloud local patch (mix checkpoints) ######
-			// Every existing checkpoint refers to the old resample pool by
-			// block index. Restoring one would index the new, possibly smaller,
-			// arrays with stale indices, so none of them may be used again.
-			mCheckpointPool[i].mRestorable = false;
+			// A checkpoint refers to the resample pool by block index. The new
+			// one is as good for it, as long as it has room for all the voices
+			// that had blocks then: they move to its first places. With fewer
+			// voices than were playing, the mix cannot be made again.
+			if (!moveCheckpointBlocks(mCheckpointPool[i], aVoiceCount))
+				mCheckpointPool[i].mRestorable = false;
 		}
 
 		mActiveVoiceDirty = true;

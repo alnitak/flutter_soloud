@@ -680,10 +680,19 @@ namespace SoLoud
 				{
 					copy(0, n);
 					consume(n);
-					return PRODUCED;
 				}
-				mNIn = mPad = 0;
-				mErr = 0;
+				else
+					mNIn = mPad = 0;
+				if (mNIn <= mPad)
+				{
+					// The error it carried is not taken back any more: the
+					// frames given beyond those due stay in the position.
+					if (mSamplerate > 0)
+						mPositionShift -= mErr / (double)mSamplerate;
+					mErr = 0;
+				}
+				if (n > 0)
+					return PRODUCED;
 				continue;
 			}
 			if (!plain && mNIn >= mRequired)
@@ -815,7 +824,19 @@ namespace SoLoud
 
 	double TimeStretch::recountShift(double aOld, double aNew, double aFrames) const
 	{
-		if (!mMusicActive || !(mSamplerate > 0) || !(aFrames > 0))
+		if (!(mSamplerate > 0))
+			return 0;
+		if (!mMusicActive)
+		{
+			// The speech algorithm: the output it still holds was made at the
+			// old speed too, and it carries an error in output frames (mErr),
+			// which the next steps take back at the new one.
+			if (!mConfigured)
+				return 0;
+			return -(clampSpeed(aNew) - clampSpeed(aOld)) * (aFrames + (double)mNOut - mErr) /
+				(double)mSamplerate;
+		}
+		if (!(aFrames > 0))
 			return 0;
 		return -(MusicStretch::clampSpeed(aNew) - MusicStretch::clampSpeed(aOld)) * aFrames /
 			(double)mSamplerate;

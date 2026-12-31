@@ -12,8 +12,7 @@
 #   -Asan  build with /fsanitize=address.
 # The Media Foundation decode paths themselves are exercised by
 # test\windows\os_decoder_windows_test.ps1.
-# Verification: NOT YET VERIFIED ON WINDOWS (written on macOS; the sources
-# were cross-compiled with mingw-w64 there, never run).
+# Verification: Windows 11 ARM64 (a virtual machine), MSVC 19.44.
 
 param([switch]$Asan)
 $ErrorActionPreference = 'Stop'

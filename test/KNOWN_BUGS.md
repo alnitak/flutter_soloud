@@ -20,8 +20,8 @@ How each kind of test marks a known bug:
 3. Delete the bug's entry from this file.
 
 Line numbers are approximate. IDs already used and retired: E1–E9, F1–F5,
-O1–O3, S1–S9, K1–K2, P1–P12, P14, P15, P17, P19, A1–A35, B1–B26, C1–C7, H1–H2,
-J1–J18, L1, L2, L4, L5, L6, M1–M10.
+O1–O3, S1–S9, K1–K2, P1–P12, P14, P15, P17, P19–P24, A1–A35, B1–B26, C1–C7,
+H1–H2, J1–J18, L1, L2, L4, L5, L6, M1–M10.
 
 ## All platforms
 
@@ -48,3 +48,4 @@ J1–J18, L1, L2, L4, L5, L6, M1–M10.
 | ID | Bug | Where | Test |
 |---|---|---|---|
 | M11 | Built with `/fsanitize=address`, the process crashes (read of address 0) on a thread of `dsound.dll` when the engine is up on DirectSound: miniaudio falls back to it while another client holds the default device in exclusive mode. The crash comes after `startAudioDevice()` with the device busy and before the recovery once it is free. The same build without ASan passes, and the crash happens with and without the fix of M10, so it may be an incompatibility of ASan with dsound rather than a plugin bug | a thread that `IDirectSoundBuffer::Play()` creates (`ma_device_data_loop__dsound`, miniaudio.h:26936); no plugin frame on the crashing thread | windows/wasapi_device_change_test (`-Asan -Strict`; without `-Strict` the case does not run under ASan) |
+| M13 | With `enable_vst3`, the plugin does not link on Windows ARM64 with Visual Studio 2022: "unresolved external symbol `__std_find_trivial_2`" and others like it. The prebuilt VST3 library of the release was compiled with a newer compiler (build 36260, against the 35230 of 14.44), and its C++ library calls functions that the one of Visual Studio 2022 has only for x64, where the library links and passes the tests | `vst3-windows-arm64.zip` of flutter_soloud_prebuilds 1.1.0, built on the `windows-latest` runner: to be built with the compiler of Visual Studio 2022, in a new release | windows/vst3_host_test (`-Strict`; without it the test is skipped) |

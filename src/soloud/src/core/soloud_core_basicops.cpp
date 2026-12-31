@@ -22,6 +22,7 @@ freely, subject to the following restrictions:
    distribution.
 */
 
+#include <algorithm>
 #include <string.h>
 #include "soloud_internal.h"
 // ###### flutter_soloud local patch (time stretch) ######
@@ -244,66 +245,46 @@ namespace SoLoud
 	unsigned int Soloud::getClockedDelaySamplesLocked_internal(time aSoundTime)
 	{
 		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+		ClockedAnchor::Call call;
+		call.mSoundTime = aSoundTime;
 		// A voice's delay starts counting down from the first sample of the
 		// next output buffer. Since the audio mutex is held by the audio
 		// thread while a buffer is being mixed, that position is exactly
 		// mStreamTime (advanced at the start of every mix).
-		long long now = (long long)floor(mStreamTime * mSamplerate + 0.5);
-		long long delay = 0;
-		// Detect the caller's clock being restarted (time going backwards).
-		bool restarted = aSoundTime < mClockedLastTime - 0.001;
-		mClockedLastTime = aSoundTime;
-		if (mClockedAnchorSample < 0 || restarted)
+		call.mNext = (long long)floor(mStreamTime * mSamplerate + 0.5);
+		call.mRate = mSamplerate;
+		call.mBuffer = mBufferSize;
+		// ###### flutter_soloud local patch (clocked play after a stop) ######
+		// When the device has stopped since the last call, when idle, by the
+		// app or by the system, the audio clock stood still meanwhile. From the
+		// old anchor this sound, and every one after it, would come late by as
+		// long as the device was stopped.
+		call.mJumps = mClockJumps.load(std::memory_order_acquire);
+		// ###### flutter_soloud local patch (clocked plays and the device) ######
+		DeviceClockState device;
+		call.mDevice = NULL;
+		if (mBackendClockFunc != NULL)
 		{
-			// First clocked play (or the caller's clock was restarted):
-			// anchor the caller's clock to the audio clock. The anchor leads
-			// by two output buffers: a voice can only be delayed, never
-			// advanced, so the effective scheduling slack of a clocked call
-			// is (lead - (elapsed % bufferSize)) which, with a lead of one
-			// buffer, would shrink to ~0 at unlucky phases of the schedule.
-			// A lead of two buffers guarantees at least one full buffer of
-			// slack at any phase, absorbing the jitter of the caller's
-			// clock, so that subsequent clocked plays can land exactly on
-			// their scheduled time.
-			mClockedAnchorTime = aSoundTime;
-			mClockedAnchorSample = now + 2 * (long long)mBufferSize;
-			delay = 2 * (long long)mBufferSize;
-		}
-		else
-		{
-			// flutter_soloud: an offset out of the range of long long (or a
-			// NaN) is a jump like any other; converting it is undefined.
-			const double offset =
-				floor((aSoundTime - mClockedAnchorTime) * mSamplerate + 0.5);
-			const bool offsetInRange = offset > -1e15 && offset < 1e15;
-			if (offsetInRange)
-				delay = mClockedAnchorSample + (long long)offset - now;
-			if (!offsetInRange ||
-				delay < -2 * (long long)mSamplerate ||
-				delay > 2 * (long long)mSamplerate)
+			mBackendClockFunc(this, device);
+			call.mDevice = &device;
+			if (device.mFill > 0 && isRenderAheadEnabled() && mRenderRing.isInited())
 			{
-				// The caller's clock jumped (eg the app was paused):
-				// re-anchor instead of delaying by an absurd amount.
-				mClockedAnchorTime = aSoundTime;
-				mClockedAnchorSample = now + 2 * (long long)mBufferSize;
-				delay = 2 * (long long)mBufferSize;
-			}
-			if (delay < 0)
-			{
-				// The scheduled time is already in the past: play as soon
-				// as possible.
-				delay = 0;
+				// The device takes its samples from the ring, which is filled
+				// again at once: a buffer at a time, so it gets up to one fuller
+				// than it has to be.
+				const unsigned int full = mRenderAheadFrames + mBufferSize;
+				const unsigned int ready = mRenderRing.availableToReadForObserver();
+				if (ready < full)
+					device.mFill += full - ready;
 			}
 		}
-		return (unsigned int)delay;
+		return (unsigned int)mClockedAnchor.delay(call);
 	}
 
 	void Soloud::resetClockedAnchor()
 	{
 		lockAudioMutex_internal();
-		mClockedAnchorTime = 0;
-		mClockedAnchorSample = -1;
-		mClockedLastTime = 0;
+		mClockedAnchor.reset();
 		unlockAudioMutex_internal();
 	}
 
@@ -335,6 +316,23 @@ namespace SoLoud
 		return false;
 	}
 
+	// ###### flutter_soloud local patch (reverse) ######
+	bool Soloud::checkReverse_internal(AudioSource &aSound, float aScale, time aRepeatEvery, const PreservePitchRequest *aPreservePitch)
+	{
+		return !(aScale < 0) || (!(aRepeatEvery > 0) && aPreservePitch == NULL &&
+			aSound.checkReverse() == SO_NO_ERROR);
+	}
+
+	// ###### flutter_soloud local patch (reverse) ######
+	bool Soloud::setVoiceBackwards_internal(unsigned int aVoice, float aScale)
+	{
+		SOLOUD_ASSERT(mInsideAudioThreadMutex);
+		if (!(aScale < 0) || startReversed_internal(aVoice) == SO_NO_ERROR)
+			return true;
+		stopVoice_internal(aVoice);
+		return false;
+	}
+
 	handle Soloud::playClocked(time aSoundTime, AudioSource &aSound, float aVolume, float aPan, unsigned int aBus, float aScale, bool aLooping, time aLoopPoint, time aLoopEndPoint, long long aLoopStartOffset, long long aLoopEndOffset, time aRepeatEvery, PreservePitchRequest *aPreservePitch)
 	{
 		// ###### flutter_soloud local patch (birth stretch) ######
@@ -342,6 +340,9 @@ namespace SoLoud
 			return 0;
 		// ###### flutter_soloud local patch (repeating voice) ######
 		if (!checkRepeat_internal(aSound, aRepeatEvery, aScale, aLooping))
+			return 0;
+		// ###### flutter_soloud local patch (reverse) ######
+		if (!checkReverse_internal(aSound, aScale, aRepeatEvery, aPreservePitch))
 			return 0;
 
 		// ###### flutter_soloud local patch (retroactive re-mix) ######
@@ -379,9 +380,9 @@ namespace SoLoud
 				return 0;
 			}
 			handle h = getHandleFromVoice_internal(ch);
-			if (aScale != 1.0f && aScale > 0.0f)
+			if (aScale != 1.0f && aScale != 0.0f)
 			{
-				setVoiceRelativePlaySpeed_internal(ch, aScale);
+				setVoiceRelativePlaySpeed_internal(ch, fabsf(aScale));
 			}
 			if (!setVoiceRepeat_internal(ch, aRepeatEvery))
 			{
@@ -408,6 +409,12 @@ namespace SoLoud
 					mVoice[ch]->mLoopEndFrame = aLoopEndOffset;
 				}
 			}
+			// ###### flutter_soloud local patch (reverse) ######
+			if (!setVoiceBackwards_internal(ch, aScale))
+			{
+				unlockAudioMutex_internal();
+				return 0;
+			}
 			// ###### flutter_soloud local patch (birth stretch) ######
 			// Once it has its speed and its repetition (a voice that may not
 			// repeat is not made), before its birth is recorded.
@@ -424,9 +431,9 @@ namespace SoLoud
 		// No voice was allocated: don't delay/unpause anything.
 		if (h == 0)
 			return 0;
-		if (aScale != 1.0f && aScale > 0.0f)
+		if (aScale != 1.0f && aScale != 0.0f)
 		{
-			setRelativePlaySpeed(h, aScale);
+			setRelativePlaySpeed(h, fabsf(aScale));
 		}
 		if (aRepeatEvery > 0)
 		{
@@ -457,6 +464,12 @@ namespace SoLoud
 				setLoopEndPoint(h, aLoopEndPoint);
 			}
 			setLooping(h, 1);
+		}
+		// ###### flutter_soloud local patch (reverse) ######
+		if (aScale < 0 && startReversed(h) != SO_NO_ERROR)
+		{
+			stop(h);
+			return 0;
 		}
 		setDelaySamples(h, getClockedDelaySamples(aSoundTime));
 		setPause(h, 0);
@@ -521,6 +534,9 @@ namespace SoLoud
 		// ###### flutter_soloud local patch (repeating voice) ######
 		if (!checkRepeat_internal(aSound, aRepeatEvery, aScale, aLooping))
 			return 0;
+		// ###### flutter_soloud local patch (reverse) ######
+		if (!checkReverse_internal(aSound, aScale, aRepeatEvery, aPreservePitch))
+			return 0;
 
 		// ###### flutter_soloud local patch (retroactive re-mix) ######
 		// With the render-ahead ring enabled, do the whole operation in one
@@ -556,9 +572,9 @@ namespace SoLoud
 				return 0;
 			}
 			handle h = getHandleFromVoice_internal(ch);
-			if (aScale != 1.0f && aScale > 0.0f)
+			if (aScale != 1.0f && aScale != 0.0f)
 			{
-				setVoiceRelativePlaySpeed_internal(ch, aScale);
+				setVoiceRelativePlaySpeed_internal(ch, fabsf(aScale));
 			}
 			if (!setVoiceRepeat_internal(ch, aRepeatEvery))
 			{
@@ -585,6 +601,12 @@ namespace SoLoud
 					mVoice[ch]->mLoopEndFrame = aLoopEndOffset;
 				}
 			}
+			// ###### flutter_soloud local patch (reverse) ######
+			if (!setVoiceBackwards_internal(ch, aScale))
+			{
+				unlockAudioMutex_internal();
+				return 0;
+			}
 			// ###### flutter_soloud local patch (birth stretch) ######
 			// As in playClocked(): before the start is placed.
 			installBirthStretch_internal(birth, ch);
@@ -605,9 +627,9 @@ namespace SoLoud
 		// No voice was allocated: don't delay/unpause anything.
 		if (h == 0)
 			return 0;
-		if (aScale != 1.0f && aScale > 0.0f)
+		if (aScale != 1.0f && aScale != 0.0f)
 		{
-			setRelativePlaySpeed(h, aScale);
+			setRelativePlaySpeed(h, fabsf(aScale));
 		}
 		if (aRepeatEvery > 0)
 		{
@@ -638,6 +660,12 @@ namespace SoLoud
 				setLoopEndPoint(h, aLoopEndPoint);
 			}
 			setLooping(h, 1);
+		}
+		// ###### flutter_soloud local patch (reverse) ######
+		if (aScale < 0 && startReversed(h) != SO_NO_ERROR)
+		{
+			stop(h);
+			return 0;
 		}
 		setDelaySamples(h, getScheduledDelaySamples(aEngineTime));
 		// ###### flutter_soloud local patch (fade in) ######
@@ -672,9 +700,12 @@ namespace SoLoud
 			const bool ended = mVoice[ch]->mDeclickAction == AudioSourceInstance::DECLICK_STOP &&
 				(time)mVoice[ch]->mDeclickSamplesLeft <= floor(AudioSourceInstance::GAP_FADE_TIME * (time)mSamplerate + 0.5) &&
 				mVoice[ch]->hasEnded();
-			singleres = ended ? (result)INVALID_PARAMETER :
+			// ###### flutter_soloud local patch (scratch) ######
+			const bool scratched = mVoice[ch]->isScratched();
+			singleres = scratched ? seekDisc_internal(ch, aSeconds) :
+				ended ? (result)INVALID_PARAMETER :
 				mVoice[ch]->seek(aSeconds, mScratch.mData, mScratchSize);
-		if (singleres == SO_NO_ERROR)
+		if (singleres == SO_NO_ERROR && !scratched)
 		{
 			// flutter_soloud: clamped before the conversion, which is
 			// undefined for a negative, huge or NaN value.
@@ -684,6 +715,18 @@ namespace SoLoud
 				!(samplePosition > 0) ? 0
 				: samplePosition >= 18446744073709549568.0 ? UINT64_MAX
 				: (uint64_t)samplePosition;
+			// ###### flutter_soloud local patch (reverse) ######
+			// Backwards, this is how many frames are left: the same as the
+			// source has, which takes the nearest one.
+			if (mVoice[ch]->mReverse)
+			{
+				const uint64_t frames = mVoice[ch]->sourceFrames();
+				const double nearest = floor(aSeconds * mVoice[ch]->mBaseSamplerate + 0.5);
+				mVoice[ch]->mSourceSamplePosition =
+					!(nearest > 0) ? 0
+					: nearest >= (double)frames ? frames
+					: (uint64_t)nearest;
+			}
 			// ###### flutter_soloud local patch (seek drops the block) ######
 			// The rest of the block the mixer has read is audio from
 			// before the seek.
@@ -700,10 +743,11 @@ namespace SoLoud
 				mVoice[ch]->mTimeStretch->reset();
 			mVoice[ch]->mHeardShift = 0;
 			mVoice[ch]->mHeardCarry = 0;
+			mVoice[ch]->mWraps = 0;
 		}
 		// ###### flutter_soloud local patch (retroactive re-mix) ######
 		// A rollback restores the source position from before the seek.
-		if (!ended)
+		if (!ended || scratched)
 			voiceStateChanged_internal(ch);
 		if (singleres != SO_NO_ERROR && !(ended && group))
 			res = singleres;

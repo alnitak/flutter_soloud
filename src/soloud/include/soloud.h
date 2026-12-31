@@ -114,6 +114,9 @@ namespace SoLoud
 	typedef void (*soloudCallFunction)(Soloud *aSoloud);
 	typedef unsigned int result;
 	typedef result (*soloudResultFunction)(Soloud *aSoloud);
+	// ###### flutter_soloud local patch (clocked plays and the device) ######
+	struct DeviceClockState;
+	typedef void (*soloudDeviceClockFunction)(Soloud *aSoloud, DeviceClockState &aState);
 	typedef unsigned int handle;
 	typedef double time;
 
@@ -174,6 +177,7 @@ namespace SoLoud
 #include "soloud_queue.h"
 #include "soloud_error.h"
 #include "soloud_render_ring.h"
+#include "soloud_clocked_anchor.h"
 #include "soloud_checkpoint.h"
 
 // ###### flutter_soloud local patch (published voice state) ######
@@ -247,6 +251,9 @@ namespace SoLoud
 	// Render worker thread state (soloud.cpp).
 	struct RenderWorker;
 
+	// ###### flutter_soloud local patch (scratch) ######
+	struct DiscSound;
+
 	// Soloud core class.
 	class Soloud
 	{
@@ -263,6 +270,14 @@ namespace SoLoud
 		// torn-down engine state (see soloud_miniaudio_audiomixer).
 		// Atomic: written on the API thread, read by the audio threads.
 		std::atomic<unsigned int> mEngineReady{0};
+		// ###### flutter_soloud local patch (clocked play after a stop) ######
+		// How many times the engine's clock has parted from the time: the
+		// output device has stopped, or another one has taken its place, and
+		// the clock stood still, while the one that the callers of the clocked
+		// plays follow went on. The anchor between the two (mClockedAnchor)
+		// does not outlive that.
+		// Atomic: counted by the backend, on whatever thread sees it.
+		std::atomic<unsigned int> mClockJumps{0};
 		// Flag for when we're inside the mutex, used for debugging.
 		bool mInsideAudioThreadMutex;
 		// Called by SoLoud to shut down the back-end. If NULL, not called. Should be set by back-end.
@@ -271,6 +286,13 @@ namespace SoLoud
 		// Some backends like CoreAudio on iOS must be paused/resumed in some cases. On incoming call as instance.
 		soloudResultFunction mBackendPauseFunc;
 		soloudResultFunction mBackendResumeFunc;
+
+		// ###### flutter_soloud local patch (clocked plays and the device) ######
+		// Tells how the clock of the output device stands against the time, for
+		// the clocked plays (see ClockedAnchor). Called with the audio mutex
+		// held: it must not wait. If NULL, they do without. Should be set by
+		// back-end.
+		soloudDeviceClockFunction mBackendClockFunc;
 
 		// Set the callback to call when a voice is ended/stopped.
 		//
@@ -651,7 +673,11 @@ namespace SoLoud
 		// Check if the handle is still valid, or if the sound has stopped.
 		bool isValidVoiceHandle(handle aVoiceHandle);
 		// Get current relative play speed.
+		// ###### flutter_soloud local patch (reverse) ######
+		// Negative for a voice that plays backwards.
 		float getRelativePlaySpeed(handle aVoiceHandle);
+		// Whether a voice plays backwards.
+		bool getReverse(handle aVoiceHandle);
 		// ###### flutter_soloud local patch (time stretch) ######
 		// Whether the relative play speed of the voice keeps its pitch: see
 		// setPreservePitch(). False for a voice it has no effect on.
@@ -708,7 +734,44 @@ namespace SoLoud
 		// Pause all voices
 		void setPauseAll(bool aPause);
 		// Set the relative play speed
+		// ###### flutter_soloud local patch (reverse) ######
+		// A negative speed plays the voice backwards from where it is, at
+		// that speed, and 0 stands for the slowest speed in the direction the
+		// voice has. NOT_IMPLEMENTED, with the voice left as it is, for a
+		// negative speed on a voice that cannot play backwards: its source
+		// does not hold all its frames (AudioSourceInstance::canReverse()),
+		// it repeats, or it keeps its pitch. The same in
+		// fadeRelativePlaySpeed and oscillateRelativePlaySpeed.
 		result setRelativePlaySpeed(handle aVoiceHandle, float aSpeed);
+		// Play a voice backwards, or forwards again, from where it is, at the
+		// speed it has: setRelativePlaySpeed() with the sign of the
+		// direction. As that, it ends a fade of the speed.
+		result setReverse(handle aVoiceHandle, bool aReverse);
+		// Make a voice that has just been created, is still paused and has
+		// its loop set start backwards from its end, or from the end of its
+		// loop region. NOT_IMPLEMENTED for a voice that cannot.
+		result startReversed(handle aVoiceHandle);
+		// ###### flutter_soloud local patch (scratch) ######
+		// Puts a finger on the voice, as on a record that plays: the voice
+		// stops, in silence, and from then on goes where scratchTo() says,
+		// forwards and backwards, until scratchEnd(). See Disc. aPosition
+		// gets where the finger stops it, in seconds: scratchTo() counts from
+		// there. Of a voice group it is the place of the first voice, and the
+		// others go as far as that one, each from where it is.
+		// NOT_IMPLEMENTED for a voice that cannot play backwards (see
+		// setRelativePlaySpeed()), INVALID_PARAMETER for one that is over.
+		result scratchBegin(handle aVoiceHandle, time *aPosition = 0);
+		// The finger is at aPosition since aWhen, in seconds of any clock:
+		// the same one for all the calls, or NaN. The position of a voice that
+		// loops goes on past the end of its loop region, and below its start.
+		// Nothing for a voice that has no finger on it.
+		result scratchTo(handle aVoiceHandle, time aPosition, time aWhen);
+		// Takes the finger off: the voice goes from the speed the finger had
+		// back to its own, by 1 every aInertia seconds, or at once with 0.
+		result scratchEnd(handle aVoiceHandle, time aInertia);
+		// Whether something else than its own speed moves the voice: from
+		// scratchBegin() until it has its speed again.
+		bool isScratched(handle aVoiceHandle);
 		// ###### flutter_soloud local patch (time stretch) ######
 		// Makes the relative play speed of the voice change its duration
 		// only, and keep its pitch, or, with false, change both again. aMode
@@ -754,7 +817,10 @@ namespace SoLoud
 		// Set up panning fader
 		void fadePan(handle aVoiceHandle, float aTo, time aTime);
 		// Set up relative play speed fader
-		void fadeRelativePlaySpeed(handle aVoiceHandle, float aTo, time aTime);
+		// ###### flutter_soloud local patch (reverse) ######
+		// Between speeds of opposite signs the voice slows down to
+		// AudioSourceInstance::MIN_PLAY_SPEED, turns and speeds up again.
+		result fadeRelativePlaySpeed(handle aVoiceHandle, float aTo, time aTime);
 		// Set up global volume fader
 		void fadeGlobalVolume(float aTo, time aTime);
 		// Schedule a stream to pause
@@ -801,7 +867,7 @@ namespace SoLoud
 		// Set up panning oscillator
 		void oscillatePan(handle aVoiceHandle, float aFrom, float aTo, time aTime);
 		// Set up relative play speed oscillator
-		void oscillateRelativePlaySpeed(handle aVoiceHandle, float aFrom, float aTo, time aTime);
+		result oscillateRelativePlaySpeed(handle aVoiceHandle, float aFrom, float aTo, time aTime);
 		// Set up global volume oscillator
 		void oscillateGlobalVolume(float aFrom, float aTo, time aTime);
 
@@ -1025,6 +1091,11 @@ namespace SoLoud
 		bool checkRepeat_internal(AudioSource &aSound, time aRepeatEvery, float aScale, bool &aLooping);
 		// Makes a voice that has just been created, and is still paused, repeat every aRepeatEvery seconds (0 leaves it alone). Returns false, with the voice stopped, if its source refuses.
 		bool setVoiceRepeat_internal(unsigned int aVoice, time aRepeatEvery);
+		// ###### flutter_soloud local patch (reverse) ######
+		// Checks a play call that asks for a voice born backwards (aScale < 0): false when aSound cannot, or when the call also asks for a repetition or for the pitch to be kept, so nothing must be played.
+		bool checkReverse_internal(AudioSource &aSound, float aScale, time aRepeatEvery, const PreservePitchRequest *aPreservePitch);
+		// startReversed() for a voice of such a call (aScale < 0; nothing otherwise), with its loop set and before its birth is recorded. Returns false, with the voice stopped, if its source refuses.
+		bool setVoiceBackwards_internal(unsigned int aVoice, float aScale);
 		// Try to move the already-inserted voice at aSlot into the
 		// rendered-but-unplayed window: roll back to the checkpoint at or
 		// before aEventTime, replay the in-window journal, retarget the
@@ -1068,7 +1139,16 @@ namespace SoLoud
 		int retroactiveBegin_internal(time aEventTime);
 		// Re-mix from the restored checkpoint to the saved write head,
 		// overwriting the ring, and clear mRemixing.
-		void retroactiveEnd_internal(int aPoolIndex);
+		// ###### flutter_soloud local patch (retroactive start) ######
+		// aPlacedAgain: when this re-mix misses the start it is made for (see
+		// mRemixMissedFrames), the caller places it again, and nothing of it
+		// goes into the ring.
+		void retroactiveEnd_internal(int aPoolIndex, bool aPlacedAgain = false);
+		// For the voice that retroactiveVoiceStart_internal is placing, when
+		// the ring cannot take its start any more: it starts at the write
+		// head, from its first sample, like a voice started without a
+		// rollback.
+		void startHeldVoiceAtWriteHead_internal();
 		// ###### flutter_soloud local patch (retired voices) ######
 		// Keeps the instance of a voice that was just taken out of slot
 		// aSlot, which ended at aEndTime, for a rollback. Returns false when
@@ -1118,9 +1198,12 @@ namespace SoLoud
 		// targets: they take the new flags, so a rollback keeps the change.
 		// Caller must hold the audio mutex.
 		void voiceFlagsChanged_internal(unsigned int aVoice, unsigned int aMask);
-		// Same for engine-wide state a checkpoint restores (global volume):
-		// no retained checkpoint may be rolled back to.
-		void engineStateChanged_internal();
+		// ###### flutter_soloud local patch (global volume rollback) ######
+		// The global volume has just been set, or starts to fade or to
+		// oscillate at the write head. The retained checkpoints take the
+		// change, so that a rollback keeps it. Caller must hold the audio
+		// mutex.
+		void globalVolumeChanged_internal();
 		// 3d processing state is owned by the API, not the mix, so rollbacks
 		// keep the live values: re-applies what update3dAudio() derived for
 		// each 3d voice after a restore put older values back.
@@ -1185,10 +1268,93 @@ namespace SoLoud
 		// Makes the voice read a new block with the next sample mixed,
 		// leaving what it has not played of the block it is in.
 		void dropResampleBlock_internal(AudioSourceInstance *aVoice);
+		// ###### flutter_soloud local patch (reverse) ######
+		// Makes the resampler of a voice without filters go on from the point
+		// of the sound it is at in the next block read, which holds the
+		// frames in the other order. That point is aRest frames (less than 1)
+		// before the end of the aCount frames that follow the frame aFrom of
+		// the source, in the direction the voice has had: the next block has
+		// to start with the last of them.
+		void turnResampleBlock_internal(AudioSourceInstance *aVoice, uint64_t &aFrom, unsigned int &aCount, double &aRest);
+		// ###### flutter_soloud local patch (scratch) ######
+		// The next sample of the voice is aAhead frames (a few at most) into
+		// the next block its resampler reads.
+		void startResampleBlock_internal(AudioSourceInstance *aVoice, double aAhead);
+		// ###### flutter_soloud local patch (reverse) ######
+		// The frames before the point it is at that the resampler of the
+		// voice, the one of the bus it plays through, reads.
+		unsigned int resamplerLookBack_internal(const AudioSourceInstance *aVoice) const;
 		// Perform mixing for a specific bus
 		void mixBus_internal(float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize, float *aScratch, unsigned int aBus, float aSamplerate, unsigned int aChannels, unsigned int aResampler);
 		// Fill a source block while enforcing its optional loop end point.
 		unsigned int readSourceSamples_internal(AudioSourceInstance *aVoice, float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize);
+		// ###### flutter_soloud local patch (reverse) ######
+		// The same for a voice that plays backwards.
+		unsigned int readReversedSamples_internal(AudioSourceInstance *aVoice, float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize);
+		// The voice reads the next block of its resampler: remembers where in
+		// the source it starts, for a turn (AudioSourceInstance::mBlockFrame).
+		void markBlock_internal(AudioSourceInstance *aVoice);
+		// ###### flutter_soloud local patch (position in a loop) ######
+		// The mixer has read the source to the end of its loop region: moves
+		// it to the other end, aTo in seconds and aToFrame in frames. What is
+		// heard has not got there yet, and nor has the position, which this
+		// leaves as it is (see AudioSourceInstance::mWraps).
+		result wrapSource_internal(AudioSourceInstance *aVoice, time aTo, uint64_t aToFrame);
+		// After a pass of the mixer, for a voice with mWraps: puts its
+		// position where it is heard, past the wraps that are heard by now.
+		void wrapPosition_internal(AudioSourceInstance *aVoice);
+		// Turns the voice in slot aVoice to the other direction, from what is
+		// heard. NOT_IMPLEMENTED for a voice that cannot play backwards.
+		result turnVoice_internal(unsigned int aVoice);
+		// Whether the voice in slot aVoice can play backwards.
+		bool canReverse_internal(unsigned int aVoice) const;
+		// startReversed() for a voice (not a handle).
+		result startReversed_internal(unsigned int aVoice);
+		// Takes the voice out of the block in its resampler, whose frames are
+		// not given to filters. Returns the place in the source that comes
+		// next in the output, in frames as the position counts them. aPlace
+		// gets the one the source goes on from after a turn (see
+		// turnResampleBlock_internal()).
+		double leaveBlock_internal(AudioSourceInstance *aVoice, uint64_t &aPlace);
+		// ###### flutter_soloud local patch (scratch) ######
+		// What the disc of the voice plays: the frames of its source, and its
+		// loop.
+		void discSound_internal(AudioSourceInstance *aVoice, DiscSound &aSound) const;
+		// The loop fade of a voice that its disc lets go somewhere in aSound,
+		// as one that fades in after a wrap, or not.
+		void joinLoopFade_internal(AudioSourceInstance *aVoice, const DiscSound &aSound, bool aFadesIn);
+		// scratchBegin() for one voice, with a disc for it if it has none.
+		// aStop gets where it stops. The finger counts from there, or from
+		// *aFrom.
+		result scratchVoice_internal(handle aVoiceHandle, const time *aFrom, time &aStop);
+		// seek() for the voice in slot aVoice, moved by its disc: the sound
+		// moves under the finger.
+		result seekDisc_internal(unsigned int aVoice, time aSeconds);
+		// Mixes a voice moved by its disc.
+		void mixDisc_internal(AudioSourceInstance *aVoice, float *aOutput, unsigned int aSamples, unsigned int aStride, float aSamplerate);
+		// The disc of the voice lets it go: the voice plays on from there.
+		// aOutput holds the last aSamples samples of each of its channels, or
+		// is NULL.
+		void leaveDisc_internal(AudioSourceInstance *aVoice, const float *aOutput, unsigned int aSamples, unsigned int aStride, float aSamplerate);
+		// aTime seconds have passed without the voice in the mix: its disc is
+		// where the finger is.
+		void skipDisc_internal(AudioSourceInstance *aVoice, double aTime);
+		// The disc of the voice in slot aVoice goes where the finger is at
+		// once, if nothing of it can be heard: a voice is paused, and the
+		// audio device may have stopped, with nothing else to play.
+		void moveUnheardDisc_internal(unsigned int aVoice);
+		// aSamples samples are mixed: the discs of the voices that are not in
+		// the mix go on.
+		void waitDiscs_internal(unsigned int aSamples);
+		// setRelativePlaySpeed() for a voice (not a handle).
+		result setPlaySpeed_internal(unsigned int aVoice, float aSpeed);
+		// The speed, with its direction, that the voice in slot aVoice was
+		// last set to: also one that waits for the next mix quantum.
+		float lastSetSpeed_internal(unsigned int aVoice) const;
+		// Replaces an aSpeed of 0 with the slowest speed, backwards when
+		// aBackwards. Returns why the voice in slot aVoice cannot take the
+		// speed, or SO_NO_ERROR.
+		result checkSpeed_internal(unsigned int aVoice, float &aSpeed, bool aBackwards) const;
 		// ###### flutter_soloud local patch (time stretch) ######
 		// The block the mixer resamples for the voice in slot aVoice: its
 		// source, through its time stretch when it has one in use. Reads
@@ -1391,6 +1557,9 @@ namespace SoLoud
 		// mixed into and then appended to mRenderRing by
 		// renderRingTopUp_internal(). Allocated in postinit_internal when the
 		// ring is enabled.
+		// ###### flutter_soloud local patch (retroactive start) ######
+		// With room for the quanta that a re-mix copies together (see
+		// retroactiveEnd_internal()).
 		AlignedFloatBuffer mRenderRingStaging;
 		// Scratch buffer for de-interleaving frames read from mRenderRing
 		// when applying global filters and clipping post-ring at the playhead.
@@ -1504,7 +1673,9 @@ namespace SoLoud
 		// The voices that ended and are kept for a rollback (see
 		// RetiredVoice), in no particular order. Only used under the audio
 		// mutex.
-		RetiredVoice mRetiredVoice[RETRO_RETIRED_CAPACITY];
+		// ###### flutter_soloud local patch (retroactive start) ######
+		// The last place is for the one a retroactive start is placing.
+		RetiredVoice mRetiredVoice[RETRO_RETIRED_CAPACITY + 1];
 		unsigned int mRetiredVoiceCount;
 		// Flags; see Soloud::FLAGS
 		unsigned int mFlags;
@@ -1540,13 +1711,8 @@ namespace SoLoud
 		// Global stream time, for the global volume fader.
 		time mStreamTime;
 		// Anchor for the playClocked calls: maps the "physics time" given by
-		// the caller to the output sample timeline. A negative
-		// mClockedAnchorSample means the anchor has not been set yet.
-		time mClockedAnchorTime;
-		long long mClockedAnchorSample;
-		// Last "physics time" seen by a clocked play call. Used to detect
-		// when the caller's clock is restarted (time going backwards).
-		time mClockedLastTime;
+		// the caller to the output sample timeline.
+		ClockedAnchor mClockedAnchor;
 		// Global filter
 		Filter *mFilter[FILTERS_PER_STREAM];
 		// Global filter instance

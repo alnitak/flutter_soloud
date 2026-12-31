@@ -13,9 +13,10 @@
 # Platform: Windows 10/11 x64/arm64. Needs: Visual Studio or Build Tools with
 # the C++ workload; prints SKIPPED without it. No fixtures, no audio device.
 #   -Asan  build with /fsanitize=address.
-# Verification: NOT VERIFIED ON WINDOWS. Cross-compiled with mingw-w64 and run
-# under Wine (test/docker/windows_native.sh), also with Wine's Media
-# Foundation DLLs disabled (--really-missing).
+# Verification: Windows 11 ARM64 (a virtual machine), MSVC 19.44. Also
+# cross-compiled with mingw-w64 and run under Wine
+# (test/docker/windows_native.sh), where Wine's Media Foundation DLLs are
+# disabled too (--really-missing).
 
 param([switch]$Asan)
 $ErrorActionPreference = 'Stop'

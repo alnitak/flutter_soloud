@@ -1,6 +1,6 @@
 ---
 name: flutter-soloud-scheduling
-version: 7
+version: 11
 description: Teaches sample-accurate audio scheduling and ultra-low-latency playback in flutter_soloud with playScheduled (absolute engine-time scheduling, sample-accurate auto-stop, and retroactive render-ahead remixing for lowest possible latency) and playClocked (sounds anchored to a running "physics time" clock without buffer-clumping), their repeatEvery argument (one voice that repeats a sound at a fixed period, placed by the engine on the exact sample, ended with stop or stopRepeating), plus clock helpers getEngineTime/getPlayheadTime/getOutputLatency/getHardwareOutputLatency/resetStreamTime and stopScheduled/fadeScheduled. Use when the user asks for the same sound repeated on a cadence in a game (automatic gunfire, gunshots, footsteps, engine ticks) or plays sounds from Timer.periodic or the game loop, for lowest possible latency on click/tap/button press, a metronome, step sequencer, rhythm game, pre-computed music timeline/score, visuals synced to audio, or complains that sounds have latency or periodic play() calls clump or drift.
 ---
 
@@ -170,6 +170,7 @@ SoundHandle playClocked(
   double volume = 1,
   double pan = 0,
   double scale = 1,
+  bool reverse = false,
   bool looping = false,
   Duration loopingStartAt = Duration.zero,
   Duration? loopingEndAt,
@@ -181,11 +182,14 @@ SoundHandle playClocked(
 ```
 
 - `soundTime` is **your** clock — any monotonically increasing `Duration` (accumulated ideal tick times, a game physics clock, ...). It is not engine time and not wall time.
-- First call after init/`resetStreamTime()` anchors your clock to the audio clock, leading by ~2 output buffers (2 × `bufferSize` frames: about 93 ms at the default 2048 frames / 44.1 kHz) — that is the constant latency, by design.
-- If the clock goes backwards or jumps > ~2 s, the engine silently re-anchors. A time already in the past plays as soon as possible.
+- First call after init/`resetStreamTime()` anchors your clock to the audio clock, leading by ~2 output buffers (2 × `bufferSize` frames: about 93 ms at the default 2048 frames / 44.1 kHz) — that is the constant latency, by design. It is longer only where the output device takes more audio than that at once when it starts: by 10 to 20 ms on some Android phones, up to about twice as long with ALSA on Linux.
+- The anchor follows the clock of the output device, which never runs exactly like yours, in steps too small to hear: a sequence can go on for hours, with no `resetStreamTime()` now and then.
+- The first call after the output device has stopped (by itself, 500 ms after the last sound; never on web) starts it and anchors again, so no `resetStreamTime()` is needed for a silence between sounds. Sounds with a longer silence between them start the device each time, and their spacing is only as exact as its starts, which can differ by some tens of ms on some Android phones. For a slow metronome use `repeatEvery`, whose voice keeps the device running, or a longer `setAudioDeviceIdleTimeout`.
+- If the clock goes backwards or jumps > ~2 s, the engine silently re-anchors. A time already in the past plays as soon as possible. If your clock stood still for less than that (a game paused for a moment), all the calls that follow are late: they play as soon as possible for a second or two, then the engine moves the anchor by itself. `resetStreamTime()` on resume avoids that.
 - All clocked calls share one anchor — they must all use the same time base.
 - Divergence from other packages: no `paused` parameter (unlike `play()`), and you schedule by passing a time, not by pre-creating a paused player and calling `resume` later.
 - `volume`, `pan` or `scale` that is NaN or infinite throws `ArgumentError` (all `play*` variants).
+- `reverse` (all `play*` variants): the sound plays backwards from its end, as with a negative `scale`. For a sound held decoded in memory, and not together with `repeatEvery` or `preservePitch`: otherwise it throws `SoLoudNotImplementedException`. See **flutter-soloud-playback**.
 - `preservePitch` (all `play*` variants): the voice keeps its pitch from its first sample, and the speed (`scale`) changes only how fast it plays, also for a voice that waits for its time or starts in audio the render-ahead ring has already mixed. `PreservePitchMode.speech` for speech, `.music` for music; `null` (the default) leaves the pitch moving with the speed. See **flutter-soloud-playback**. With `repeatEvery` a pass can start up to 15 ms off with the speech mode, without adding up, and with the music mode every pass after the first comes 60 ms × (1 − 1 / speed) later (earlier below 1x), by less if it starts within the first 60 ms of the sound (`repeatEvery` × speed under 60 ms): leave it off for a metronome.
 
 ```dart
@@ -198,6 +202,7 @@ SoundHandle playScheduled(
   double volume = 1,
   double pan = 0,
   double scale = 1,
+  bool reverse = false,
   bool looping = false,
   Duration loopingStartAt = Duration.zero,
   Duration? loopingEndAt,
@@ -313,7 +318,7 @@ When `init(renderAheadFrames: >0)` is passed on native platforms, the engine pre
 
 - Reactive `play()` and `playScheduled()` calls are retroactively remixed into the unconsumed section of the ring, achieving hardware-level latency (~11 ms with `devicePeriodFrames: 512`) even when `bufferSize` is set to 2048 or 4096.
 - `renderAheadFrames` is how far ahead the engine mixes; `devicePeriodFrames` (default 512 when omitted) is the device period used with the ring. Both are ignored on web.
-- Limits: after a change the engine cannot replay on a playing voice (a seek, unpausing it, its loop region, its filters or their parameters, the global volume), new sounds in the next `renderAheadFrames` are placed at the end of the ring instead of at the playhead. With the ring, the global volume is applied before the global filters (audible only with a limiter or compressor).
+- Limits: after a change the engine cannot replay on a playing voice (a seek, unpausing it, its loop region, its filters or their parameters), and after `setMaxActiveVoiceCount` with fewer voices than are playing, new sounds in the next `renderAheadFrames` are placed at the end of the ring instead of at the playhead. With the ring, the global volume is applied before the global filters (audible only with a limiter or compressor).
 - `SoLoud.instance.isRenderAheadEnabled`: checks if the ring buffer is active.
 - `SoLoud.instance.getPlayheadTime()`: engine time of the sample currently reaching the device (use this to sync UI/animations to what the listener hears right now).
 - `SoLoud.instance.getOutputLatency()`: internal software mix cushion (render-ahead ring depth plus one device period; `Duration.zero` when disabled or on web).
@@ -349,7 +354,7 @@ rewrite working code, and do not propose it when the simpler call is enough.
 - **No `Future`, no completion callback per call.** These are synchronous fire-and-forget; device-start failures cannot throw — listen to `SoLoud.instance.audioDeviceStartFailures` if that matters.
 - **A `repeatEvery` voice plays until it is ended.** Keep the handle and call `stopRepeating(handle)` (the tails play out) or `stop(handle)` (cut now), or give `playScheduled` a `duration`. Calling the play again without ending the first one stacks a second repetition.
 - **`repeatEvery` is one voice.** Every pass has the same volume, pitch, pan and position. For a variation per shot, play each shot with `playClocked`.
-- **`repeatEvery` needs a sound in memory** (`LoadMode.memory`, the default, or a preserved buffer stream that has all its data) and cannot be combined with `looping`.
+- **`repeatEvery` needs a sound in memory** (`LoadMode.memory`, the default, or a preserved buffer stream that has all its data) and cannot be combined with `looping` nor with `reverse`.
 - **Voice limit still applies.** Default max active voices is 16 (`setMaxActiveVoiceCount`); a dense sequencer scheduling many simultaneous notes must raise it.
 - **`playClocked` does not support buffer streams with `BufferingType.released`** (throws `SoLoudBufferStreamCanBePlayedOnlyOnceCppException` on second play), same as `play`.
 - **Web**: `getPlayheadTime()` equals `getEngineTime()` and `getOutputLatency()` returns zero (render-ahead ring is native-only), while `getHardwareOutputLatency()` queries the Web Audio `AudioContext` (`outputLatency + baseLatency`); scheduling itself works on web.

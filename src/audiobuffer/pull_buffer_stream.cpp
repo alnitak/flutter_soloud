@@ -207,7 +207,8 @@ unsigned int PullBufferStreamInstance::getAudio(float *aBuffer,
                     sizeof(float) * aSamplesToRead);
       }
       mStreamPosition = mParent->mPendingSeekTime;
-      if (!mParent->mDataIsEnded.load()) pauseForBuffering();
+      if (!mParent->mDataIsEnded.load() || mParent->mDecoderOwes.load())
+        pauseForBuffering();
       mParent->requestMoreDataIfNeeded(/*aFromMixer*/ true);
       return 0;
     }
@@ -263,8 +264,10 @@ unsigned int PullBufferStreamInstance::getAudio(float *aBuffer,
     // more, paused. Left playing, it would play silence while its position
     // ran on past its audio, and only a delivery that found the buffer low
     // would report buffering. Once the data has ended, what is left of it is
-    // being decoded, or the voice is ending.
-    if (!mParent->mDataIsEnded.load()) pauseForBuffering();
+    // being decoded, or the voice is ending: it waits only for a decoder that
+    // works on its own.
+    if (!mParent->mDataIsEnded.load() || mParent->mDecoderOwes.load())
+      pauseForBuffering();
     mParent->requestMoreDataIfNeeded(/*aFromMixer*/ true);
     return 0;
   }
@@ -641,10 +644,16 @@ void PullBufferStream::restartFeedLocked() {
   mDataIsEnded.store(false);
   mDecoderDrained.store(false);
   if (mPCMformat.dataType == BufferType::AUTO && mStreamDecoder) {
-    mStreamDecoder = std::make_unique<StreamDecoder>();
-    mStreamDecoder->setTotalAudioSizeBytes(mAudioSizeBytes);
+    replaceDecoderLocked();
   }
   mWaitingForData.store(false);
+}
+
+void PullBufferStream::replaceDecoderLocked() {
+  mStreamDecoder = std::make_unique<StreamDecoder>();
+  mStreamDecoder->setTotalAudioSizeBytes(mAudioSizeBytes);
+  mDecoderOwes.store(false);
+  mDecoderBusy.store(false);
 }
 
 void PullBufferStream::resetBufferWindow(uint64_t decodedSamplesRead,
@@ -686,7 +695,7 @@ void PullBufferStream::resetDecoderForSeek(uint64_t targetSample,
       type == DetectedType::BUFFER_FLAC) {
     mStreamDecoder->prepareForSeek(targetSample, byteOffset);
   } else {
-    mStreamDecoder = std::make_unique<StreamDecoder>();
+    replaceDecoderLocked();
   }
 }
 
@@ -779,8 +788,7 @@ PlayerErrors PullBufferStream::setPullBufferStream(
   mDecodeScratch.clear();
 
   if (format == BufferType::AUTO) {
-    mStreamDecoder = std::make_unique<StreamDecoder>();
-    mStreamDecoder->setTotalAudioSizeBytes(mAudioSizeBytes);
+    replaceDecoderLocked();
     mDurationProbeState = DurationProbeState::Probing;
   } else {
     // PCM formats: duration is known from the declared size and format.
@@ -853,8 +861,7 @@ void PullBufferStream::resetPullBufferStream() {
     mDeferredCallbacks = DeferredCallbacks();
     resetProbeState();
     if (mPCMformat.dataType == BufferType::AUTO) {
-      mStreamDecoder = std::make_unique<StreamDecoder>();
-      mStreamDecoder->setTotalAudioSizeBytes(mAudioSizeBytes);
+      replaceDecoderLocked();
       mDurationProbeState = DurationProbeState::Probing;
     } else {
       mDurationProbeState = DurationProbeState::Done;
@@ -1087,6 +1094,23 @@ PlayerErrors PullBufferStream::addAudioData(const void *aData,
   return PlayerErrors::noError;
 }
 
+#ifdef __EMSCRIPTEN__
+void PullBufferStream::takeDecoderOutput() {
+  DeferredCallbacks callbacks;
+  {
+    std::lock_guard<std::mutex> lock(mDecodeMutex);
+    // Not the decoder that called: replaced since.
+    if (!mStreamDecoder || !mStreamDecoder->decodesLater()) return;
+    decodeOnceLocked(/*aUnderAudioMutex*/ false, /*aDecoderHoldsMore*/ true);
+    callbacks = takeDeferredCallbacksLocked();
+  }
+  // As for a delivery.
+  deliverDeferredCallbacks(callbacks);
+  checkBuffering();
+  requestMoreDataIfNeeded();
+}
+#endif
+
 void PullBufferStream::probeDurationFromFirstChunk() {
   if (mDurationProbeState != DurationProbeState::Probing) return;
   if (!mStreamDecoder) return;
@@ -1277,7 +1301,11 @@ void PullBufferStream::decodeOnceLocked(bool aUnderAudioMutex,
   // circular buffer. If the circular buffer is still full, we cannot accept
   // any newly decoded samples either, so stop here.
   drainBacklogLocked();
-  if (!mDecodedBacklog.empty()) {
+  // A decoder that gives its audio later gives all it has, to the main thread
+  // only, when it says so: what does not fit waits in the backlog, for the
+  // mixer to move.
+  const bool decodesLater = mStreamDecoder && mStreamDecoder->decodesLater();
+  if (!mDecodedBacklog.empty() && !decodesLater) {
     SOLOUD_DEBUG_LOG(
         "[PullBuffer] decodePendingData: buffer full, backlog=%zu\n",
         mDecodedBacklog.size());
@@ -1289,7 +1317,7 @@ void PullBufferStream::decodeOnceLocked(bool aUnderAudioMutex,
       mDecodedSamplesRead + mCircularBuffer.capacity() > mDecodedSamplesWritten
           ? (mDecodedSamplesRead + mCircularBuffer.capacity()) - mDecodedSamplesWritten
           : 0;
-  if (maxAllowedSamples == 0) {
+  if (maxAllowedSamples == 0 && !decodesLater) {
     return;
   }
   // With an unresolved seek the whole buffer is free on every pass: the mixer
@@ -1320,6 +1348,9 @@ void PullBufferStream::decodeOnceLocked(bool aUnderAudioMutex,
 
     int sampleRate = mThePlayer->mSampleRate;
     int channels = mThePlayer->mChannels;
+#ifdef __EMSCRIPTEN__
+    mStreamDecoder->setSoundHash(mParent->soundHash);
+#endif
     auto [decoded, error] = mStreamDecoder->decode(
         mEncodedBuffer, &sampleRate, &channels, [&](AudioMetadata meta) {
           // Reported once the caller has released the decode mutex.
@@ -1327,9 +1358,15 @@ void PullBufferStream::decodeOnceLocked(bool aUnderAudioMutex,
             this->mDeferredCallbacks.metadata.push_back(std::move(meta));
         }, maxAllowedSamples);
     SOLOUD_TEST_BARRIER(pullDecoding);
+    // Asked again: the first data makes the decoder.
+    if (mStreamDecoder->decodesLater()) {
+      mDecoderOwes.store(mStreamDecoder->hasPendingData());
+      mDecoderBusy.store(mStreamDecoder->isBusy());
+    }
     // With room in the buffer and nothing more to give, after the end of the
     // data (an error too: it would keep the voice from ever ending).
-    if (decoded.empty() && mDataIsEnded.load()) mDecoderDrained.store(true);
+    if (decoded.empty() && mDataIsEnded.load() && !mDecoderOwes.load())
+      mDecoderDrained.store(true);
 
     switch (error) {
     case DecoderError::FormatNotSupported:
@@ -1377,6 +1414,11 @@ void PullBufferStream::decodeOnceLocked(bool aUnderAudioMutex,
         finishDurationProbe(mStreamDecoder->getDuration());
       }
       applyPendingSeek(aUnderAudioMutex);
+      // Such a decoder does not call again with nothing to give. The samples
+      // are in the buffer by now, for a mixer that finds this set.
+      if (mStreamDecoder && mStreamDecoder->decodesLater() &&
+          mDataIsEnded.load() && !mDecoderOwes.load())
+        mDecoderDrained.store(true);
     }
   } else {
     // Raw PCM: convert to float and write into the circular buffer.
@@ -1468,7 +1510,9 @@ void PullBufferStream::storeDecodedLocked(const float *aSamples, size_t aCount,
   // Account for every sample the decoder produced, even if the circular
   // buffer cannot hold them all right now.
   mDecodedSamplesWritten += aCount;
-  const size_t written = mCircularBuffer.write(aSamples, aCount);
+  // After what waits already, if anything does.
+  const size_t written =
+      mDecodedBacklog.empty() ? mCircularBuffer.write(aSamples, aCount) : 0;
   if (written < aCount) {
     mDecodedBacklog.insert(mDecodedBacklog.end(), aSamples + written,
                            aSamples + aCount);
@@ -1505,6 +1549,14 @@ void PullBufferStream::tryDecodePendingData() {
   // Only the mixer calls this, from getAudio(), with the audio mutex held.
   std::unique_lock<std::mutex> lock(mDecodeMutex, std::try_to_lock);
   if (!lock.owns_lock()) return;
+#ifdef MA_ENABLE_AUDIO_WORKLETS
+  // The browser's decoder is not for the audio thread, nor made there: the
+  // delivery of the first data makes it, on the main one.
+  if (mStreamDecoder && !emscripten_is_main_browser_thread() &&
+      (mStreamDecoder->decodesLater() ||
+       mStreamDecoder->getWrapperType() == DetectedType::BUFFER_UNKNOWN))
+    return;
+#endif
   decodePendingDataLocked(/*aUnderAudioMutex*/ true);
   DeferredCallbacks callbacks = takeDeferredCallbacksLocked();
   lock.unlock();
@@ -1614,6 +1666,8 @@ bool PullBufferStream::nextDataRequestLocked(uint64_t &aOffset) {
   if (mIsDestroyed.load()) return false;
   if (mDataIsEnded.load()) return false;
   if (mWaitingForData.load()) return false;
+  // Asked for again once it gives the audio of what it has.
+  if (mDecoderBusy.load()) return false;
   // The sequential feed has already reached the declared end of the file;
   // there is no more data to request.
   if (mSequentialReadOffset >= mAudioSizeBytes) return false;
@@ -1739,10 +1793,6 @@ void PullBufferStream::checkBuffering() {
   if (!isValid()) return;
   if (mParent == nullptr || mParent->handle.empty()) return;
 
-  // Paused by the mixer for running out of data, so it was playing: a pause
-  // by the user no longer holds it (see mPausedForBuffering).
-  if (takeBufferingPause()) mParent->handle[0].isUserPaused = false;
-
   // The figures the decision needs, read under the decode mutex; the Player
   // calls below run without it (see its declaration).
   float baseSamplerate = 0.0f;
@@ -1790,9 +1840,10 @@ void PullBufferStream::checkBuffering() {
       (1.0 - std::clamp(triggerPosition, 0.0, 1.0)) * capacitySamples);
   const bool canResume = availableTime >= kBufferingResumeTime ||
                          availablePlusBacklog > aheadThresholdSamples ||
-                         mDataIsEnded.load();
+                         (mDataIsEnded.load() && !mDecoderOwes.load());
 
   SoLoud::handle handle = mParent->handle[0].handle;
+  const SoLoud::time pauseDueAt = mParent->handle[0].pauseDueAt;
   // Under the audio mutex, not the state getPause() returns, which is from
   // before the mix block under way: in that block the mixer may have found
   // the buffer empty and be about to pause the voice to wait for data
@@ -1801,11 +1852,20 @@ void PullBufferStream::checkBuffering() {
   // buffer this delivery filled, it would ask for no more data and wait for
   // ever. Read once the block has ended, the pause is seen and resumed.
   const bool isPaused = mThePlayer->getPauseLocked(handle);
+  // A pause set with schedulePause() can come due as the voice pauses to wait
+  // for data, and then it holds the voice.
+  const bool pauseIsDue = pauseDueAt != MAX_DOUBLE &&
+                          pauseDueAt <= mThePlayer->getStreamTime(handle);
   // Releasing the audio mutex can dispatch the voice's end on this thread,
   // and the removeHandle() of that takes it out of mParent->handle (see
   // BufferStream::checkBufferingHoldingSoundsLock()). An ended voice needs
   // nothing more.
   if (mParent->handle.empty() || mParent->handle[0].handle != handle) return;
+  // Paused by the mixer for running out of data (see mPausedForBuffering).
+  // Asked with the pause read: before, it would miss one made in the block
+  // under way, and the voice would wait for ever.
+  if (takeBufferingPause()) mParent->handle[0].isBufferingPaused = true;
+  if (pauseIsDue) mParent->handle[0].isBufferingPaused = false;
 
   if (!mDataIsEnded.load() && availableTime < kBufferingPauseTime &&
       !isPaused &&
@@ -1820,7 +1880,7 @@ void PullBufferStream::checkBuffering() {
     if (!mIsBuffering.exchange(true))
       callOnBufferingCallback(true, handle, availableTime);
     requestMoreDataIfNeeded();
-  } else if (canResume && isPaused && !mParent->handle[0].isUserPaused) {
+  } else if (canResume && isPaused && mParent->handle[0].isBufferingPaused) {
     mThePlayer->setPause(handle, false, false, kBufferingFadeTime);
     mIsBuffering.store(false);
     callOnBufferingCallback(false, handle, availableTime);

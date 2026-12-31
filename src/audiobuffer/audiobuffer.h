@@ -59,6 +59,14 @@ public:
   // pass of a repetition (see AudioSourceInstance::setRepeat).
   virtual result setRepeat(SoLoud::time aEvery);
   virtual result stopRepeat();
+  // ###### flutter_soloud local patch (reverse) ######
+  // A PRESERVED stream keeps the whole decoded sound, which can be read
+  // backwards too.
+  virtual bool canReverse();
+  virtual uint64_t sourceFrames();
+  // ###### flutter_soloud local patch (scratch) ######
+  virtual unsigned int readFrames(uint64_t aFirst, float *aBuffer,
+                                  unsigned int aCount, unsigned int aStride);
   bool samplerateAlreadySet;
   /// Set by the mixer when it pauses this voice for running out of data, and
   /// taken by the next buffering check (BufferStream::takeBufferingPause()).
@@ -67,11 +75,19 @@ public:
   uint64_t mFormatGeneration{0};
 
 private:
+  void adoptFormat();
+  // ###### flutter_soloud local patch (reverse) ######
+  unsigned int getReversedAudio(float *aBuffer, unsigned int aSamplesToRead,
+                                unsigned int aBufferSize);
   // ###### flutter_soloud local patch (repeating voice) ######
   SoLoud::RepeatTimeline mRepeat;
-  /// The frames of the sound when the repetition started, which every pass
-  /// lasts: data decoded after that is not played.
+  /// The frames of the sound, which every pass lasts: those there when the
+  /// repetition started, and those decoded since while mRepeatDecoding.
   unsigned long long mRepeatLength{0};
+  /// The repetition started before the last data was all decoded
+  /// (BufferStream::mDecodePending), and it was not yet when the mixer last
+  /// read the sound.
+  bool mRepeatDecoding{false};
   unsigned int getRepeatedAudio(float *aBuffer, unsigned int aSamplesToRead,
                                 unsigned int aBufferSize);
 
@@ -141,6 +157,12 @@ public:
                   dartOnMetadataCallback_t onMetadataCallback = nullptr);
   void resetBuffer();
   void setDataIsEnded();
+#ifdef __EMSCRIPTEN__
+  /// Takes the audio of a decoder that gives it later
+  /// (IDecoderWrapper::decodesLater()), when it says there is some, or that
+  /// all of it has come. Main thread.
+  void takeDecoderOutput();
+#endif
   void setBufferIcyMetaInt(int icyMetaInt);
   PlayerErrors addData(const void *aData, unsigned int numSamples,
                        bool forceAdd = false);
@@ -150,15 +172,14 @@ public:
   /// Player::sounds_mutex, so it takes that mutex (before
   /// check_buffer_mutex, as a delivery holds them).
   void checkBuffering(unsigned int afterAddingBytesCount);
-  /// checkBufferingAndCount() for the background decode thread, which a
-  /// reset or a disposal stops and joins while holding sounds_mutex: it only
-  /// tries the mutex, and gives up once the thread is being stopped. Returns
-  /// false, having checked and counted nothing, when it is.
+  /// checkBufferingAndCount() for the background decode thread (see
+  /// withSoundsLockFromDecodeThread()). Returns false, having checked and
+  /// counted nothing, when the thread is being stopped.
   bool checkBufferingAndCountFromDecodeThread(size_t bytesWritten);
   /// Whether the mixer paused voice [aHandle] for running out of data since
   /// this was last asked, clearing the mark. Each buffering check asks: the
-  /// voice was then playing, so a user pause no longer holds it, but the
-  /// mixer leaves the sound's handle list, and its user-paused flag, alone.
+  /// voice waits for data, but the mixer leaves the sound's handle list, and
+  /// its ActiveHandle::isBufferingPaused, alone.
   /// A pause or an unpause by the user asks too, and discards the mark, since
   /// it decides over a buffering pause made before it. Takes SoLoud's audio
   /// mutex.
@@ -171,6 +192,8 @@ public:
   virtual AudioSourceInstance *createInstance();
   // ###### flutter_soloud local patch (repeating voice) ######
   virtual result checkRepeat(SoLoud::time aEvery, float aSpeed);
+  // ###### flutter_soloud local patch (reverse) ######
+  virtual result checkReverse();
   /// The sample rate, the channels and the frames a repetition reads this
   /// stream with. Returns false when the stream cannot repeat: only a
   /// PRESERVED stream that was given all its data holds a whole sound.
@@ -201,6 +224,25 @@ private:
   void countAdded(size_t bytesWritten);
   /// Runs [work] with sounds_mutex held, or as it is with no Player.
   void withSoundsLock(const std::function<void()> &work);
+  /// withSoundsLock() for the background decode thread, which a reset or a
+  /// disposal stops and joins while holding sounds_mutex: it only tries the
+  /// mutex, and gives up once the thread is being stopped. Returns false,
+  /// having run nothing, when it is.
+  bool withSoundsLockFromDecodeThread(const std::function<void()> &work);
+  /// Takes the format of the first audio decoded, before it is added, with
+  /// sounds_mutex held.
+  void takeFormatHoldingSoundsLock(int aSamplerate, int aChannels);
+#ifdef __EMSCRIPTEN__
+  /// Takes what the decoder has left after the end of the data, and clears
+  /// mDecodePending once that is all.
+  void drainDecoder();
+  /// What drainDecoder() has taken and a full released buffer has no room
+  /// for yet.
+  std::vector<float> mNotAdded;
+  /// Set when takeDecoderOutput() finds the buffer full, with no caller to
+  /// tell: the next addData() returns pcmBufferFull, once.
+  bool mFullUnreported = false;
+#endif
 };
 }; // namespace SoLoud
 

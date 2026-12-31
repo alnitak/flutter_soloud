@@ -2,9 +2,10 @@
 // bytes to the browser's decoder (decodeAudioData, jsDecodeAudioDataWeb in
 // lib/src/bindings/js_extension.dart) and plays the PCM from a buffer stream;
 // AC-3/E-AC-3 are refused up front (no Dolby decoder in browsers). The native
-// web stubs (os_decoder_web.cpp, aac_stream_decoder_web.cpp) only report
-// "not supported", so this is the path that decodes. Real WASM engine, fixtures
-// from example/assets/audio (sent by test/support/web_hybrid/asset_bytes.dart).
+// web stub (os_decoder_web.cpp) only reports "not supported", so this is the
+// path that decodes. (AAC in the streams: web_aac_stream_test.dart.) Real WASM
+// engine, fixtures from example/assets/audio (sent by
+// test/support/web_hybrid/asset_bytes.dart).
 //
 // Checks: valid M4A (mono 44.1 kHz, stereo 48 kHz), ADTS AAC and an MP4 load
 // with the expected duration and play; truncated M4A, an 'ftyp' header with

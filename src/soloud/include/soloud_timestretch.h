@@ -177,16 +177,20 @@ namespace SoLoud
 		// each read() and drain(), and adds them to the position as the
 		// frames given play, which keeps it on what is heard, as exactly as
 		// the MusicStretch knows what it gives. Beyond the speeds it plays
-		// (MusicStretch::clampSpeed()) the position goes on at the speed. 0
-		// with the speech algorithm. reset() drops them, as a seek sets the
-		// position.
+		// (MusicStretch::clampSpeed()) the position goes on at the speed.
+		// The speech algorithm keeps within a step of what the engine
+		// counts, and takes back in the next steps what it gave beyond it
+		// or short of it: these are the seconds it does not take back, as at
+		// speed 1 it gives what it holds as it is. reset() drops them, as a
+		// seek sets the position.
 		double takePositionShift();
 		// The seconds to add to what takePositionShift() gave for aFrames
 		// frames given that the resampler has not played yet, which the
 		// engine counts aNew source frames each from now on, where they were
 		// counted aOld each: the speed of the voice changes, or the resampler
 		// applies it again (switched off: aNew is 1) or no longer (switched
-		// on: aOld is 1). 0 with the speech algorithm.
+		// on: aOld is 1). With the speech algorithm also for the output it
+		// still holds and the error it carries, which are of aOld too.
 		double recountShift(double aOld, double aNew, double aFrames) const;
 
 		// Writes up to aFrames frames of the source played aSpeed times

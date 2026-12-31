@@ -11,12 +11,15 @@
 # without MSVC each script reports SKIPPED. Audio-device tests skip without a
 # device.
 #   -Asan    forwarded to each *_test.ps1, and -DSOLOUD_TEST_SANITIZE=address to CMake.
+#            SKIPPED where the compiler has none, as for ARM64 in Visual Studio 2022.
 #   -SkipCMake  run only the test\windows scripts (CI builds the CMake suite itself).
 #   -Filter  only run test\windows scripts (and ctest tests, via -R) whose
 #            name matches.
 #   -Config  CMake configuration (default Release).
 # Logs go to $env:NATIVE_TEST_LOG_DIR (default: a temp dir).
-# Verification: NOT YET VERIFIED ON WINDOWS (written on macOS, no Windows host).
+# Verification: Windows 11 ARM64 (a virtual machine), MSVC 19.44: 11 pass and
+# vst3_host_test is skipped (bug M13). No AddressSanitizer there: -Asan skips
+# all but the first part of msvc_build_test.
 
 param(
     [switch]$Asan,
@@ -62,6 +65,14 @@ function Report([string]$Name, [int]$Status, [string]$Log, [double]$Seconds) {
 # 1. test\common through CMake / ctest.
 $commonLog = Join-Path $logDir 'common_ctest.log'
 $start = Get-Date
+$shell = (Get-Process -Id $PID).Path
+$noAsan = $false
+if ($Asan -and -not $SkipCMake) {
+    # In a PowerShell of its own, as the scripts below.
+    $helpers = Join-Path $PSScriptRoot '..\support\native_build.ps1'
+    & $shell -NoProfile -ExecutionPolicy Bypass -Command ". '$helpers'; if ((Initialize-Msvc) -and -not (Test-MsvcAsan)) { exit 3 }"
+    $noAsan = $LASTEXITCODE -eq 3
+}
 if ($SkipCMake) {
     'SKIPPED: -SkipCMake' | Set-Content $commonLog
     Report 'test\common (ctest)' 0 $commonLog 0
@@ -70,6 +81,9 @@ if ($SkipCMake) {
     Report 'test\common (ctest)' 0 $commonLog 0
 } elseif (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
     'SKIPPED: cmake not found' | Set-Content $commonLog
+    Report 'test\common (ctest)' 0 $commonLog 0
+} elseif ($noAsan) {
+    'SKIPPED: this compiler has no AddressSanitizer for this architecture' | Set-Content $commonLog
     Report 'test\common (ctest)' 0 $commonLog 0
 } else {
     $build = Join-Path ([IO.Path]::GetTempPath()) ('flutter_soloud_tests_' + $(if ($Asan) { 'asan' } else { $Config.ToLower() }))
@@ -94,7 +108,6 @@ if ($SkipCMake) {
 
 # 2. Windows-only scripts, each in its own PowerShell so a script's exit or
 # environment changes (vcvars) can't affect the next.
-$shell = (Get-Process -Id $PID).Path
 foreach ($script in Get-ChildItem -Path $PSScriptRoot -Filter '*_test.ps1' | Sort-Object Name) {
     $name = 'test\windows\' + $script.BaseName
     if ($Filter -and $script.BaseName -notmatch $Filter) { continue }

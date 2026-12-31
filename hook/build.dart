@@ -275,7 +275,11 @@ void main(List<String> args) async {
       if (os == OS.windows) ...[
         '/O2',
         '/Zc:inline',
-        '/fp:fast',
+        // Not /fp:fast, which is not faster here: with it MSVC drops the NaN
+        // checks and reorders sums that need their order, as the rounding of
+        // soloud_simd::fast_exp2(). The tests use the same options.
+        '/fp:precise',
+        '/fp:contract',
         '/EHsc',
       ] else ...[
         '-O3',

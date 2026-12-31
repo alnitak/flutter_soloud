@@ -110,6 +110,12 @@ public:
 
   PlayerErrors addAudioData(const void *aData, unsigned int aDataLen,
                             uint64_t aOffset = kAppendOffset);
+#ifdef __EMSCRIPTEN__
+  /// Takes the audio of a decoder that gives it later
+  /// (IDecoderWrapper::decodesLater()), when it says there is some, or that
+  /// all of it has come. Main thread, pinned like a delivery.
+  void takeDecoderOutput();
+#endif
 
   /// Get the current decoded buffer time range in seconds.
   void getBufferTimeRange(double &startTime, double &endTime) const;
@@ -261,6 +267,9 @@ private:
 
   void resetProbeState();
 
+  /// Makes a new decoder, which finds the format in the data again.
+  void replaceDecoderLocked();
+
   /// Reset the decoder state for an out-of-buffer seek whose data will be fed
   /// from [byteOffset] in the encoded file.
   void resetDecoderForSeek(uint64_t targetSample, uint64_t byteOffset);
@@ -304,13 +313,17 @@ private:
   /// it is still being decoded, by a delivery that holds mDecodeMutex, or is
   /// still in the decoder; cleared wherever mDataIsEnded is.
   std::atomic<bool> mDecoderDrained{false};
+  /// With a decoder that gives its audio later
+  /// (IDecoderWrapper::decodesLater()), which the mixer cannot ask: whether
+  /// it has more to give for the data it has, and whether that is enough for
+  /// now, so that no more data is asked for. False with any other.
+  std::atomic<bool> mDecoderOwes{false};
+  std::atomic<bool> mDecoderBusy{false};
   std::atomic<bool> mIsBuffering{false};
   /// Set by the mixer when it pauses the voice for running out of data
   /// (PullBufferStreamInstance::pauseForBuffering()). The mixer cannot touch
   /// the sound's handle list, so the next buffering check takes this and
-  /// clears the handle's user-paused flag, which a user pause can leave set
-  /// on a voice unpaused through its group: the voice was playing, so only a
-  /// later pause by the user holds it.
+  /// notes the pause there (ActiveHandle::isBufferingPaused).
   std::atomic<bool> mPausedForBuffering{false};
   std::atomic<bool> mWaitingForData{false};
   /// The offset of the last request made (requestMoreDataIfNeeded()). A

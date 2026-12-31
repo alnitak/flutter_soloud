@@ -537,7 +537,9 @@ namespace SoLoud
 			aVoice->mDeclickAction == AudioSourceInstance::DECLICK_STARVED ||
 			aVoice->mDeclickAction == AudioSourceInstance::DECLICK_STOP)
 			return false;
-		// A pause scheduled for later would only add a second one.
+		// A pause scheduled for later would only add a second one while the
+		// voice waits. Who resumes it with the data sets it again
+		// (Player::applyPauseState()).
 		aVoice->mPauseScheduler.mActive = 0;
 
 		time held = 0;
@@ -621,7 +623,9 @@ namespace SoLoud
 		if (voice->mBaseSamplerate > 0)
 		{
 			const time end = (time)voice->mSourceSamplePosition / (time)voice->mBaseSamplerate;
-			if (voice->mStreamPosition > end)
+			// ###### flutter_soloud local patch (reverse) ######
+			// Backwards, the position comes down to it.
+			if (voice->mReverse ? voice->mStreamPosition < end : voice->mStreamPosition > end)
 				voice->mStreamPosition = end;
 		}
 		// The last block given to the filters may not have been output yet.
@@ -650,7 +654,9 @@ namespace SoLoud
 	//
 	// Resume: a paused voice starts from silence and fades in when it is
 	// mixed again, and a voice still fading to its pause turns back from
-	// where it is. Any other voice is left alone: it is not paused.
+	// where it is. Any other voice plays on: it is not paused.
+	//
+	// Both take back a pause scheduled for later, as setPause() does.
 	//
 	// A voice that is fading out to be stopped is left to end.
 	void Soloud::setPauseWithFade(handle aVoiceHandle, bool aPause, time aFadeTime)
@@ -663,9 +669,17 @@ namespace SoLoud
 		FOR_ALL_VOICES_PRE
 			AudioSourceInstance *voice = mVoice[ch];
 			const bool paused = (voice->mFlags & AudioSourceInstance::PAUSED) != 0;
-			if (voice->mDeclickAction == AudioSourceInstance::DECLICK_STOP)
+			const bool ending = voice->mDeclickAction == AudioSourceInstance::DECLICK_STOP;
+			// Now, not when a fade ends and pauses the voice: a resume can
+			// come before.
+			if (!ending && voice->mPauseScheduler.mActive != 0)
 			{
-				// Ending.
+				voice->mPauseScheduler.mActive = 0;
+				voiceStateChanged_internal(ch);
+			}
+			if (ending)
+			{
+				// Left alone.
 			}
 			else if (aPause && !paused)
 			{
@@ -897,32 +911,38 @@ namespace SoLoud
 		FOR_ALL_VOICES_POST
 	}
 
-	void Soloud::fadeRelativePlaySpeed(handle aVoiceHandle, float aTo, time aTime)
+	result Soloud::fadeRelativePlaySpeed(handle aVoiceHandle, float aTo, time aTime)
 	{
 		if (aTime <= 0)
-		{
-			setRelativePlaySpeed(aVoiceHandle, aTo);
-			return;
-		}
+			return setRelativePlaySpeed(aVoiceHandle, aTo);
+		// ###### flutter_soloud local patch (reverse) ######
+		result retVal = SO_NO_ERROR;
 		FOR_ALL_VOICES_PRE
+		float to = aTo;
+		const result checked = checkSpeed_internal(ch, to, lastSetSpeed_internal(ch) < 0);
+		if (checked != SO_NO_ERROR)
+		{
+			retVal = checked;
+		}
 		// ###### flutter_soloud local patch (retroactive re-mix) ######
 		// As in fadeVolume().
-		if (!retroactiveParam_internal(ch, RetroJournalEntry::PARAM_SPEED, aTo, aTime, playheadTimeLocked_internal()))
+		else if (!retroactiveParam_internal(ch, RetroJournalEntry::PARAM_SPEED, to, aTime, playheadTimeLocked_internal()))
 		{
-			const float from = mVoice[ch]->mSetRelativePlaySpeed;
-			if (aTo == from)
+			const float from = mVoice[ch]->signedPlaySpeed();
+			if (to == from)
 			{
 				mVoice[ch]->mRelativePlaySpeedFader.mActive = 0;
-				if (setVoiceRelativePlaySpeed_internal(ch, aTo) == SO_NO_ERROR)
-					journalParam_internal(ch, mVoice[ch]->mPlayIndex, RetroJournalEntry::PARAM_SPEED, aTo, mStreamTime, 0);
+				if (setVoiceRelativePlaySpeed_internal(ch, to) == SO_NO_ERROR)
+					journalParam_internal(ch, mVoice[ch]->mPlayIndex, RetroJournalEntry::PARAM_SPEED, to, mStreamTime, 0);
 			}
 			else
 			{
-				mVoice[ch]->mRelativePlaySpeedFader.set(from, aTo, aTime, mVoice[ch]->mStreamTime);
-				journalParam_internal(ch, mVoice[ch]->mPlayIndex, RetroJournalEntry::PARAM_SPEED, aTo, mStreamTime, aTime);
+				mVoice[ch]->mRelativePlaySpeedFader.set(from, to, aTime, mVoice[ch]->mStreamTime);
+				journalParam_internal(ch, mVoice[ch]->mPlayIndex, RetroJournalEntry::PARAM_SPEED, to, mStreamTime, aTime);
 			}
 		}
 		FOR_ALL_VOICES_POST
+		return retVal;
 	}
 
 	void Soloud::fadeGlobalVolume(float aTo, time aTime)
@@ -944,7 +964,8 @@ namespace SoLoud
 		{
 			mGlobalVolumeFader.set(from, aTo, aTime, mStreamTime);
 		}
-		engineStateChanged_internal();
+		// ###### flutter_soloud local patch (global volume rollback) ######
+		globalVolumeChanged_internal();
 		unlockAudioMutex_internal();
 	}
 
@@ -979,19 +1000,38 @@ namespace SoLoud
 		FOR_ALL_VOICES_POST
 	}
 
-	void Soloud::oscillateRelativePlaySpeed(handle aVoiceHandle, float aFrom, float aTo, time aTime)
+	result Soloud::oscillateRelativePlaySpeed(handle aVoiceHandle, float aFrom, float aTo, time aTime)
 	{
+		// ###### flutter_soloud local patch (reverse) ######
+		// An end at 0 is the slowest speed in the direction of the other.
+		const float slowest = aFrom < 0 || aTo < 0
+			? -AudioSourceInstance::MIN_PLAY_SPEED : AudioSourceInstance::MIN_PLAY_SPEED;
+		if (aFrom == 0 && aTo != 0)
+			aFrom = slowest;
+		else if (aTo == 0 && aFrom != 0)
+			aTo = slowest;
 		if (aTime <= 0 || aTo == aFrom)
-		{
-			setRelativePlaySpeed(aVoiceHandle, aTo);
-			return;
-		}
-		
+			return setRelativePlaySpeed(aVoiceHandle, aTo);
+
+		result retVal = SO_NO_ERROR;
 		FOR_ALL_VOICES_PRE
-		mVoice[ch]->mRelativePlaySpeedFader.setLFO(aFrom, aTo, aTime, mVoice[ch]->mStreamTime);
-		// ###### flutter_soloud local patch (retroactive re-mix) ######
-		voiceStateChanged_internal(ch);
+		float from = aFrom;
+		float to = aTo;
+		result checked = checkSpeed_internal(ch, from, false);
+		if (checked == SO_NO_ERROR)
+			checked = checkSpeed_internal(ch, to, false);
+		if (checked != SO_NO_ERROR)
+		{
+			retVal = checked;
+		}
+		else
+		{
+			mVoice[ch]->mRelativePlaySpeedFader.setLFO(from, to, aTime, mVoice[ch]->mStreamTime);
+			// ###### flutter_soloud local patch (retroactive re-mix) ######
+			voiceStateChanged_internal(ch);
+		}
 		FOR_ALL_VOICES_POST
+		return retVal;
 	}
 
 	void Soloud::oscillateGlobalVolume(float aFrom, float aTo, time aTime)
@@ -1001,10 +1041,10 @@ namespace SoLoud
 			setGlobalVolume(aTo);
 			return;
 		}
-		// ###### flutter_soloud local patch (retroactive re-mix) ######
 		lockAudioMutex_internal();
 		mGlobalVolumeFader.setLFO(aFrom, aTo, aTime, mStreamTime);
-		engineStateChanged_internal();
+		// ###### flutter_soloud local patch (global volume rollback) ######
+		globalVolumeChanged_internal();
 		unlockAudioMutex_internal();
 	}
 }

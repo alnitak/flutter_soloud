@@ -70,6 +70,7 @@ const _notBoundOnWeb = {
   '_voiceInactiveCallback': 'FFI callback plumbing',
   '_nativeFree': 'the web frees with _free',
   '_debugTriggerAudioInterruption': 'native test hook',
+  '_streamDecoderHasOutput': "called by the browser's decoder, from JS",
   // Platform-specific settings that are no-ops on the web.
   '_setAndroidAAudioAttributes': 'Android only',
   '_setLinuxAudioBackend': 'Linux only',

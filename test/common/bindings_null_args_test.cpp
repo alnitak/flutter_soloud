@@ -603,8 +603,11 @@ CASE("pauseAndSpeed") {
       ERR(setPauseWithFade(h, 0, fade));
     }
     CALL(getPause(h));
-    CALL((setRelativePlaySpeed(h, kNaN), 0));
-    CALL((setRelativePlaySpeed(h, -1.0f), 0));
+    ERR(setRelativePlaySpeed(h, kNaN));
+    ERR(setRelativePlaySpeed(h, 1.0f));
+    ERR(setRelativePlaySpeed(h, -1.0f));
+    ERR(setReverse(h, true));
+    ERR(setReverse(h, false));
     CALL(getRelativePlaySpeed(h));
     ERR(setPreservePitch(h, true, PRESERVE_PITCH_SPEECH));
     ERR(setPreservePitch(h, false, PRESERVE_PITCH_SPEECH));
@@ -615,17 +618,21 @@ CASE("pauseAndSpeed") {
   const unsigned int v = validHandle();
   if (v != 0) {
     ctx("valid handle");
-    CALL((setRelativePlaySpeed(v, kNaN), 0));
-    CALL((setRelativePlaySpeed(v, 0.0f), 0));
-    CALL((setRelativePlaySpeed(v, -kInf), 0));
+    ERR(setRelativePlaySpeed(v, kNaN));
+    CALL(setRelativePlaySpeed(v, 0.0f));
+    ERR(setRelativePlaySpeed(v, -kInf));
+    CALL(setRelativePlaySpeed(v, -1e-30f));
+    CALL(setRelativePlaySpeed(v, -1e30f));
+    CALL(setReverse(v, true));
+    CALL(setReverse(v, false));
     CALL(setPreservePitch(v, true, PRESERVE_PITCH_SPEECH));
-    CALL((setRelativePlaySpeed(v, kNaN), 0));
-    CALL((setRelativePlaySpeed(v, 1e-30f), 0));
+    ERR(setRelativePlaySpeed(v, kNaN));
+    CALL(setRelativePlaySpeed(v, 1e-30f));
     for (int mode : {-1, 2, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()})
       ERR(setPreservePitch(v, true, mode));
     CALL(setPreservePitch(v, true, PRESERVE_PITCH_MUSIC));
-    CALL((setRelativePlaySpeed(v, kNaN), 0));
-    CALL((setRelativePlaySpeed(v, 64.0f), 0));
+    ERR(setRelativePlaySpeed(v, kNaN));
+    CALL(setRelativePlaySpeed(v, 64.0f));
     CALL(setPreservePitch(v, false, PRESERVE_PITCH_MUSIC));
     for (double fade : {-1.0, (double)kNaN, (double)kInf, -(double)kInf}) {
       ERR(setPauseWithFade(v, 1, fade));
@@ -635,6 +642,34 @@ CASE("pauseAndSpeed") {
     CALL(setPauseWithFade(v, -1, 1e300));
     CALL(setPauseWithFade(v, 1, 5e-324));
     CALL(setPauseWithFade(v, 0, 5e-324));
+  }
+}
+CASE("scratch") {
+  double position = 0;
+  FOR_HANDLES {
+    ERR(scratchBegin(h, nullptr));
+    ERR(scratchBegin(h, &position));
+    ERR(scratchTo(h, 0.0, 0.0));
+    ERR(scratchTo(h, kNaN, kNaN));
+    ERR(scratchEnd(h, 0.0));
+    ERR(scratchEnd(h, kNaN));
+  }
+  const unsigned int v = validHandle();
+  if (v != 0) {
+    ctx("valid handle");
+    ERR(scratchBegin(v, nullptr));
+    CALL(scratchBegin(v, &position));
+    for (double bad : {(double)kNaN, (double)kInf, -(double)kInf}) {
+      ERR(scratchTo(v, bad, 0.0));
+      ERR(scratchEnd(v, bad));
+    }
+    ERR(scratchTo(v, 1.0, kInf));
+    ERR(scratchTo(v, 1.0, -kInf));
+    ERR(scratchEnd(v, -1.0));
+    CALL(scratchTo(v, -1e8, -1e6));
+    CALL(scratchTo(v, 1e8, 1e6));
+    CALL(scratchTo(v, 5e-324, kNaN));
+    CALL(scratchEnd(v, 5e-324));
   }
 }
 CASE("getApproximateVolume") {

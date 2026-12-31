@@ -26,6 +26,16 @@ public:
     return (!mAudioData.empty()) || (mImpl ? mImpl->hasPendingData() : false);
   }
 
+  bool decodesLater() const override {
+    return mDecoderReady && mImpl && mImpl->decodesLater();
+  }
+  bool isBusy() const override {
+    return mDecoderReady && mImpl && mImpl->isBusy();
+  }
+  void setSoundHash(unsigned int hash) override {
+    if (mImpl) mImpl->setSoundHash(hash);
+  }
+
   void setIcyMetaInt(int icyMetaInt);
 
   static bool checkForValidFrames(const std::vector<unsigned char> &buffer);
@@ -44,6 +54,10 @@ public:
            int *channels, size_t maxOutputSamples) = 0;
     virtual void setDataEnded() = 0;
     virtual bool hasPendingData() const { return false; }
+    /// See IDecoderWrapper::decodesLater().
+    virtual bool decodesLater() const { return false; }
+    virtual bool isBusy() const { return false; }
+    virtual void setSoundHash(unsigned int hash) { (void)hash; }
   };
 
 private:

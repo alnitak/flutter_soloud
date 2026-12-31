@@ -22,13 +22,13 @@
 # --strict (passed to the test) makes checks marked KNOWN BUG fail the run.
 # --speech or --music (passed to the test) runs one algorithm only. A
 # case name (api, group, same, duration, pitch, doppler, position, heard,
-# steady, dropped, carry, recount, seek, loop, end, starved, starved-tail,
-# stop, switch, format, onset, data-gone, alloc, ring, retro, retrobus,
-# retromoved, spares, spares-many, install, spares-race, spares-free, birth,
-# birth-retro, birth-unlocked, birth-spares, birth-spares-race, birth-room,
-# birth-room-race, birth-free, birth-oom, birth-unsupported,
-# birth-data-changed, birth-changed, birth-killed, birth-invalid,
-# birth-pending, birth-repeat, birth-bus) runs only that case.
+# steady, dropped, carry, recount, drift, seek, loop, end, starved,
+# starved-tail, stop, switch, format, onset, data-gone, alloc, ring, retro,
+# retrobus, retromoved, spares, spares-many, install, spares-race,
+# spares-free, birth, birth-retro, birth-unlocked, birth-spares,
+# birth-spares-race, birth-room, birth-room-race, birth-free, birth-oom,
+# birth-unsupported, birth-data-changed, birth-changed, birth-killed,
+# birth-invalid, birth-pending, birth-repeat, birth-bus) runs only that case.
 #
 # Built with SOLOUD_LIFECYCLE_TEST_HOOKS, for the test barriers
 # (src/device_lifecycle_test_hooks.h), which no shipping build defines.

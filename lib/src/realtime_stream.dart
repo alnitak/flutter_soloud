@@ -602,6 +602,8 @@ final class RealtimeStreamHandle {
   /// Chunks of one stream never overlap: if audio pushed earlier is still
   /// queued past the requested time, these samples start right after it;
   /// if it ends earlier, the stream is silent until the requested time.
+  /// Samples whose [soundTime] is when the ones pushed before them end play
+  /// without a gap, unless these have already run out.
   ///
   /// Returns the number of frames actually written (`0..frameCount`).
   int pushClockedFloat32(

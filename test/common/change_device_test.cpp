@@ -37,6 +37,8 @@
 #include <thread>
 #include <vector>
 
+namespace SoLoud { void miniaudio_debugTriggerAudioInterruption(bool aBegan); }
+
 #if defined(__linux__) && !defined(__ANDROID__)
 // Backend chosen by setLinuxAudioBackend(): 0 auto, 1 ALSA, 2 PulseAudio, 3 JACK.
 namespace SoLoud { void miniaudio_setLinuxAudioBackend(int aBackend); }
@@ -192,6 +194,47 @@ void testConcurrentDeviceOps(SoLoud::Soloud &soloud)
 	soloud.stop(handle);
 }
 
+// The engine's clock stands still while the device is replaced or interrupted,
+// and the clock that the clocked plays follow goes on. The first of them after
+// that sets a new anchor: from the old one it would come late by all that time,
+// and so would every one after it.
+void testClockedPlaysAnchorAgain(SoLoud::Soloud &soloud)
+{
+	std::printf("clocked plays after the clock stood still\n");
+
+	Silence silence;
+	const SoLoud::handle handle = soloud.play(silence);
+	// The swaps before this leave the device stopped if the last operation was
+	// one of them, and a swap of a stopped device stops no clock.
+	check(soloud.resume() == SoLoud::SO_NO_ERROR, "the device runs");
+
+	// 1.5 s, below the 2 s from which a jump of the caller's clock sets a new
+	// anchor by itself.
+	constexpr double kLater = 1.5;
+	constexpr unsigned int kHalfASecond = 22050;
+
+	soloud.resetClockedAnchor();
+	soloud.getClockedDelaySamples(0.0);
+	check(soloud.getClockedDelaySamples(kLater) > kHalfASecond,
+		  "a clocked play 1.5 s later waits for its time");
+
+	soloud.resetClockedAnchor();
+	soloud.getClockedDelaySamples(0.0);
+	check(swapToDefault(soloud) == SoLoud::SO_NO_ERROR, "the swap succeeds");
+	check(soloud.getClockedDelaySamples(kLater) < kHalfASecond,
+		  "after a swap it is played at once");
+
+	soloud.resetClockedAnchor();
+	soloud.getClockedDelaySamples(0.0);
+	SoLoud::miniaudio_debugTriggerAudioInterruption(false);
+	check(soloud.getClockedDelaySamples(kLater) < kHalfASecond,
+		  "after the end of an interruption it is played at once");
+	check(soloud.getClockedDelaySamples(2 * kLater) > kHalfASecond,
+		  "the next one waits for its time again");
+
+	soloud.stop(handle);
+}
+
 } // namespace
 
 // Usage: change_device_test [--linux-backend auto|alsa|pulse|jack]
@@ -237,6 +280,7 @@ int main(int argc, char **argv)
 
 	testSwapsAreFastAndSurviveMixing(soloud);
 	testConcurrentDeviceOps(soloud);
+	testClockedPlaysAnchorAgain(soloud);
 
 	soloud.deinit();
 
