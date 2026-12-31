@@ -1,4 +1,4 @@
-## 5.6.2 (unrelease)
+## 5.6.2 (31 Dec 2026)
 
 ### Added
 - **Reverse playback**: a sound can play backwards. `play(sound, reverse: true)` starts it from its end, and `setReverse(handle, true)` turns it while it plays, from where it is. A negative speed does the same: `setRelativePlaySpeed(handle, -1.5)`, or `fadeRelativePlaySpeed(handle, -1, time)` to slow the sound down, turn it and speed it up again. Every play takes `reverse`, the 3D ones and those of a bus included. It works with the sounds loaded with `LoadMode.memory` and with the buffer streams that keep their data (`BufferingType.preserved`), not together with `repeatEvery` or `preservePitch`.
